@@ -308,6 +308,13 @@ describe('the 401 refresh', () => {
       expect(seen.every((s) => s.type?.startsWith('multipart/form-data'))).toBe(true);
     });
 
+    it('tells how much was sent', async () => {
+      server.use(http.post('*/api/data-imports/upload', () => HttpResponse.json({ data: { id: 'imp-1' } })));
+      const seen: number[] = [];
+      await uploadDataImportFile(file(), 'ventas', (percent) => seen.push(percent));
+      expect(seen.at(-1)).toBe(100);
+    });
+
     it.each([
       ['a dropped connection', () => HttpResponse.error(), 'network', NETWORK_ERROR_MESSAGE],
       ['a proxy 504', () => proxyPage(504), 'unavailable', UNAVAILABLE_ERROR_MESSAGE],

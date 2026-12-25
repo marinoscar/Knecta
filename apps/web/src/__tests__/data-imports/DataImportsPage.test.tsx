@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render as baseRender } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
+import { buildImportRun } from '../utils/importRuns';
+import { POLL_FAILING_AFTER, POLL_MAX_WAIT_MS, POLL_MS } from '../../hooks/usePolling';
 import { ConfirmProvider } from '../../ui';
 import DataImportsPage from '../../pages/DataImportsPage';
 
@@ -75,6 +77,61 @@ const emptyImportsResponse = {
   pageSize: 20,
   totalPages: 0,
 };
+
+describe('DataImportsPage with a live import', () => {
+  const live = buildImport({ status: 'importing', liveRun: buildImportRun() });
+  let items: DataImport[];
+  let failing: boolean;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    items = [live];
+    failing = false;
+    server.use(
+      http.get('*/api/data-imports', () =>
+        failing ? HttpResponse.error() : HttpResponse.json({ data: { ...emptyImportsResponse, items, total: 1, totalPages: 1 } }),
+      ),
+    );
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const bar = () => screen.queryByRole('progressbar', { name: 'Progress of the import of Sales Data' });
+
+  it('shows how far it is and catches up by itself', async () => {
+    render(<DataImportsPage />);
+    expect(await screen.findByText('Step 2 of 4 · Convert to tables')).toBeInTheDocument();
+    expect(bar()).toHaveAttribute('aria-valuenow', '36');
+
+    items = [buildImport()];
+    await wait(POLL_MS);
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+  });
+
+  it('keeps the rows when the polls fail', async () => {
+    render(<DataImportsPage />);
+    await screen.findByText('Step 2 of 4 · Convert to tables');
+    failing = true;
+    for (let i = 0; i < POLL_FAILING_AFTER; i++) await wait(POLL_MAX_WAIT_MS);
+    expect(await screen.findByText('Connection lost.')).toBeInTheDocument();
+    expect(screen.getByText('Sales Data')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows it on a phone card', async () => {
+    const restore = mockViewportWidth(390);
+    try {
+      render(<DataImportsPage />);
+      const list = await screen.findByRole('list', { name: 'Data imports' });
+      expect(within(list).getByText('Step 2 of 4 · Convert to tables')).toBeInTheDocument();
+      expect(bar()).toBeInTheDocument();
+      expect(within(list).getAllByText('Importing')).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
+});
 
 describe('DataImportsPage', () => {
   beforeEach(() => {

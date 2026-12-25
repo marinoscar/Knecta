@@ -12,6 +12,7 @@ import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/m
 import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ContextExceedsModelWindowError } from '../context/context-window';
+import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import type { BulkSynonymsResponse } from './suggestion-types';
 import { SuggestionsService, type BulkSynonymsRequest, type BulkSynonymsWork } from './suggestions.service';
 import {
@@ -120,8 +121,9 @@ export class SynonymJobsService {
   }
 
   /**
-   * Checks what can be checked at once (404, 409 `MODEL_EMPTY`, 422
-   * `CONTEXT_EXCEEDS_MODEL_WINDOW`), then asks the model in the background.
+   * Checks what can be checked at once (404, 409 `MODEL_EMPTY` and
+   * `SEMANTIC_MODEL_DELETING`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then asks
+   * the model in the background.
    * 409 `SUGGESTIONS_RUNNING` while a job of this user on this model runs.
    */
   async start(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<{ jobId: string; progress: JobProgressView }> {
@@ -196,8 +198,13 @@ export class SynonymJobsService {
       await this.suggestions.runBulk(work, req, job);
       await end('completed');
     } catch (error) {
-      // The sweep ends it
-      if (job.stopReason instanceof JobClaimLostError) throw error;
+      // A model that is being deleted fails the work before the job has seen that it was stopped
+      await job.isHeld();
+      if (job.stopReason instanceof JobClaimLostError) {
+        if (await this.isGone(job.id)) return this.logger.log(`Synonym job ${job.id} stopped: its row was deleted (model ${work.model.id})`);
+        // The sweep ends it
+        throw error;
+      }
       // The person's cancel; one that came after the last step changes nothing
       if (job.stopReason) return end(job.snapshot().steps.every(isFinished) ? 'completed' : 'cancelled');
       const code = codeOf(error);
@@ -258,7 +265,10 @@ export class SynonymJobsService {
 
   private async create(data: Prisma.SemanticModelSuggestionJobUncheckedCreateInput): Promise<ViewRow> {
     try {
-      return await this.prisma.semanticModelSuggestionJob.create({ data, select: VIEW_SELECT });
+      return await this.prisma.$transaction(async (tx) => {
+        await holdModelUnlessDeleting(tx, data.semanticModelId);
+        return tx.semanticModelSuggestionJob.create({ data, select: VIEW_SELECT });
+      });
     } catch (error) {
       // The unique index semantic_model_suggestion_jobs_one_live: two requests at once give one job
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
@@ -272,6 +282,12 @@ export class SynonymJobsService {
         details: { jobId: live?.id ?? null },
       });
     }
+  }
+
+  /** The row went with its model or its person. False when the database does not say. */
+  private async isGone(id: string): Promise<boolean> {
+    const row = await this.prisma.semanticModelSuggestionJob.findUnique({ where: { id }, select: { id: true } }).catch(() => undefined);
+    return row === null;
   }
 
   private async find(modelId: string, jobId: string, user: Pick<RequestUser, 'id' | 'permissions'>): Promise<ViewRow> {

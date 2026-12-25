@@ -33,7 +33,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 - **DuckDB Parquet writing**: Column types are detected in the API's own parser; DuckDB writes the Parquet files to a temporary directory
 - **S3 Output**: Parquet files stored in the application's storage bucket; the path includes the import ID
 - **Auto Connection Creation**: One Data Connection (type `s3`, named `Import: <name>`) is created per import, over the folder that holds its tables
-- **Run Tracking**: Each execution produces a run record with phase-by-phase progress, an SSE event stream and cancel. The import goes on when the browser leaves
+- **Run Tracking**: A run starts with the request that creates it and works in the background, with typed steps, counts, cancel and an optional live view. The import goes on when the browser leaves
 
 ### Use Cases
 
@@ -45,10 +45,13 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 ### Current Limitations
 
 - **Formats**: CSV (`.csv`) and Excel (`.xlsx`, `.xls`) only; JSON, Parquet, ORC not supported in this feature
-- **100 MB Per File**: Maximum single file size (the web upload area states 500 MB, but the API rejects more than 100 MB)
+- **100 MB Per File**: Maximum single file size, checked by the web and the API
+- **No Preview of Very Large Files**: a file that takes over 40 seconds to look into (a 100 MB workbook) has no preview; its import can still run with the detected settings
 - **No Formula Evaluation**: Excel formulas are read as their cached values, not re-evaluated
 - **S3 Only**: Azure Blob Storage not supported in the initial version
-- **No Incremental Updates**: A new run deletes the previous run record, the previous Parquet output and the import's connection (kept while a semantic model uses it)
+- **No Incremental Updates**: A new run imports the whole file again. It deletes the earlier run records at once, and replaces the tables only when it ends well ([Re-import](#re-import))
+- **99,999 Rows per Sheet**: At most 99,999 data rows of an Excel sheet are read; the rest is left out without a warning
+- **Table Name Collisions**: Two sheets whose names become the same table name (for example `Sales 2026` and `sales_2026`) write the same file, so one table's data replaces the other's. Give them different `tableName`s
 
 ---
 
@@ -66,7 +69,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │    Step 1: Upload file                                               │
 │    Step 2: Configure (CSV options or Excel sheet selector)           │
 │    Step 3: Review & name                                             │
-│    Step 4: Importing (polled progress and event log)                 │
+│    Step 4: Importing (polled progress)                               │
 │                                                                       │
 │  DataImportDetailPage (/data-imports/:id)                            │
 │    ├─ Header: name, status, source file info                         │
@@ -81,23 +84,20 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 │                          Backend Layer                               │
 │  NestJS + Fastify + TypeScript                                       │
 │                                                                       │
-│  DataImportsController (imports, runs)                         │
+│  DataImportsController (imports, runs: POST /runs starts the run)    │
 │           ↓                                                           │
-│  DataImportsService (logic, pipeline, CRUD)                  │
-│           ↓                                                           │
-│  DataImportsStreamController (SSE endpoint)                        │
-│           ↓                                                           │
-│  DataImportsService.executeImport (4 phases)                        │
-│           ↓                                                           │
+│  DataImportsService (CRUD, runs, pipeline)                           │
+│           ↓ job runner, in the background                            │
 │  ┌──────────────────────────────────────────────────────────────┐   │
-│  │ 4-Phase Deterministic Pipeline                               │   │
+│  │ 4-Step Deterministic Pipeline                                │   │
 │  │                                                               │   │
-│  │  Phase 1: Parsing  →  Phase 2: Converting                   │   │
+│  │  1: parsing    →  2: converting                              │   │
 │  │         ↓                      ↓                             │   │
-│  │  Phase 3: Uploading  →  Phase 4: Connecting                 │   │
+│  │  3: uploading  →  4: connecting                              │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 │                                                                       │
-│  DataImportsParser (CSV + Excel parsing, type inference)            │
+│  ImportFileReader → reader process (DataImportsParser)              │
+│  DataImportsStreamController (optional live view, starts nothing)   │
 │  StorageProvider (S3 upload via AWS SDK)                            │
 │  Prisma (writes the import's data connection)                       │
 └─────────────┬────────────────┬────────────────────────────────────-─┘
@@ -120,8 +120,10 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 
 - **DataImportsModule** (`apps/api/src/data-imports/`)
 - **DataImportsController**: upload, list, get, preview, update, delete and runs
-- **DataImportsStreamController**: SSE endpoint using Fastify `reply.hijack()`
-- **DataImportsService**: database access, run lifecycle and the 4-phase pipeline
+- **DataImportsStreamController**: optional live view of a run (SSE)
+- **DataImportsService**: database access, run lifecycle and the 4-step pipeline
+- **LiveImportRunsService**: the claim, progress and sweep of runs, on the [job module](../ARCHITECTURE.md#57-background-jobs)
+- **ImportFileReader** and `import-file.worker.ts`: reads files in a process of their own
 - **DataImportsParser**: CSV and Excel parsing (SheetJS `xlsx`) and type detection
 
 #### Frontend Components
@@ -145,37 +147,60 @@ The extension decides: anything other than `.csv`, `.xlsx` or `.xls` is rejected
 
 ## Processing Pipeline
 
-The import pipeline is a linear, deterministic 4-phase sequence. Each phase emits SSE events and is written to the run's `progress`. If any phase fails, the run transitions to `failed` and the remaining phases are skipped. Between phases and between tables the pipeline checks that the run is still live, and stops when it was cancelled or ended otherwise.
+`POST /api/data-imports/runs` creates the run, claimed, and starts it in the background after the request returns. No other request is needed. The pipeline is linear and deterministic. Before each table, and in each write of its progress, the worker proves it still holds the run; one that was cancelled, interrupted or deleted stops there and leaves no files, connection or ready import.
 
-### Phase Diagram
+### Steps
 
-```
-[parsing]     Read the source file (local cache, else S3); apply delimiter, header row, sheets and ranges
-    ▼
-[converting]  Detect or apply column types; write one Parquet file per table with DuckDB
-    ▼
-[uploading]   Upload to data-imports/{importId}/tables/{tableName}.parquet
-    ▼
-[connecting]  Create one s3 connection for the import (secret access key encrypted with AES-256-GCM)
-    ▼
-run completed; import status ready, or partial when some tables failed to convert
-```
+| Key | Work | `done` / `total` | Weight |
+|-----|------|------------------|--------|
+| `parsing` | Read the source file (local cache, else S3); apply delimiter, header row, sheets and ranges | sheets (CSV: 1) | 45 |
+| `converting` | Detect or apply column types; write one Parquet file per table with DuckDB | tables; `rowsDone` counts rows | 40 |
+| `uploading` | Upload to `data-imports/{importId}/tables/{runId}/{tableName}.parquet` | tables | 13 |
+| `connecting` | Create or update the import's `s3` connection (secret access key encrypted with AES-256-GCM) | none | 2 |
+
+The keys are also the run statuses while it runs (`status`, `currentPhase`). The connection, the end of the run and the result of the import are written together: the import is `ready`, or `partial` when some tables failed to convert.
 
 ### Run Progress
 
-`progress` of a run is written when a phase starts and, inside a phase, after a table, at most once per second:
+`progress` of a run is the job view (`JobProgressView`, [job module](../ARCHITECTURE.md#57-background-jobs)) with `kind: "import"` and:
 
-```json
-{ "phase": "converting", "tablesDone": 3, "tablesTotal": 8, "rowsDone": 12000 }
-```
+- `rowsDone`: rows converted so far, of all tables.
+- `steps[]`: `key`, `state`, `done`, `total`, `errorCode`. Counts are written at most once a second, and on every step change.
+- `phase`, `tablesDone`, `tablesTotal`, `code`: **deprecated**, kept for older clients. Use `steps` and `errorCode`.
 
-`tablesDone` and `tablesTotal` count the current phase; `rowsDone` is the rows converted so far. A completed run has the uploaded and total tables of the import in them. A failed run also has `code`. A run from before #818 has none of these fields.
+`canCancel` is true while the run is live, `canRetry` after it failed, was cancelled or ended `partial`; a retry is a new run. The job `status` is `running` in every step, `partial` for a `completed` run with a failed step, else the run's own end. An example is in [API.md](../API.md#data-imports).
 
-### Phase Error Handling
+### Errors
 
-- **Converting** is isolated per table: a failure emits `table_error` and the other tables continue.
+- **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
 - When no table at all could be converted, the run and the import fail with `no_table_converted`.
-- A failure in any other step fails the run and the import (`import_failed`, `run_error`).
+- When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
+- Any other failure fails the run and the import with `import_failed`.
+
+### Reading Files (a process of its own)
+
+SheetJS is synchronous, so every file is read in a child process (`child_process.fork` of `import-file.worker`): the upload, the sheet preview and the run. The API keeps answering meanwhile. A worker thread is not enough: when one large allocation fails in a thread, V8 ends the whole process, the API included. The reader opens the source file in the local cache (`/tmp/data-imports/{importId}/source/`, downloaded from S3 when missing) and gets none of the API's environment except `TZ` and `LD_LIBRARY_PATH`. The run asks it for rows in batches of 1,000, one batch at a time.
+
+- **Memory:** the heap of one reader is 35% of the container's memory (the machine's, without a limit), at least 512 MB and at most 4096 MB. `NODE_OPTIONS` does not change it. When the container itself runs out of memory, the kernel ends the reader before the API (`oom_score_adj` 1000, Linux only).
+- **Concurrency:** per API process, one reader for runs and one for previews (upload included). Others wait, so a long import does not hold up an upload; a waiting run shows `parsing`.
+- **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). A run has no such limit.
+- **End:** the reader is killed (SIGKILL) when its work is done, its time is over, the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
+- **Client gone during an upload:** before the file is stored in S3, nothing is kept. From then on the import is recorded and stays: the look into the file goes on and its result is stored, whether the client is there or not. `parseResult` is `null` until then, and stays `null` when the API stops in between; the import can run without it.
+- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`.
+- **An upload that cannot be read** still answers 201 with the import; its `parseResult` is `{ type, error, errorCode }` (older imports have no `errorCode`):
+
+| `errorCode` | Meaning | What the person can do |
+|---|---|---|
+| `file_read_too_slow` | The look took over 40 seconds | Run the import without a preview, or split the file |
+| `file_reader_stopped` | The reader ended unexpectedly | Run the import |
+| `file_too_complex` | Out of memory; a run fails the same way | Split the file and upload the parts |
+| `file_unreadable` | Not a readable CSV or Excel file | Check the file, or save it as CSV, and upload it again |
+
+The web says it in `importText.ts` (`fileProblemText`), on the new import page and on the page of a `draft` import. A run without a preview uses the detected delimiter, header and column types, and reads every sheet of an Excel file.
+
+### Re-import
+
+A new run deletes the earlier run records. The import's tables, connection and files stay as they are until the new run ends well; then the connection points at the new run's folder and the replaced files are deleted. A run that fails or is cancelled leaves them, with the import `failed`. Each run writes its own folder, so it never touches another run's files.
 
 ---
 
@@ -257,28 +282,28 @@ A run without any sheet configuration imports every sheet.
 
 ### Excel Output
 
-Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{tableName}.parquet`, a table of the import's connection.
+Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{runId}/{tableName}.parquet`, a table of the import's connection.
 
 ---
 
 ## SSE Streaming
 
-The `POST /api/data-imports/runs/:runId/stream` endpoint uses Fastify's `reply.hijack()` pattern to take control of the raw TCP socket and write Server-Sent Events directly. The frontend uses `fetch()` with a `ReadableStream` reader (not `EventSource`) because the request requires JWT authorization headers.
+`POST /api/data-imports/runs/:runId/stream` is an optional live view of a run. It starts nothing and nobody needs it: `GET /api/data-imports/runs/:runId` says the same. It needs `data_imports:read`, and any number of clients may attach. The route uses `POST` with a `fetch()` stream reader because it needs the JWT header.
 
 ### Event Types
 
-| Event | `data` fields | Description |
-|-------|---------------|-------------|
-| `run_start` | `runId`, `importId`, `name` | Pipeline begins |
-| `phase_start` | `phase`, `tableCount?` | `parsing`, `converting`, `uploading` or `connecting` begins |
-| `phase_complete` | `phase` and a count | The phase ended |
+| Event | `data` | Description |
+|-------|--------|-------------|
+| `progress` | the run, as `GET runs/:runId` returns it | First, and after each change |
+| `phase_start` | `phase`, `tableCount?` | A step begins |
+| `phase_complete` | `phase` and a count | The step ended |
 | `table_start` | `tableName`, `index`, `total` | Conversion of a table starts |
 | `table_complete` | `tableName`, `rowCount`, `index`, `total`, `percentComplete` | Table converted |
 | `table_error` | `tableName`, `error` | Table failed; others continue |
-| `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | Pipeline finished |
-| `run_error` | `code`, `message` | Pipeline failed or was stopped |
+| `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | The run completed; last event |
+| `run_error` | `code`, `message` | The run failed or was cancelled; last event |
 
-`progress` is declared in the event types but the pipeline does not emit it as an event: read the run for it.
+`phase_*` and `table_*` come only when the API process that serves the stream is the one doing the import, and are not replayed. `progress` and the last event are read from the database (at least every 2 s), so they work from any process. A run that has ended sends only its last event. A stream that ends without one says nothing about the run: poll it.
 
 `run_error` is `{ type: "run_error", data: { code, message }, timestamp }`. The codes:
 
@@ -286,8 +311,11 @@ The `POST /api/data-imports/runs/:runId/stream` endpoint uses Fastify's `reply.h
 |--------|---------|
 | `import_failed` | A step of the pipeline failed; `message` says why |
 | `no_table_converted` | None of the tables could be converted |
-| `cancelled` | The run was cancelled |
+| `file_too_complex` | Reading the file needs more memory than its reader may use |
+| `file_reader_stopped` | The reader process stopped unexpectedly |
+| `cancelled` | The run was cancelled, or is gone (deleted or replaced) |
 | `interrupted` | The run was ended because its process stopped working on it |
+| `abandoned` | A `pending` run of an earlier version was never started |
 
 ### Event Format
 
@@ -296,17 +324,13 @@ event: phase_start
 data: {"type":"phase_start","data":{"phase":"parsing"},"timestamp":"2026-02-23T10:02:05.000Z"}
 ```
 
-### Heartbeat
-
-A comment line (`: keep-alive`) is sent every 30 seconds.
+A comment line (`: keep-alive`) is sent every 30 seconds. The proxy needs a long-timeout, unbuffered location for the stream: `infra/nginx/nginx.conf` and, for the VPS deployment, `infra/deploy/knecta.conf` ([DEPLOY.md](../../infra/deploy/DEPLOY.md#data-import-streaming-location-818)).
 
 ### Disconnects and Cancel
 
-The stream request starts the work, but the work does not depend on it. Closing the connection (a reload, a sleeping phone, a network loss) only stops the writing of events: the import runs to its end. Follow it with `GET /api/data-imports/runs/:runId`. A second stream request for the run answers 409 `IMPORT_RUN_ALREADY_EXECUTING`; events already sent are not replayed.
+Closing the stream, a reload or a network loss changes nothing: the run goes on.
 
-Only `POST /api/data-imports/runs/:runId/cancel` stops a run. It ends the run as `cancelled` and its waiting import as `failed` ("Cancelled") at once. The pipeline notices before its next table or phase (a table already being processed is finished first) and saves no connection. Parquet files uploaded before the cancel are removed by the next run or by deleting the import.
-
-The proxy needs a long-timeout, unbuffered location for the stream: `infra/nginx/nginx.conf` and, for the VPS deployment, `infra/deploy/knecta.conf` ([DEPLOY.md](../../infra/deploy/DEPLOY.md#data-import-streaming-location-818)).
+Only `POST /api/data-imports/runs/:runId/cancel` stops a run. It ends the run as `cancelled` and its waiting import as `failed` ("Cancelled") at once. A worker in the same process stops immediately, also while it reads the file; one in another process stops at its next write or sign of life. No connection is saved, and the worker deletes the files it uploaded.
 
 ---
 
@@ -398,9 +422,9 @@ enum DataImportRunStatus {
 }
 ```
 
-A new run deletes the import's earlier run records, so an import keeps at most one run. The pipeline does not set the `importing` status on the import; it stays `pending` while a run executes.
+A new run deletes the import's earlier run records, so an import keeps at most one run. The import is `importing` while its run is live. `pending` is a run status only on rows from earlier versions.
 
-At most one run of an import is live (`pending` or in a phase). `POST /runs` locks the import row while it checks this and creates the run, so of two requests at once one gets 409.
+At most one run of an import is live (`pending` or in a step). `POST /runs` locks the import row while it checks this and creates the run, so of two requests at once one gets 409.
 
 ---
 
@@ -418,7 +442,7 @@ All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint. R
 
 ### POST /api/data-imports/upload
 
-Upload a CSV or Excel file to create a new import record. The file is stored in S3 and the backend auto-detects CSV properties or enumerates Excel sheets to populate the initial `config` and `parseResult`.
+Upload a CSV or Excel file to create a new import record. Once the file is stored the import is kept, also when the client leaves or the file cannot be read within 40 seconds; then `parseResult` has `error` and `errorCode` ([Reading files](#reading-files-a-process-of-its-own)). The file is stored in S3 and the backend auto-detects CSV properties or enumerates Excel sheets to populate the initial `config` and `parseResult`.
 
 **Permission required**: `data_imports:write`
 
@@ -484,7 +508,7 @@ The content of `data` is `{ items, total, page, pageSize, totalPages }`.
 
 ### GET /api/data-imports/:id
 
-Get a single import by ID including full config, parseResult, outputTables and `liveRun`: its `pending` or running run, or `null`. The list does not carry `liveRun`.
+Get a single import by ID including full config, parseResult, outputTables and `liveRun`: its live run, as `GET runs/:runId` returns it, or `null`. The items of the list carry it too.
 
 **Permission required**: `data_imports:read`
 
@@ -519,7 +543,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 }
 ```
 
-`limit` is 1-200 (default 50).
+`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds.
 
 **Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 
@@ -554,7 +578,7 @@ Update the import name or parsing configuration. Any `config` sets the import st
 
 ### DELETE /api/data-imports/:id
 
-Delete an import, its runs and its S3 files. Its connection is deleted too, unless a semantic model uses it.
+Delete an import, its runs and its S3 files; a live run is stopped. Its connection is deleted too, unless a semantic model uses it.
 
 **Permission required**: `data_imports:delete`
 
@@ -564,7 +588,7 @@ Delete an import, its runs and its S3 files. Its connection is deleted too, unle
 
 ### POST /api/data-imports/runs
 
-Create a run (`pending`); the stream endpoint executes it. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is `pending` or in a phase (`details.runId`), or while the import is `importing`; the live run is not touched. 404 for an unknown import. It deletes the previous runs, Parquet output and connection (kept while a semantic model uses it).
+Create a run and start it in the background; no other request is needed. The import becomes `importing`. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`), or while the import is `importing`; the live run is not touched. 404 for an unknown import. It deletes the earlier run records; the tables, connection and files stay until the new run ends well ([Re-import](#re-import)).
 
 **Permission required**: `data_imports:write`
 
@@ -576,21 +600,7 @@ Create a run (`pending`); the stream endpoint executes it. 409 `IMPORT_RUN_IN_PR
 }
 ```
 
-**Response**: `201 Created`
-
-```json
-{
-  "id": "r1r1r1r1-r1r1-r1r1-r1r1-r1r1r1r1r1r1",
-  "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "createdByUserId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
-  "status": "pending",
-  "currentPhase": null,
-  "progress": null,
-  "config": { "sheets": [ { "sheetName": "Q1 Sales", "hasHeader": true } ] },
-  "createdAt": "2026-02-23T10:02:00.000Z",
-  "updatedAt": "2026-02-23T10:02:00.000Z"
-}
-```
+**Response**: `201 Created` with the run, already in `parsing` ([example](../API.md#data-imports)).
 
 ---
 
@@ -608,29 +618,17 @@ List all runs for a specific import, ordered by creation date descending.
 
 ### GET /api/data-imports/runs/:runId
 
-Get a single run by ID including full progress detail. Poll it to follow a run ([Run Progress](#run-progress)).
+Get a single run by ID with its [progress](#run-progress). Poll it to follow a run.
 
 **Permission required**: `data_imports:read`
 
-**Response**: `200 OK`
-
-```json
-{
-  "id": "r1r1r1r1-r1r1-r1r1-r1r1-r1r1r1r1r1r1",
-  "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "status": "completed",
-  "currentPhase": null,
-  "progress": { "phase": "connecting", "tablesDone": 1, "tablesTotal": 1, "rowsDone": 4821 },
-  "startedAt": "2026-02-23T10:02:05.000Z",
-  "completedAt": "2026-02-23T10:02:13.000Z"
-}
-```
+**Response**: `200 OK` with the run ([example](../API.md#data-imports)). 404 for an unknown run.
 
 ---
 
 ### POST /api/data-imports/runs/:runId/cancel
 
-Cancel a pending or running run. The run and its waiting import end at once; the pipeline stops before its next table or phase and saves no connection ([Disconnects and Cancel](#disconnects-and-cancel)). 404 for an unknown run, 409 `IMPORT_RUN_NOT_LIVE` for one that has ended.
+Cancel a live run. The run and its waiting import end at once, and no connection is saved ([Disconnects and Cancel](#disconnects-and-cancel)). 404 for an unknown run, 409 `IMPORT_RUN_NOT_LIVE` for one that has ended.
 
 **Permission required**: `data_imports:write`
 
@@ -659,13 +657,11 @@ Delete a run record. Only runs with status `failed` or `cancelled` can be delete
 
 ### POST /api/data-imports/runs/:runId/stream
 
-Open an SSE stream to receive real-time progress events for a run. Uses Fastify `reply.hijack()`. The frontend connects using `fetch()` with a `ReadableStream` reader. 400 for an ended run, 409 `IMPORT_RUN_ALREADY_EXECUTING` when the run is already executing. Closing the connection does not stop the import.
+Optional live view of a run as Server-Sent Events. It starts nothing. 404 for an unknown run; a run that has ended answers with its last event. See [SSE Streaming](#sse-streaming).
 
-**Permission required**: `data_imports:write`
+**Permission required**: `data_imports:read`
 
-**Response**: `text/event-stream`
-
-See the [SSE Streaming](#sse-streaming) section for the full list of events.
+**Response**: `200` `text/event-stream`
 
 ---
 
@@ -675,7 +671,7 @@ See the [SSE Streaming](#sse-streaming) section for the full list of events.
 
 | Permission | Description |
 |-----------|-------------|
-| `data_imports:read` | View import records, run history, and preview data |
+| `data_imports:read` | View import records, run history and preview data; watch a run |
 | `data_imports:write` | Upload files, update config, create and cancel runs |
 | `data_imports:delete` | Delete import records and run records |
 
@@ -704,12 +700,13 @@ draft
   ▼
 pending
   │
-  │  (run created via POST /runs and executed by the stream;
-  │   the `importing` value exists in the enum but the service never sets it)
+  │  (run created and started by POST /runs)
+  ▼
+importing
   │
   ├──→ ready     (all tables successfully produced)
   ├──→ partial   (some tables failed, others succeeded)
-  └──→ failed    (pipeline error before producing any output)
+  └──→ failed    (the run failed or was cancelled)
        │
        │  (user creates new run after fixing config)
        └──→ a new run, ending in ready, partial or failed again
@@ -718,22 +715,18 @@ pending
 ### Run Status
 
 ```
-pending
+parsing      (set by POST /runs)
+  ▼
+converting
+  ▼
+uploading
+  ▼
+connecting
   │
-  │  (stream endpoint called; pipeline starts)
-  ▼
-parsing      (Phase 1)
-  ▼
-converting   (Phase 2)
-  ▼
-uploading    (Phase 3)
-  ▼
-connecting   (Phase 4)
-  │
-  ├──→ completed   (all phases succeeded)
-  └──→ failed      (any phase hard-failed)
+  ├──→ completed   (all tables, or some when others failed to convert)
+  └──→ failed      (the run failed)
 
-(from any active phase)
+(from any live state)
   └──→ cancelled   (user cancels via POST /cancel)
 ```
 
@@ -742,9 +735,9 @@ connecting   (Phase 4)
 The process that runs an import renews `heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s. It ends a run, and its `pending` or `importing` import, as `failed`:
 
 - `interrupted`: a running run without a heartbeat for 2 minutes, or, with no heartbeat at all (from an earlier version), without an update for 60 minutes.
-- `abandoned`: a `pending` run whose stream request has not arrived 10 minutes after creation.
+- `abandoned`: a `pending` run, as earlier versions created it, that was not started within 10 minutes.
 
-The code is stored in `progress.code` and the sentence for it in `errorMessage`. On SIGTERM or SIGINT a process ends its own runs as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An ended run is not overwritten: a worker that was only slow saves no connection, and its open stream sends `run_error`. Each one is audited as `data_import.run_interrupted` with no actor (`runId`, `importId`, `code`). The work is not resumed: start a new run.
+The code is in `progress.errorCode` (and the deprecated `progress.code`), the step that was running is `failed` with it, and `errorMessage` holds the sentence. On SIGTERM or SIGINT a process ends its own runs as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An ended run is not overwritten: a worker that was only slow saves no connection. Each one is audited as `data_import.run_interrupted` with no actor (`runId`, `importId`, `code`). The work is not resumed: start a new run, which also deletes any files the stopped one left.
 
 ---
 
@@ -762,18 +755,18 @@ The code is stored in `progress.code` and the sentence for it in `errorMessage`.
 
 ### Component Reference
 
-All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportRunPanel` (progress, lost connection, Cancel and outcome of the followed run), `ImportProgressView`, `DataImportStatusChip`, `RunHistory`.
+All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressCard` (progress, lost connection, Cancel, Try again and outcome of the followed run), `DataImportStatusChip`. The words and step titles of a run are in `importText.ts`.
 
 ### Hooks
 
 | Hook | Description |
 |------|-------------|
 | `useDataImports` | List, get and delete imports |
-| `useDataImportRun` | Create or follow a run: polls it until it ends, reads the event stream, cancels |
+| `useDataImportRun` | Create or follow a run: polls it until it ends, cancels |
 
 ### Following a Run
 
-`useDataImportRun` polls `GET /api/data-imports/runs/:runId` (`usePolling`) for the whole life of a run; the stream starts a waiting run and adds the event log. A dropped stream, an end without a final event or 409 `IMPORT_RUN_ALREADY_EXECUTING` needs nothing from the person: polling follows the run, and `ConnectionNotice` shows when several polls fail. When the server refuses to start the run, the reason shows with "Try again". A 409 `IMPORT_RUN_IN_PROGRESS` on create (or no answer) makes the page follow the run that is already live.
+`useDataImportRun` polls `GET /api/data-imports/runs/:runId` (`usePolling`) for the whole life of a run; the run needs nothing from the page to go on, and `ConnectionNotice` shows when several polls fail. A 409 `IMPORT_RUN_IN_PROGRESS` on create (or no answer) makes the page follow the run that is already live.
 
 `DataImportDetailPage` follows the import's live run, whoever started it, so a reload shows its progress. A person without `data_imports:write` only watches. A failed run shows `ErrorBanner` with "Try again"; Cancel is on the progress view and asks first (`useConfirm`).
 
@@ -791,11 +784,11 @@ Checks before the upload to S3:
 
 This is the data import's own upload path. The storage upload limits (`MAX_FILE_SIZE`, `ALLOWED_MIME_TYPES`) and content detection do not apply to it.
 
-The S3 keys are `data-imports/{importId}/source/{fileName}` (the original file name) and `data-imports/{importId}/tables/{tableName}.parquet`.
+The S3 keys are `data-imports/{importId}/source/{fileName}` (the original file name) and `data-imports/{importId}/tables/{runId}/{tableName}.parquet`.
 
 ### S3 Credential Security
 
-The connection created in the last phase stores the S3 secret access key encrypted with AES-256-GCM using the same `ENCRYPTION_KEY` environment variable as the Database Connections feature. Credentials are decrypted only at query time within the API process — they are never returned in API responses.
+The connection written in the last step stores the S3 secret access key encrypted with AES-256-GCM using the same `ENCRYPTION_KEY` environment variable as the Database Connections feature. Credentials are decrypted only at query time within the API process — they are never returned in API responses.
 
 ### Authentication and Authorization
 
@@ -834,7 +827,10 @@ apps/api/src/data-imports/
   data-imports.controller.ts
   data-imports-stream.controller.ts
   data-imports.service.ts        # CRUD, runs and the pipeline
-  live-import-runs.service.ts    # claim, heartbeat and sweep of runs
+  live-import-runs.service.ts    # claim, progress and sweep of runs
+  import-run-view.ts             # steps and the run as the API shows it
+  import-file-reader.service.ts  # starts, limits and stops the process that reads a file
+  import-file.worker.ts          # that process
   data-imports.parser.ts
   data-imports.types.ts
   dto/                           # create-import, update-import, import-query, preview-request, create-run, run-query
@@ -854,10 +850,9 @@ apps/web/src/
     CsvConfigPanel.tsx
     ExcelSheetSelector.tsx
     ImportPreview.tsx
-    ImportRunPanel.tsx
-    ImportProgressView.tsx
+    ImportProgressCard.tsx
     DataImportStatusChip.tsx
-    RunHistory.tsx
+    importText.ts
   hooks/
     useDataImports.ts
     useDataImportRun.ts

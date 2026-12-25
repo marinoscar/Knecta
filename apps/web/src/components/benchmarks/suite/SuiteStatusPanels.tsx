@@ -1,14 +1,16 @@
 // The suite page's status panels (issue #251, docs/specs/BENCHMARKS.md §4.2, §5):
 // - not installed: what Install creates, and the Install button;
-// - installing, reloading, restoring: progress, the page polls every 5 s;
-// - failed: the error (ErrorBanner) and, when a PostgreSQL privilege is
-//   missing, the SQL an administrator runs before Retry (copyable).
+// - an operation under way or failed: its steps (#829), and, when a PostgreSQL
+//   privilege is missing, the SQL an administrator runs first (copyable).
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import ReplayIcon from '@mui/icons-material/Replay';
-import { Alert, Box, Button, LinearProgress, Paper, Typography } from '@mui/material';
+import { Box, Button, Paper, Typography } from '@mui/material';
+import { type ReactNode } from 'react';
 
-import type { BenchmarkSuiteDetail, BenchmarkSuiteState } from '../../../types/benchmarks';
-import { ErrorBanner } from '../../../ui';
+import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
+import { ErrorBanner, JobStatusCompact } from '../../../ui';
+import { BenchmarkJobCard } from '../jobs/BenchmarkJobCard';
+import { jobOfState, suiteJobStatus } from '../jobs/benchmarkJobText';
 import { CodeBlock } from './CodeBlock';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -73,61 +75,58 @@ export function SuiteInstallPanel({ suite, canInstall, starting, onInstall }: Su
   );
 }
 
-const PROGRESS: Partial<Record<BenchmarkSuiteState, { title: string; body: string }>> = {
-  installing: {
-    title: 'Installing',
-    body: 'Creating the database, loading the data, then the semantic model, the ontology, the value index and the verified examples.',
-  },
-  reloading: {
-    title: 'Reloading data',
-    body: 'Re-creating the data from the suite and rebuilding the value index. The semantic model and ontology are not touched.',
-  },
-  restoring: {
-    title: 'Restoring factory settings',
-    body: 'Putting back the semantic model and verified examples, reloading the data, rebuilding the ontology and the value index.',
-  },
-};
+export interface SuiteOperationProgressProps {
+  suite: BenchmarkSuiteDetail;
+  /** The page cannot reach Knecta: the notice, and when it last could. */
+  notice?: ReactNode;
+  lastUpdateAt?: number | null;
+}
 
-/** Installing, reloading or restoring: an indeterminate bar (the API reports no steps). */
-export function SuiteOperationProgress({ state }: { state: BenchmarkSuiteState }) {
-  const p = PROGRESS[state];
-  if (!p) return null;
+/** Installing, reloading, restoring or uninstalling: the steps of the operation. */
+export function SuiteOperationProgress({ suite, notice, lastUpdateAt }: SuiteOperationProgressProps) {
+  const job = jobOfState(suite.progress, suite.state);
+  if (job) return <BenchmarkJobCard progress={job} notice={notice} lastUpdateAt={lastUpdateAt} />;
+  // A version before #829 started it, so there are no steps to show
+  const { status, statusLabel, ...rest } = suiteJobStatus(suite);
   return (
-    <Alert severity="info" role="status" sx={{ '& .MuiAlert-message': { width: '100%', minWidth: 0 } }}>
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        {p.title}…
-      </Typography>
-      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-        {p.body} This takes a few minutes; the page updates every 5 seconds.
-      </Typography>
-      <LinearProgress aria-label={p.title} sx={{ mt: 1, borderRadius: 1 }} />
-    </Alert>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+      {notice}
+      <JobStatusCompact {...rest} status={status} statusLabel={`${statusLabel}…`} percentLabel={statusLabel} fullWidth />
+    </Paper>
   );
 }
 
 export interface SuiteFailurePanelProps {
   suite: BenchmarkSuiteDetail;
-  canRetry: boolean;
+  /** The same operation again; left out when this person may not. */
+  onRetry?: () => void;
   starting: boolean;
-  onRetry: () => void;
 }
 
-/** The last operation failed: its message, the admin SQL when a privilege is missing, and Retry. */
-export function SuiteFailurePanel({ suite, canRetry, starting, onRetry }: SuiteFailurePanelProps) {
+/** The last operation failed: where it stopped and why, the admin SQL when a privilege is missing, and Try again. */
+export function SuiteFailurePanel({ suite, onRetry, starting }: SuiteFailurePanelProps) {
   const install = suite.install;
-  const message = install?.errorMessage || 'The last operation on this suite failed.';
+  const job = jobOfState(suite.progress, suite.state);
+  const adminSql = install?.adminSql && (
+    <Box sx={{ my: 2 }}>
+      <Typography variant="body2" sx={{ mb: 1 }}>
+        The Knecta database login lacks a PostgreSQL privilege. Ask a PostgreSQL administrator to run this SQL, then try again.
+      </Typography>
+      <CodeBlock code={install.adminSql} label="SQL for a PostgreSQL administrator" />
+    </Box>
+  );
+  if (job) {
+    return (
+      <BenchmarkJobCard progress={job} message={install?.errorMessage} onRetry={onRetry} retrying={starting}>
+        {adminSql}
+      </BenchmarkJobCard>
+    );
+  }
   return (
     <Box component="section" aria-label="Suite operation failed">
-      <ErrorBanner error={message} />
-      {install?.adminSql && (
-        <Box sx={{ mb: 2 }}>
-          <Typography variant="body2" sx={{ mb: 1 }}>
-            The Knecta database login lacks a PostgreSQL privilege. Ask a PostgreSQL administrator to run this SQL, then press Retry.
-          </Typography>
-          <CodeBlock code={install.adminSql} label="SQL for a PostgreSQL administrator" />
-        </Box>
-      )}
-      {canRetry && (
+      <ErrorBanner error={install?.errorMessage || 'The last operation on this suite failed.'} />
+      {adminSql}
+      {onRetry && (
         <Button variant="contained" startIcon={<ReplayIcon />} onClick={onRetry} disabled={starting} sx={BUTTON_SX}>
           {starting ? 'Starting…' : 'Retry'}
         </Button>

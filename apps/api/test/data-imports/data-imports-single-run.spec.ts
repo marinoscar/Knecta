@@ -1,8 +1,8 @@
 /**
  * Tests for single-run enforcement and cleanup logic in DataImportsService.
  *
- * These tests verify the cleanupPreviousRun() behaviour (called indirectly
- * via createRun()) and the delete() connection-protection logic.
+ * These tests verify what createRun() replaces and what it leaves alone (#823),
+ * and the delete() connection-protection logic.
  *
  * All Prisma and storage dependencies are mocked — no real database or S3
  * calls occur.
@@ -176,7 +176,7 @@ describe('Data Imports — Single-Run Enforcement', () => {
   // ── Cleanup of previous run artifacts ──────────────────────────────────
 
   describe('createRun() — cleanup of previous run artifacts', () => {
-    it('should delete previous runs and reset import state before creating a new run', async () => {
+    it('should delete previous runs, and keep the result of the import until the new run has its own', async () => {
       const contributor = await createMockContributorUser(context);
       const importId = randomUUID();
       const connectionId = randomUUID();
@@ -225,22 +225,12 @@ describe('Data Imports — Single-Run Enforcement', () => {
         expect.objectContaining({ where: { importId } }),
       );
 
-      // Verify import state was reset
-      expect(context.prismaMock.dataImport.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: importId },
-          data: expect.objectContaining({
-            status: 'pending',
-            outputTables: null,
-            connectionId: null,
-          }),
-        }),
-      );
-
-      // Verify the old connection was deleted (no semantic model references it)
-      expect(context.prismaMock.dataConnection.delete).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: connectionId } }),
-      );
+      // The import runs, with the tables and the connection it has
+      expect(context.prismaMock.dataImport.update).toHaveBeenCalledWith({
+        where: { id: importId },
+        data: { status: 'importing', errorMessage: null },
+      });
+      expect(context.prismaMock.dataConnection.delete).not.toHaveBeenCalled();
     });
 
     it('should keep the connection alive when a semantic model references it', async () => {

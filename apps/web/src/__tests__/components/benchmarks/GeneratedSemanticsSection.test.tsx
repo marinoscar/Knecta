@@ -16,6 +16,7 @@ vi.mock('../../../services/benchmarks', () => ({
 
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import { ApiError } from '../../../services/api';
+import { failedJob, runningJob } from '../../helpers/benchmarkJob';
 import { GeneratedSemanticsSection, generationEstimateText } from '../../../components/benchmarks/suite/GeneratedSemanticsSection';
 import { SemanticsChip } from '../../../components/benchmarks/suite/SuiteBenchmarksList';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
@@ -24,6 +25,7 @@ function variant(over: Partial<BenchmarkGeneratedSemantics> = {}): BenchmarkGene
   return {
     key: 'knecta-fixture',
     status: 'none',
+    progress: null,
     semanticModelId: null,
     ontology: null,
     run: null,
@@ -223,14 +225,14 @@ describe('GeneratedSemanticsSection', () => {
   it('Delete asks through useConfirm, then removes the variant', async () => {
     const user = userEvent.setup();
     vi.mocked(getGeneratedSemantics).mockResolvedValueOnce(ready).mockResolvedValue(variant());
-    vi.mocked(removeGeneratedSemantics).mockResolvedValue({ key: 'knecta-fixture', removed: true });
+    vi.mocked(removeGeneratedSemantics).mockResolvedValue(variant({ status: 'uninstalling' }));
     show();
     await user.click(await screen.findByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Deletes the generated semantic model and its ontology/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Delete generated semantics' }));
     await waitFor(() => expect(removeGeneratedSemantics).toHaveBeenCalledWith('knecta-fixture'), WAIT);
-    expect(await screen.findByText('Generated semantics deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('Deleting the generated semantics.')).toBeInTheDocument();
     expect(await screen.findByText('Not generated')).toBeInTheDocument();
   });
 
@@ -304,5 +306,66 @@ describe('GeneratedSemanticsSection when a poll fails (#814)', () => {
     vi.mocked(getGeneratedSemantics).mockResolvedValue(generating);
     await advance(15_000);
     expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+});
+
+describe('GeneratedSemanticsSection steps (#829)', () => {
+  const estimate = { cached: false, needsGeneration: true, usd: 0.39, known: true, basis: 'last_generation' as const, lastCost: null, arms: ['arm-1'] };
+  const section = () => screen.getByRole('region', { name: 'Generated semantics' });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(estimateGeneratedSemantics).mockResolvedValue(estimate);
+  });
+
+  it('shows the steps of a generation, the agent in percent, and that the model in place stays', async () => {
+    const progress = runningJob('generate', 'generate_model', { done: 42, total: 100 });
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({ ...ready, status: 'generating', progress });
+    show();
+    const card = await within(section()).findByRole('region', { name: 'Generating the semantic model' });
+    expect(within(card).getByText('Step 1 of 3')).toBeInTheDocument();
+    expect(within(card).getByText('42%')).toBeInTheDocument();
+    expect(within(card).getByText(/The current generated model stays until the new one is ready\./)).toBeInTheDocument();
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('a failed regeneration says so beside the model that still works, and tries again after the estimate', async () => {
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({ ...ready, progress: failedJob('generate', 'generate_model', 'agent_failed'), errorMessage: 'The semantic-model agent failed: timeout' });
+    vi.mocked(generateSemantics).mockResolvedValue({ ...ready, status: 'generating', reused: false });
+    show();
+    const card = await within(section()).findByRole('region', { name: 'Generating the semantic model' });
+    expect(within(card).getByRole('heading', { name: 'The generation stopped at step 1' })).toBeInTheDocument();
+    expect(within(card).getByText(/check the LLM provider, then try again/)).toBeInTheDocument();
+    expect(within(card).getByText('Details: The semantic-model agent failed: timeout')).toBeInTheDocument();
+    expect(within(card).getByText('The generated model from before is still in place.')).toBeInTheDocument();
+    expect(within(section()).getByText('Ready')).toBeInTheDocument();
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(generateSemantics).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+    await waitFor(() => expect(generateSemantics).toHaveBeenCalledWith('knecta-fixture', { regenerate: true }), WAIT);
+  });
+
+  it('a failed removal is not called a failed generation, and Try again removes', async () => {
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({ ...ready, progress: failedJob('remove_generated', 'delete_model', 'in_use') });
+    vi.mocked(removeGeneratedSemantics).mockResolvedValue({ ...ready, status: 'uninstalling', progress: runningJob('remove_generated', 'delete_ontology') });
+    show();
+    const card = await within(section()).findByRole('region', { name: 'Deleting the generated semantics' });
+    expect(within(card).getByRole('heading', { name: 'The deletion stopped at step 2' })).toBeInTheDocument();
+    expect(within(section()).queryByText(/generation failed/)).not.toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(removeGeneratedSemantics).toHaveBeenCalledWith('knecta-fixture'));
+    expect(generateSemantics).not.toHaveBeenCalled();
+  });
+
+  it('offers no Try again without benchmarks:run, nor a generation without ontologies:write', async () => {
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({ ...ready, progress: failedJob('generate', 'score', 'internal') });
+    const { unmount } = show({ canRun: false });
+    await screen.findByRole('heading', { name: 'The generation stopped at step 3' });
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    unmount();
+    show({ canWriteOntology: false });
+    await screen.findByRole('heading', { name: 'The generation stopped at step 3' });
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

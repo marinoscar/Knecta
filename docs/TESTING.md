@@ -688,6 +688,7 @@ From the command line (log in first with `app auth login`; the CLI prints the AP
 app benchmarks suites                                   # suites and their state
 app benchmarks install --wait                           # install knecta-fixture (or: install <key>)
 app benchmarks restore --wait [--remove-generated]      # factory settings
+app benchmarks uninstall <key> --wait                   # database, connection, model, ontology; results stay
 app benchmarks checks --wait                            # component checks; --latest shows the last run
 app benchmarks run --arm openai --control --estimate    # trials, spend, time; starts nothing
 app benchmarks run --arm openai:gpt-5.5 --control --category join_2 --trials 1 --budget 5 --wait
@@ -700,7 +701,7 @@ app benchmarks cancel <id>
 
 - `--arm` is `provider[:model]` (an ontology arm) or `key=value` pairs: `provider`, `providerId`, `model`, `mode` (`ontology`, `schema_only`), `semantics` (`gold`, `generated`), `label`, `ref`. Repeat it for more arms. `--control` adds a `schema_only` twin for each ontology arm, so the scorecard shows the ontology lift.
 - `--agent-mode <standard|deep_research>` sets the Data Agent mode of every ontology arm, also with `--estimate` (DRD.2, #448). Control arms stay schema-only: `deep_research` never goes on them, and `--agent-mode deep_research` with only control arms is refused. A research arm's trial timeout is `max(--timeout, research.maxDurationSeconds + 60)`, recorded on the arm.
-- `run --wait` polls (`--interval`, default 5 seconds) and exits **1** when the benchmark ends `failed` or `cancelled`, 0 when it `completed`. `install`, `restore` and `checks` with `--wait` exit 1 when the operation fails.
+- `run --wait` polls (`--interval`, default 5 seconds) and exits **1** when the benchmark ends `failed` or `cancelled`, 0 when it `completed`. `install`, `restore`, `uninstall` and `checks` with `--wait` exit 1 when the operation fails.
 - Every command takes `--json` for the raw API object. Errors print the API's message and code (for example `[BENCHMARK_RUNNING]`) and exit 1.
 - Code: `tools/app/src/commands/benchmarks.ts`; tests against a fake API: `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
 
@@ -721,6 +722,14 @@ CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Ne
 `apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
 
 `apps/api/test/benchmark-generated-semantics.pg.integration.spec.ts` (BM.19, [#709](https://github.com/marinoscar/Knecta/issues/709)) runs in the same job: it installs the fixture suite, generates its semantic model with the semantic-model agent (only the chat model and embeddings are fake), scores it against gold and checks reuse, staleness, restore and uninstall. Its gate is `BENCHMARK_SUITE_IT=1`, not `BENCHMARK_E2E_IT`; `E2E_MEMORY_GRAPH=1` works as above for a local run.
+
+`apps/api/test/benchmark-suite-jobs.pg.integration.spec.ts` ([#829](https://github.com/marinoscar/Knecta/issues/829)) runs in the same job, with the gate `BENCHMARK_E2E_IT=1`: the background operations of suites, generated variants, public packs and component checks across API processes. The sweep of any process ends an operation whose process died and leaves a live one alone. It needs a migrated PostgreSQL database that nothing else uses meanwhile, and no Neo4j or model:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=appdb_e2e \
+  npx jest --config ./test/jest.config.js 'benchmark-suite-jobs\.pg' -w 1
+```
 
 ### Generation replay (semantic model quality)
 

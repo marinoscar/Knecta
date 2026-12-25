@@ -6,7 +6,9 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
-import { DownloadDialog, PublicPacksSection, formatDownloadSize } from '../../../components/benchmarks/PublicPacksSection';
+import { DownloadDialog, PublicPacksSection } from '../../../components/benchmarks/PublicPacksSection';
+import { formatDownloadSize } from '../../../components/benchmarks/format';
+import { failedJob, runningJob } from '../../helpers/benchmarkJob';
 import type { PublicPack } from '../../../types/benchmark-public-packs';
 
 function packOf(overrides: Partial<PublicPack> = {}): PublicPack {
@@ -46,6 +48,7 @@ function packOf(overrides: Partial<PublicPack> = {}): PublicPack {
     state: 'not_installed',
     install: null,
     installed: null,
+    progress: null,
     ...overrides,
   };
 }
@@ -67,7 +70,7 @@ describe('formatDownloadSize', () => {
 describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
   it('lists the pack with its publisher, licence and size', () => {
     restore = mockViewportWidth(width);
-    render(<PublicPacksSection packs={[packOf()]} canInstall installing={null} onInstall={vi.fn()} />);
+    render(<PublicPacksSection packs={[packOf()]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
     const card = screen.getByRole('listitem', { name: 'BIRD Mini-Dev (PostgreSQL)' });
     expect(within(card).getByText(/BIRD team \(HKU and Alibaba\) · CC-BY-SA-4\.0 · 801 MB/)).toBeInTheDocument();
     expect(within(card).getByText('Not downloaded')).toBeInTheDocument();
@@ -77,7 +80,7 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     restore = mockViewportWidth(width);
     const onInstall = vi.fn();
     const user = userEvent.setup();
-    render(<PublicPacksSection packs={[packOf()]} canInstall installing={null} onInstall={onInstall} />);
+    render(<PublicPacksSection packs={[packOf()]} canRun canInstall installing={null} onInstall={onInstall} onRetryUninstall={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: 'Download and install BIRD Mini-Dev (PostgreSQL)' }));
     expect(onInstall).not.toHaveBeenCalled();
@@ -100,7 +103,7 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     restore = mockViewportWidth(width);
     const onInstall = vi.fn();
     const user = userEvent.setup();
-    render(<PublicPacksSection packs={[packOf()]} canInstall installing={null} onInstall={onInstall} />);
+    render(<PublicPacksSection packs={[packOf()]} canRun canInstall installing={null} onInstall={onInstall} onRetryUninstall={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Download and install BIRD Mini-Dev (PostgreSQL)' }));
     await user.click(screen.getByRole('radio', { name: 'All 500 questions' }));
     await user.click(screen.getByRole('button', { name: 'Download and install' }));
@@ -111,7 +114,7 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     restore = mockViewportWidth(width);
     const onInstall = vi.fn();
     const user = userEvent.setup();
-    render(<PublicPacksSection packs={[packOf()]} canInstall installing={null} onInstall={onInstall} />);
+    render(<PublicPacksSection packs={[packOf()]} canRun canInstall installing={null} onInstall={onInstall} onRetryUninstall={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Download and install BIRD Mini-Dev (PostgreSQL)' }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onInstall).not.toHaveBeenCalled();
@@ -122,7 +125,7 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     const user = userEvent.setup();
     const blocker = 'livesqlbench-gt.jsonl is missing: request it from the publisher';
     const onInstall = vi.fn();
-    render(<PublicPacksSection packs={[packOf({ blockers: [blocker] })]} canInstall installing={null} onInstall={onInstall} />);
+    render(<PublicPacksSection packs={[packOf({ blockers: [blocker] })]} canRun canInstall installing={null} onInstall={onInstall} onRetryUninstall={vi.fn()} />);
     // The card states the blocker, and its button is disabled and described by it (spec §4.6, #303).
     const card = screen.getByRole('listitem', { name: 'BIRD Mini-Dev (PostgreSQL)' });
     expect(within(card).getByText('Cannot be installed yet:')).toBeInTheDocument();
@@ -145,13 +148,50 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
 
   it('a failed install offers Retry, named by its visible words and the pack', () => {
     restore = mockViewportWidth(width);
-    render(<PublicPacksSection packs={[packOf({ state: 'failed' })]} canInstall installing={null} onInstall={vi.fn()} />);
+    render(<PublicPacksSection packs={[packOf({ state: 'failed' })]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Retry download and install BIRD Mini-Dev (PostgreSQL)' })).toBeEnabled();
   });
 
   it('offers no download without the permission', () => {
     restore = mockViewportWidth(width);
-    render(<PublicPacksSection packs={[packOf()]} canInstall={false} installing={null} onInstall={vi.fn()} />);
+    render(<PublicPacksSection packs={[packOf()]} canRun canInstall={false} installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /Download and install/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the steps of an install in its row (#829)', () => {
+    restore = mockViewportWidth(width);
+    const progress = runningJob('pack_install', 'download', { done: 312_000_000, total: 800_943_648 });
+    render(<PublicPacksSection packs={[packOf({ state: 'installing', progress })]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
+    const card = screen.getByRole('listitem', { name: 'BIRD Mini-Dev (PostgreSQL)' });
+    const job = within(card).getByRole('region', { name: 'Downloading and installing: BIRD Mini-Dev (PostgreSQL)' });
+    expect(within(job).getByText('Step 1 of 4')).toBeInTheDocument();
+    expect(within(job).getByText('312 MB of 801 MB')).toBeInTheDocument();
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('a failed download says why, and is tried again through the licence dialog (#829)', async () => {
+    restore = mockViewportWidth(width);
+    const onInstall = vi.fn();
+    const progress = failedJob('pack_install', 'verify', 'checksum_mismatch');
+    render(<PublicPacksSection packs={[packOf({ state: 'failed', progress })]} canRun canInstall installing={null} onInstall={onInstall} onRetryUninstall={vi.fn()} />);
+    expect(screen.getByText(/A file is not the one Knecta expects/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry download and install BIRD Mini-Dev (PostgreSQL)' }));
+    expect(screen.getByRole('dialog', { name: 'Download BIRD Mini-Dev (PostgreSQL)?' })).toBeInTheDocument();
+    expect(onInstall).not.toHaveBeenCalled();
+  });
+
+  it('a failed uninstall is tried again as an uninstall, with benchmarks:run only (#829)', async () => {
+    restore = mockViewportWidth(width);
+    const onRetryUninstall = vi.fn();
+    const packs = [packOf({ state: 'failed', progress: failedJob('pack_uninstall', 'drop_database', 'internal') })];
+    const props = { packs, canInstall: false, installing: null, onInstall: vi.fn(), onRetryUninstall };
+    const { rerender } = render(<PublicPacksSection {...props} canRun />);
+    expect(screen.getByText('Uninstall failed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /download and install/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again: Uninstalling the pack: BIRD Mini-Dev (PostgreSQL)' }));
+    expect(onRetryUninstall).toHaveBeenCalledWith('bird-minidev');
+    rerender(<PublicPacksSection {...props} canRun={false} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });

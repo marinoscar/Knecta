@@ -1,7 +1,8 @@
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
-import { resetPrismaMock } from './mocks/prisma.mock';
+import { JobRunner } from '../src/common/jobs/job-runner';
+import { mockPrismaTransaction, resetPrismaMock } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockAdminUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { ComponentChecksService, INTERRUPTED_MESSAGE } from '../src/benchmarks/checks/component-checks.service';
@@ -70,6 +71,8 @@ describe('Benchmark component checks API (Integration)', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    mockPrismaTransaction();
+    context.prismaMock.benchmarkCheckRun.updateMany.mockResolvedValue({ count: 1 });
     context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
     context.prismaMock.benchmarkCheckRun.create.mockImplementation((async (args: any) => runRow(args.data)) as any);
     context.prismaMock.benchmarkCheckRun.update.mockResolvedValue({} as any);
@@ -119,6 +122,7 @@ describe('Benchmark component checks API (Integration)', () => {
       ['semantic_model_vs_gold', 'inconclusive'],
     ]);
     expect(data.results.checks[0].reason).toContain('suite_not_installed');
+    expect(res.body.data.progress).toMatchObject({ kind: 'component_checks', status: 'running', stepCount: 4 });
     expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         action: 'benchmark.checks_run',
@@ -181,6 +185,7 @@ describe('Benchmark component checks API (Integration)', () => {
     expect(context.prismaMock.benchmarkCheckRun.findFirst).toHaveBeenCalledWith({
       where: { suiteKey: KEY },
       orderBy: { startedAt: 'desc' },
+      include: { startedByUser: expect.anything() },
     });
 
     context.prismaMock.benchmarkCheckRun.findUnique.mockResolvedValue(row as any);
@@ -214,9 +219,10 @@ describe('Benchmark component checks API (Integration)', () => {
 
   it('marks runs interrupted by a restart failed', async () => {
     context.prismaMock.benchmarkCheckRun.findMany.mockResolvedValue([{ id: 'r1' }] as any);
-    await context.app.get(ComponentChecksService).onApplicationBootstrap();
-    expect(context.prismaMock.benchmarkCheckRun.update).toHaveBeenCalledWith({
-      where: { id: 'r1' },
+    context.prismaMock.benchmarkCheckRun.findFirst.mockResolvedValue({ steps: null } as any);
+    await context.app.get(JobRunner).sweep('benchmark_checks');
+    expect(context.prismaMock.benchmarkCheckRun.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'r1', status: 'running' }),
       data: expect.objectContaining({ status: 'failed', results: { checks: [], error: INTERRUPTED_MESSAGE } }),
     });
   });

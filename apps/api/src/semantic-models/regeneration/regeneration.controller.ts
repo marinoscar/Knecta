@@ -59,7 +59,7 @@ export class SemanticModelRegenerationController {
   })
   @ApiResponse({
     status: 409,
-    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES or TABLES_IN_MODEL (details.keys)',
+    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys) or SEMANTIC_MODEL_DELETING',
   })
   async createRun(
     @Param('id', ParseUUIDPipe) id: string,

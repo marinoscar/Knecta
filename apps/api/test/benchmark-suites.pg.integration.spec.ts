@@ -107,6 +107,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
     if (row) {
       await prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { status: 'failed' } });
       await service.uninstall(KEY, user).catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await service.waitForIdle(KEY);
     }
     await admin(async (c) => {
       for (const db of [BENCH_DB, NP_DB]) await c.query(`DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`);
@@ -334,7 +335,8 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
 
   it('uninstall removes database, role, connection, model and ontology; keeps benchmarks and unrelated objects', async () => {
     const row = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
-    await service.uninstall(KEY, user);
+    expect(await service.uninstall(KEY, user)).toMatchObject({ status: 'uninstalling' });
+    await service.waitForIdle(KEY);
     expect(await dbExists(BENCH_DB)).toBe(false);
     expect(await roleExists(`${BENCH_DB}_ro`)).toBe(false);
     expect(await prisma.dataConnection.findUnique({ where: { id: row.connectionId! } })).toBeNull();

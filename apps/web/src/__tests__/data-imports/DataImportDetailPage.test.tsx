@@ -42,22 +42,21 @@ vi.mock('../../hooks/usePermissions', () => ({
 }));
 
 // ------------------------------------------------------------------
-// SSE hook mock — not relevant for these tests
+// Run hook mock — not relevant for these tests
 // ------------------------------------------------------------------
 
 vi.mock('../../hooks/useDataImportRun', async () => {
   // One object: the functions of the hook are the same on every render
   const following = {
     run: null,
-    events: [],
     isLive: false,
     connectionLost: false,
-    startError: null,
+    lastSuccessAt: null,
+    isStarting: false,
     cancelError: null,
     isCancelling: false,
     start: vi.fn(),
     follow: vi.fn(),
-    retryStart: vi.fn(),
     cancel: vi.fn(),
   };
   return { ...(await vi.importActual('../../hooks/useDataImportRun')), useDataImportRun: () => following };
@@ -159,6 +158,32 @@ describe('DataImportDetailPage', () => {
       await waitFor(() => {
         expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       });
+    });
+  });
+
+  // ================================================================
+  // A file without a preview
+  // ================================================================
+
+  describe('A file that could not be read at upload', () => {
+    const failed = { type: 'csv' as const, error: 'Said by the API', errorCode: 'file_read_too_slow' as const };
+    const show = (overrides: Partial<DataImport>) => {
+      server.use(http.get('*/api/data-imports/import-detail-1', () => HttpResponse.json({ data: buildImport(overrides) })));
+      renderPage();
+    };
+
+    it('says why, and still offers the run', async () => {
+      show({ status: 'draft', parseResult: failed });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('This file is saved, but it took too long to show what is in it. Run the import without a preview');
+      expect(screen.getByRole('button', { name: 'Run Import' })).toBeEnabled();
+    });
+
+    it('says nothing about it once the import has run', async () => {
+      show({ status: 'ready', parseResult: failed });
+
+      expect(await screen.findByRole('heading', { name: 'Sales Import' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
   });
 

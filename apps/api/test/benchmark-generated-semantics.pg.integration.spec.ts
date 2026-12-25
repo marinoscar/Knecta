@@ -194,6 +194,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     if (row) {
       await prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { status: 'failed', generatedStatus: 'none' } });
       await suites.uninstall(KEY, user).catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     await admin(async (c) => {
       await c.query(`DROP DATABASE IF EXISTS "${BENCH_DB}" WITH (FORCE)`);
@@ -398,8 +399,8 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(await prisma.ontology.findUnique({ where: { id: first.ontologyId } })).toBeNull();
     expect(await prisma.semanticModel.findUnique({ where: { id: first.semanticModelId } })).toBeNull();
     expect((await neo.getGraph(first.ontologyId)).nodes).toHaveLength(0);
-    // The run row stays, with its tokens: the spend happened
-    expect((await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: first.runId } })).promptTokens).toBeGreaterThan(0);
+    // The runs of a model go with it (#826)
+    expect(await prisma.semanticModelRun.findUnique({ where: { id: first.runId } })).toBeNull();
   });
 
   it('uninstall removes a generated variant with the suite', async () => {
@@ -411,6 +412,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     const modelId = row.generatedSemanticModelId!;
 
     await suites.uninstall(KEY, user);
+    await suites.waitForIdle(KEY);
     expect(await prisma.ontology.findUnique({ where: { id: ontologyId } })).toBeNull();
     expect(await prisma.semanticModel.findUnique({ where: { id: modelId } })).toBeNull();
     expect((await neo.getGraph(ontologyId)).nodes).toHaveLength(0);

@@ -11,7 +11,7 @@
  *     npx jest --config ./test/jest.config.js semantic-model-elements.pg
  */
 import { randomUUID } from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { HttpException } from '@nestjs/common';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
@@ -204,4 +204,43 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     const deleted = await service.bulk(bigId, { action: 'delete_rejected' }, 2, userId);
     expect(deleted).toMatchObject({ deleted: 5001, modelVersion: 3 });
   }, 120_000);
+
+  describe('the first rows, behind another write of the model', () => {
+    /** A model without rows, whose row in `semantic_models` is held while `change` runs and the first read waits for it. */
+    async function firstReadBehind(change: (tx: Prisma.TransactionClient, id: string) => Promise<unknown>) {
+      const { model } = await doc();
+      const { id } = await prisma.semanticModel.create({ data: { name: `smq5-${randomUUID()}`, connectionId, model: model as any, status: 'ready' } });
+      let read!: Promise<PromiseSettledResult<Awaited<ReturnType<typeof service.ensureRows>>>[]>;
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT 1 FROM semantic_models WHERE id = ${id}::uuid FOR UPDATE`;
+          read = Promise.allSettled([service.ensureRows(id), service.ensureRows(id)]);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await change(tx, id);
+        },
+        { timeout: 20_000 },
+      );
+      const answers = (await read).map((r) => {
+        if (r.status === 'rejected') throw r.reason;
+        return r.value;
+      });
+      return { answers, rows: await prisma.semanticModelElement.findMany({ where: { semanticModelId: id } }) };
+    }
+
+    it('come from the document as it is then, and rows that are there already stay as they are', async () => {
+      const { answers, rows } = await firstReadBehind(async (tx, id) => {
+        await tx.semanticModel.update({ where: { id }, data: { modelVersion: 7 } });
+        // A dataset the first read did not see, which somebody accepted
+        await tx.semanticModelElement.create({ data: { semanticModelId: id, kind: 'dataset', key: 'returns', reviewStatus: 'accepted' } });
+      });
+      expect(answers.map((a) => a.modelVersion)).toEqual([7, 7]);
+      expect(rows.map((r) => [r.key, r.reviewStatus])).toEqual([['returns', 'accepted']]);
+    });
+
+    it('are not made for a model whose deletion began, and the read still answers', async () => {
+      const { answers, rows } = await firstReadBehind((tx, id) => tx.semanticModel.update({ where: { id }, data: { status: 'deleting' } }));
+      expect(answers.map((a) => a.status)).toEqual(['deleting', 'deleting']);
+      expect(rows).toEqual([]);
+    });
+  });
 });

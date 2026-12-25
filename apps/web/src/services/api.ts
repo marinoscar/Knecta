@@ -1,4 +1,4 @@
-import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send } from './http';
+import { ApiError, API_BASE_URL, UNAVAILABLE_ERROR_MESSAGE, errorFromResponse, fetchWithSession, gotNoAnswer, readJson, send, uploadWithSession } from './http';
 import { announceWork } from './workStarted';
 import type { SessionRequestInit } from './http';
 
@@ -383,8 +383,14 @@ export async function updateSemanticModel(
   );
 }
 
-export async function deleteSemanticModel(id: string): Promise<void> {
-  await api.delete<void>(`/semantic-models/${id}`);
+/** Starts the deletion in the background (202): the model comes back `deleting`, with its `deletion`. */
+export async function deleteSemanticModel(id: string): Promise<SemanticModel> {
+  return api.delete<SemanticModel>(`/semantic-models/${id}`);
+}
+
+/** Continues a deletion that stopped (202; 409 `DELETION_RUNNING`). */
+export async function continueSemanticModelDeletion(id: string): Promise<SemanticModel> {
+  return api.post<SemanticModel>(`/semantic-models/${id}/deletion/continue`);
 }
 
 export async function validateSemanticModel(model: Record<string, unknown>): Promise<SemanticModelValidation> {
@@ -857,12 +863,13 @@ export async function getDataImport(id: string): Promise<DataImport> {
   return api.get<DataImport>(`/data-imports/${id}`);
 }
 
-export async function uploadDataImportFile(file: File, name?: string): Promise<DataImport> {
+/** `onProgress`: how much of the file has been sent, 0 to 100. The answer comes once Knecta has also read it. */
+export async function uploadDataImportFile(file: File, name?: string, onProgress: (percent: number) => void = () => undefined): Promise<DataImport> {
   const formData = new FormData();
   formData.append('file', file);
   if (name) formData.append('name', name);
 
-  const response = await fetchWithSession(api, '/data-imports/upload', { method: 'POST', body: formData });
+  const response = await uploadWithSession(api, '/data-imports/upload', formData, onProgress);
   if (!response.ok) throw await errorFromResponse(response);
   return readJson<DataImport>(response);
 }

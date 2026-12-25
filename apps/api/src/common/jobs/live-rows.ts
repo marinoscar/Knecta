@@ -50,14 +50,15 @@ export const SWEEP_BATCH = 100;
  * worker ends its row only while the row is still live, so it cannot overwrite
  * one that was ended for it. Logs hold ids and error classes only.
  *
- * A job type of the `JobRunner` for work that still runs inside a request. A
- * process that starts its work in the background registers with the runner
- * itself and leaves this class.
+ * A job type of the `JobRunner`. Work that still runs inside a request calls
+ * `hold`; a subclass that runs it in the background starts it with
+ * `this.jobs.start(this.type, …)` and keeps the sweep.
  */
 export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDestroy {
   protected readonly logger = new Logger(this.constructor.name);
-  private readonly jobs: JobRunner;
-  private readonly type = this.constructor.name;
+  protected readonly jobs: JobRunner;
+  /** The name of the job type. */
+  protected readonly type = this.constructor.name;
 
   protected constructor(
     protected readonly prisma: PrismaService,

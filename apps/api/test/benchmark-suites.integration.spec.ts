@@ -1,7 +1,8 @@
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
-import { resetPrismaMock } from './mocks/prisma.mock';
+import { mockPrismaTransaction, resetPrismaMock } from './mocks/prisma.mock';
+import { fakeSuiteJobs } from './helpers/suite-jobs.fake';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockAdminUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
@@ -46,6 +47,8 @@ describe('Benchmark suites API (Integration)', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    mockPrismaTransaction();
+    Object.entries(fakeSuiteJobs().table).forEach(([method, fake]) => (context.prismaMock.benchmarkSuiteJob as any)[method].mockImplementation(fake));
     context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
   });
 
@@ -140,7 +143,11 @@ describe('Benchmark suites API (Integration)', () => {
       .post(`${base}/knecta-fixture/install`)
       .set(authHeader(admin.accessToken))
       .expect(202);
-    expect(res.body.data).toMatchObject({ key: 'knecta-fixture', status: 'installing' });
+    expect(res.body.data).toMatchObject({
+      key: 'knecta-fixture',
+      status: 'installing',
+      progress: { kind: 'install', status: 'running', stepIndex: 1, stepCount: 6 },
+    });
     await context.app.get(SuiteInstallService).waitForIdle('knecta-fixture');
     // No embedding key in the test environment: the install stops failed with the reason
     expect(context.prismaMock.benchmarkSuiteInstall.updateMany).toHaveBeenCalledWith(

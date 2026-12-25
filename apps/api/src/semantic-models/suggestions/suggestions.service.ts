@@ -59,6 +59,7 @@ import {
   SuggestionTarget,
   SuggestionsResponse,
 } from './suggestion-types';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Most fields one bulk synonym call covers (SMS.4 batches above it). */
 export const MAX_BULK_FIELDS = 40;
@@ -94,6 +95,7 @@ export interface BulkSynonymRequest {
 
 export interface LoadedModel {
   id: string;
+  status: string;
   model: unknown;
   generationContext: string | null;
 }
@@ -627,8 +629,10 @@ export class SuggestionsService {
     const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, ask);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
+      // A call that was stopped did not fail
+      const stopped = ask?.signal?.aborted && !ask.limit?.aborted;
       if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
-      else this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
+      else if (!stopped) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
       const outcome = !call.error ? 'invalid_response' : ask?.limit?.aborted ? 'llm_timeout' : 'llm_error';
       return { ok: false, outcome, call, contextUsed, fieldCount: fields.length };
     }
@@ -664,9 +668,10 @@ export class SuggestionsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = (await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, model: true, generationContext: true },
+      select: { id: true, status: true, model: true, generationContext: true },
     })) as LoadedModel | null;
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return model;
   }

@@ -1,8 +1,8 @@
 /**
  * #746 on a real PostgreSQL: a semantic model that has ontologies is not
  * deleted, and an ontology created while its model is being deleted either
- * stops the deletion (409) or is refused itself (404), also between two API
- * processes.
+ * stops the deletion (409) or is refused itself (409 or, once the model is
+ * gone, 404), also between two API processes.
  *
  * Opt-in: runs only when ONTOLOGY_DELETION_IT_DATABASE names a database with all
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -15,7 +15,7 @@ import { HttpException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
-import { removeSemanticModel } from '../src/semantic-models/semantic-model-removal';
+import { SemanticModelDeletionService } from '../src/semantic-models/deletion/semantic-model-deletion.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { fakeGraphFence } from './helpers/graph-fence';
 
@@ -57,6 +57,10 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
     while ((ontologies as any).runningBuilds.size > 0) await pause(5);
   };
   const exists = async (id: string) => (await one.semanticModel.count({ where: { id } })) === 1;
+  /** Waits for the end of a deletion, which runs in the background (#826). */
+  const gone = async (id: string) => {
+    while (await exists(id)) await pause(5);
+  };
 
   beforeAll(async () => {
     const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');
@@ -108,16 +112,16 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
     await expect(one.semanticModel.deleteMany({ where: { id } })).rejects.toMatchObject({ code: 'P2003' });
   });
 
-  it('deletes a model that no ontology uses; its runs stay', async () => {
+  it('deletes a model that no ontology uses, and its runs with it (#826)', async () => {
     const id = await newModel();
     const run = await one.semanticModelRun.create({
       data: { semanticModelId: id, connectionId, databaseName: 'db', selectedSchemas: [], selectedTables: [], status: 'completed' } as any,
     });
 
-    await models.delete(id, userId);
+    expect(await models.delete(id, userId)).toMatchObject({ id, status: 'deleting', deletion: { status: 'running', stepCount: 4 } });
+    await gone(id);
 
-    expect(await exists(id)).toBe(false);
-    expect((await one.semanticModelRun.findUniqueOrThrow({ where: { id: run.id } })).semanticModelId).toBeNull();
+    expect(await one.semanticModelRun.count({ where: { id: run.id } })).toBe(0);
     expect((await refusal(models.delete(id, userId))).status).toBe(404);
   });
 
@@ -156,21 +160,30 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
     expect(await one.ontology.count({ where: { semanticModelId: id } })).toBe(0);
   });
 
-  it('answers the same 409 when only the foreign key stops the delete', async () => {
+  it('a model with an ontology that no check saw is kept by its foreign key: the deletion stops, and goes on once the ontology is gone', async () => {
     const id = await newModel();
     const ontology = await newOntology(id);
-    // The check inside the transaction sees no ontology
-    const blind = {
-      $transaction: (work: any, options: any) =>
-        one.$transaction((tx) => work({ $executeRaw: tx.$executeRaw.bind(tx), semanticModel: tx.semanticModel, ontology: { findMany: async () => [] } }), options),
-      ontology: one.ontology,
-    } as unknown as PrismaService;
+    // The check of the claim sees no ontology
+    const blind = new Proxy(one, {
+      get: (client: any, key) =>
+        key === '$transaction'
+          ? (work: any, options: any) =>
+              client.$transaction((tx: any) => work(new Proxy(tx, { get: (t, k) => (k === 'ontology' ? { findMany: async () => [] } : t[k]) })), options)
+          : client[key],
+    }) as unknown as PrismaService;
+    const deletions = new SemanticModelDeletionService(blind);
+    deletions.wait = async () => undefined;
 
-    const { status, body } = await refusal(removeSemanticModel(blind, id));
+    const { status, body } = await refusal(deletions.removeSemanticModelAndWait(id, userId));
 
-    expect(status).toBe(409);
-    expect(body.details.ontologies).toEqual([{ id: ontology.id, name: ontology.name }]);
+    expect(status).toBe(503);
+    expect(body).toMatchObject({ code: 'SEMANTIC_MODEL_DELETION_STOPPED', details: { semanticModelId: id, errorCode: 'database_error' } });
     expect(await exists(id)).toBe(true);
+    expect(await one.ontology.findUnique({ where: { id: ontology.id } })).toEqual(ontology);
+
+    await one.ontology.delete({ where: { id: ontology.id } });
+    await models.continueDeletion(id, userId);
+    await gone(id);
   });
 
   it(`create against delete, ${ROUNDS} times: exactly one of the two is refused`, async () => {
@@ -188,8 +201,11 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
       expect([deleted.status, created.status].sort()).toEqual(['fulfilled', 'rejected']);
       if (deleted.status === 'fulfilled') {
         wins.deleted++;
-        expect((created as PromiseRejectedResult).reason.getStatus()).toBe(404);
-        expect(await exists(id)).toBe(false);
+        const { reason } = created as PromiseRejectedResult;
+        expect([404, 409]).toContain(reason.getStatus());
+        if (reason.getStatus() === 409) expect(reason.getResponse().code).toBe('SEMANTIC_MODEL_DELETING');
+        await gone(id);
+        expect(await one.ontology.count({ where: { semanticModelId: id } })).toBe(0);
       } else {
         wins.created++;
         expect(deleted.reason.getStatus()).toBe(409);

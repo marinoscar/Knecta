@@ -29,7 +29,7 @@ export class BenchmarkChecksController {
     description:
       'Body { suite }. Creates a run (status running) and returns it; poll GET /api/benchmarks/checks/:id. No chat-model call is made; grounding embeds each question. A check that cannot run (suite not installed, ontology not ready, embeddings unavailable, value index off or empty) is inconclusive with a reason, never passed. Results hold ids, table, dataset and field names, counts and timings, never a warehouse value. Audited as benchmark.checks_run when the run ends.',
   })
-  @ApiData(BenchmarkCheckRunSchema, { status: 202, description: 'The run: { id, suiteKey, suiteVersion, semanticsFingerprint, status, commit, startedAt, completedAt, results }' })
+  @ApiData(BenchmarkCheckRunSchema, { status: 202, description: 'The run: { id, suiteKey, suiteVersion, semanticsFingerprint, status, commit, startedAt, completedAt, progress, results }' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({ status: 409, description: 'A check run of the suite is already going (CHECKS_RUNNING)' })
   async start(@Body() body: StartChecksDto, @CurrentUser() user: RequestUser) {

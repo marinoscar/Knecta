@@ -2,8 +2,8 @@
 // docs/specs/BENCHMARKS.md §5, §11.6): the suite and its layers, the changes
 // from factory, the benchmarks run on it, and the details of its semantic model
 // and ontology (counts). Each part loads on its own, so one failing endpoint
-// leaves the others on screen. While the suite is installing, reloading or
-// restoring, or a benchmark on it is queued or running, it reloads every 5 s.
+// leaves the others on screen. While the suite is installing, reloading,
+// restoring or uninstalling, or a benchmark on it is queued or running, it reloads every 5 s.
 // While only its ontology is being built (a rebuild, #696), it asks for the
 // ontology alone, and reloads everything once when the build ends.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -29,7 +29,7 @@ export interface BenchmarkSuiteData {
   /** Counts of the semantic model and the ontology; null when unavailable (they are extras). */
   model: SemanticModel | null;
   ontology: Ontology | null;
-  /** An operation on the suite is under way (installing, reloading, restoring). */
+  /** An operation on the suite is under way (installing, reloading, restoring, uninstalling). */
   busy: boolean;
   /** A benchmark on this suite is queued or running. */
   benchmarkLive: boolean;
@@ -37,6 +37,8 @@ export interface BenchmarkSuiteData {
   polling: boolean;
   /** The polls fail: the connection is lost. */
   failing: boolean;
+  /** When the suite was last read, while the page polls it. */
+  lastSuccessAt: number | null;
   /** The ontology of the suite is being built. */
   ontologyBuilding: boolean;
   /** Put the ontology a rebuild answered with in place, and follow its build. */
@@ -159,5 +161,5 @@ export function useBenchmarkSuite(key: string): BenchmarkSuiteData {
   const one = usePolling(followOne, { active: (ontologyBuilding || ontologyDeletionRuns) && !polling && !incomplete });
   const failing = all.failing || one.failing;
 
-  return { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, failing, ontologyBuilding, followOntology, reload };
+  return { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, failing, lastSuccessAt: all.lastSuccessAt, ontologyBuilding, followOntology, reload };
 }

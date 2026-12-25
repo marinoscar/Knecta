@@ -82,6 +82,7 @@ export const RUNNER_REASONS = {
   cancelled: 'cancelled',
   budget: 'budget_reached',
   errorLimit: 'error_limit',
+  gaveUp: 'runner_gave_up',
 } as const;
 
 const DEFAULT_HEALTH_MAX_ERROR_RATE = 0.05;
@@ -510,10 +511,28 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       } catch (err) {
         failures++;
         this.logger.warn(`Benchmark ${id}: loop pass failed (${failures}/${this.maxLoopFailures}): ${messageOf(err)}`);
-        if (failures >= this.maxLoopFailures) return; // resumes at the next API start
+        if (failures >= this.maxLoopFailures) return this.giveUp(id);
         await sleep(this.retryDelayMs);
       }
     }
+  }
+
+  /**
+   * The loop failed too often in a row: the benchmark ends, so that it does not
+   * stay `running` with nobody behind it. When not even that can be written, it
+   * is resumed at the next API start.
+   */
+  private async giveUp(id: string): Promise<void> {
+    await this.prisma.benchmarkTrial.updateMany({
+      where: { benchmarkId: id, status: 'running' },
+      data: { status: 'completed', verdict: 'error', failureReason: RUNNER_REASONS.gaveUp, completedAt: new Date() },
+    });
+    await this.finish(
+      id,
+      'failed',
+      `The runner gave up after ${this.maxLoopFailures} failed attempts in a row to go on; the API log has the errors`,
+      RUNNER_REASONS.gaveUp,
+    );
   }
 
   /** One pass: tend, check, then run the next trial. False when the loop should stop. */

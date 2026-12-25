@@ -135,6 +135,22 @@ export async function send(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** `send` for a form, with how much of it has left the browser (0 to 100): `fetch` does not tell. */
+function sendForm(url: string, form: FormData, headers: Record<string, string>, onProgress: (percent: number) => void): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(Math.floor((event.loaded / event.total) * 100));
+    };
+    xhr.onload = () => resolve(new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status }));
+    xhr.onerror = () => reject(toRequestError(new TypeError('Failed to fetch')));
+    xhr.send(form);
+  });
+}
+
 /** The web session of the API client (`api`). */
 export interface RequestSession {
   getAccessToken(): string | null;
@@ -154,15 +170,26 @@ export interface SessionRequestInit extends RequestInit {
  */
 export async function fetchWithSession(session: RequestSession, endpoint: string, options: SessionRequestInit = {}): Promise<Response> {
   const { skipAuth = false, ...init } = options;
-  const attempt = () => {
+  return inSession(session, skipAuth, (auth) => {
     const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
     // Only for a JSON body: Fastify 5 refuses the header without a body, and a form sets its own
     if (typeof init.body === 'string') headers['Content-Type'] = 'application/json';
+    return send(`${API_BASE_URL}${endpoint}`, { ...init, headers: { ...headers, ...auth }, credentials: 'include' });
+  });
+}
+
+/** `fetchWithSession` for a file upload, with its percentage. */
+export function uploadWithSession(session: RequestSession, endpoint: string, form: FormData, onProgress: (percent: number) => void): Promise<Response> {
+  return inSession(session, false, (auth) => sendForm(`${API_BASE_URL}${endpoint}`, form, auth, onProgress));
+}
+
+/** Sends with the header of the token, and once more after a 401 that a refresh answers. */
+async function inSession(session: RequestSession, skipAuth: boolean, attempt: (auth: Record<string, string>) => Promise<Response>): Promise<Response> {
+  const auth = (): Record<string, string> => {
     const token = skipAuth ? null : session.getAccessToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return send(`${API_BASE_URL}${endpoint}`, { ...init, headers, credentials: 'include' });
+    return token ? { Authorization: `Bearer ${token}` } : {};
   };
-  const response = await attempt();
-  if (response.status === 401 && !skipAuth && (await session.refreshToken())) return attempt();
+  const response = await attempt(auth());
+  if (response.status === 401 && !skipAuth && (await session.refreshToken())) return attempt(auth());
   return response;
 }
