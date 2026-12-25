@@ -36,7 +36,8 @@ export interface InsightsRating {
   rating: AnswerFeedbackRating;
   reason: AnswerFeedbackReason | null;
   reviewStatus: AnswerFeedbackReviewStatus;
-  createdAt: Date;
+  /** The last change, which orders the ratings in the list too. */
+  updatedAt: Date;
 }
 
 /**
@@ -232,11 +233,11 @@ function ratingOf(ratings: readonly InsightsRating[]): AnswerFeedbackRating | nu
   return ratings.some((r) => r.rating === 'down') ? 'down' : 'up';
 }
 
-/** The reason of the newest `down`, as the list shows it. */
+/** The reason of the newest `down`, as the list shows it. Of two changed at once, the first given. */
 function reasonOf(ratings: readonly InsightsRating[]): AnswerFeedbackReason | null {
   let newest: InsightsRating | null = null;
   for (const r of ratings) {
-    if (r.rating === 'down' && (!newest || r.createdAt.getTime() > newest.createdAt.getTime())) newest = r;
+    if (r.rating === 'down' && (!newest || r.updatedAt.getTime() > newest.updatedAt.getTime())) newest = r;
   }
   return newest?.reason ?? null;
 }

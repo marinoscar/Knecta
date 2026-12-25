@@ -38,7 +38,7 @@ function row(over: Partial<InsightsAnswerRow> = {}): InsightsAnswerRow {
 }
 
 function up(over: Partial<InsightsRating> = {}): InsightsRating {
-  return { rating: 'up', reason: null, reviewStatus: 'none', createdAt: at('2026-12-09T13:00:00Z'), ...over };
+  return { rating: 'up', reason: null, reviewStatus: 'none', updatedAt: at('2026-12-09T13:00:00Z'), ...over };
 }
 const down = (over: Partial<InsightsRating> = {}): InsightsRating => up({ rating: 'down', reason: 'wrong_number', ...over });
 
@@ -170,7 +170,7 @@ describe('buildInsights', () => {
 
     it('uses the week of the answer, not of the rating', () => {
       const { weekly } = buildInsights(
-        [row({ createdAt: at('2026-12-01T10:00:00Z'), ratings: [up({ createdAt: at('2026-12-18T10:00:00Z') })] })],
+        [row({ createdAt: at('2026-12-01T10:00:00Z'), ratings: [up({ updatedAt: at('2026-12-18T10:00:00Z') })] })],
         options(),
       );
       expect(weekly.map((w) => w.helpful)).toEqual([1, 0, 0]);
@@ -212,9 +212,9 @@ describe('buildInsights', () => {
         row({ ratings: [down({ reason: 'incomplete' })] }),
         row({
           ratings: [
-            down({ reason: 'other', createdAt: at('2026-12-10T00:00:00Z') }),
-            down({ reason: 'incomplete', createdAt: at('2026-12-11T00:00:00Z') }),
-            up({ createdAt: at('2026-12-12T00:00:00Z') }),
+            down({ reason: 'other', updatedAt: at('2026-12-10T00:00:00Z') }),
+            down({ reason: 'incomplete', updatedAt: at('2026-12-11T00:00:00Z') }),
+            up({ updatedAt: at('2026-12-12T00:00:00Z') }),
           ],
         }),
         row({ ratings: [down({ reason: 'misunderstood' })] }),

@@ -39,9 +39,17 @@ export const answersSummaryQuerySchema = z
   .object({ from: diagnosticsFilterFields.from, to: diagnosticsFilterFields.to })
   .superRefine(orderedPeriod);
 
+/** Days of Insights when the period has no `from`. */
+export const INSIGHTS_DEFAULT_DAYS = 30;
+
+/** Query of `GET /ontologies/:id/answers/insights`. The service fills in what is missing. */
+export const answersInsightsQuerySchema = answersSummaryQuerySchema;
+
 export type AnswersListQuery = z.infer<typeof answersListQuerySchema>;
 export type AnswersFilters = Omit<AnswersListQuery, 'page' | 'pageSize'>;
 export type AnswersSummaryQuery = z.infer<typeof answersSummaryQuerySchema>;
+export type AnswersInsightsQuery = z.infer<typeof answersInsightsQuerySchema>;
 
 export class AnswersListQueryDto extends createZodDto(answersListQuerySchema) {}
 export class AnswersSummaryQueryDto extends createZodDto(answersSummaryQuerySchema) {}
+export class AnswersInsightsQueryDto extends createZodDto(answersInsightsQuerySchema) {}
