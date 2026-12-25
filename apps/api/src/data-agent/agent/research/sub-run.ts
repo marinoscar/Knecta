@@ -85,6 +85,8 @@ export interface SubRunDeps {
   dependencyContext?: string;
   /** Datasets of the results the sub-question builds on (#649): the sub-run reads their connections too. */
   carriedDatasets?: string[];
+  /** Ends the sub-run when it aborts: the budget's deadline signal (#847). The sub-question then has the result it had, or none. */
+  signal?: AbortSignal;
 }
 
 export interface SubRunResult {
@@ -127,6 +129,9 @@ export interface SubRunResult {
    */
   executedQueries: ExecutedQuery[];
 }
+
+/** A sub-question whose rows were there when the run was stopped (#847); corroboration makes the finding `inconclusive`. */
+export const CHECKS_STOPPED_CAVEAT = 'The research was stopped before the checks of this result had finished.';
 
 const toEnd = <T extends string>(route: T): T | '__end__' => (route === 'explainer' ? '__end__' : route);
 
@@ -188,8 +193,11 @@ export async function runSubQuestion(
   const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
   const id = subQuestion.id;
   const base = deps.graph;
-  const emit: DataAgentGraphDeps['emit'] = (event) =>
-    base.emit(event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  // A node the signal stopped may still send an event after the sub-run ended: it belongs to nothing
+  let ended = false;
+  const emit: DataAgentGraphDeps['emit'] = (event) => {
+    if (!ended) base.emit(event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  };
   const guards = resolveGraphGuards(base);
   const graphDeps: DataAgentGraphDeps = {
     ...base,
@@ -216,11 +224,11 @@ export async function runSubQuestion(
   const pack = located.pack;
   if (!pack) return empty('the sub-question has no context pack', null);
 
-  let finalState: DataAgentStateType;
+  let finalState: Partial<DataAgentStateType> = {};
   try {
     const graph = buildSubRunGraph(graphDeps, deps.rowCap);
-    finalState = (await runInSubQuestion(id, () =>
-      graph.invoke({
+    await runInSubQuestion(id, async () => {
+      const input = {
         userQuestion: subQuestion.text,
         chatId: deps.run.chatId,
         messageId: deps.run.messageId,
@@ -240,11 +248,19 @@ export async function runSubQuestion(
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
         ...(deps.run.today ? { today: deps.run.today } : {}),
-      }),
-    )) as DataAgentStateType;
+      };
+      // What `invoke` does, with the state after each node kept: a run stopped while the checks ran still has its rows
+      for await (const state of await graph.stream(input, { streamMode: 'values', ...(deps.signal ? { signal: deps.signal } : {}) })) {
+        finalState = state as DataAgentStateType;
+      }
+    });
   } catch (err) {
     const stop = err instanceof ResearchBudgetStopError ? err.stop : deps.budget.stopped;
-    return withTimeout(empty(err instanceof Error ? err.message : String(err), stop), base.tracer, id);
+    const result = empty(err instanceof Error ? err.message : String(err), stop, stop ? finalState : undefined);
+    if (stop && !result.verificationReport && result.stepResults.some((s) => s.sqlResult)) result.caveats.push(CHECKS_STOPPED_CAVEAT);
+    return withTimeout(result, base.tracer, id);
+  } finally {
+    ended = true;
   }
 
   const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);

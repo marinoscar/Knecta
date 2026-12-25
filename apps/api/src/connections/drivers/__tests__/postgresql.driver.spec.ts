@@ -96,6 +96,16 @@ describe('PostgreSQLDriver.executeReadOnlyQuery', () => {
     expect(mockQuery.mock.calls[0][0]).toBe('SET statement_timeout = 60000');
   });
 
+  it('gives one statement less time inside its transaction, never more (#847)', async () => {
+    const session = await driver.openSession(params);
+    await session.query('SELECT 1', 1, { timeoutMs: 1_500.2 });
+    await session.query('SELECT 1', 1, { timeoutMs: PG_STATEMENT_TIMEOUT_MS + 1 });
+    await session.query('SELECT 1', 1);
+    const sent = mockQuery.mock.calls.map((c) => c[0]);
+    expect(sent.filter((q) => /^SET LOCAL/.test(q))).toEqual(['SET LOCAL statement_timeout = 1501']);
+    expect(sent.indexOf('SET LOCAL statement_timeout = 1501')).toBe(sent.indexOf('BEGIN TRANSACTION READ ONLY') + 1);
+  });
+
   it('never fetches more than maxRows + 1 rows and reports truncated correctly', async () => {
     const big = {
       fields: [{ name: 'id' }],

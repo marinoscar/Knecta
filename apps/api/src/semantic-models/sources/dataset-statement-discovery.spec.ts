@@ -32,6 +32,14 @@ describe('withQueryDatasets (#674)', () => {
     expect(wrapped.other()).toBe('kept');
   });
 
+  it('passes the limits of one execution on, and nothing when there are none (#847)', async () => {
+    const d = discovery();
+    const limits = { timeoutMs: 1_000 };
+    const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES));
+    await wrapped.executeQuery('c1', 'SELECT * FROM public.orders', 5, 'shop', limits);
+    expect(d.executeQuery).toHaveBeenCalledWith('c1', 'SELECT * FROM public.orders', 5, 'shop', limits);
+  });
+
   it('a statement over tables only is sent as written', async () => {
     const d = discovery();
     const wrapped = withQueryDatasets(d, new QueryDatasets(model(), SOURCES));

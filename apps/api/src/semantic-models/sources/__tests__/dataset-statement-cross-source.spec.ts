@@ -168,6 +168,15 @@ describe('the wrapped discovery service, for a statement in DuckDB', () => {
     expect(d.executeQuery).not.toHaveBeenCalled();
   });
 
+  it('ends at the limits of one call: its time, or its signal (#847)', async () => {
+    const d = discovery();
+    const sql = 'SELECT id FROM orders_with_customers';
+    await expect(wrapped(d).executeQuery(CROSS_SOURCE_ENGINE_CONNECTION, sql, 5, undefined, { timeoutMs: 0 })).rejects.toThrow('the statement timed out');
+    const reason = new Error('the run ended');
+    await expect(wrapped(d).executeQuery(CROSS_SOURCE_ENGINE_CONNECTION, sql, 5, undefined, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(d.sent).toHaveLength(0);
+  });
+
   it('joins two datasets of several sources in one statement', async () => {
     const d = discovery();
     const out = await wrapped(d).executeQuery(

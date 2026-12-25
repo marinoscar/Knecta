@@ -275,6 +275,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
             deps.budget.recordQuery(deps.counter);
           },
           remainingMs: () => deps.budget.remainingMs(),
+          signal: deps.budget.deadlineSignal(),
         },
         onQuery: (query) => {
           combine.query = query;

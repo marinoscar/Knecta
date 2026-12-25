@@ -108,6 +108,16 @@ describe('SnowflakeDriver.executeReadOnlyQuery', () => {
     expect(mockDestroy).toHaveBeenCalled();
   });
 
+  it('gives one statement less time as its own parameter, never more (#847)', async () => {
+    const session = await new SnowflakeDriver().openSession(params);
+    for (const timeoutMs of [1_500, 0, 60_000]) await session.query('SELECT ID FROM T', 1, { timeoutMs });
+    expect(executed.filter((e) => e.sqlText === 'SELECT ID FROM T').map((e: any) => e.parameters)).toEqual([
+      { MULTI_STATEMENT_COUNT: 1, STATEMENT_TIMEOUT_IN_SECONDS: 2 },
+      { MULTI_STATEMENT_COUNT: 1, STATEMENT_TIMEOUT_IN_SECONDS: 1 },
+      { MULTI_STATEMENT_COUNT: 1 },
+    ]);
+  });
+
   it('never reads more than maxRows + 1 rows from the stream', async () => {
     table = rowsOf(10_000);
     const result = await new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT * FROM BIG', 500);
