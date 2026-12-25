@@ -89,6 +89,58 @@ export interface OpenAiChatModelInput {
    * verified before summaries are returned.
    */
   reasoningSummary?: boolean;
+  /**
+   * #848: the client is for function tools (`bindTools`). `reasoning` keeps
+   * the effort and sends it through the Responses API, because newer models
+   * refuse function tools with an effort in Chat Completions; a model that
+   * takes no effort stays on Chat Completions. `no_reasoning` is the fallback:
+   * Chat Completions with effort `none`, sent whatever the capability table
+   * says, since leaving it out means the model's own default effort.
+   */
+  toolCalling?: ToolCallingMode;
+  /** Azure OpenAI: the fields that differ on the Responses API (its address has no deployment in it). */
+  responsesFields?: Record<string, any>;
+}
+
+export type ToolCallingMode = 'reasoning' | 'no_reasoning';
+
+/**
+ * The Responses API without server-side state. It stores every response by
+ * default (Chat Completions does not) and a next turn then refers to the
+ * stored reasoning items, which fails for an organisation without storage.
+ * `zdrEnabled` sends `store: false` and drops item ids from the history;
+ * `include` returns the reasoning encrypted, and the client sends it back with
+ * the tool results.
+ */
+const STATELESS_RESPONSES_FIELDS = {
+  useResponsesApi: true,
+  zdrEnabled: true,
+  modelKwargs: { include: ['reasoning.encrypted_content'] },
+};
+
+/** First dated Azure OpenAI API version with the Responses API: `2025-03-01-preview` and later. */
+const AZURE_RESPONSES_SINCE = '2025-03-01';
+
+export function azureSupportsResponsesApi(apiVersion: string | undefined): boolean {
+  const date = /^(\d{4}-\d{2}-\d{2})/.exec((apiVersion ?? '').trim())?.[1];
+  return date !== undefined && date >= AZURE_RESPONSES_SINCE;
+}
+
+/**
+ * The `responsesFields` of an Azure OpenAI client, or undefined when its API
+ * version has no Responses API. The address is `<endpoint>/openai/responses`
+ * and the deployment goes in the body as `model`; only Chat Completions has
+ * the deployment in its path.
+ */
+export function azureResponsesFields(
+  fields: Record<string, any>,
+  azure: { endpoint: string; deployment: string; apiVersion: string },
+): Record<string, any> | undefined {
+  if (!azureSupportsResponsesApi(azure.apiVersion)) return undefined;
+  return {
+    modelName: azure.deployment,
+    configuration: { ...fields.configuration, baseURL: `${azure.endpoint}/openai` },
+  };
 }
 
 /**
@@ -100,19 +152,23 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   model: ChatOpenAI;
   settings: OpenAiRequestSettings;
 } {
-  const settings = resolveOpenAiRequest(
+  const resolved = resolveOpenAiRequest(
     input.capabilityModel,
     input.reasoningLevel,
     input.temperature,
     input.effortIsDefault,
   );
+  const withoutReasoning = input.toolCalling === 'no_reasoning' && resolved.effort !== undefined;
+  const settings: OpenAiRequestSettings = withoutReasoning ? { effort: 'none' } : resolved;
+  const responsesForTools = input.toolCalling === 'reasoning' && settings.effort !== undefined;
 
   const fields: Record<string, any> = {
     ...input.fields,
     ...(settings.temperature !== undefined ? { temperature: settings.temperature } : {}),
     ...(settings.effort
-      ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary ? { summary: 'auto' } : {}) } }
+      ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary && !withoutReasoning ? { summary: 'auto' } : {}) } }
       : {}),
+    ...(responsesForTools ? { ...STATELESS_RESPONSES_FIELDS, ...(input.responsesFields ?? {}) } : {}),
   };
 
   if (settings.effort) {

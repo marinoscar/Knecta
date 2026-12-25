@@ -1,4 +1,4 @@
-import type { PhaseModelInfo, PhaseModelKey } from '../../llm/llm.service';
+import type { PhaseModelInfo, PhaseModelKey, ToolCallingModel } from '../../llm/llm.service';
 import type { LlmTraceInput } from './types';
 
 /**
@@ -7,6 +7,8 @@ import type { LlmTraceInput } from './types';
  * provider-level model, used by calls that have no phase entry.
  */
 export type PhaseModelMap = Record<PhaseModelKey, any>;
+/** Models of the phases that bind function tools (#848), built by `LlmService.getToolCallingModel`. */
+export type ToolModelMap = Partial<Record<PhaseModelKey, ToolCallingModel>>;
 export type PhaseModelInfoMap = Partial<Record<PhaseModelKey, PhaseModelInfo>>;
 
 /**
@@ -56,10 +58,12 @@ export function resolveGraphModels(deps: {
   llm?: any;
   structuredLlm?: any;
   phaseModels?: Partial<PhaseModelMap> | null;
+  toolModels?: ToolModelMap | null;
 }) {
   const p = deps.phaseModels ?? {};
   const llm = p.default ?? deps.llm;
   const structuredLlm = deps.structuredLlm ?? llm;
+  const researchScope = p.research_scope ?? structuredLlm;
   return {
     planner: p.planner ?? structuredLlm,
     sql: p.sql ?? structuredLlm,
@@ -69,8 +73,10 @@ export function resolveGraphModels(deps: {
     verifier: p.verifier ?? llm,
     explainer: p.explainer ?? llm,
     router: p.router ?? structuredLlm,
-    /** Deep research scope (DA4.9): tool loop and structured brief; not used by the Standard graph. */
-    researchScope: p.research_scope ?? structuredLlm,
+    /** Deep research scope (DA4.9): the structured brief; not used by the Standard graph. */
+    researchScope,
+    /** Deep research scope: the concept tool loop (#848). Without a tool map, the phase model with no fallback. */
+    researchScopeTools: deps.toolModels?.research_scope ?? { model: researchScope, withoutReasoning: null },
     /** Deep research reflection (DA4.11): one structured decision per sub-run or batch; not used by the Standard graph. */
     researchReflect: p.research_reflect ?? structuredLlm,
   };

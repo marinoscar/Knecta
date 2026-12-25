@@ -397,6 +397,9 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'business_layer_unavailable',
   // No longer written: the refusal went away with its switch (#540). Kept because messages stored before still hold it
   'RESEARCH_DISABLED',
+  // Deep research scope: why the concept tools could not run (#848)
+  'tools_not_supported',
+  'model_error',
   // `cannotAnswer.reason`
   'sql_generation_failed',
   'no_matching_data',
