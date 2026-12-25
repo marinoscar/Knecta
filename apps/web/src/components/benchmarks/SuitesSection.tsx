@@ -52,7 +52,10 @@ export function SuitesSection({ suites, canRun, canInstall, installing, onInstal
             <Typography variant="caption" color="text.secondary">
               {suite.kind === 'public' ? 'Public pack' : 'Built in'} · v{suite.version}
             </Typography>
-            <JobStatusCompact {...suiteJobStatus(suite)} fullWidth />
+            {/* The card is a column: without this box a chip alone is as wide as the card. */}
+            <Box>
+              <JobStatusCompact {...suiteJobStatus(suite)} fullWidth />
+            </Box>
             <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
               {countsLine(suite)} {suite.description}
             </Typography>

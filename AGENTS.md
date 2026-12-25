@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, lib/, e2e/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -282,6 +282,9 @@ The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). 
 ```bash
 # Check AGENTS.md / CLAUDE.md are in sync (also runs in CI)
 node scripts/check-agent-sync.mjs
+
+# Check that every image and relative link of the Markdown files resolves (anchors included; no network; exit 1 on a miss)
+node scripts/check-doc-links.mjs
 
 # Validate everything: migrations, Prisma client, typecheck, tests, restart + health of the dev services
 node scripts/validate.mjs            # npm run validate; flags --skip-db --skip-tests --skip-services; exit 1 on any FAIL

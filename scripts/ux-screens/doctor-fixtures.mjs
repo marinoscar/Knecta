@@ -35,6 +35,8 @@ const progressAt = (tier, key, { percent, startedAt, done = null, total = null, 
     startedAt, finishedAt, updatedAt: finishedAt ?? startedAt, startedBy, errorCode, canCancel: !errorCode, canRetry: false,
   };
 };
+/** A person stopped it: the step it was at waits again. */
+const cancelledAt = (view) => ({ ...view, status: 'cancelled', canCancel: false, steps: view.steps.map((s) => (s.state === 'running' ? { ...s, state: 'waiting' } : s)) });
 
 export function doctorFixtures({ ago }) {
   const finding = (id, f) => ({
@@ -159,7 +161,10 @@ export function doctorFixtures({ ago }) {
     older('dr-h4', DAY * 2 + 200, { ...noResult, status: 'failed', errorCode: 'timeout', durationMs: 120_000 }),
     older('dr-full', DAY * 3, { ...attention(1), tier: 'full', durationMs: 412_000 }),
     older('dr-h6', DAY * 3 + 400, { trigger: 'manual', startedBy: { id: 'u-1', name: 'María López' } }),
-    older('dr-h7', DAY * 4, { ...noResult, status: 'cancelled', trigger: 'manual', startedBy: { id: 'u-3', name: 'Lucía Fernández' }, durationMs: 6_000 }),
+    older('dr-h7', DAY * 4, {
+      ...noResult, status: 'cancelled', trigger: 'manual', startedBy: { id: 'u-3', name: 'Lucía Fernández' }, durationMs: 6_000,
+      progress: cancelledAt(progressAt('quick', 'warehouse', { percent: 34, startedAt: ago(DAY * 4), finishedAt: ago(DAY * 4), startedBy: { id: 'u-3', name: 'Lucía Fernández' } })),
+    }),
     older('dr-h8', DAY * 5, attention(0, 1)),
     older('dr-failed', DAY * 5 + 300, {
       ...noResult, tier: 'full', status: 'failed', errorCode: 'timeout', trigger: 'manual', startedBy: { id: 'u-2', name: 'Javier Castillo' }, durationMs: 900_000,

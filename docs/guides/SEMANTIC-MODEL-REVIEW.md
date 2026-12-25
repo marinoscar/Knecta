@@ -57,7 +57,7 @@ When some fields have no synonyms, the **Datasets** tab shows a banner: **N fiel
 
 <img src="../ux/screenshots/web-semantic-model-synonyms-banner-desktop-dark.png" alt="Datasets tab with a banner counting the fields that have no synonyms and a Suggest synonyms button" width="100%">
 
-Press **Suggest synonyms**. Knecta asks for every field with no synonym, at most 200 at a time.
+Press **Suggest synonyms**. Knecta asks for every field with no synonym, at most 200 at a time. The work runs on the server and shows its steps. You can close the window: the banner on the **Datasets** tab says when suggestions wait for your review. They are kept for 24 hours. **Stop** ends the work.
 
 <img src="../ux/screenshots/web-semantic-model-bulk-synonyms-desktop-dark.png" alt="Dialog listing fields by dataset with suggested synonyms as tick boxes, a Grounded or Creative switch and a Save button" width="100%">
 
@@ -132,9 +132,13 @@ An empty text with no files means no context for that request. A copper dot on t
 
 ### Regenerate
 
-The **Regenerate** dialog names the context the run will read, for example who saved or edited the model's context, or **Your context for this request**. If you choose to save it, it is saved when the run starts. **Instructions for this run** are separate and are used once.
+The **Regenerate** dialog names the context the run will read, for example who saved or edited the model's context, or **Your context for this request**. If you choose to save it, it is saved when the run starts. **Instructions for this run** are separate and are used once. The run works on the server: you can press **Hide** and follow it from the model's page.
 
 <img src="../ux/screenshots/web-semantic-model-regenerate-context-desktop-dark.png" alt="Regenerate dialog with a line naming the context the run reads and a Context button" width="100%">
+
+While a regeneration runs, the model's page shows the step and the percentage, with **See progress**.
+
+<img src="../ux/screenshots/web-semantic-model-regeneration-status-desktop-dark.png" alt="Semantic model page with the status of a running regeneration: percentage, bar, current step and See progress" width="100%">
 
 ## Relationships between connections
 

@@ -895,6 +895,8 @@ describe('SemanticModelsPage', () => {
         expect(screen.getByRole('link', { name: 'See progress of Upstream operations' })).toHaveAttribute('href', '/semantic-models/model-d');
         expect(screen.queryByRole('button', { name: 'See progress of Upstream operations' })).not.toBeInTheDocument();
         expect(screen.getAllByText('Upstream operations')).toHaveLength(1);
+        // The progress beside it does not squeeze a name to a few letters
+        expect(screen.getByText('Compras').parentElement).toHaveStyle({ 'min-width': '170px' });
       });
 
       it('says once that the connection is lost when neither can be read, and keeps both rows', async () => {

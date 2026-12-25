@@ -11,17 +11,18 @@ This document describes the testing strategy, frameworks, and conventions used i
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
-8. [Official Ossie Validator](#official-ossie-validator)
-9. [Benchmarks](#benchmarks)
-10. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-11. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
-12. [Business Ontology Tests](#business-ontology-tests-epic-202)
-13. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-14. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-15. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-16. [Long-running Work](#long-running-work)
-17. [Test Configuration](#test-configuration)
-18. [Best Practices](#best-practices)
+8. [Documentation Links](#documentation-links)
+9. [Official Ossie Validator](#official-ossie-validator)
+10. [Benchmarks](#benchmarks)
+11. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+12. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
+13. [Business Ontology Tests](#business-ontology-tests-epic-202)
+14. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+15. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+16. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+17. [Long-running Work](#long-running-work)
+18. [Test Configuration](#test-configuration)
+19. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -614,6 +615,7 @@ render(
 | Dataset Query Integration | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
 | Ontology Doctor End to End | `apps/api/**` and the same root files | The Doctor, semantic model authoring, business reads, ontology build and ontology deletion specs on PostgreSQL and Neo4j |
 | Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Long-running Work in the Browser | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display (see "Long-running Work") |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -639,6 +641,14 @@ To add a job:
 1. Add a filter for its paths in "Detect Changes" and an output for it.
 2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
 3. Add the job to the `needs` list of "CI Result".
+
+## Documentation Links
+
+```bash
+node scripts/check-doc-links.mjs
+```
+
+Reads every Markdown file of the repository. Each embedded image (Markdown or `<img>`) must exist, and each relative link must resolve, anchors included (GitHub's heading slugs, with `-1`, `-2` for repeated headings). A `raw.githubusercontent.com` address of this repository's `main` branch counts as a path. Other web addresses are not checked: the script makes no network call. It prints `file:line: message` for each miss and exits 1. Its tests are in `scripts/lib/doc-links.test.mjs` (`npm run test:scripts`).
 
 ## Official Ossie Validator
 

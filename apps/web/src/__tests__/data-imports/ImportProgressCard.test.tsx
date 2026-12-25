@@ -96,6 +96,7 @@ describe('ImportProgressCard', () => {
     expect(screen.getByText('The import failed')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('This file is too complex to read.');
     expect(step('Convert to tables')).toHaveTextContent('Stopped at 3 of 7 tables');
+    expect(step('Store the tables')).toHaveTextContent('Not started');
     expect(screen.queryByText(/file_too_complex/)).not.toBeInTheDocument();
     expect(screen.getByText(/The tables of the last import stay in use/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
@@ -105,6 +106,8 @@ describe('ImportProgressCard', () => {
     show({ status: 'cancelled', progress: IMPORT_PROGRESS.cancelled, errorMessage: null });
     expect(screen.getByText('The import was cancelled')).toBeInTheDocument();
     expect(screen.queryByText(/failed/i)).not.toBeInTheDocument();
+    expect(step('Create the connection')).toHaveTextContent('Not started');
+    expect(screen.queryByText('Waiting')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 

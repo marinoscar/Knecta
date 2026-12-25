@@ -26,7 +26,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 - **AI-Powered Discovery**: LangGraph-based agent explores database schemas, tables, columns, and relationships
 - **Data-Driven Relationship Discovery**: Three-tier discovery pipeline: (1) explicit FK constraints from database catalogs, (2) programmatic naming heuristic analysis with type compatibility checking, and (3) value overlap validation via sample-based SQL queries. Includes automatic many-to-many junction table detection. The LLM reviews pre-validated candidates rather than discovering relationships from scratch.
-- **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
+- **Background runs**: a run starts with the request that creates it and works on the server; the screens poll its steps and counts, and an optional stream adds a live log ([Background runs](#background-runs-821))
 - **Multi-Provider LLM Support**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex and Databricks, configured as [LLM providers](#llm-provider-configuration)
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
@@ -49,7 +49,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ## Architecture
 
-The feature follows a sophisticated agent-based architecture with real-time SSE streaming:
+A run is a background job of the API. The web app polls it; the stream only shows it.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -68,15 +68,17 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Backend Layer                         │
 │  NestJS + Fastify + TypeScript                              │
 │                                                               │
-│  AgentStreamController (SSE via Fastify hijack)             │
-│         ↓                                                    │
+│  SemanticModelsController (starts the run, serves polls)    │
+│         ↓                                                   │
+│  SemanticRunJobs (background job, common/jobs/)             │
+│         ↓                                                   │
 │  LangGraph StateGraph (see Agent Graph Flow)                │
 │    ├─ Programmatic Discovery (DiscoveryService)            │
 │    └─ OSI Model Generation                                  │
 │         ↓                                                    │
 │  Discovery Service (schema introspection)                   │
 │         ↓                                                    │
-│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)                        │
+│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)        │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼
@@ -3438,7 +3440,7 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 *Schema changes after a partial check.*
 
-**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check; `drift-connections` has two sources) and `web-semantic-model-proposal-*.png` (the compare view).
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check; `drift-connections` has two sources) and `web-semantic-model-proposal-*.png` (the compare view); a running one in `web-semantic-model-regeneration-*.png` (`status` on the model's page, `running`, `connection-lost`, `stopped`, `done`).
 
 **Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Reopen, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
@@ -3455,6 +3457,10 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 - **List.** The status column shows the step and the percentage, or that the deletion stopped; the only action of the row is **See progress**. The list is refreshed silently every 3 seconds, every 15 when all that is left is a stopped deletion. A row that is missing afterwards is asked for by its id (`useFinishedDeletions`): only a 404 counts as deleted and gives the message.
 - **Model's page.** Only `SemanticModelDeletionCard`: the four steps, who started it and when, and `ConnectionNotice` while Knecta cannot be reached. The page can be left. When the model is gone, the page goes back to the list, which says that it was deleted.
 - **Stopped.** The card gives the reason in words. **Continue deleting** needs `semantic_models:delete`; others are told to ask someone who has it. If someone else continued it first, the page says so and follows it.
+
+![A semantic model being deleted: step 2 of 4 with the percentage, the four steps and who started it](../ux/screenshots/web-semantic-model-delete-running-desktop-dark.png)
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-delete-*.png` (`running`, `connection-lost`, `stopped`), `web-semantic-models-deleting-*.png` and `web-semantic-models-deleted-*.png`.
 
 ### Web: suggestions, context, bulk synonyms and Accept all (SMS.3, SMS.4, #466)
 

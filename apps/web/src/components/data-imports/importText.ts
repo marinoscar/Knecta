@@ -47,7 +47,8 @@ export const runsWithoutPreview = ({ errorCode }: Pick<FailedParseResult, 'error
 const countOf = ({ done, total }: JobProgressStep): string | null =>
   total !== null && total > 1 ? `${formatCount(done ?? 0)} of ${formatCount(total)}` : null;
 
-function stepStateText(step: JobProgressStep, rowsDone: number): string {
+/** The state of a step in words; once the run ended, a step it did not reach is "Not started". */
+function stepStateText(step: JobProgressStep, rowsDone: number, live: boolean): string {
   const { unit } = stepWords(step.key);
   const rows = step.key === 'converting' && rowsDone > 0 ? `${formatCount(rowsDone)} rows` : null;
   const count = unit && countOf(step) ? `${countOf(step)} ${unit}` : null;
@@ -61,7 +62,8 @@ function stepStateText(step: JobProgressStep, rowsDone: number): string {
     case 'skipped':
       return 'Skipped';
     default:
-      return 'Waiting';
+      if (live) return 'Waiting';
+      return count && step.done ? `Stopped at ${count}` : 'Not started';
   }
 }
 
@@ -76,7 +78,7 @@ export function importSteps({ status, steps, rowsDone }: DataImportProgress, wid
       key: step.key,
       title,
       state: step.state,
-      stateText: partial ? `${countOf(step) ?? '0'} tables` : stepStateText(step, rowsDone),
+      stateText: partial ? `${countOf(step) ?? '0'} tables` : stepStateText(step, rowsDone, status === 'queued' || status === 'running'),
       detail: partial ? `${formatCount(missing)} ${missing === 1 ? 'table' : 'tables'} could not be converted` : wide ? detail : null,
       percent: step.state === 'running' && countOf(step) ? ((step.done ?? 0) / step.total!) * 100 : null,
     };
