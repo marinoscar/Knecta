@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New semantic model: choose tables (approved mock)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+/* Approved design mock (dark theme). Sample data only. Open this file in a browser; no build step. */
+html{background:#05080f;color-scheme:dark}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#e8edf5}
+#bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;font-size:14px;color:#a0aabb}
+#bar select{height:40px;padding:0 10px;border-radius:8px;border:1px solid #3a4a68;background:#0b1220;color:#e8edf5;font:inherit;max-width:100%}
+#stage{display:flex;justify-content:center;padding:0 0 32px 0}
+body.bare #bar{display:none}body.bare #stage{padding:0;justify-content:flex-start}
+.frame{flex-shrink:0}
+body{margin:0}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+button{font:inherit;cursor:pointer}
+input{font:inherit}
+.scroll div,.scroll input,.scroll button,.scroll label{flex-shrink:0}
+.tap:hover{background-color:#1b2740 !important}
+button:focus-visible,input:focus-visible{outline:2px solid #6cb4e8;outline-offset:2px}
+input[type=checkbox]{width:22px;height:22px;accent-color:#6cb4e8;margin:0;flex-shrink:0}
+</style>
+</head>
+<body>
+<div id="bar"><label for="pick">Screen</label><select id="pick"></select><span>Every screen is clickable and carries on from the state shown.</span></div>
+<div id="stage"><div class="frame" id="frame"></div></div>
+<script type="text/plain" id="tpl">
+<div style="color-scheme: dark; width: __W__px; height: __H__px; box-sizing: border-box; display: flex; flex-direction: column; background: #0b1220; color: #e8edf5; font-family: Inter, system-ui, sans-serif; font-size: 16px; position: relative; overflow: hidden">
+
+<div style="display: flex; align-items: center; gap: 12px; padding: 16px __PX__px; border-bottom: 1px solid #253047">
+<svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="#6cb4e8" stroke-width="3" stroke-linecap="round"><path d="M7 4v20M7 14l12-9M7 14l12 9"/><circle cx="7" cy="14" r="3" fill="#fb923c" stroke="none"/></svg>
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px">knecta</div>
+<div style="flex: 1"></div>
+<div style="color: #a0aabb; font-size: 14px; display: __WIDE__">Semantic models / New</div>
+</div>
+
+<div style="padding: 20px __PX__px 0 __PX__px; display: flex; flex-direction: column; gap: 16px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: __H1__px">New semantic model</h1>
+<div style="display: flex; align-items: center; gap: 12px; font-size: 14px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600"><span style="width: 26px; height: 26px; border-radius: 13px; background: #6cb4e8; color: #0b1220; display: grid; place-items: center">1</span>Choose tables</div>
+<div style="flex: 1; height: 1px; background: #253047"></div>
+<div style="display: flex; align-items: center; gap: 8px; color: #a0aabb"><span style="width: 26px; height: 26px; border-radius: 13px; background: #253047; color: #e8edf5; display: grid; place-items: center">2</span><span style="display: __WIDEI__">Name and context</span></div>
+<div style="flex: 1; height: 1px; background: #253047"></div>
+<div style="display: flex; align-items: center; gap: 8px; color: #a0aabb"><span style="width: 26px; height: 26px; border-radius: 13px; background: #253047; color: #e8edf5; display: grid; place-items: center">3</span><span style="display: __WIDEI__">Generate</span></div>
+</div>
+</div>
+
+<div class="scroll" style="flex: 1; min-height: 0; overflow-y: auto; padding: 20px __PX__px 28px __PX__px; display: flex; flex-direction: column; gap: 20px">
+
+<sc-if value="{{ isSource }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">Where are the tables?</h2>
+<div style="color: #a0aabb">Pick a source. You can add tables from more sources afterwards.</div>
+</div>
+<sc-if value="{{ noConns }}" hint-placeholder-val="{{ false }}"><div style="padding: 24px; background: #141d2e; border: 1px solid #253047; border-radius: 12px; color: #a0aabb; line-height: 1.5"><div style="color: #e8edf5; font-weight: 600; font-size: 17px; padding-bottom: 4px">There are no connections yet</div>Add one to choose its tables. It takes a host, a login and a test.</div></sc-if>
+<div style="display: grid; grid-template-columns: repeat(__COLS__, minmax(0, 1fr)); gap: 16px">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="5">
+<button class="tap" onClick="{{ c.pick }}" disabled="{{ c.off }}" style="opacity: {{ c.opacity }}; text-align: left; display: flex; gap: 14px; align-items: flex-start; padding: 18px; min-height: 104px; background: #141d2e; color: #e8edf5; border: 1px solid #253047; border-radius: 12px">
+<span style="width: 40px; height: 40px; border-radius: 10px; background: #0b1220; display: grid; place-items: center; flex-shrink: 0">
+<sc-if value="{{ c.isFiles }}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/></svg></sc-if>
+<sc-if value="{{ c.isDb }}" hint-placeholder-val="{{ true }}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="1.8"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></sc-if>
+</span>
+<span style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1">
+<span style="font-weight: 600; font-size: 17px; overflow-wrap: anywhere">{{ c.name }}</span>
+<span style="color: #a0aabb; font-size: 14px">{{ c.sub }}</span>
+<sc-if value="{{ c.hasNote }}" hint-placeholder-val="{{ false }}"><span style="color: {{ c.noteColor }}; font-size: 14px">{{ c.note }}</span></sc-if>
+<sc-if value="{{ c.hasChosen }}" hint-placeholder-val="{{ false }}"><span style="align-self: flex-start; margin-top: 4px; padding: 2px 10px; border-radius: 12px; background: #3a2412; color: #fb923c; font-size: 13px; font-weight: 600">{{ c.chosen }}</span></sc-if>
+</span>
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a0aabb" stroke-width="2" stroke-linecap="round" style="margin-top: 10px; flex-shrink: 0"><path d="M9 5l7 7-7 7"/></svg>
+</button>
+</sc-for>
+<button class="tap" onClick="{{ openDialog }}" style="display: flex; gap: 10px; align-items: center; justify-content: center; min-height: 104px; background: transparent; color: #6cb4e8; border: 1px dashed #3a4a68; border-radius: 12px; font-weight: 600">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New connection</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid #253047">
+<label for="gq" style="color: #a0aabb; font-size: 14px; padding-top: 12px">Or find a table by name in every source</label>
+<input id="gq" type="search" placeholder="Table name, for example pedidos" value="{{ gq }}" onChange="{{ setGq }}" style="height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5">
+<sc-if value="{{ hasGlobal }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; background: #141d2e; border: 1px solid #253047; border-radius: 12px; overflow: hidden">
+<sc-for list="{{ globalRows }}" as="t" hint-placeholder-count="3">
+<label for="{{ t.id }}" class="tap" style="display: flex; align-items: center; gap: 14px; padding: 10px 16px; min-height: 52px; box-sizing: border-box; border-top: 1px solid #253047; cursor: pointer">
+<input id="{{ t.id }}" type="checkbox" checked="{{ t.checked }}" onChange="{{ t.toggle }}">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 15px">{{ t.name }}</span><span style="color: #a0aabb; font-size: 13px">{{ t.path }}</span></span>
+</label>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isDatabase }}" hint-placeholder-val="{{ false }}">
+<button class="tap" onClick="{{ toSource }}" style="align-self: flex-start; min-height: 44px; padding: 0 12px 0 6px; background: transparent; border: 0; color: #6cb4e8; display: flex; align-items: center; gap: 6px; border-radius: 8px">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>All sources</button>
+<sc-if value="{{ showAdded }}" hint-placeholder-val="{{ false }}"><div role="status" style="display: flex; gap: 10px; align-items: center; padding: 12px 16px; border: 1px solid #2c6b45; background: #10261b; border-radius: 10px; color: #4ade80"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg><span>{{ addedText }}</span></div></sc-if>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">{{ connName }}: choose a database</h2>
+<div style="color: #a0aabb">{{ dbHelp }}</div>
+</div>
+<label for="dbq" style="position: absolute; left: -9999px">Filter databases</label>
+<input id="dbq" type="search" placeholder="Filter databases" value="{{ dbq }}" onChange="{{ setDbq }}" style="height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5">
+<div style="display: flex; flex-direction: column; background: #141d2e; border: 1px solid #253047; border-radius: 12px; overflow: hidden">
+<sc-for list="{{ dbRows }}" as="d" hint-placeholder-count="6">
+<button class="tap" onClick="{{ d.pick }}" style="display: flex; align-items: center; gap: 12px; text-align: left; min-height: 52px; padding: 8px 16px; background: #141d2e; color: #e8edf5; border: 0; border-bottom: 1px solid #253047">
+<span style="font-family: ui-monospace, Menlo, monospace; font-size: 15px">{{ d.name }}</span>
+<sc-if value="{{ d.isDefault }}" hint-placeholder-val="{{ false }}"><span style="padding: 2px 10px; border-radius: 12px; border: 1px solid #3a4a68; color: #a0aabb; font-size: 12px">default</span></sc-if>
+<span style="flex: 1"></span>
+<sc-if value="{{ d.hasChosen }}" hint-placeholder-val="{{ false }}"><span style="color: #fb923c; font-size: 14px; font-weight: 600">{{ d.chosen }}</span></sc-if>
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a0aabb" stroke-width="2" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg>
+</button>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ isTables }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<button class="tap" onClick="{{ toSource }}" style="min-height: 44px; padding: 0 14px; background: #141d2e; color: #e8edf5; border: 1px solid #3a4a68; border-radius: 22px; font-weight: 500">{{ connName }}</button>
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a0aabb" stroke-width="2" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg>
+<button class="tap" onClick="{{ toDatabase }}" style="min-height: 44px; padding: 0 14px; background: #141d2e; color: #e8edf5; border: 1px solid #3a4a68; border-radius: 22px; font-family: ui-monospace, Menlo, monospace; font-size: 15px">{{ dbName }}</button>
+<span style="color: #a0aabb; font-size: 14px; display: __WIDEI__">Tap either to change it</span>
+</div>
+<sc-if value="{{ showAdded }}" hint-placeholder-val="{{ false }}"><div role="status" style="display: flex; gap: 10px; align-items: center; padding: 12px 16px; border: 1px solid #2c6b45; background: #10261b; border-radius: 10px; color: #4ade80"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg><span>{{ addedText }}</span></div></sc-if>
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">Choose tables</h2>
+<label for="tq" style="position: absolute; left: -9999px">Search tables</label>
+<input id="tq" type="search" placeholder="Search tables in this database" value="{{ q }}" onChange="{{ setQ }}" style="height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5">
+<sc-if value="{{ noMatch }}" hint-placeholder-val="{{ false }}"><div style="color: #a0aabb">No table matches the search.</div></sc-if>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 12px; overflow: hidden">
+<div style="display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 4px">
+<button class="tap" onClick="{{ g.toggle }}" aria-expanded="{{ g.open }}" style="flex: 1; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 10px; background: transparent; color: #e8edf5; border: 0; border-radius: 8px; text-align: left">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a0aabb" stroke-width="2" stroke-linecap="round" style="transform: {{ g.chev }}"><path d="M9 5l7 7-7 7"/></svg>
+<span style="font-family: ui-monospace, Menlo, monospace; font-weight: 600">{{ g.name }}</span>
+<span style="color: {{ g.countColor }}; font-size: 14px">{{ g.count }}</span>
+</button>
+<button class="tap" onClick="{{ g.all }}" style="min-height: 44px; padding: 0 14px; background: transparent; color: #6cb4e8; border: 0; border-radius: 8px; font-weight: 600; font-size: 14px">{{ g.allLabel }}</button>
+</div>
+<sc-if value="{{ g.open }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ g.tables }}" as="t" hint-placeholder-count="4">
+<label for="{{ t.id }}" class="tap" style="display: flex; align-items: center; gap: 14px; padding: 8px 16px; min-height: 52px; box-sizing: border-box; border-top: 1px solid #253047; cursor: pointer">
+<input id="{{ t.id }}" type="checkbox" checked="{{ t.checked }}" onChange="{{ t.toggle }}">
+<span style="flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 15px; overflow-wrap: anywhere">{{ t.name }}</span>
+<span style="color: #a0aabb; font-size: 13px; text-align: right">{{ t.rows }}</span>
+<span style="color: #a0aabb; font-size: 13px; width: 90px; text-align: right; display: __WIDEI__">{{ t.cols }}</span>
+</label>
+</sc-for>
+</sc-if>
+</div>
+</sc-for>
+<button class="tap" onClick="{{ toSource }}" style="align-self: flex-start; min-height: 48px; padding: 0 16px; background: transparent; color: #6cb4e8; border: 1px dashed #3a4a68; border-radius: 10px; font-weight: 600; display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add tables from another source</button>
+</sc-if>
+
+<sc-if value="{{ isNext }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 12px; padding: 32px; background: #141d2e; border: 1px solid #253047; border-radius: 12px">
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">Step 2: Name and context</h2>
+<div style="color: #a0aabb; line-height: 1.5">This step and Generate stay as they are today. The mockup covers only the new way of choosing tables.</div>
+<button class="tap" onClick="{{ toSource }}" style="align-self: flex-start; min-height: 44px; padding: 0 16px; background: transparent; color: #6cb4e8; border: 1px solid #3a4a68; border-radius: 8px; font-weight: 600">Back to choosing tables</button>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ showSheet }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 0; right: 0; bottom: 76px; max-height: 620px; overflow-y: auto; background: #141d2e; border-top: 1px solid #3a4a68; border-radius: 16px 16px 0 0; padding: 20px __PX__px; box-shadow: 0 -12px 40px rgba(0,0,0,0.55); display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600; flex: 1">Selected tables</h2>
+<button class="tap" onClick="{{ clearAll }}" style="min-height: 44px; padding: 0 12px; background: transparent; color: #a0aabb; border: 0; border-radius: 8px">Clear all</button>
+<button class="tap" onClick="{{ toggleSheet }}" style="min-height: 44px; padding: 0 12px; background: transparent; color: #6cb4e8; border: 0; border-radius: 8px; font-weight: 600">Close</button>
+</div>
+<sc-if value="{{ noSel }}" hint-placeholder-val="{{ false }}"><div style="color: #a0aabb; padding-bottom: 8px">Nothing is selected yet.</div></sc-if>
+<sc-for list="{{ selected }}" as="s" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid #253047">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 15px">{{ s.name }}</span><span style="color: #a0aabb; font-size: 13px">{{ s.path }}</span></span>
+<button class="tap" onClick="{{ s.remove }}" aria-label="{{ s.removeLabel }}" style="width: 44px; height: 44px; background: transparent; border: 0; border-radius: 8px; display: grid; place-items: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a0aabb" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ showDialog }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(4,8,16,0.74); display: flex; align-items: __DLGALIGN__; justify-content: center; z-index: 5">
+<div role="dialog" aria-labelledby="dlg-title" style="width: __DLGW__; box-sizing: border-box; max-height: 100%; overflow-y: auto; background: #141d2e; border: 1px solid #3a4a68; border-radius: 16px; padding: 24px __PX__px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h2 id="dlg-title" style="margin: 0; font-size: 22px; font-weight: 600">New connection</h2>
+<div style="color: #a0aabb; line-height: 1.45">The same form as on the Connections page. After saving you go straight to its databases and tables, and keep what you already selected.</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(__COLS__, minmax(0, 1fr)); gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0; grid-column: 1 / -1"><label for="f-name" style="font-size: 13px; color: #a0aabb">Connection name</label><input id="f-name" type="text" value="{{ f.name }}" onChange="{{ setName }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-type" style="font-size: 13px; color: #a0aabb">Database type</label><select id="f-type" value="{{ f.type }}" onChange="{{ setType }}" style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"><option>PostgreSQL</option><option>MySQL</option><option>SQL Server</option><option>Snowflake</option><option>Databricks</option><option>S3</option><option>Azure Blob</option></select></div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-host" style="font-size: 13px; color: #a0aabb">Host</label><input id="f-host" type="text" value="{{ f.host }}" onChange="{{ setHost }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div><div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-port" style="font-size: 13px; color: #a0aabb">Port</label><input id="f-port" type="text" value="{{ f.port }}" onChange="{{ setPort }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div><div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-db" style="font-size: 13px; color: #a0aabb">Database name</label><input id="f-db" type="text" value="{{ f.db }}" onChange="{{ setDb }}" placeholder="Optional" style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"><span style="font-size: 13px; color: #a0aabb">Leave it empty to choose among every database the login can read.</span></div><div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-user" style="font-size: 13px; color: #a0aabb">Username</label><input id="f-user" type="text" value="{{ f.user }}" onChange="{{ setUser }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div><div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-pass" style="font-size: 13px; color: #a0aabb">Password</label><input id="f-pass" type="password" value="{{ f.pass }}" onChange="{{ setPass }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div>
+</div>
+<sc-if value="{{ tested }}" hint-placeholder-val="{{ false }}"><div role="status" style="display: flex; gap: 10px; align-items: center; color: #4ade80"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Connection successful. The login can read 3 databases.</div></sc-if>
+<div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end">
+<button class="tap" onClick="{{ closeDialog }}" style="min-height: 48px; padding: 0 16px; background: transparent; color: #e8edf5; border: 0; border-radius: 10px">Cancel</button>
+<button class="tap" onClick="{{ testConn }}" style="min-height: 48px; padding: 0 16px; background: transparent; color: #6cb4e8; border: 1px solid #3a4a68; border-radius: 10px; font-weight: 600">Test connection</button>
+<button onClick="{{ saveConn }}" style="min-height: 48px; padding: 0 18px; background: #6cb4e8; color: #0b1220; border: 0; border-radius: 10px; font-weight: 600">Save and choose tables</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<div style="display: flex; align-items: center; gap: 12px; height: 76px; box-sizing: border-box; padding: 0 __PX__px; background: #141d2e; border-top: 1px solid #3a4a68">
+<button class="tap" onClick="{{ toggleSheet }}" style="min-height: 48px; padding: 0 14px; background: transparent; color: #e8edf5; border: 1px solid #3a4a68; border-radius: 10px; display: flex; align-items: center; gap: 10px">
+<span style="min-width: 26px; height: 26px; padding: 0 6px; box-sizing: border-box; border-radius: 13px; background: {{ badgeBg }}; color: #0b1220; font-weight: 600; display: grid; place-items: center">{{ count }}</span>{{ summary }}</button>
+<sc-if value="{{ isTables }}" hint-placeholder-val="{{ false }}"><button class="tap" onClick="{{ toSource }}" style="min-height: 48px; padding: 0 12px; background: transparent; color: #6cb4e8; border: 0; border-radius: 10px; font-weight: 600; display: __WIDEI__">Add from another source</button></sc-if>
+<span style="flex: 1"></span>
+<button onClick="{{ next }}" disabled="{{ nextDisabled }}" style="min-height: 48px; padding: 0 20px; background: {{ nextBg }}; color: {{ nextColor }}; border: 0; border-radius: 10px; font-weight: 600">__NEXT__</button>
+</div>
+</div>
+</script>
+<script>
+// The screens of the storyboard: id (the PNG name), the starting state and the frame size.
+const FRAMES = [
+ {
+  "id": "01-sources",
+  "scene": "source",
+  "size": "tablet",
+  "title": "1 \u00b7 Start: pick a source"
+ },
+ {
+  "id": "02-databases",
+  "scene": "database",
+  "size": "tablet",
+  "title": "2 \u00b7 Servidor Central: all 14 databases"
+ },
+ {
+  "id": "03-tables",
+  "scene": "tables",
+  "size": "tablet",
+  "title": "3 \u00b7 Tick tables by schema"
+ },
+ {
+  "id": "04-search-in-database",
+  "scene": "search",
+  "size": "tablet",
+  "title": "4 \u00b7 Search inside the database"
+ },
+ {
+  "id": "05-sources-with-selection",
+  "scene": "second",
+  "size": "tablet",
+  "title": "5 \u00b7 Back at sources: Servidor Central shows 5 selected"
+ },
+ {
+  "id": "06-second-source",
+  "scene": "multi",
+  "size": "tablet",
+  "title": "6 \u00b7 Tables of a second source: 7 tables from 2 sources"
+ },
+ {
+  "id": "07-review-selection",
+  "scene": "sheet",
+  "size": "tablet",
+  "title": "7 \u00b7 Review and remove the selection"
+ },
+ {
+  "id": "08-find-across-sources",
+  "scene": "global",
+  "size": "tablet",
+  "title": "8 \u00b7 Find a table across every source"
+ },
+ {
+  "id": "09-new-connection",
+  "scene": "dialog",
+  "size": "tablet",
+  "title": "9 \u00b7 New connection, tested"
+ },
+ {
+  "id": "10-connection-added",
+  "scene": "added",
+  "size": "tablet",
+  "title": "10 \u00b7 Saved: straight to its databases"
+ },
+ {
+  "id": "11-problem-states",
+  "scene": "problems",
+  "size": "tablet",
+  "title": "11 \u00b7 A failed test and a source that cannot be listed"
+ },
+ {
+  "id": "12-no-connections",
+  "scene": "empty",
+  "size": "tablet",
+  "title": "12 \u00b7 No connections yet"
+ },
+ {
+  "id": "13-phone-sources",
+  "scene": "source",
+  "size": "phone",
+  "title": "13 \u00b7 Phone: pick a source"
+ },
+ {
+  "id": "14-phone-tables",
+  "scene": "multi",
+  "size": "phone",
+  "title": "14 \u00b7 Phone: tables"
+ },
+ {
+  "id": "15-phone-review",
+  "scene": "sheet",
+  "size": "phone",
+  "title": "15 \u00b7 Phone: review"
+ },
+ {
+  "id": "16-phone-new-connection",
+  "scene": "dialog",
+  "size": "phone",
+  "title": "16 \u00b7 Phone: new connection"
+ }
+];
+const SIZES = {"tablet": {"W": 900, "H": 1180, "PX": 32, "H1": 32, "WIDE": "block", "WIDEI": "inline", "COLS": 2, "NEXT": "Next: name and context", "DLGALIGN": "center", "DLGW": "620px"}, "phone": {"W": 390, "H": 844, "PX": 16, "H1": 26, "WIDE": "none", "WIDEI": "none", "COLS": 1, "NEXT": "Next", "DLGALIGN": "flex-end", "DLGW": "100%"}};
+const params = new URLSearchParams(location.search);
+const FRAME = FRAMES.find((f) => f.id === params.get('screen')) || FRAMES[0];
+if (params.has('bare')) document.body.classList.add('bare');
+
+// A small renderer for the template above: {{ path }} holes, <sc-if value>, <sc-for list as>, on* handlers.
+const HOLE = /\{\{\s*([\w.$]+)\s*\}\}/g, WHOLE = /^\{\{\s*([\w.$]+)\s*\}\}$/;
+const look = (path, scope) => (path === 'true' ? true : path === 'false' ? false : path.split('.').reduce((v, k) => (v == null ? v : v[k]), scope));
+const fill = (text, scope) => text.replace(HOLE, (m, p) => { const v = look(p, scope); return v == null ? '' : v; });
+function kids(node, scope, out) { node.childNodes.forEach((c) => build(c, scope, out)); }
+function build(node, scope, out) {
+  if (node.nodeType === 3) return void out.appendChild(document.createTextNode(fill(node.nodeValue, scope)));
+  if (node.nodeType !== 1) return;
+  if (node.localName === 'sc-if') return void (look(node.getAttribute('value').match(WHOLE)[1], scope) && kids(node, scope, out));
+  if (node.localName === 'sc-for') {
+    const list = look(node.getAttribute('list').match(WHOLE)[1], scope) || [];
+    return void list.forEach((item, i) => { const s = Object.create(scope); s[node.getAttribute('as')] = item; s.$index = i; kids(node, s, out); });
+  }
+  const el = node.cloneNode(false), later = [];
+  for (const a of [...node.attributes]) {
+    const whole = a.value.match(WHOLE);
+    if (!whole) { if (a.value.includes('{{')) el.setAttribute(a.name, fill(a.value, scope)); continue; }
+    const v = look(whole[1], scope);
+    el.removeAttribute(a.name);
+    if (a.name.startsWith('on')) el.addEventListener(a.name === 'onchange' ? (el.type === 'checkbox' || el.localName === 'select' ? 'change' : 'input') : a.name.slice(2), v);
+    else if (a.name === 'checked' || a.name === 'disabled') el[a.name] = !!v;
+    else if (a.name === 'value') later.push(() => { el.value = v == null ? '' : v; });
+    else el.setAttribute(a.name, String(v));
+  }
+  kids(node, scope, el);
+  later.forEach((f) => f());
+  out.appendChild(el);
+}
+let component, template;
+function render() {
+  const frame = document.getElementById('frame'), active = document.activeElement;
+  const focus = active && active.id && frame.contains(active) ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+  const scroll = [...frame.querySelectorAll('.scroll, [role=dialog]')].map((e) => e.scrollTop);
+  frame.replaceChildren();
+  kids(template.content, component.renderVals(), frame);
+  [...frame.querySelectorAll('.scroll, [role=dialog]')].forEach((e, i) => { e.scrollTop = scroll[i] || 0; });
+  if (focus) { const el = document.getElementById(focus.id); if (el) { el.focus(); try { el.setSelectionRange(focus.start, focus.end); } catch (e) {} } }
+}
+class DCLogic { constructor() { this.props = {}; } setState(next) { Object.assign(this.state, next); render(); } }
+
+const SCENE = FRAME.scene, PHONE = FRAME.size === 'phone';
+const CONNS = [
+  { id: 'lake', name: 'Lago de Datos Norte', type: 'S3', files: true, dbs: ['lago-norte'] },
+  { id: 'retail', name: 'Tienda en Línea', type: 'PostgreSQL', dbs: ['tienda'] },
+  { id: 'fin', name: 'Contabilidad', type: 'PostgreSQL', dbs: ['contabilidad'] },
+  { id: 'central', name: 'Servidor Central', type: 'PostgreSQL', def: 'produccion', dbs: ['analitica','catalogo','clientes','compras','facturacion','inventario','logistica','mantenimiento','nomina','postgres','produccion','reportes','seguridad','ventas'] },
+  { id: 'snow', name: 'Almacén Analítico', type: 'Snowflake', dbs: ['ANALITICA', 'CRUDO'] },
+];
+const PROBLEMS = [
+  { id: 'erp', name: 'ERP Finanzas', type: 'MySQL', dbs: ['finanzas'], status: 'failed' },
+  { id: 'docs', name: 'Archivo compartido', type: 'Azure Blob', files: true, dbs: ['archivo'], status: 'nolist' },
+];
+const SAMPLE = {
+  ventas: [['clientes','48.2K',14],['pedidos','310K',18],['pedido_lineas','1.2M',11],['productos','3.9K',22],['categorias','64',6],['tiendas','120',15],['devoluciones','9.7K',12],['promociones','410',10],['pagos','305K',13],['envios','288K',16],['vendedores','850',9],['v_pedidos_mensuales','—',8]],
+  inventario: [['almacenes','18',9],['existencias','72K',7],['movimientos','2.4M',12],['conteos','5.1K',8],['traslados','14K',10],['ordenes_compra','22K',15],['pedidos_proveedor','31K',12],['proveedores','640',17]],
+  admin: [['bitacora','—',7],['parametros','45',5],['tareas','130',9],['roles','4',3],['usuarios','26',10]],
+  cargas: [['archivos','1.8K',6],['ejecuciones','920',8]],
+};
+const OTHER = { public: [['clientes','12.4K',14],['pedidos','88.1K',11],['pedido_detalle','301K',8],['productos','640',16]], staging: [['lotes_carga','212',6],['errores_carga','37',9]] };
+const schemasOf = (c, db) => (c.id === 'central' && db === 'produccion' ? SAMPLE : OTHER);
+const n = (v, one, many) => v + ' ' + (v === 1 ? one : many);
+const NEWCONN = { id: 'ventas', name: 'Ventas Monterrey', type: 'PostgreSQL', dbs: ['ventas', 'inventario', 'postgres'], isNew: true };
+class Component extends DCLogic {
+  state = { screen: 'source', conn: null, db: null, sel: {}, open: {}, q: '', dbq: '', gq: '', sheet: false, dialog: false, tested: false, added: null,
+    form: { name: 'Ventas Monterrey', type: 'PostgreSQL', host: 'db.ventas.example.com', port: '5432', db: '', user: 'maria.lopez', pass: 'secreto-demo' } };
+  init() {
+    if (this.conns) return;
+    this.conns = CONNS.slice();
+    const mk = (cid, db, s, t) => { const c = CONNS.find((x) => x.id === cid); return [[cid, db, s, t].join('|'), { conn: cid, name: t, path: c.name + ' · ' + db + ' / ' + s }]; };
+    const picks = [mk('central','produccion','ventas','clientes'), mk('central','produccion','ventas','pedidos'), mk('central','produccion','ventas','pedido_lineas'), mk('central','produccion','inventario','existencias'), mk('central','produccion','inventario','pedidos_proveedor')];
+    const both = picks.concat([mk('retail','tienda','public','clientes'), mk('retail','tienda','public','pedidos')]);
+    const inCentral = { screen: 'tables', conn: 'central', db: 'produccion' }, inRetail = { screen: 'tables', conn: 'retail', db: 'tienda' };
+    const scenes = {
+      source: {}, database: { screen: 'database', conn: 'central' },
+      tables: { ...inCentral, sel: Object.fromEntries(picks), open: { 'central|produccion|inventario': true } },
+      search: { ...inCentral, sel: Object.fromEntries(picks), q: 'pedido' },
+      second: { sel: Object.fromEntries(picks) },
+      multi: { ...inRetail, sel: Object.fromEntries(both) },
+      sheet: { ...inRetail, sel: Object.fromEntries(both), sheet: true },
+      global: { gq: 'pedido', sel: Object.fromEntries(picks.slice(0, 2)) },
+      dialog: { dialog: true, tested: true, sel: Object.fromEntries(picks) },
+      added: { screen: 'database', conn: 'ventas', added: 'ventas', sel: Object.fromEntries(picks) },
+      problems: {}, empty: {},
+    };
+    if (SCENE === 'added') this.conns.push(NEWCONN);
+    if (SCENE === 'problems') this.conns = this.conns.concat(PROBLEMS.map((p) => ({ ...p })));
+    if (SCENE === 'empty') this.conns = [];
+    Object.assign(this.state, scenes[SCENE] || {});
+  }
+  row(c, db, s, t) {
+    const k = [c.id, db, s, t[0]].join('|');
+    const sel = this.state.sel;
+    return {
+      id: 'cb-' + k.replace(/[^a-zA-Z0-9]/g, '-'), name: t[0], rows: t[1] === '—' ? (PHONE ? '' : 'rows not reported') : t[1] + ' rows', cols: t[2] + ' columns',
+      path: c.name + ' · ' + db + ' / ' + s, checked: !!sel[k],
+      toggle: () => { const next = { ...this.state.sel }; if (next[k]) delete next[k]; else next[k] = { conn: c.id, name: t[0], path: c.name + ' · ' + db + ' / ' + s }; this.setState({ sel: next }); },
+    };
+  }
+  renderVals() {
+    this.init();
+    const st = this.state, sel = st.sel, keys = Object.keys(sel), conns = this.conns;
+    const conn = conns.find((c) => c.id === st.conn) || null;
+    const chosenIn = (prefix) => keys.filter((k) => k.startsWith(prefix)).length;
+    const cards = conns.map((c) => {
+      const chosen = chosenIn(c.id + '|');
+      const unit = c.files ? ['bucket', 'buckets'] : ['database', 'databases'];
+      const note = c.status === 'failed' ? 'The last test failed. Tap to test again.' : c.status === 'nolist' ? 'Knecta cannot list its tables yet.' : c.isNew ? 'Added just now' : '';
+      return { name: c.name, isFiles: !!c.files, isDb: !c.files, sub: c.status ? c.type : c.type + ' · ' + n(c.dbs.length, unit[0], unit[1]), hasChosen: chosen > 0, chosen: chosen + ' selected',
+        hasNote: !!note, note, noteColor: c.status === 'failed' ? '#f87171' : c.isNew ? '#4ade80' : '#a0aabb', off: c.status === 'nolist', opacity: c.status === 'nolist' ? 0.6 : 1,
+        pick: () => { c.status = null; this.setState(c.dbs.length === 1 ? { screen: 'tables', conn: c.id, db: c.dbs[0], q: '', sheet: false, added: null } : { screen: 'database', conn: c.id, dbq: '', sheet: false, added: null }); } };
+    });
+    const dbq = st.dbq.toLowerCase();
+    const dbRows = conn ? conn.dbs.filter((d) => d.toLowerCase().includes(dbq)).map((d) => { const chosen = chosenIn(conn.id + '|' + d + '|'); return { name: d, isDefault: d === conn.def, hasChosen: chosen > 0, chosen: chosen + ' selected', pick: () => this.setState({ screen: 'tables', db: d, q: '' }) }; }) : [];
+    const q = st.q.toLowerCase();
+    let groups = [];
+    if (conn && st.db) {
+      const schemas = schemasOf(conn, st.db);
+      groups = Object.keys(schemas).map((s, i) => {
+        const all = schemas[s].map((t) => this.row(conn, st.db, s, t));
+        const tables = all.filter((t) => t.name.toLowerCase().includes(q));
+        const key = conn.id + '|' + st.db + '|' + s, chosen = all.filter((t) => t.checked).length;
+        const open = q ? true : (st.open[key] ?? i === 0), full = tables.length > 0 && tables.every((t) => t.checked);
+        return { name: s, tables, open, chev: open ? 'rotate(90deg)' : 'none', count: chosen + ' of ' + all.length, countColor: chosen ? '#fb923c' : '#a0aabb', allLabel: full ? 'Clear' : q ? 'Select matches' : 'Select all',
+          toggle: () => this.setState({ open: { ...this.state.open, [key]: !open } }),
+          all: () => { const next = { ...this.state.sel }; schemas[s].filter((t) => t[0].toLowerCase().includes(q)).forEach((t) => { const k = key + '|' + t[0]; if (full) delete next[k]; else next[k] = { conn: conn.id, name: t[0], path: conn.name + ' · ' + st.db + ' / ' + s }; }); this.setState({ sel: next, open: { ...this.state.open, [key]: true } }); } };
+      }).filter((g) => !q || g.tables.length > 0);
+    }
+    const gq = st.gq.trim().toLowerCase();
+    let globalRows = [];
+    if (gq) conns.forEach((c) => { if (c.status) return; const db = c.def || c.dbs[0], schemas = schemasOf(c, db); Object.keys(schemas).forEach((s) => schemas[s].forEach((t) => { if (t[0].toLowerCase().includes(gq) && globalRows.length < 8) globalRows.push(this.row(c, db, s, t)); })); });
+    const count = keys.length, sources = new Set(keys.map((k) => sel[k].conn)).size;
+    const selected = keys.slice().sort((a, b) => sel[a].path.localeCompare(sel[b].path)).map((k) => ({ name: sel[k].name, path: sel[k].path, removeLabel: 'Remove ' + sel[k].name, remove: () => { const next = { ...this.state.sel }; delete next[k]; this.setState({ sel: next }); } }));
+    const setF = (key) => (e) => this.setState({ form: { ...this.state.form, [key]: e.target.value }, tested: false });
+    return {
+      isSource: st.screen === 'source', isDatabase: st.screen === 'database', isTables: st.screen === 'tables', isNext: st.screen === 'next',
+      cards, dbRows, groups, globalRows, selected, hasGlobal: globalRows.length > 0, noMatch: st.screen === 'tables' && groups.length === 0, noConns: conns.length === 0,
+      connName: conn ? conn.name : '', dbName: st.db || '', q: st.q, dbq: st.dbq, gq: st.gq,
+      dbHelp: conn ? 'This login can read ' + n(conn.dbs.length, 'database', 'databases') + '.' + (conn.def ? ' The connection opens on ' + conn.def + ' by default.' : '') : '',
+      showAdded: !!conn && st.added === conn.id, addedText: conn ? conn.name + ' was saved and tested. Your earlier selection is kept.' : '',
+      count, summary: count ? (PHONE ? n(count, 'table', 'tables') : n(count, 'table', 'tables') + ' from ' + n(sources, 'source', 'sources')) : 'No tables yet', badgeBg: count ? '#fb923c' : '#a0aabb',
+      showSheet: st.sheet, noSel: count === 0, nextDisabled: count === 0, nextBg: count ? '#6cb4e8' : '#253047', nextColor: count ? '#0b1220' : '#a0aabb',
+      showDialog: st.dialog, tested: st.tested, f: st.form,
+      setName: setF('name'), setType: setF('type'), setHost: setF('host'), setPort: setF('port'), setDb: setF('db'), setUser: setF('user'), setPass: setF('pass'),
+      openDialog: () => this.setState({ dialog: true, tested: false, sheet: false }), closeDialog: () => this.setState({ dialog: false }), testConn: () => this.setState({ tested: true }),
+      saveConn: () => { const f = this.state.form, id = 'new' + this.conns.length; const dbs = f.db.trim() ? [f.db.trim()] : ['ventas', 'inventario', 'postgres']; this.conns.push({ id, name: f.name.trim() || 'New connection', type: f.type, dbs, isNew: true, files: f.type === 'S3' || f.type === 'Azure Blob' });
+        this.setState(dbs.length === 1 ? { dialog: false, screen: 'tables', conn: id, db: dbs[0], added: id, q: '' } : { dialog: false, screen: 'database', conn: id, added: id, dbq: '' }); },
+      setQ: (e) => this.setState({ q: e.target.value }), setDbq: (e) => this.setState({ dbq: e.target.value }), setGq: (e) => this.setState({ gq: e.target.value }),
+      toSource: () => this.setState({ screen: 'source', sheet: false, gq: '', added: null }), toDatabase: () => this.setState(conn && conn.dbs.length > 1 ? { screen: 'database', dbq: '' } : { screen: 'source' }),
+      toggleSheet: () => this.setState({ sheet: !this.state.sheet }), clearAll: () => this.setState({ sel: {} }), next: () => this.setState({ screen: 'next', sheet: false }),
+    };
+  }
+}
+
+let source = document.getElementById('tpl').textContent;
+for (const [k, v] of Object.entries(SIZES[FRAME.size])) source = source.split('__' + k + '__').join(v);
+template = document.createElement('template');
+template.innerHTML = source;
+component = new Component();
+render();
+const pick = document.getElementById('pick');
+FRAMES.forEach((f) => pick.add(new Option(f.title, f.id, false, f.id === FRAME.id)));
+pick.addEventListener('change', () => { location.search = '?screen=' + pick.value; });
+</script>
+</body>
+</html>
