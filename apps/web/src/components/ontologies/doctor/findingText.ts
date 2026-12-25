@@ -8,6 +8,7 @@
  * the steps of the treatment (`treatmentSteps.ts`) and the change and impact
  * (`findingImpact.ts`).
  */
+import type { JobProgressView } from '../../../types/jobProgress';
 import type {
   DoctorAffects,
   DoctorEvidence,
@@ -15,7 +16,6 @@ import type {
   DoctorFindingCode,
   DoctorLayer,
   DoctorLayerSummary,
-  DoctorProgress,
   DoctorRunSummary,
   DoctorSubject,
   TreatmentAction,
@@ -859,6 +859,19 @@ const STAGE_UNIT: Record<string, [string, string]> = {
   dry_running_metrics: ['metric', 'metrics'],
   dry_running_verified_queries: ['verified query', 'verified queries'],
 };
+
+/** The step a run is at; its counts are 0 while they are not known. */
+interface DoctorProgress {
+  stage: string;
+  done: number;
+  total: number;
+}
+
+/** Null before the first step. */
+export function currentStage(view: JobProgressView | null): DoctorProgress | null {
+  const step = view && view.status !== 'queued' ? view.steps[view.stepIndex - 1] : undefined;
+  return step ? { stage: step.key, done: step.done ?? 0, total: step.total ?? 0 } : null;
+}
 
 /** "12 of 40 relationships", "3 of 7"; '' while the total is not known. */
 export function progressText(p: DoctorProgress | null): string {

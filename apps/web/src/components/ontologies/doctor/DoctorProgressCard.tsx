@@ -1,6 +1,6 @@
 import { Box, Button, Card, LinearProgress, Typography } from '@mui/material';
 import type { DoctorLiveRun } from '../../../services/ontologyDoctor';
-import { progressText, stageText } from './findingText';
+import { currentStage, progressText, stageText } from './findingText';
 
 export interface DoctorProgressCardProps {
   live: DoctorLiveRun;
@@ -12,7 +12,7 @@ export interface DoctorProgressCardProps {
 
 /** The check-up that is running: its stage and how far it is. */
 export function DoctorProgressCard({ live, canCancel, cancelling, onCancel }: DoctorProgressCardProps) {
-  const p = live.progress;
+  const p = currentStage(live.progress);
   const known = !!p && p.total > 0;
   return (
     <Card variant="outlined" component="section" aria-label="Check-up in progress" sx={{ p: { xs: 2, sm: 3 } }}>

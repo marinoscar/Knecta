@@ -11,6 +11,7 @@ import { server } from '../../../mocks/server';
 import { render } from '../../../utils/test-utils';
 import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../../../ui';
+import type { JobProgressView } from '../../../../types/jobProgress';
 import type { DoctorFinding, DoctorOverview } from '../../../../services/ontologyDoctor';
 import { finding, overview, run } from './fixtures';
 import { DOCTOR_POLL_MS } from '../../../../hooks/useOntologyDoctor';
@@ -82,6 +83,26 @@ function serveFindings(items: DoctorFinding[] = FINDINGS) {
   );
 }
 
+/** A run at one step, with the counts of that step (0: not counted). */
+function at(key: string, done: number, total: number): JobProgressView {
+  const counts = total > 0 ? { done, total } : { done: null, total: null };
+  return {
+    kind: 'check_up_quick',
+    status: 'running',
+    percent: 10,
+    stepIndex: 1,
+    stepCount: 1,
+    steps: [{ key, state: 'running', ...counts, errorCode: null }],
+    startedAt: '2026-12-22T06:00:01Z',
+    finishedAt: null,
+    updatedAt: '2026-12-22T06:00:02Z',
+    startedBy: null,
+    errorCode: null,
+    canCancel: true,
+    canRetry: false,
+  };
+}
+
 function prepare() {
   denied = [];
   state = overview();
@@ -95,7 +116,7 @@ function prepare() {
     }),
     http.post('*/api/ontologies/:id/doctor/runs', async ({ request }) => {
       posted.push(await request.json());
-      state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'catalog', done: 1, total: 4 }, startedAt: null } });
+      state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: at('catalog', 1, 4), startedAt: null } });
       return HttpResponse.json({ data: { runId: 'run-2', status: 'queued' } }, { status: 202 });
     }),
   );
@@ -421,7 +442,7 @@ describe('Doctor tab: states', () => {
   });
 
   it('counts the items of a full stage once their number is known', async () => {
-    const live = (done: number, total: number) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'proving_relationships', done, total }, startedAt: null });
+    const live = (done: number, total: number) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: at('proving_relationships', done, total), startedAt: null });
     state = overview({ live: live(0, 0) });
     renderTab();
     const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
@@ -774,7 +795,7 @@ describe('a check-up over several connections (#648)', () => {
 });
 
 describe('Doctor tab when a poll fails (#814)', () => {
-  const live = { runId: 'run-2', tier: 'quick' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'catalog', done: 1, total: 4 }, startedAt: null };
+  const live = { runId: 'run-2', tier: 'quick' as const, trigger: 'manual' as const, status: 'running' as const, progress: at('catalog', 1, 4), startedAt: null };
   let status: number;
 
   beforeEach(() => {
