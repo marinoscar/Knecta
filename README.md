@@ -73,7 +73,7 @@ Why an ontology:
 - **Starter questions and follow-ups** are offered without extra model calls. Users can rate answers and ask for a review.
 - **Answers across connections:** code decides the split. Each connection gets its own validated read-only query, and Knecta joins the results (DuckDB) only on a declared relationship that passed its check or that a person accepted. It refuses rather than answer from one connection when the question needs two.
 - **Live activity:** while it works, the agent shows its steps and model calls, and says when a model call is slow.
-- **Diagnostics:** a portable record of each answer, with a redacted level for sharing. Chat owners download their own; administrators find and export every user's (**Administration** → **Diagnostics**, or `app data-agent diagnostics`).
+- **Diagnostics:** a portable record of each answer, with a redacted level for sharing. Chat owners download their own; administrators find and export every user's (**Administration** → **Answers**, or `app data-agent diagnostics`).
 - **Answer reviews:** for a rated or flagged answer, a reviewer can record the root cause and corrected SQL.
 
 <p align="center">
@@ -88,7 +88,7 @@ In short: a router reads the grounded context and, for a simple question, writes
 <p align="center">
   <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-admin-answers-desktop-dark.png" alt="Administrator Answers page listing questions with outcome, rating, verified state, model, tokens and duration, with filters and a Download menu" width="70%"></a>
   <br>
-  <sub>Diagnostics: every answer, ready to filter and export.</sub>
+  <sub>Answers: what people asked, ready to filter and download.</sub>
 </p>
 
 **Planned: Answers.** Diagnostics becomes Answers: read what people asked, check the answer, save the good ones as verified queries, and see quality, speed and token use. It is designed in epic [#971](https://github.com/marinoscar/knecta/issues/971) and is not built yet; see [docs/specs/ANSWERS.md](docs/specs/ANSWERS.md).

@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)) and the Answers list tab (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)). The open-answer page (ANS.6), Insights and the Settings tab are planned, as are the remaining routes; today's behaviour of the diagnostics downloads and feedback is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -29,7 +29,7 @@ It is the Administration → Diagnostics page, renamed and extended. The downloa
 
 Where a mock and an issue differ, the issue wins: the mocks leave out the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. Today only the **Answers** tab exists.
 
 ### Answers list
 
@@ -37,12 +37,14 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 
 - **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `rating=up` and `verified=no`.
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
-- **Filters:** the existing ones (period, outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column.
-- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut.
+- **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
+- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. The To verify tile clears the other list filters and sets its two; pressed again it clears them.
+- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them.
+- **Open** is hidden until the page of one answer is built (ANS.6).
 - When the history cuts the period, "History starts on {date}" is shown.
 - A question wraps to at most three lines on desktop.
 
-On a phone the list is cards.
+Below `md` (900 px), so also on a phone, the list is cards.
 
 <img src="../ux/mocks/answers/07-answers-list-phone-dark.png" alt="Answers list on a phone, as cards" width="300">
 
