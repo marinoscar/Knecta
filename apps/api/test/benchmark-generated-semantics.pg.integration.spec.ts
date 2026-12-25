@@ -285,6 +285,8 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
       llmProvider: PROVIDER,
       llmModel: MODEL,
     });
+    // #821: the generation starts and ends its run like any other, and leaves none live
+    expect(await prisma.semanticModelRun.count({ where: { status: { in: ['pending', 'planning', 'executing'] } } })).toBe(0);
     expect(status.cost!.known).toBe(true);
     expect(status.cost!.usd).toBeCloseTo((fake.calls * (IN * 2 + OUT * 10)) / 1_000_000, 9);
 
