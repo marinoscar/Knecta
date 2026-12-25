@@ -6,6 +6,8 @@ import { useLlmProvidersCrud } from '../../hooks/useLlmProvidersCrud';
 import type {
   LLMProviderInfo,
   LLMProviderDetail,
+  LlmProviderTestChecks,
+  LlmProviderTestResult,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
 } from '../../types';
@@ -29,6 +31,17 @@ const mockProviderDetail: LLMProviderDetail = {
   config: { apiKey: '***', model: 'gpt-4o' },
   createdAt: '2024-01-01T00:00:00.000Z',
   updatedAt: '2024-01-01T00:00:00.000Z',
+};
+
+const allPassed: LlmProviderTestChecks = {
+  connection: { status: 'passed' },
+  structuredOutput: { status: 'passed' },
+  toolCalling: { status: 'passed' },
+};
+const connectionFailed: LlmProviderTestChecks = {
+  connection: { status: 'failed', message: 'Invalid API key' },
+  structuredOutput: { status: 'skipped' },
+  toolCalling: { status: 'skipped' },
 };
 
 // Default MSW handlers for LLM providers
@@ -83,7 +96,7 @@ function setupDefaultHandlers() {
 
     http.post(`${API_BASE}/llm/providers/:id/test`, () => {
       return HttpResponse.json({
-        data: { success: true, message: 'Connection successful' },
+        data: { success: true, message: 'Connection successful', checks: allPassed },
       });
     }),
   );
@@ -445,12 +458,12 @@ describe('useLlmProvidersCrud', () => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      let testResult: { success: boolean; message: string } | undefined;
+      let testResult: LlmProviderTestResult | undefined;
       await act(async () => {
         testResult = await result.current.testProviderConnection('provider-1');
       });
 
-      expect(testResult).toEqual({ success: true, message: 'Connection successful' });
+      expect(testResult).toEqual({ success: true, message: 'Connection successful', checks: allPassed });
       expect(result.current.error).toBeNull();
     });
 
@@ -458,7 +471,7 @@ describe('useLlmProvidersCrud', () => {
       server.use(
         http.post(`${API_BASE}/llm/providers/:id/test`, () => {
           return HttpResponse.json({
-            data: { success: false, message: 'Invalid API key' },
+            data: { success: false, message: 'Invalid API key', checks: connectionFailed },
           });
         }),
       );
@@ -469,12 +482,36 @@ describe('useLlmProvidersCrud', () => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      let testResult: { success: boolean; message: string } | undefined;
+      let testResult: LlmProviderTestResult | undefined;
       await act(async () => {
         testResult = await result.current.testProviderConnection('provider-1');
       });
 
-      expect(testResult).toEqual({ success: false, message: 'Invalid API key' });
+      expect(testResult).toEqual({ success: false, message: 'Invalid API key', checks: connectionFailed });
+    });
+
+    it('reads the checks of the provider again after a test (#849)', async () => {
+      let tested = false;
+      server.use(
+        http.get(`${API_BASE}/llm/providers`, () =>
+          HttpResponse.json({ providers: [{ ...mockProviderInfo, lastTestChecks: tested ? allPassed : null }] }),
+        ),
+        http.post(`${API_BASE}/llm/providers/:id/test`, () => {
+          tested = true;
+          return HttpResponse.json({ data: { success: true, message: 'Connection successful', checks: allPassed } });
+        }),
+      );
+
+      const { result } = renderHook(() => useLlmProvidersCrud());
+      await waitFor(() => {
+        expect(result.current.providers[0]?.lastTestChecks).toBeNull();
+      });
+
+      await act(async () => {
+        await result.current.testProviderConnection('provider-1');
+      });
+
+      expect(result.current.providers[0].lastTestChecks).toEqual(allPassed);
     });
 
     it('throws error when test API call itself fails (network/5xx)', async () => {
