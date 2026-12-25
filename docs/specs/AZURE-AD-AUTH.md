@@ -96,7 +96,7 @@ sequenceDiagram
     BE->>BE: Validate token (nonce, iss, aud)<br/>Extract profile (OID, email, displayName)
     BE->>BE: AuthService.handleOAuthLogin()<br/>(find or create user, link identity)
     BE->>BE: Generate JWT access + refresh tokens
-    BE->>FE: 302 redirect to /auth/callback?token=...&expiresIn=...<br/>(refresh token in an HttpOnly cookie)
+    BE->>FE: 302 redirect to /auth/callback with token and expiresIn in the fragment<br/>(refresh token in an HttpOnly cookie)
     FE->>U: Store tokens, navigate to home
 ```
 
@@ -266,7 +266,7 @@ Handles the callback from Microsoft after the user authenticates. Microsoft post
 | `state` | Opaque state value, compared with the state cookie set when the sign-in started |
 | `session_state` | Microsoft session state |
 
-**Success response**: `302 Found` — redirect to `<APP_URL>/auth/callback?token=<access_jwt>&expiresIn=<seconds>`. The refresh token is set as the HttpOnly `refresh_token` cookie and is never in the URL.
+**Success response**: `302 Found` — redirect to `<APP_URL>/auth/callback#token=<access_jwt>&expiresIn=<seconds>`. The token is in the fragment, which a browser never sends to a server; the query is empty. The refresh token is set as the HttpOnly `refresh_token` cookie and is never in the URL.
 
 **Failure responses**:
 

@@ -129,7 +129,7 @@ A route can have its own default and maximum, given in its section.
 - `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below).
 
 **Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
-- Signed in: `?token=<accessToken>&expiresIn=<seconds>`, and sets the HttpOnly refresh token cookie
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
 **Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
 
@@ -161,7 +161,7 @@ These codes are fixed: text from Google or the query is never copied into the ad
 - `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below). The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
 
 **Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
-- Signed in: `?token=<accessToken>&expiresIn=<seconds>`, and sets the HttpOnly refresh token cookie
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
 **Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
 
@@ -695,7 +695,7 @@ Authorization: Bearer <token>
 | `role` | enum | No | Role to assign: `admin`, `contributor`, `viewer` (default: `viewer`) |
 | `displayName` | string | No | Display name for the user |
 
-**Response:** HTTP 302 redirect to `/auth/callback?token=<accessToken>&expiresIn=900`
+**Response:** HTTP 302 redirect to `/auth/callback#token=<accessToken>&expiresIn=900` (in the fragment, as single sign-on does)
 - Sets HttpOnly refresh token cookie (same as OAuth flow)
 - Creates user if not exists, assigns specified role
 
