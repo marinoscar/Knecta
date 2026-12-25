@@ -554,7 +554,7 @@ Rules:
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration`
 - **Authentication**: `api-key` request header (passed via `defaultHeaders`)
-- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`
+- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`; tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
 - **API version**: Query param `api-version`, default `2024-02-01`
 - **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
 - **Default model**: Uses deployment name (no separate default)
@@ -580,6 +580,22 @@ Rules:
 - **No env var fallback**: Requires a DB record
 - **No default model**: Endpoint name is required and serves as the model identifier
 - **Model override**: an agent-level or per-phase `model` names another serving endpoint. No effort control is sent; `reasoningLevel` is ignored.
+
+### Tool-calling calls (#848)
+
+Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. The scope stage of Deep research is the only caller today. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
+
+| Provider | `model` | `withoutReasoning` |
+|---|---|---|
+| OpenAI, an effort is sent | Responses API (`/v1/responses`) with `tools` and `reasoning.effort` | Chat Completions with `reasoning_effort: none` |
+| OpenAI, no effort (such as `gpt-4o`) | Chat Completions | none |
+| Azure OpenAI, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
+| Azure OpenAI, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
+| Anthropic, Snowflake Cortex, Databricks | as `getPhaseModels` | none |
+
+- The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
+- **Nothing is stored at the provider.** The Responses API stores responses unless told otherwise; Chat Completions does not. These calls send `store: false` and `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
+- An Azure OpenAI deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
 
 ### Reasoning summaries and the call time limit (DA5.1)
 
@@ -993,6 +1009,7 @@ Unit tests should cover:
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`
   - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic includes `thinking` param; no reasoning when not set
+  - `getToolCallingModel()`: Responses API with an effort (OpenAI, Azure OpenAI by API version), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
   - `getDefaultProvider()`: returns DB default when available, falls back to `LLM_DEFAULT_PROVIDER` env var
   - Snowflake Cortex: `baseURL` constructed correctly from account identifier
   - Databricks: `modelName` set to endpoint name, `baseURL` to workspace serving-endpoints URL

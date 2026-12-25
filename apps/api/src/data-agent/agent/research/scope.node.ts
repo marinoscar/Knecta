@@ -17,11 +17,14 @@ import { deriveStatus, type MappingStatus } from '../../../ontologies/business/m
 import { ResearchBudgetStopError } from './budget';
 import type { EmitFn } from '../graph';
 import type { CannotAnswerArtifact, CannotAnswerConcept } from '../types';
+import type { ToolCallingModel } from '../../../llm/llm.service';
+import { isToolCallShapeError } from '../../../llm/tool-calling-errors';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { extractTextContent } from '../utils/content-extractor';
 import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import { noDataYetSentence } from '../utils/result-caveats';
+import { ResearchBudgetStopError } from './budget';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { cut } from './tools/concept-tool-format';
 import {
@@ -36,6 +39,7 @@ import {
 } from './prompts/scope.prompt';
 import type {
   ConceptStatus,
+  ConceptToolsUnavailable,
   ResearchAlternative,
   ResearchBrief,
   ResearchBriefConcept,
@@ -130,8 +134,10 @@ export const ResearchBriefOutputSchema = z.object({
 export type ResearchBriefOutput = z.infer<typeof ResearchBriefOutputSchema>;
 
 export interface ResearchScopeDeps {
-  /** The `research_scope` phase model (`resolveGraphModels(...).researchScope`): `bindTools` for the loop, `withStructuredOutput` for the brief. */
+  /** The `research_scope` phase model (`resolveGraphModels(...).researchScope`): `withStructuredOutput` for the brief. */
   llm: any;
+  /** The same phase's clients for the tool loop (`researchScopeTools`, #848): `bindTools`. */
+  toolLlm: ToolCallingModel;
   emit: EmitFn;
   tracer: DataAgentTracer;
   /** The run's ontology (the chat's). */
@@ -188,6 +194,8 @@ export interface ResearchScopeResult {
   /** Caveats of the stage (exploration cut at a cap, search failed, sub-questions cut): the report lists them. */
   caveats: string[];
   error?: string;
+  /** Set when no concept tool could run (#848); stored at `metadata.research.scope`. */
+  toolsUnavailable?: ConceptToolsUnavailable;
   /** Every concept tool call, names and outcomes only (no search text, no description). */
   toolCalls: ConceptToolCallRecord[];
   /** Model calls the stage made (loop turns and brief attempts); count against `maxLlmCalls`. */
@@ -482,13 +490,21 @@ function unplannedBrief(question: string, toolCalls: number): ResearchBrief {
 
 /** Build the scope stage of one research run. */
 export function createResearchScopeNode(deps: ResearchScopeDeps) {
-  const { llm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
+  const { llm, toolLlm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
 
   return async (input: ResearchScopeInput): Promise<ResearchScopeResult> => {
     const startedAt = Date.now();
     let tokensUsed = { prompt: 0, completion: 0, total: 0 };
     let llmCalls = 0;
+    let toolsFallback = false;
+    let toolsUnavailable: ConceptToolsUnavailable | undefined;
     const caveats: string[] = [];
+    const conceptToolsUnavailable = (code: ConceptToolsUnavailable['code']) => {
+      toolsUnavailable = { code };
+      caveats.push(
+        `The business concepts could not be explored (code: ${code}); the brief was written from the starting concepts only.`,
+      );
+    };
     const records: ConceptToolCallRecord[] = [];
     const budget = createConceptToolBudget(limits.maxConceptToolCalls);
 
@@ -497,6 +513,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     const finish = (result: Omit<ResearchScopeResult, 'toolCalls' | 'llmCalls' | 'tokensUsed' | 'durationMs' | 'caveats'> & { caveats?: string[] }): ResearchScopeResult => {
       const full: ResearchScopeResult = {
         ...result,
+        ...(result.brief && toolsFallback ? { brief: { ...result.brief, toolsFallback: 'no_reasoning' as const } } : {}),
+        ...(toolsUnavailable ? { toolsUnavailable } : {}),
         caveats: [...caveats, ...(result.caveats ?? [])],
         toolCalls: records,
         llmCalls,
@@ -508,6 +526,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       emit({ type: 'phase_complete', phase: 'research_scope' });
       logger.log(
         `Research scope ontology=${ontologyId} outcome=${full.outcome} toolCalls=${budget.used}/${budget.max} ` +
+          (toolsUnavailable ? `toolsUnavailable=${toolsUnavailable.code} ` : '') +
           `llmCalls=${llmCalls} concepts=${full.brief?.concepts.length ?? 0} subQuestions=${full.brief?.subQuestions.length ?? 0} ` +
           `dropped=${full.brief?.dropped.concepts ?? 0}/${full.brief?.dropped.subQuestions ?? 0} durationMs=${full.durationMs}`,
       );
@@ -604,8 +623,11 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     });
     const toolsByName = new Map(tools.map((t) => [t.name, t]));
 
-    if (budget.max > 0 && typeof llm?.bindTools === 'function') {
-      const bound = llm.bindTools(tools);
+    if (budget.max > 0 && typeof toolLlm.model?.bindTools !== 'function') {
+      conceptToolsUnavailable('tools_not_supported');
+    } else if (budget.max > 0) {
+      let bound = toolLlm.model.bindTools!(tools);
+      let retriedWithoutReasoning = false;
       const messages: BaseMessage[] = [
         new SystemMessage(buildResearchScopePrompt(promptInput)),
         new HumanMessage(input.question),
@@ -623,9 +645,14 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         let turnTrace: { toolCalls?: Array<{ name: string; args: Record<string, unknown> }> };
         try {
           const traced = await tracer.trace<AIMessage>(
-            { phase: 'research_scope', purpose: 'research_scope', structuredOutput: false },
+            {
+              phase: 'research_scope',
+              purpose: 'research_scope',
+              structuredOutput: false,
+              ...(retriedWithoutReasoning ? { reasoningEffort: 'none' } : {}),
+            },
             messages,
-            (options) => bound.invoke(messages, options),
+            (options) => bound.invoke(messages, options) as Promise<AIMessage>,
             namesOnly,
           );
           response = traced.response;
@@ -636,11 +663,27 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           if (isLlmTimeoutError(error)) throw error;
           // The run's time, a cap or "Answer now" ended it (#847): the brief call below ends the same way
           if (error instanceof ResearchBudgetStopError) break;
-          caveats.push('Concept exploration stopped after a model error; the brief was written with what was found.');
+          // Tools refused together with the reasoning effort: once per run, the loop starts again without one (#848)
+          if (turns === 1 && !retriedWithoutReasoning && toolLlm.withoutReasoning?.bindTools && isToolCallShapeError(error)) {
+            retriedWithoutReasoning = true;
+            bound = toolLlm.withoutReasoning.bindTools(tools);
+            turns = 0;
+            continue;
+          }
+          if (budget.used === 0) {
+            const notSupported = turns === 1 && (retriedWithoutReasoning || isToolCallShapeError(error));
+            conceptToolsUnavailable(notSupported ? 'tools_not_supported' : 'model_error');
+          } else {
+            caveats.push('Concept exploration stopped after a model error (code: model_error); the brief was written with what was found.');
+          }
           logger.warn(`Research scope tool loop call failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
           break;
         }
         llmCalls += 1;
+        if (retriedWithoutReasoning && !toolsFallback) {
+          toolsFallback = true;
+          caveats.push('The model does not accept tools together with reasoning; the business concepts were explored without reasoning.');
+        }
         tokensUsed = mergeTokenUsage(tokensUsed, extractTokenUsage(response));
         const calls = response.tool_calls ?? [];
         if (calls.length === 0) break;

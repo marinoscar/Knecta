@@ -264,6 +264,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       stages.scope ??
       createResearchScopeNode({
         llm: models.researchScope,
+          toolLlm: models.researchScopeTools,
         emit,
         tracer: budget.wrapTracer(g.tracer),
         ontologyId,

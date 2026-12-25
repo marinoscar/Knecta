@@ -158,4 +158,48 @@ describe('LlmService per-phase models', () => {
       expect(info.sql.reasoningEffort).toBeNull();
     });
   });
+
+  describe('getToolCallingModel (#848)', () => {
+    const bothParams = (m: any) => ({ responses: m.useResponsesApi, effort: m.reasoning?.effort });
+
+    it('OpenAI: the Responses API with the phase effort, and a fallback without reasoning', async () => {
+      const { model, withoutReasoning } = await service.getToolCallingModel('openai', undefined, 'research_scope');
+      expect(bothParams(model)).toEqual({ responses: true, effort: 'medium' });
+      expect(bothParams(withoutReasoning)).toEqual({ responses: false, effort: 'none' });
+      // The phase's own model, which writes the brief, is as before
+      const { models } = await service.getPhaseModels('openai', undefined);
+      expect(bothParams(models.research_scope)).toEqual({ responses: false, effort: 'medium' });
+    });
+
+    it('takes the phase and the client options from the caller', async () => {
+      const config: LlmModelConfig = { phases: { research_reflect: { model: 'gpt-6.3-astra', reasoningLevel: 'high' } } };
+      const { model } = await service.getToolCallingModel('openai', config, 'research_reflect', { maxRetries: 0, timeoutMs: 5000 });
+      expect(model).toMatchObject({ model: 'gpt-6.3-astra', timeout: 5000, reasoning: { effort: 'high' } });
+    });
+
+    it('OpenAI without an effort: Chat Completions, no fallback', async () => {
+      const { model, withoutReasoning } = await service.getToolCallingModel('openai', { model: 'gpt-4o' }, 'research_scope');
+      expect(bothParams(model)).toEqual({ responses: false, effort: undefined });
+      expect(withoutReasoning).toBeNull();
+    });
+
+    it('Azure OpenAI: the Responses API only when the API version has it', async () => {
+      const before = await service.getToolCallingModel('azure_openai', undefined, 'research_scope');
+      expect(bothParams(before.model)).toEqual({ responses: false, effort: 'medium' });
+      expect(bothParams(before.withoutReasoning)).toEqual({ responses: false, effort: 'none' });
+
+      dbConfigs.azure_openai.apiVersion = '2025-04-01-preview';
+      const after = await service.getToolCallingModel('azure_openai', undefined, 'research_scope');
+      expect(bothParams(after.model)).toEqual({ responses: true, effort: 'medium' });
+      expect((after.model as any).clientConfig.baseURL).toBe('https://example.openai.azure.com/openai');
+      expect((after.withoutReasoning as any).clientConfig.baseURL).toBe('https://example.openai.azure.com/openai/deployments/prod-deploy');
+    });
+
+    it.each(['anthropic', 'databricks'])('%s: the same client as the phase, no fallback', async (provider) => {
+      const { model, withoutReasoning } = await service.getToolCallingModel(provider, undefined, 'research_scope');
+      const { models } = await service.getPhaseModels(provider, undefined);
+      expect(JSON.stringify((model as any).invocationParams({}))).toBe(JSON.stringify((models.research_scope as any).invocationParams({})));
+      expect(withoutReasoning).toBeNull();
+    });
+  });
 });

@@ -162,12 +162,12 @@ export class DataAgentTracer {
   } {
     const info = this.phaseInfo?.[phaseForTrace(input)] ?? this.phaseInfo?.default;
     if (!info) {
-      return { model: this.model, temperature: this.temperature, reasoningEffort: null };
+      return { model: this.model, temperature: this.temperature, reasoningEffort: input.reasoningEffort ?? null };
     }
     return {
       model: info.model || this.model,
       temperature: info.temperature,
-      reasoningEffort: info.reasoningEffort,
+      reasoningEffort: input.reasoningEffort !== undefined ? input.reasoningEffort : info.reasoningEffort,
     };
   }
 

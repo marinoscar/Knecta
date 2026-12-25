@@ -12,7 +12,7 @@ import {
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { ExecutorCombineConfig } from './nodes/executor.node';
-import { PhaseModelMap, resolveGraphModels } from './phase-models';
+import { PhaseModelMap, ToolModelMap, resolveGraphModels } from './phase-models';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
@@ -29,6 +29,8 @@ export interface DataAgentGraphDeps {
   structuredLlm: any;
   /** Model per phase (DA2.9). When set, nodes take their phase's model instead of llm / structuredLlm. */
   phaseModels?: Partial<PhaseModelMap> | null;
+  /** Models of the phases that bind function tools (#848): Deep research only. */
+  toolModels?: ToolModelMap | null;
   neoOntologyService: any;
   /** Join path resolver (DA2.5); the grounding phase resolves each step's join tree with it. */
   joinPathResolver: any;

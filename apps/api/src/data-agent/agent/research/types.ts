@@ -91,6 +91,17 @@ export interface ResearchBrief {
   dropped: { concepts: number; subQuestions: number };
   /** Concept tool calls the scope stage used (counted against `maxConceptToolCalls`). */
   toolCalls: number;
+  /** The concept tools ran without a reasoning effort: the provider refused tools with one (#848). */
+  toolsFallback?: 'no_reasoning';
+}
+
+/**
+ * Why the scope stage could not explore the business concepts (#848):
+ * `tools_not_supported` when the model cannot call tools as requested, not
+ * even without reasoning; `model_error` for any other failed model call.
+ */
+export interface ConceptToolsUnavailable {
+  code: 'tools_not_supported' | 'model_error';
 }
 
 /** Why Locate marks a sub-question `not_answerable` (it is then not run). */
@@ -504,6 +515,8 @@ export interface MessageResearchMetadata {
   droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
   /** The scope stage's outcome. */
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  /** Present when the concept tools could not run at all (#848). */
+  scope?: { toolsUnavailable: ConceptToolsUnavailable };
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;
 }
