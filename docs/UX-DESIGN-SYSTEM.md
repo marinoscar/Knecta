@@ -1135,6 +1135,19 @@ Never colour a status any other way. A new backend status is added to the table 
 
 `{ error: string | null; onRetry?: () => void; onClose?: () => void }`. An error `Alert` with `role="alert"`, bottom margin 16 px, and a **Retry** button when `onRetry` is given. Renders nothing for `null`. Every failed load or mutation uses it. No raw `Alert`s in pages.
 
+**What a failed request says** (`services/http.ts`). The banner shows the `ApiError`'s message, never the browser's own text:
+
+| Failure (`ApiError.kind`) | Sentence |
+|---|---|
+| No answer: the request was rejected or its body broke off (`network`) | "Knecta could not be reached. Check your connection and try again." |
+| 502, 503 or 504 with no JSON `code` (`unavailable`), or the request's time limit ran out (`timeout`) | "Knecta did not answer in time. It may still be working; try again in a moment." |
+| A success whose body is not JSON (`http`) | "Knecta sent an answer this page could not read. Reload the page and try again." |
+| Any other error answer that gives no message (`http`; a 401 says "Unauthorized") | "Knecta could not complete the request. Try again in a moment." |
+
+A JSON error answer keeps its own message and code. A `GET` that got no answer is sent once more after 500 ms; no other method is.
+
+A new request, including a stream, upload or download, goes through `api` or `fetchWithSession` (with `errorFromResponse` for a non-2xx response), never a raw `fetch`: they give these errors and refresh the session on a 401.
+
 ### 8.7 `ListSkeleton` / `CardSkeleton`
 
 `{ rows?: number }` (default 3). `role="status" aria-label="Loading" aria-busy="true"`. `ListSkeleton` draws 48 px rounded bars; `CardSkeleton` draws outlined cards with three text lines.
