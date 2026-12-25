@@ -175,7 +175,7 @@ All components served from the same base URL via Nginx reverse proxy:
 |------|-----------|---------|
 | `/` | Frontend (React) | User interface |
 | `/api/*` | Backend (NestJS) | REST API |
-| `/api/docs` | Swagger UI | API documentation |
+| `/api/docs` | API reference (Scalar API Reference, served by the API) | API documentation |
 | `/api/openapi.json` | OpenAPI spec | Machine-readable API schema |
 
 **Benefits**: No CORS complexity, simplified cookie handling, unified deployment.
@@ -1622,7 +1622,7 @@ docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:se
 # 5. Access application
 # UI: http://localhost:8319
 # API: http://localhost:8319/api
-# Swagger: http://localhost:8319/api/docs
+# API reference: http://localhost:8319/api/docs
 ```
 
 ### 14.2 Database Changes
@@ -1685,7 +1685,7 @@ cd apps/web && npm run typecheck
 | Service | URL |
 |---------|-----|
 | Application | http://localhost:8319 |
-| Swagger UI | http://localhost:8319/api/docs |
+| API reference | http://localhost:8319/api/docs |
 | Uptrace | http://localhost:14318 |
 | PostgreSQL | External server (`POSTGRES_HOST`, `POSTGRES_PORT`) |
 

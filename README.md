@@ -272,7 +272,7 @@ The application is then at **http://localhost:8319**. Snowflake Cortex and Datab
 | Service | URL |
 |---------|-----|
 | Application | http://localhost:8319 |
-| API Docs (Swagger) | http://localhost:8319/api/docs |
+| API reference | http://localhost:8319/api/docs |
 | Neo4j Browser (development) | http://localhost:7474 |
 
 ## Tech Stack

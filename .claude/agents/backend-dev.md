@@ -35,7 +35,7 @@ apps/api/
 
 1. **API-First**: All business logic resides in the API layer
 2. **Security by Default**: All endpoints require authentication unless explicitly marked public
-3. **Same-Origin Hosting**: API served at `/api`, Swagger at `/api/docs`
+3. **Same-Origin Hosting**: API served at `/api`, API reference at `/api/docs`
 
 ## API Response Standards
 

@@ -127,12 +127,12 @@ export function printServiceUrls(includeOtel: boolean = false): void {
   const rows: Array<[string, string]> = [
     ['App', 'http://localhost:8319'],
     ['API', 'http://localhost:8319/api'],
-    ['Swagger', 'http://localhost:8319/api/docs'],
+    ['API reference', 'http://localhost:8319/api/docs'],
     ['Health', 'http://localhost:8319/api/health/live'],
   ];
   if (includeOtel) rows.push(['Uptrace', 'http://localhost:14318']);
   blank();
-  for (const [label, url] of rows) console.log(field(label, c.info(url)));
+  for (const [label, url] of rows) console.log(field(label.padEnd(13), c.info(url)));
   blank();
 }
 
