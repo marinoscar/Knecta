@@ -336,7 +336,12 @@ export class LlmProviderService {
       where: { enabled: true },
       select: { id: true, lastTestedAt: true, lastTestResult: true, lastTestMessage: true, lastTestChecks: true },
     });
-    return new Map(records.map(({ id, ...lastTest }) => [id, lastTest]));
+    return new Map(
+      records.map(({ id, lastTestedAt, lastTestResult, lastTestMessage, lastTestChecks }) => [
+        id,
+        { lastTestedAt, lastTestResult, lastTestMessage, lastTestChecks: lastTestChecks ?? null },
+      ]),
+    );
   }
 
   /**
