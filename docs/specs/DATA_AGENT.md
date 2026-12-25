@@ -199,7 +199,7 @@ sequenceDiagram
 
 Grounding turns a question into a **context pack**: the small, complete set of ontology objects the LLM phases need. It makes no LLM call. The only network calls are one embedding request, Neo4j reads and PostgreSQL reads. Code: `apps/api/src/ontologies/grounding/grounding.service.ts`.
 
-`DataAgentAgentService.executeAgent` calls `GroundingService.buildContextPack(ontologyId, question, previousMessages, preferences, options)` before the graph is built. If the ontology has no datasets at all (`ontologyDatasetCount === 0`) the run ends with `error: 'no_datasets'`.
+`DataAgentAgentService.executeAgent` calls `GroundingService.buildContextPack(ontologyId, question, previousMessages, preferences, options)` before the graph is built. For a reply to a clarification, `question` is the original question plus the reply (section 10). If the ontology has no datasets at all (`ontologyDatasetCount === 0`) the run ends with `error: 'no_datasets'`.
 
 ### Retrieval
 
@@ -746,14 +746,24 @@ The Planner decides whether the question builds on the previous answer (`followU
 Before running queries, the Planner may decide the question is critically ambiguous and ask. It returns `shouldClarify: true` and up to 3 `clarificationQuestions`, each `{ question, assumption }`. It should ask only when the ambiguity changes which datasets, metrics or interpretation the answer uses and cannot be resolved from the conversation, the schemas or the user's preferences. Reasonable defaults ("top customers": by revenue, last 12 months) are applied without asking.
 
 1. The graph ends after the Planner. `executeAgent` stores the assistant message with status `clarification_needed` and the questions in `metadata.clarificationQuestions`, and emits `clarification_requested` followed by `message_complete`.
-2. The web UI shows a `ClarificationCard`. The user either answers (a new message with the original question and the answers) or proceeds with the assumptions (a new message with the original question and the assumptions).
-3. A conversation has at most 3 clarification rounds: once the chat holds 3 clarification messages, the Planner is forced to proceed even if it would ask again.
+2. The web UI shows a `ClarificationCard`. The user either answers (a new message with the original question, then `Clarification:` and the answers) or proceeds with the assumptions (the original question, then `Proceed with these assumptions:` and the assumptions). A message holds one marker, however many rounds came before. The user can also type a reply in the chat box, with no marker.
+3. A question has at most 3 clarification rounds in a row: at round 3 the Planner is forced to proceed even if it would ask again. An answer ends the chain, and the next question starts at 0.
+
+**The question of a reply (#850).** A reply such as "ship date" or "Use your assumptions." means nothing on its own, so `executeAgent` resolves the question once, in code (`resolveQuestion`, `agent/conversation/resolve-question.ts`, no model call), for both modes. Grounding, the graph (`userQuestion`) and the Deep research run all work on the result.
+
+- **What is a reply.** The message right after a clarification. So is the same reply sent again after its answer failed (failed answers are not in the history), and a message with a marker that repeats an earlier reply ("Investigate further"). A message that follows an answer, or a new question after a failure, is not a reply and is used unchanged.
+- **The original question** is the user message before the first clarification of the chain, without the markers that older chats nested in it.
+- **The resolved question** is the original question, then one paragraph per round: `Clarification: <answer>`, or `Assumptions to use: <assumptions>` when the user proceeded. The replies of earlier rounds are kept.
+- **Proceeding.** Besides the button, a short reply with no content of its own proceeds with the assumptions: "use your assumptions", "go ahead", "your call", "yes", "usa tus supuestos", "adelante" (the list is `PROCEED_PHRASES` and `AGREEMENT` in `utils/clarification-preferences.ts`). "Yes, the ship date" and one line per question are answers. A bare agreement ("yes", "sí", "ok") proceeds only when no pending question can be answered yes or no; otherwise ("Should cancelled orders be included?") it is the answer, because the assumption may be the opposite. The preference capture follows the same decision.
+- **Stored.** `metadata.resolvedQuestion` is `{ isReply, rounds }`, never the text. `turnSummary.question` is the original question.
+
+MCP `ask_question` starts a new chat for each call, so it never replies to a clarification: the client asks again with the full question.
 
 ### Preferences
 
 Preferences are key and value pairs the Planner and Explainer prompts receive, so stated conventions ("default time window: last 12 months") stop triggering questions. They are stored in `data_agent_preferences` (`userId`, `ontologyId` nullable, `key`, `value`, `source` `manual`, `auto_captured` or `auto_assumed`; unique on `userId, ontologyId, key`). A global preference has `ontologyId` null; an ontology-scoped one overrides a global one with the same key (`getEffectivePreferences`).
 
-When the user replies to a clarification, the agent can save what they decided. Capture happens only on the turn that replies to the clarification, that is, when the assistant message immediately before the user's message has status `clarification_needed`; later turns never re-capture. The value is the user's answer, parsed from the reply: the text after the `Clarification:` marker, or the whole message when the user types a free reply. With several questions, numbered answers (`1. x`, `2) y`) or one line per question map to the questions in order; otherwise every question gets the whole answer. Such preferences have `source: 'auto_captured'`. If the user clicks "Proceed with these assumptions", each question's stated assumption is stored with `source: 'auto_assumed'`, so the UI can tell an answer from a default. The global preference `auto_capture_mode` decides:
+When the user replies to a clarification, the agent can save what they decided. Capture happens only on the turn that replies to the clarification, that is, when the assistant message immediately before the user's message has status `clarification_needed`; later turns never re-capture. The value is the user's answer, parsed from the reply: the text after the last `Clarification:` marker, or the whole message when the user types a free reply. With several questions, numbered answers (`1. x`, `2) y`) or one line per question map to the questions in order; otherwise every question gets the whole answer. Such preferences have `source: 'auto_captured'`. If the user clicks "Proceed with these assumptions" or types a reply that only proceeds, each question's stated assumption is stored with `source: 'auto_assumed'`, so the UI can tell an answer from a default. The global preference `auto_capture_mode` decides:
 
 | Value | Behaviour |
 |---|---|
@@ -871,6 +881,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
+| `resolvedQuestion` | `isReply`, `rounds`: whether the message replied to a clarification, and the rounds of its chain; never the text (section 10, #850) | new |
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |

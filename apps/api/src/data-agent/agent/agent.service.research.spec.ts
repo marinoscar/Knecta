@@ -135,10 +135,13 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
+  let prisma: ReturnType<typeof createMockPrismaService>;
+  let grounding: { buildContextPack: jest.Mock };
 
   beforeEach(async () => {
     storedSettings = {}; // default settings
-    const prisma = createMockPrismaService();
+    prisma = createMockPrismaService();
+    grounding = { buildContextPack: jest.fn().mockResolvedValue(pack) };
     prisma.dataChat.findFirst.mockResolvedValue(chat as any);
     prisma.dataChatMessage.findMany.mockResolvedValue([] as any);
     dataAgentService = {
@@ -186,7 +189,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         DataAgentAgentService,
         { provide: PrismaService, useValue: prisma },
         { provide: LlmService, useValue: llm },
-        { provide: GroundingService, useValue: { buildContextPack: jest.fn().mockResolvedValue(pack) } },
+        { provide: GroundingService, useValue: grounding },
         { provide: JoinPathResolverService, useValue: { getTopology: jest.fn().mockResolvedValue({ datasets: ['orders'], edges: [] }) } },
         { provide: NeoOntologyService, useValue: { listDatasets: jest.fn().mockResolvedValue([{ name: 'orders' }]) } },
         { provide: DiscoveryService, useValue: {} },
@@ -277,6 +280,39 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       graphVersion: 1,
     });
     expect(JSON.stringify(events.filter((e) => e.type !== 'message_complete'))).not.toContain('decisions');
+  });
+
+  it('F1 (#850): "Use your assumptions." researches the original question, and the turn summary keeps it', async () => {
+    const original = 'Why is EU revenue highest?';
+    const reply = 'Use your assumptions.';
+    const clarification = {
+      role: 'assistant',
+      content: 'I have a question before I start the research',
+      status: 'clarification_needed',
+      metadata: { clarificationQuestions: [{ question: 'Which reading?', assumption: 'Net revenue', options: [] }] },
+    };
+    // The stored history, newest first: it ends with the reply itself
+    prisma.dataChatMessage.findMany.mockResolvedValueOnce([
+      { role: 'user', content: reply, status: 'complete', metadata: {} },
+      clarification,
+      { role: 'user', content: original, status: 'complete', metadata: {} },
+    ] as any);
+
+    await service.executeAgent(chatId, messageId, reply, userId, () => undefined, undefined, undefined, false, { mode: 'deep_research' });
+
+    const question = `${original}\n\nAssumptions to use: Net revenue`;
+    expect(grounding.buildContextPack.mock.calls[0][1]).toBe(question);
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question,
+        searchText: original,
+        clarificationReply: 'use your assumptions; Net revenue',
+        clarificationRound: 1,
+      }),
+    );
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.turnSummary.question).toBe(original);
+    expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
   });
 
   it('registers the run so "Answer now" aborts its signal', async () => {
