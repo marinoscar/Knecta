@@ -6,7 +6,9 @@
  */
 import { HumanMessage } from '@langchain/core/messages';
 import { Logger } from '@nestjs/common';
+import { z } from 'zod';
 import { DataAgentAgentService } from './agent.service';
+import { StubChatModel } from './utils/__tests__/stub-chat-model';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 
@@ -141,7 +143,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2] as any;
     expect(metadata.activity).toEqual(activity);
     // The clients get the time limit and no client retries; the tracer retries visibly
-    expect(llm.getPhaseModels).toHaveBeenCalledWith(undefined, undefined, { maxRetries: 0, timeoutMs: 120000 });
+    expect(llm.getPhaseModels).toHaveBeenCalledWith(undefined, undefined, { maxRetries: 0, timeoutMs: 120000, maxOutputTokens: 16000 });
   });
 
   it('with dataAgent.activity.enabled off emits no activity event and stores none', async () => {
@@ -178,7 +180,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     const tail = events.filter((e) => e.type === 'activity' || e.type === 'message_error').slice(-3);
     expect(tail.map((e) => e.kind ?? e.type)).toEqual(['llm_retry', 'llm_timeout', 'message_error']);
     expect(tail[0].detail).toEqual({ callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' });
-    expect(tail[1].detail).toEqual({ callIndex: 0, limitMs: 40 });
+    expect(tail[1].detail).toEqual({ callIndex: 0, limitMs: 40, kind: 'idle' });
     expect(tail[2]).toEqual({
       type: 'message_error',
       code: 'llm_timeout',
@@ -192,6 +194,32 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     expect(metadata).toMatchObject({ error: 'llm_timeout', reason: 'llm_timeout', failedPhase: 'router' });
     expect(metadata.activity.map((e: any) => e.kind)).toContain('llm_timeout');
     expect(dataAgentService.persistTraces).toHaveBeenCalled();
+  });
+
+  // DA6.2 (#846)
+  it.each([
+    ['total', { callTimeoutMs: 0, callMaxMs: 40 }, 'total_timeout', 'The model did not finish its reply within 0 s while understanding the question.', true],
+    ['degenerate', { callTimeoutMs: 0, degenerateOutputChars: 500 }, 'degenerate_output', 'The model stopped making progress while understanding the question: its reply went on with blank text only.', false],
+  ])('a call stopped as %s fails the message with its own text', async (kind, limits, reason, message, hasLimit) => {
+    const blank = new StubChatModel({ replies: { route_question: { route: 'simple' } }, whitespaceAfter: 2, pieceSize: 100, chunkDelayMs: 1 });
+    graphWith(blank.withStructuredOutput(z.object({}), { name: 'route_question', includeRaw: true }));
+    const { service, dataAgentService } = build();
+    const real = (service as any).activityOptions.bind(service);
+    jest.spyOn(service as any, 'activityOptions').mockImplementation((...args: unknown[]) => ({
+      ...real(...args), callMaxMs: 0, degenerateOutputChars: 0, retryBackoffMs: 0, ...limits,
+    }));
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const events: any[] = [];
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e));
+    warn.mockRestore();
+
+    expect(events.find((e) => e.kind === 'llm_retry').detail.reason).toBe(reason);
+    expect(events.find((e) => e.kind === 'llm_timeout').detail.kind).toBe(kind);
+    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'llm_timeout', phase: 'router', message: expect.stringContaining(message) });
+    const metadata = (dataAgentService.updateAssistantMessage.mock.calls.at(-1)! as any[])[2];
+    expect(metadata).toMatchObject({ error: 'llm_timeout', failedPhase: 'router' });
+    expect('limitSeconds' in metadata).toBe(hasLimit);
+    expect(blank.aborted).toBeGreaterThan(0);
   });
 
   it('the timeout message names the configured limit in seconds', async () => {

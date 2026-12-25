@@ -15,13 +15,15 @@ export type DiagnosticsSignalCode =
   | 'stream_fallback'
   | 'llm_retry'
   | 'llm_timeout'
+  | 'degenerate_output'
   | 'slow_call'
   | 'result_truncated'
   | 'guard_fired'
   | 'check_inconclusive'
   | 'clarification_asked'
   | 'cannot_answer'
-  | 'budget_exhausted';
+  | 'budget_exhausted'
+  | 'submit_rejected';
 
 export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
 export type DiagnosticsMode = 'standard' | 'deep_research';

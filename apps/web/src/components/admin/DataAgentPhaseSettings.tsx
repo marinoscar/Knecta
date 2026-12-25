@@ -14,6 +14,12 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { AgentPhase, AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase, SemanticModelPhase } from '../../types';
 
+/** Small fields are 40 px high; on a phone they grow to a 44 px touch target. */
+const PHONE_TOUCH_TARGET = {
+  '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } },
+  '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': { mt: { xs: '2px', sm: 0 } },
+};
+
 /**
  * Phases in pipeline order, with their default effort (DA2.9), as the API lists
  * them (`apps/api/src/common/types/agent-phases.ts`, `llm/phase-defaults.ts`).
@@ -34,6 +40,7 @@ export const DATA_AGENT_PHASES: Array<{
   { key: 'chart', label: 'Chart', defaultEffort: 'lowest' },
   { key: 'research_scope', label: 'Research scope', defaultEffort: 'provider setting', deepResearchOnly: true },
   { key: 'research_reflect', label: 'Research reflection', defaultEffort: 'low', deepResearchOnly: true },
+  { key: 'research_investigate', label: 'Research investigation', defaultEffort: 'provider setting', deepResearchOnly: true },
 ];
 
 /**
@@ -55,7 +62,7 @@ export const SEMANTIC_MODEL_PHASES: Array<{ key: SemanticModelPhase; label: stri
 type PhaseRow = { key: AgentPhase; label: string; defaultEffort: string; deepResearchOnly?: boolean; note?: string };
 
 const ANTHROPIC_NOTE = {
-  dataAgent: ' Thinking stays off for the router, planner, SQL, chart and research phases, which need forced tool calls.',
+  dataAgent: ' Thinking stays off for the router, planner, SQL, chart, research scope and research reflection phases, which need forced tool calls.',
   semanticModel: ' Thinking stays off for the relationships, domains, suggestions and query draft phases, which need structured output.',
 } as const;
 
@@ -164,19 +171,22 @@ export function DataAgentPhaseSettings({
               </Box>
               <TextField
                 size="small"
-                label={`${phase.label} model`}
+                // The row names the phase; the full name would be cut off on a phone.
+                label="Model"
                 value={entry.model ?? ''}
                 placeholder="Provider model"
                 onChange={(e) => updatePhase(phase.key, { model: e.target.value })}
                 disabled={disabled}
-                inputProps={{ maxLength: 100 }}
+                inputProps={{ maxLength: 100, 'aria-label': `${phase.label} model` }}
+                sx={PHONE_TOUCH_TARGET}
               />
               {options ? (
-                <FormControl size="small">
-                  <InputLabel id={`${providerType}-${phase.key}-effort`}>{`${phase.label} effort`}</InputLabel>
+                <FormControl size="small" sx={PHONE_TOUCH_TARGET}>
+                  <InputLabel id={`${providerType}-${phase.key}-effort`}>Effort</InputLabel>
                   <Select
                     labelId={`${providerType}-${phase.key}-effort`}
-                    label={`${phase.label} effort`}
+                    label="Effort"
+                    SelectDisplayProps={{ 'aria-label': `${phase.label} effort`, 'aria-labelledby': undefined }}
                     value={entry.reasoningLevel ?? ''}
                     onChange={(e) => updatePhase(phase.key, { reasoningLevel: e.target.value })}
                     disabled={disabled}
@@ -202,6 +212,7 @@ export function DataAgentPhaseSettings({
           variant="text"
           onClick={() => onChange({})}
           disabled={disabled || overrides === 0}
+          sx={{ minHeight: 44 }}
         >
           Reset to defaults
         </Button>

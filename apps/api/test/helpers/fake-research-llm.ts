@@ -3,6 +3,8 @@
  * answer and every stage of a Deep research run, with calls that a test can
  * hold at a gate. Used by `research-e2e.pg` and `long-running/`.
  */
+// Not `expect`: `long-running/` uses this model in a process without Jest
+import { deepStrictEqual } from 'assert';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
@@ -27,10 +29,17 @@ function newGate(): { gate: Gate; held: { entered: () => void; wait: Promise<voi
 
 export const PARTIAL_ANSWER = 'The first part of the answer.';
 
+// The turns of the investigation loop (#859). A join no relationship declares:
+const INVENTED_JOIN = 'SELECT COUNT(*) AS n FROM knecta_bench.customers c JOIN knecta_bench.products p ON p.id = c.id';
+export const PROBE_SQL = 'SELECT COUNT(*) AS n FROM knecta_bench.customers';
+export const PROBE_PURPOSE = 'Look at the size of the table marker';
+
 /**
  * A deterministic chat model that answers every stage of a Deep research run:
  * - the scope tool loop (`bindTools`): one turn that reads three concepts with
  *   `get_concept`, then a turn with no tool call;
+ * - the investigation loop (`bindTools` with `submit`): one probe, one submit
+ *   with an invented join, then the submit with the pack's reference SQL;
  * - the brief (structured, schema has `subQuestions`): two sub-questions whose
  *   texts are the pack's questions, so the sub-run SQL is the pack's reference SQL;
  * - the sub-run router (structured, schema has `route`): `simple` with that SQL;
@@ -44,6 +53,7 @@ export class FakeResearchLlm extends BaseChatModel {
   /** Per stage: how many calls the model answered. */
   readonly stages: Record<string, number> = {};
   private reflectGate: { entered: () => void; wait: Promise<void> } | null = null;
+  private reportGate: { entered: () => void; wait: Promise<void> } | null = null;
   private routerGate: { entered: () => void; wait: Promise<void> } | null = null;
   private streamGate: { entered: () => void; wait: Promise<void> } | null = null;
 
@@ -63,6 +73,13 @@ export class FakeResearchLlm extends BaseChatModel {
   holdNextReflection(): Gate {
     const { gate, held } = newGate();
     this.reflectGate = held;
+    return gate;
+  }
+
+  /** The next report call waits until `release()`. */
+  holdNextReport(): Gate {
+    const { gate, held } = newGate();
+    this.reportGate = held;
     return gate;
   }
 
@@ -114,6 +131,12 @@ export class FakeResearchLlm extends BaseChatModel {
     let text = 'Done.';
     if (systemText.includes('You write the final report of a research run')) {
       this.count('report');
+      const gate = this.reportGate;
+      if (gate) {
+        this.reportGate = null;
+        gate.entered();
+        await gate.wait;
+      }
       text = this.reportText(systemText);
     } else {
       this.count('text');
@@ -149,7 +172,14 @@ export class FakeResearchLlm extends BaseChatModel {
     ].join('\n\n');
   }
 
-  bindTools(_tools: unknown): any {
+  bindTools(tools: any): any {
+    const names = tools.map((t: { name: string }) => t.name).sort();
+    if (names.includes('submit')) {
+      deepStrictEqual(names, ['probe_sql', 'retrieve', 'submit']);
+      return this.investigate();
+    }
+    // The scope stage binds its four concept tools, nothing else (#848)
+    deepStrictEqual(names, ['concept_hierarchy', 'concept_neighbourhood', 'get_concept', 'search_concepts']);
     return RunnableLambda.from(async (messages: BaseMessage[]) => {
       this.count('scope_tools');
       const done = messages.some((m) => m._getType() === 'tool');
@@ -167,6 +197,26 @@ export class FakeResearchLlm extends BaseChatModel {
       return new AIMessage({
         content: done ? 'Concepts read.' : '',
         tool_calls: toolCalls,
+        usage_metadata: this.usage(),
+      });
+    });
+  }
+
+  private investigate() {
+    return RunnableLambda.from(async (messages: BaseMessage[]) => {
+      this.count('investigate');
+      const turn = messages.filter((m) => m._getType() === 'tool').length;
+      const prompt = messages.map(textOf).join('\n');
+      const subQuestion = this.subQuestions.find((sq) => prompt.includes(`## Your sub-question\n\n${sq.text}`))!;
+      const submit = (sql: string) => ({ name: 'submit', args: { sql, measures: [], assumptions: [] } });
+      const call = [
+        { name: 'probe_sql', args: { sql: PROBE_SQL, purpose: PROBE_PURPOSE } },
+        submit(INVENTED_JOIN),
+        submit(this.sqlFor(subQuestion.text)!.trim()),
+      ][turn];
+      return new AIMessage({
+        content: '',
+        tool_calls: [{ ...call, id: `call_${turn}`, type: 'tool_call' as const }],
         usage_metadata: this.usage(),
       });
     });

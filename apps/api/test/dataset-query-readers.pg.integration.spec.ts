@@ -294,6 +294,24 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
       expect(t.stat('customer_star', 'customer_id').indexed).toBe(false);
     });
 
+    it('stores the dates a time field covers, of a table and of a query dataset, and logs none (#854)', async () => {
+      const t = await setup();
+      const datasets = t.stored().model.semantic_model[0].datasets;
+      const view = datasets.find((d: any) => d.name === 'customer_star');
+      view.fields.find((f: any) => f.name === 'joined').dimension = { is_time: true };
+      datasets.push({
+        name: 'customers',
+        source: `${database}.${SCHEMA}.customers`,
+        primary_key: ['customer_id'],
+        fields: [{ name: 'joined', expression: expression('joined'), dimension: { is_time: true } }],
+      });
+      expect(await t.valueIndex.build(ONTOLOGY)).toMatchObject({ rangesRead: 2, rangesFailed: 0 });
+      for (const dataset of ['customers', 'customer_star']) {
+        expect(t.stat(dataset, 'joined')).toMatchObject({ indexed: false, reasonSkipped: 'time', rangeMin: '2026-01-02', rangeMax: '2026-02-10' });
+      }
+      expect(JSON.stringify(logged)).not.toMatch(/2026-01-02|2026-02-10/);
+    });
+
     it('the value cap holds for a field of a query dataset', async () => {
       const t = await setup();
       t.settings.getSettings = async () => ({ semanticModel: {}, dataAgent: { valueIndex: { maxValuesPerField: 10 } } });

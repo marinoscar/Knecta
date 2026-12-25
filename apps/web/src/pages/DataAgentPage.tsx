@@ -6,6 +6,7 @@ import { namesConnections } from '../components/data-agent/answerSources';
 import { ConnectionNames } from '../components/data-agent/ConnectionNames';
 import { useModelSources } from '../hooks/useModelSources';
 import { ChatView } from '../components/data-agent/ChatView';
+import { assumptionsAnswer, clarificationAnswer } from '../components/data-agent/clarificationReply';
 import { ChatInput } from '../components/data-agent/ChatInput';
 import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel';
 import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
@@ -272,17 +273,14 @@ export default function DataAgentPage() {
   const handleClarificationAnswer = useCallback(
     (originalQuestion: string, clarification: string, mode?: AgentMode) => {
       // A Deep research clarification is answered in Deep research again (DA4.15)
-      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`, mode);
+      sendMessage(clarificationAnswer(originalQuestion, clarification), mode);
     },
     [sendMessage],
   );
 
   const handleProceedWithAssumptions = useCallback(
     (originalQuestion: string, assumptions: string, mode?: AgentMode) => {
-      sendMessage(
-        `${originalQuestion}\n\nProceed with these assumptions: ${assumptions}`,
-        mode,
-      );
+      sendMessage(assumptionsAnswer(originalQuestion, assumptions), mode);
     },
     [sendMessage],
   );

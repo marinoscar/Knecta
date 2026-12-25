@@ -21,12 +21,13 @@ import {
 } from '../utils/graph-v2.util';
 import { FusedHit, reciprocalRankFusion, RRF_K, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
-import { trimToBudget } from './trim';
+import { shownFields, trimToBudget } from './trim';
 import { buildGroundingDecisions } from './decisions';
 import { BusinessTermsReader } from './business-terms.reader';
 import {
   BUSINESS_TERMS_BUDGET_SHARE,
   buildBusinessTermsPack,
+  businessTermsTokens,
   CONCEPT_VECTOR_TOP_K,
   conceptDatasets,
   matchBusinessTerms,
@@ -38,8 +39,9 @@ import {
   type BusinessVectorHits,
 } from './business-terms';
 import type { AnswerSources } from '../sources/answer-sources';
+import { ValueIndexReadService } from '../value-index/value-index-read.service';
 import { ValueIndexService } from '../value-index/value-index.service';
-import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
+import type { FieldTimeRange, FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
 import { datasetsReferencedBySql } from '../verified-queries/verified-query-match';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
@@ -77,6 +79,16 @@ export interface SubQuestionPackInput {
   businessCatalog?: BusinessTermsCatalog;
   /** Fields each concept's mapping reads, per dataset; kept when a dataset is trimmed. */
   mappingFields?: ReadonlyMap<string, Array<{ dataset: string; fields: string[] }>>;
+}
+
+/** What a second look adds to a pack (`extendContextPack`, #852). */
+export interface PackAddition {
+  /** The pack grounded on the missing phrases alone. */
+  found: ContextPack;
+  /** The datasets of it that cover them. */
+  datasets: string[];
+  /** The metrics of it that cover them. */
+  metrics: string[];
 }
 
 /** The research part of `assemblePack`: absent for Standard mode. */
@@ -155,6 +167,7 @@ export class GroundingService {
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
     @Optional() private readonly businessTermsReader?: BusinessTermsReader,
+    @Optional() private readonly valueIndexReadService?: ValueIndexReadService,
   ) {}
 
   /** Drop the cached catalog of an ontology (call on delete and rebuild). */
@@ -204,6 +217,138 @@ export class GroundingService {
       businessCatalog: input.businessCatalog,
       mappingFields: input.mappingFields,
     });
+  }
+
+  /**
+   * `pack` with the datasets a second look found (#852), for a question whose
+   * missing concept they hold: they become candidates with the reason
+   * `coverage_retry`, the joins are resolved again over all candidates, and
+   * bridges, metrics, value matches and the schema budget follow. What the
+   * pack held stays. No embedding and no model call.
+   */
+  async extendContextPack(pack: ContextPack, addition: PackAddition, options: GroundingOptions = {}): Promise<ContextPack> {
+    const { ontologyId } = pack;
+    const { found } = addition;
+    const { sources } = options;
+    const [settings, catalog, stored] = await Promise.all([
+      this.resolveSettings(options),
+      this.getCatalog(ontologyId),
+      this.joinPathResolver.getTopology(ontologyId),
+    ]);
+    const known = new Set(catalog.datasets.map((d) => d.name));
+    const added = new Set(addition.datasets.filter((d) => known.has(d)));
+
+    // ── Joins over the larger set of candidates ──
+    const held = new Map(pack.datasets.map((d) => [d.name, d]));
+    const foundDatasets = new Map(found.datasets.map((d) => [d.name, d]));
+    const candidateNames = [...new Set([...pack.datasets.filter((d) => d.role === 'candidate').map((d) => d.name), ...added])];
+    const topology = sources ? sources.markTopology(stored) : stored;
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources);
+    const packNames = [...new Set([...candidateNames, ...held.keys(), ...bridges])];
+    const relationships = relationshipsAmong(topology, new Set(packNames));
+
+    // ── Datasets: read in full again, then trimmed together; a field shown before stays ──
+    const details = new Map((await this.neoOntologyService.getDatasetsByNames(ontologyId, packNames)).map((d) => [d.name, d]));
+    const untrimmed = packNames.flatMap((name): ContextPackDataset[] => {
+      const before = held.get(name);
+      const detail = details.get(name);
+      if (!detail) return before ? [before] : [];
+      const match = added.has(name) ? foundDatasets.get(name) : undefined;
+      const reasons = [
+        ...(before?.reasons ?? []).filter((r) => r !== 'bridge' || !added.has(name)),
+        ...(added.has(name) ? ['coverage_retry' as const] : before ? [] : ['bridge' as const]),
+      ];
+      return [
+        {
+          name,
+          source: detail.source,
+          ...(detail.sourceKind === 'query' ? { sourceKind: detail.sourceKind, sourceTables: detail.sourceTables ?? [] } : {}),
+          description: detail.description,
+          yaml: detail.yaml,
+          role: added.has(name) ? 'candidate' : (before?.role ?? 'bridge'),
+          matchedFields: [...new Set([...(before?.matchedFields ?? []), ...(match?.matchedFields ?? [])])].slice(0, MAX_MATCHED_FIELDS),
+          score: Math.max(before?.score ?? 0, match?.score ?? 0),
+          reasons,
+          trimmed: false,
+          ...(sources ? { sourceKey: sources.sourceKeyOf(name) } : {}),
+        },
+      ];
+    });
+    const concepts = [
+      ...(pack.concepts ?? []),
+      ...(found.concepts ?? []).filter((c) => c.mapsTo.some((d) => added.has(d)) && !pack.concepts?.some((p) => p.name === c.name)),
+    ];
+    const conceptRelationships = pack.conceptRelationships ?? [];
+    const { yamlByName, trimming } = trimToBudget(
+      untrimmed.map((d) => ({
+        name: d.name,
+        yaml: d.yaml,
+        score: d.score,
+        role: d.role,
+        keepFields: [
+          ...d.matchedFields,
+          ...(foundDatasets.get(d.name)?.matchedFields ?? []),
+          ...joinColumns(relationships, d.name),
+          ...(held.get(d.name)?.trimmed ? shownFields(held.get(d.name)!.yaml) : []),
+        ],
+      })),
+      settings.schemaTokenBudget - businessTermsTokens(concepts, conceptRelationships),
+    );
+    trimming.budgetTokens = settings.schemaTokenBudget;
+    const datasets = untrimmed.map((d) => (yamlByName.has(d.name) ? { ...d, yaml: yamlByName.get(d.name)!, trimmed: true } : d));
+    const names = new Set(datasets.map((d) => d.name));
+
+    // ── Metrics: those the pack had, those found, and those whose datasets are now all there ──
+    const heldMetrics = new Set(pack.metrics.map((m) => m.name));
+    const metrics = [
+      ...pack.metrics,
+      ...catalog.metrics
+        .filter((m) => !heldMetrics.has(m.name))
+        .filter((m) => addition.metrics.includes(m.name) || (m.datasets.length > 0 && m.datasets.every((d) => names.has(d))))
+        .map((m) => packMetric(m, addition.metrics.includes(m.name), options)),
+    ];
+    const newTo = (dataset: string) => added.has(dataset) && !held.has(dataset);
+    const fieldValues = [...(pack.fieldValues ?? []), ...(found.fieldValues ?? []).filter((v) => newTo(v.dataset))];
+
+    // The dates of the datasets found (#854)
+    const timeRanges = [...(pack.timeRanges ?? []), ...(found.timeRanges ?? []).filter((r) => newTo(r.dataset))];
+    this.logger.log(
+      `Context pack for ontology ${ontologyId} extended after a second look: ${added.size} datasets found, ` +
+        `${datasets.length} datasets, ${metrics.length} metrics, joins=${joins.status}`,
+    );
+    return {
+      ...pack,
+      datasets,
+      joins,
+      relationships,
+      metrics,
+      valueMatches: [...pack.valueMatches, ...found.valueMatches.filter((v) => newTo(v.dataset))],
+      ...(fieldValues.length > 0 ? { fieldValues } : {}),
+      ...(timeRanges.length > 0 ? { timeRanges } : {}),
+      ...(sources ? { connections: sources.describe([...names], relationships, metrics) } : {}),
+      ...(pack.concepts || concepts.length > 0 ? { concepts, conceptRelationships } : {}),
+      retrieval: [
+        ...pack.retrieval,
+        ...found.retrieval.filter(
+          (h) =>
+            (h.type === 'metric' ? addition.metrics.includes(h.node) : added.has(h.dataset ?? h.node)) &&
+            !pack.retrieval.some((p) => p.node === h.node && p.type === h.type && p.source === h.source),
+        ),
+      ],
+      trimming,
+      ...(pack.decisions
+        ? {
+            decisions: {
+              ...pack.decisions,
+              datasets: datasets.map(({ name, role, score, reasons, matchedFields }) => ({ name, role, score, reasons, matchedFields })),
+              omittedDatasets: pack.decisions.omittedDatasets.filter((d) => !names.has(d.name)),
+              ...(pack.decisions.timeRangeCount !== undefined || timeRanges.length > 0 ? { timeRangeCount: timeRanges.length } : {}),
+              trimming,
+            },
+          }
+        : {}),
+      warnings: [...pack.warnings.filter((w) => w !== 'schemas_trimmed'), ...(trimming.applied ? ['schemas_trimmed'] : [])],
+    };
   }
 
   /**
@@ -438,6 +583,20 @@ export class GroundingService {
       valuesMs += Date.now() - lookupStart;
     }
 
+    // The dates the time fields of the pack datasets cover (#854)
+    const timeFields = timeFieldsOf(catalog, packNames.filter((n) => detailByName.has(n)));
+    let timeRanges: FieldTimeRange[] | undefined;
+    if (valueIndexOn && this.valueIndexReadService && timeFields.length > 0) {
+      const rangesStart = Date.now();
+      try {
+        timeRanges = await this.valueIndexReadService.timeRanges(ontologyId, timeFields, true);
+      } catch (error) {
+        warnings.push('time_ranges_failed');
+        this.logger.warn(`Time range lookup failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+      valuesMs += Date.now() - rangesStart;
+    }
+
     // ── Business terms (BO.13): matched concepts and relationships, inside the budget ──
     let terms: BusinessTermsPack | null = null;
     if (business) {
@@ -493,23 +652,13 @@ export class GroundingService {
     }
 
     // ── Metrics: matched ones, then those whose datasets are all in the pack ──
-    const dialect = osiDialectForDatabaseType(options.databaseType);
     const matchedNames = new Set(matchedMetrics.map((h) => h.key));
     const metrics: ContextPackMetric[] = [
       ...matchedMetrics.map((h) => metricByName.get(h.key)!).filter(Boolean),
       ...catalog.metrics.filter(
         (m) => !matchedNames.has(m.name) && m.datasets.length > 0 && m.datasets.every((d) => packSet.has(d)),
       ),
-    ].map((m) => {
-      const matched = matchedNames.has(m.name);
-      if (!sources) return { ...m, expression: pickExpression(m.expressions, dialect), matched };
-      // In the dialect of the metric's own connection: the one formula every prompt then shows
-      const at = sources.forDatasets(m.datasets);
-      const own = osiDialectForDatabaseType(at.status === 'source' ? at.source.databaseType : undefined);
-      const expression = pickExpression(m.expressions, own);
-      const crossSource = sources.isCrossSourceMetric(m.name, m.datasets);
-      return { ...m, expressions: { ANSI_SQL: expression }, expression, matched, ...(crossSource ? { crossSource: true as const } : {}) };
-    });
+    ].map((m) => packMetric(m, matchedNames.has(m.name), options));
 
     const retrievalMs = Date.now() - retrievalStart - resolveMs;
     const model = catalog.model && catalog.model.graphVersion >= ONTOLOGY_GRAPH_VERSION ? catalog.model : null;
@@ -526,6 +675,7 @@ export class GroundingService {
       graphVersion,
       valueMatches,
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
+      ...(timeRanges?.length ? { timeRanges } : {}),
       verifiedExamples,
       ...(sources ? { connections: sources.describe(datasets.map((d) => d.name), relationships, metrics) } : {}),
       preferences,
@@ -553,6 +703,7 @@ export class GroundingService {
         briefConcepts: business?.briefOnly,
         conceptCatalog: business?.catalog.concepts ?? [],
         packConcepts: (terms?.concepts ?? []).map((c) => c.name),
+        timeRangeCount: timeRanges?.length,
         metrics: matchedMetrics,
         caps: {
           maxDatasets: settings.maxDatasets,
@@ -856,6 +1007,17 @@ export class GroundingService {
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
+/** A metric as a pack holds it: with its formula for the connection it runs on. */
+function packMetric(m: OntologyMetric, matched: boolean, { databaseType, sources }: GroundingOptions): ContextPackMetric {
+  if (!sources) return { ...m, expression: pickExpression(m.expressions, osiDialectForDatabaseType(databaseType)), matched };
+  // In the dialect of the metric's own connection: the one formula every prompt then shows
+  const at = sources.forDatasets(m.datasets);
+  const own = osiDialectForDatabaseType(at.status === 'source' ? at.source.databaseType : undefined);
+  const expression = pickExpression(m.expressions, own);
+  const crossSource = sources.isCrossSourceMetric(m.name, m.datasets);
+  return { ...m, expressions: { ANSI_SQL: expression }, expression, matched, ...(crossSource ? { crossSource: true as const } : {}) };
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -871,6 +1033,14 @@ function fieldKey(dataset: string, field: string): string {
 function splitFieldKey(key: string): [string, string] {
   const i = key.indexOf(FIELD_KEY_SEP);
   return [key.slice(0, i), key.slice(i + 1)];
+}
+
+/** The time fields of the named datasets, in dataset then field order (#854). */
+function timeFieldsOf(catalog: GroundingCatalog, datasets: readonly string[]): Array<{ dataset: string; field: string }> {
+  const byName = new Map(catalog.datasets.map((d) => [d.name, d]));
+  return datasets.flatMap((dataset) =>
+    (byName.get(dataset)?.fields ?? []).filter((f) => f.isTime).map((f) => ({ dataset, field: f.name })),
+  );
 }
 
 function fromResolution(r: JoinResolution): ContextPackJoins {

@@ -18,7 +18,7 @@ export const DiagnosticsSummarySchema = component(
     costUsd: z.number().nullable().describe('Known only for Deep research answers, whose budget records it; null otherwise (the list prices no trace).'),
     rating: z.enum(['up', 'down']).nullable().describe('`down` when any feedback on the answer is down, else `up` when any is up, else null.'),
     reviewRequested: z.boolean(),
-    signals: z.array(z.enum(['cannot_answer', 'repair_used', 'fallback_taken', 'stream_fallback', 'llm_retry', 'llm_timeout', 'slow_call', 'result_truncated', 'guard_fired', 'check_inconclusive', 'clarification_asked', 'budget_exhausted'])).describe('The distinct signal codes of the answer, in the stored order.'),
+    signals: z.array(z.enum(['cannot_answer', 'repair_used', 'fallback_taken', 'stream_fallback', 'llm_retry', 'llm_timeout', 'degenerate_output', 'slow_call', 'result_truncated', 'guard_fired', 'check_inconclusive', 'clarification_asked', 'budget_exhausted', 'submit_rejected'])).describe('The distinct signal codes of the answer, in the stored order.'),
   }).describe('One answer in the administrator list. Ids, times, codes and numbers only: never a question, SQL, a prompt, an answer, a comment or any other free text.'),
 );
 

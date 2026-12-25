@@ -605,10 +605,13 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Search the business layer by meaning',
     description:
-      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). 60 searches per user per minute. The query text is never logged or audited.',
+      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). conceptKind (entity or value) limits the concept results to entity concepts or value types; other types are not affected. 60 searches per user per minute. The query text is never logged or audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(BusinessSearchPageSchema, { description: "{ results: [{ type, key, title, subtitle, snippet, score, matchedBy: 'meaning' | 'name' | 'synonym' | 'sentence', concept }], tookMs, mode: 'hybrid' | 'lexical' }; concept is the concept to centre the graph on" })
+  @ApiData(BusinessSearchPageSchema, {
+    description:
+      "{ results: [{ type, key, title, subtitle, snippet, score, matchedBy: 'meaning' | 'name' | 'synonym' | 'sentence', concept, conceptKind?, ownerConcept? }], tookMs, mode: 'hybrid' | 'lexical' }; concept is the concept to centre the graph on; conceptKind ('entity' | 'value') is set on concept results, ownerConcept (the entity concept whose attribute it is, or null) on value types",
+  })
   @ApiResponse({ status: 400, description: 'q, types or limit invalid' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 429, description: 'Too many searches (details.retryAfterSeconds)' })

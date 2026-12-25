@@ -6,7 +6,7 @@
  */
 import { questionTerms, scoreTerms, type QuestionTerms } from '../grounding/lexical';
 import { RRF_K, reciprocalRankFusion } from '../grounding/fusion';
-import type { BusinessSearchType } from './dto/business-search.dto';
+import type { BusinessConceptKind, BusinessSearchType } from './dto/business-search.dto';
 
 export type BusinessSearchMatch = 'meaning' | 'name' | 'synonym' | 'sentence';
 export type BusinessSearchMode = 'hybrid' | 'lexical';
@@ -21,6 +21,8 @@ export interface BusinessSearchCandidate {
   snippet: string | null;
   /** The concept to centre the graph on (null when there is none). */
   concept: string | null;
+  /** Concept candidates only: entity or value type. */
+  conceptKind?: BusinessConceptKind;
   /** Name and display name. */
   nameTerms: string[];
   synonymTerms: string[];
@@ -38,6 +40,10 @@ export interface BusinessSearchResult {
   score: number;
   matchedBy: BusinessSearchMatch;
   concept: string | null;
+  /** Concept results only: entity or value type (#851). */
+  conceptKind?: BusinessConceptKind;
+  /** Value type results only: the entity concept whose attribute it is; null when the layer names none. */
+  ownerConcept?: string | null;
 }
 
 /** A vector hit: candidate id (`type:key`) and its cosine score. */
@@ -143,6 +149,7 @@ export class BusinessSearchRanker {
         score: Math.round((hit.score / MAX_RRF) * 10_000) / 10_000,
         matchedBy: lexicalMatch.get(hit.key) ?? 'meaning',
         concept: c.concept,
+        ...(c.conceptKind ? { conceptKind: c.conceptKind } : {}),
       };
     });
   }

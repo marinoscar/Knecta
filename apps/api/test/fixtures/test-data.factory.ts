@@ -850,6 +850,7 @@ export interface CreateMockLlmProviderOptions {
   lastTestedAt?: Date | null;
   lastTestResult?: boolean | null;
   lastTestMessage?: string | null;
+  lastTestChecks?: unknown;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -869,6 +870,7 @@ export function createMockLlmProvider(
     lastTestedAt = null,
     lastTestResult = null,
     lastTestMessage = null,
+    lastTestChecks = null,
     createdAt = new Date(),
     updatedAt = new Date(),
   } = options;
@@ -885,6 +887,7 @@ export function createMockLlmProvider(
     lastTestedAt,
     lastTestResult,
     lastTestMessage,
+    lastTestChecks,
     createdAt,
     updatedAt,
   };

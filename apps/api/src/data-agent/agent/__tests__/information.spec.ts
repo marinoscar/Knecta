@@ -21,7 +21,7 @@ import {
 import { planOutputSchemaFor } from '../nodes/planner.node';
 import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../../common/schemas/settings.schema';
 import type { RequiredConcept, RouterOutput, RouterQuery } from '../types';
-import { routingMetadata } from '../agent.service';
+import { routingMetadata } from '../utils/routing-metadata';
 import { INFORMATION_CAVEAT } from '../utils/information';
 import { buildTurnSummary } from '../conversation/turn-summary';
 
@@ -408,7 +408,7 @@ describe('Information route (DA3.6)', () => {
       expect(state.plan).toMatchObject({ complexity: 'information', steps: [] });
       expect(state.joinPlan ?? null).toBeNull();
       expect(state.explainerOutput?.caveats).toEqual([INFORMATION_CAVEAT]);
-      expect(state.routing).toBeNull();
+      expect(state.routing).toMatchObject({ ambiguousDate: { checked: false, skippedReason: 'information' } });
       expect(routingMetadata(state.routing, state.plan, state.conceptCoverage)).toMatchObject({
         fastPath: false,
         route: null,

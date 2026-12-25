@@ -199,6 +199,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
     {
       getChatModel: () => llm,
       getPhaseModels: async () => ({ models, info }),
+      getToolCallingModel: async () => ({ model: models.research_scope ?? models.default, withoutReasoning: null }),
       getDefaultProvider: async () => 'openai',
       resolveModelName: async () => 'm',
     } as any,
@@ -229,7 +230,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
       neighbourhood: async () => ({ center: 'Customer', concepts: [], relationships: [], groups: [], truncated: false, total: 0 }),
       hierarchy: async () => ({ rows: [], total: 0 }),
     } as any,
-    { search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
+    { embedQuery: async () => ({ vector: null, degraded: 'no_embedding_provider' }), search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
   );
 
   const events: any[] = [];

@@ -3342,7 +3342,7 @@ Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `Domain
 - **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
 - **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
 - **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
-- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741). "Model call time limit (s)" sets `semanticModel.llm.callTimeoutSeconds` (0, or 10-1800; #828).
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30). "Keep AI suggestion and draft traces for (days)" sets `semanticModel.traces.retentionDays` (0, or 7-3650; #741). "Model call time limit (s)" sets `semanticModel.llm.callTimeoutSeconds` (0, or 10-1800; #828). "Maximum output tokens per model call" sets `semanticModel.llm.maxOutputTokens` (0, or 1000-128000; #845).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 

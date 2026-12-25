@@ -256,6 +256,96 @@ describe('SemanticModelSettingsForm, time limit of a model call (#828)', () => {
   });
 });
 
+describe('SemanticModelSettingsForm, output token limit (#845)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const tokens = () => screen.getByLabelText('Maximum output tokens per model call');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('loads the stored limit, and 16000 when the API returns none', () => {
+    const { unmount } = renderForm({ llm: { maxOutputTokens: 32000 } });
+    expect(tokens()).toHaveValue(32000);
+    unmount();
+    renderForm();
+    expect(tokens()).toHaveValue(16000);
+    expect(save()).toBeDisabled();
+  });
+
+  it('saves 0 (no limit), and only that block', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(tokens());
+    await user.type(tokens(), '0');
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ llm: { maxOutputTokens: 0 } }));
+  });
+
+  it.each(['', '500', '200000'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(tokens());
+    if (text) await user.type(tokens(), text);
+    expect(screen.getByText('0 for no limit, or a whole number from 1,000 to 128,000')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is read-only when disabled', () => {
+    renderForm({ disabled: true });
+    expect(tokens()).toBeDisabled();
+  });
+});
+
+describe('SemanticModelSettingsForm, the two limits of a model call together (#828, #845)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = () =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} llm={{ callTimeoutSeconds: 60, maxOutputTokens: 32000 }} onSave={onSave} />, { wrapperOptions: { user: mockAdminUser } });
+  const seconds = () => screen.getByLabelText('Model call time limit (s)');
+  const tokens = () => screen.getByLabelText('Maximum output tokens per model call');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+  const type = async (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) => {
+    await user.clear(field);
+    await user.type(field, text);
+  };
+
+  it('shows both in the one "Model calls" section', () => {
+    renderForm();
+    expect(screen.getAllByRole('heading', { name: 'Model calls' })).toHaveLength(1);
+    const section = screen.getByRole('region', { name: 'Model calls' });
+    expect(section).toContainElement(seconds());
+    expect(section).toContainElement(tokens());
+  });
+
+  it('saves both when both change', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, seconds(), '30');
+    await type(user, tokens(), '8000');
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ llm: { callTimeoutSeconds: 30, maxOutputTokens: 8000 } }));
+  });
+
+  it('does not save one while the other is out of range', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, seconds(), '9');
+    await type(user, tokens(), '8000');
+    expect(save()).toBeDisabled();
+    await type(user, seconds(), '10');
+    expect(save()).toBeEnabled();
+    await type(user, tokens(), '999');
+    expect(save()).toBeDisabled();
+  });
+});
+
 describe('the Semantic models admin card', () => {
   it('is declared with the permission the API enforces and the route of its page', () => {
     const card = ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Semantic models');

@@ -34,7 +34,7 @@
  * This file also says what the graph, the prompts and the MCP tools may show
  * of a query dataset: its kind and the tables it reads, never the query.
  */
-import { ident as identOf, parseSelect, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { ident as identOf, parseSelect, readStatement, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { definitionOf } from '../elements/element-document';
 import {
   LexicalDisagreementError,
@@ -149,6 +149,8 @@ export type ExpandedStatement =
       problemCodes: string[];
       /** A sentence with dataset names and codes only. */
       message: string;
+      /** The relations that are no dataset, as written (`TABLE_NOT_A_DATASET`). */
+      relations?: string[];
     };
 
 /**
@@ -415,6 +417,42 @@ export class QueryDatasets {
     return plain ? plain.status !== 'refused' : this.expand(sql, target).ok;
   }
 
+  /**
+   * The stored datasets a statement for `target` names (#858), in model order.
+   * All of them when its relations cannot be read: a caller that protects
+   * their columns then protects every one. Holds stored queries: never shown.
+   */
+  datasetsReadBy(sql: string, target: StatementTarget): unknown[] {
+    const relations = this.relationsOf(sql, target);
+    if (!relations) return this.all;
+    const names = new Set(relations.flatMap((r) => this.meant(r)).filter((d) => !d.connectionId || d.connectionId === target.connectionId).map((d) => lc(d.dataset)));
+    return this.all.filter((d) => names.has(lc(String((d as { name?: unknown } | null)?.name ?? ''))));
+  }
+
+  /** Whether every relation of a statement is a dataset of the model, on any connection (#858); false when they cannot be read. */
+  namesOnlyDatasets(sql: string, target: StatementTarget): boolean {
+    return this.relationsOf(sql, target)?.every((r) => this.meant(r).length > 0) ?? false;
+  }
+
+  /** The relations of a statement that are no CTE of it; null when they cannot be read. */
+  private relationsOf(sql: string, target: StatementTarget): RelationToken[] | null {
+    const reading = readStatement(sql, this.dialectAt(target));
+    if (reading.state === 'unreadable') return null;
+    return reading.relations.filter((r) => r.fn || r.parts.length > 1 || !r.visibleCtes.some((c) => lc(c.text) === lc(r.parts[0].text)));
+  }
+
+  /** The datasets a written name can mean, on any connection; a query dataset by its own name first. */
+  private meant(r: RelationToken): Array<{ dataset: string; connectionId: string | null }> {
+    if (r.fn) return [];
+    const [table, schema] = [...r.parts].reverse().map((p) => lc(p.text)) as [string, string | undefined];
+    const query = schema === undefined ? this.byName.get(table) : undefined;
+    if (query) return [{ dataset: query.name, connectionId: null }];
+    return [
+      ...this.tables.filter((t) => lc(t.table) === table && (schema === undefined || lc(t.schema) === schema)),
+      ...this.bare.filter((t) => schema === undefined && lc(t.table) === table),
+    ];
+  }
+
   /** The dialect of the statements for `target`; PostgreSQL when its engine is not known. */
   dialectAt(target: StatementTarget): SqlDialect {
     return sqlDialectOf(this.engineAt(target).engine) ?? 'postgresql';
@@ -662,12 +700,15 @@ export class QueryDatasets {
     }
     if (notDatasets.length > 0) {
       const tables = [...new Set(notDatasets)];
-      return refuse(
-        TABLE_NOT_A_DATASET,
-        true,
-        [],
-        `The statement reads ${tables.map((t) => `\`${t}\``).join(', ')}, which is not a dataset. A statement reads datasets only. ${howToRead}`,
-      );
+      return {
+        ok: false,
+        code: TABLE_NOT_A_DATASET,
+        repairable: true,
+        datasets: [],
+        problemCodes: [],
+        message: `The statement reads ${tables.map((t) => `\`${t}\``).join(', ')}, which is not a dataset. A statement reads datasets only. ${howToRead}`,
+        relations: tables,
+      };
     }
     if (parsed.hasLeadingWith !== !!read.leadingWith) {
       // A WITH that does not lead the text (inside brackets): nothing is merged on a guess

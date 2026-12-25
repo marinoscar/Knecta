@@ -101,7 +101,8 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 const mono = { fontFamily: 'monospace', fontSize: '0.8125rem', overflowWrap: 'anywhere' } as const;
 
-function SqlBlock({ sql, caption, note }: { sql: string; caption: string; note?: string | null }) {
+/** A statement with its Copy button; `name` tells several Copy buttons of one list apart. */
+export function SqlBlock({ sql, caption, note, name }: { sql: string; caption: string; note?: string | null; name?: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     void navigator.clipboard?.writeText(sql);
@@ -115,7 +116,7 @@ function SqlBlock({ sql, caption, note }: { sql: string; caption: string; note?:
           {caption}
         </Typography>
         <Tooltip title={copied ? 'Copied' : 'Copy SQL'}>
-          <IconButton aria-label="Copy SQL" onClick={handleCopy} sx={{ width: 44, height: 44 }}>
+          <IconButton aria-label={name ? `Copy SQL: ${name}` : 'Copy SQL'} onClick={handleCopy} sx={{ width: 44, height: 44 }}>
             <CopyIcon fontSize="small" />
           </IconButton>
         </Tooltip>

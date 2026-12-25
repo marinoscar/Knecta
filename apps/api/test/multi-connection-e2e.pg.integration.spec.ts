@@ -511,6 +511,7 @@ describeIf('One semantic model across two connections, end to end (PostgreSQL + 
       const phases = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'research_scope', 'research_reflect'];
       return { models: Object.fromEntries(phases.map((p) => [p, agentLlm])), info: info(phases) } as any;
     });
+    jest.spyOn(llm, 'getToolCallingModel').mockImplementation(async () => ({ model: agentLlm as any, withoutReasoning: null }));
 
     const permissions = [];
     for (const name of PERMISSIONS) permissions.push(await prisma.permission.upsert({ where: { name }, update: {}, create: { name } }));

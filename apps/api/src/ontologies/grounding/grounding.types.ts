@@ -14,7 +14,7 @@ import type {
   TopologyEdge,
 } from '../join-paths/join-path-resolver';
 import type { OntologyMetric, OntologyModelContext } from '../neo-ontology.service';
-import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
+import type { FieldTimeRange, FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import type { AnswerSources, PackConnections } from '../sources/answer-sources';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
 
@@ -57,8 +57,10 @@ export interface ContextPackDataset {
    * concept maps to it (BO.13; Standard packs and Deep research sub-question
    * packs alike). `dependency`: a finding the
    * research sub-question depends on used it (#343; research packs only).
+   * `coverage_retry`: the second look for a missing concept of the question
+   * found it (#852).
    */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'bridge' | ConceptReason>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'coverage_retry' | 'bridge' | ConceptReason>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
   /** The connection that holds it (#649); null when it cannot be told. Absent while the model has one connection. */
@@ -151,7 +153,7 @@ export interface ContextPackTimings {
   /** YAML fetch alone (part of `retrievalMs`). */
   yamlFetchMs: number;
   totalMs: number;
-  /** Value matching and small-field value lookup (DA2.14). */
+  /** Value matching, small-field value lookup (DA2.14) and time field ranges (#854). */
   valuesMs?: number;
   /** Business concept retrieval (BO.13); absent when off. */
   conceptsMs?: number;
@@ -211,6 +213,12 @@ export interface GroundingDecisions {
   }>;
   /** All matched concepts, those beyond the listed ones included. */
   matchedConceptCount: number;
+  /**
+   * How many time fields of the pack have a known date range (#854), never
+   * their dates. Absent when none was looked up: the value index is off, the
+   * pack has no time field, or the ranges could not be read.
+   */
+  timeRangeCount?: number;
   /** Matched metrics, best first. */
   metrics: Array<{ name: string; score: number; source: RetrievalSource }>;
   /** The limits in force. */
@@ -241,6 +249,12 @@ export interface ContextPack {
    * pack datasets (DA2.14). Absent when the index is off or has none.
    */
   fieldValues?: FieldValueList[];
+  /**
+   * The dates each time field of the pack datasets covers in the warehouse
+   * (#854), in pack order. Absent when the value index is off or no range is
+   * stored. Warehouse data: never logged.
+   */
+  timeRanges?: FieldTimeRange[];
   /**
    * Similar verified question and SQL pairs of this ontology (DA2.15): at most
    * `dataAgent.verifiedQueries.maxExamples`, cosine similarity of at least

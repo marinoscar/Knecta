@@ -14,7 +14,7 @@ import { buildModelNames, classifyError, copyErrorInfo, ERROR_ENGINES, errorEngi
  * text. Recording never throws, never logs and changes nothing of the run.
  */
 
-export const SQL_ERROR_KINDS = ['answer', 'simple_query', 'reconcile', 'corroboration', 'combine'] as const;
+export const SQL_ERROR_KINDS = ['answer', 'simple_query', 'reconcile', 'corroboration', 'combine', 'exploration'] as const;
 export type SqlErrorKind = (typeof SQL_ERROR_KINDS)[number];
 export const SQL_ERROR_ATTEMPTS = ['first', 'final'] as const;
 export const SQL_ERROR_STAGES = ['validate', 'execute'] as const;

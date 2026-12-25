@@ -2402,6 +2402,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-research-running` | `/agent/ch-8` (a research run under way) | desktop, phone | light, dark |
 | `agent-research-report` | `/agent/ch-9` (the report) | desktop, phone | light, dark |
 | `agent-research-findings` | `/agent/ch-9` (the findings) | desktop, phone | light, dark |
+| `agent-research-steps` | `/agent/ch-8` (a sub-question that searched again, log open) | desktop | light, dark |
+| `agent-research-exploration` | `/agent/ch-860` (the exploration of a finding, open) | desktop, phone, w360 | light, dark |
 | `agent-research-queries` | `/agent/ch-9` (the queries of a finding) | desktop | light, dark |
 | `agent-feedback` | `/agent/ch-2` (answer feedback) | desktop, phone | light, dark |
 | `agent-feedback-form` | `/agent/ch-2` (the feedback form) | desktop, phone | light, dark |
@@ -2468,6 +2470,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light, dark |
+| `admin-llm-provider-checks` | `/admin/settings/llm-providers` (the checks of a last test open) | desktop, phone | dark |
 | `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
 | `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |

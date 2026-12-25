@@ -1,4 +1,5 @@
 import { compileDenyPatterns, type DenyMatcher } from '../value-index/deny-patterns';
+import { datasetLabel } from '../../semantic-models/agent/osi/knecta-extensions';
 import type { OSIDataset, OSIField, OSIMetric, OSIRelationship } from '../../semantic-models/agent/osi/types';
 
 /**
@@ -37,6 +38,60 @@ export function fieldLabel(field: Pick<OSIField, 'name' | 'label'>): string {
   return humanize(label);
 }
 
+/** `dataset.field` in lower case: the key of `FieldNames`. */
+export const fieldKey = (dataset: string, field: string): string => `${lower(dataset)}.${lower(field)}`;
+
+/**
+ * Display names the business model gives to fields (#856), by `fieldKey`:
+ * read with `BusinessOntologyReadService.attributeDisplayNames`. They win over
+ * the field's label.
+ */
+export type FieldNames = ReadonlyMap<string, string>;
+
+/** Field words that name nothing without their dataset (#856). */
+const GENERIC = new Set(['name', 'type', 'status', 'code', 'category', 'description', 'date', 'id']);
+
+/** `suppliers` → `supplier`, `categories` → `category`, `address` → `address`. */
+function singular(word: string): string {
+  if (/(ss|us|is|series|news)$/.test(word)) return word;
+  if (/[^aeiou]ies$/.test(word)) return `${word.slice(0, -3)}y`;
+  if (/(ss|sh|ch|x|status)es$/.test(word)) return word.slice(0, -2);
+  return word.replace(/s$/, '');
+}
+
+/** The words of a dataset's label in singular: `dim_suppliers` → `supplier`, "Order Items" → `order item`. */
+function datasetWords(dataset: Pick<OSIDataset, 'name'>): string[] {
+  const label = datasetLabel(dataset)?.trim();
+  const words = humanize(label || dataset.name.replace(/^(dim|fact|fct|stg|tbl|vw)_/i, '')).split(' ');
+  return [...words.slice(0, -1), singular(words[words.length - 1])];
+}
+
+/**
+ * The name of a field in a suggested question (#856): the business model's
+ * display name, else `fieldLabel`. The dataset's label comes first, in
+ * singular, when the name alone says too little: a generic word ("status" →
+ * "order status"), or a field of another dataset than the measure's
+ * (`otherDataset`: "legal name" → "supplier legal name"). A word the name
+ * already has is not repeated ("product name" of `products` stays).
+ */
+export function questionLabel(
+  dataset: Pick<OSIDataset, 'name'>,
+  field: Pick<OSIField, 'name' | 'label'>,
+  options: { otherDataset?: boolean; names?: FieldNames } = {},
+): string {
+  const label = fieldLabel({ name: field.name, label: options.names?.get(fieldKey(dataset.name, field.name)) ?? field.label });
+  const words = label.split(' ');
+  const own = datasetWords(dataset);
+  const bare = words.map(singular);
+  if (own.every((w) => bare.includes(singular(w)))) return label;
+  const rest = words.filter((_, i) => !own.some((w) => singular(w) === bare[i]));
+  if (!options.otherDataset && !GENERIC.has(rest[0])) return label;
+  // "order item" + "item status" → "order item status"
+  let shared = Math.min(own.length, words.length);
+  while (shared > 0 && !own.slice(-shared).every((w, i) => singular(w) === bare[i])) shared--;
+  return [...own, ...words.slice(shared)].join(' ');
+}
+
 const NOTHING_DENIED = compileDenyPatterns([]);
 
 /** Categorical-looking field names: `*_name`, `status`, `segment`, `category`, `region` and similar. */
@@ -47,6 +102,7 @@ const IDENTIFIER = /(^id$|_id$|_key$|_code$|^code$|_uuid$|_number$|_no$)/i;
 export interface DimensionField {
   dataset: string;
   field: string;
+  /** Its own label; in a question use `questionLabel`. */
   label: string;
   /** 0: a declared non-time dimension; 1: a `*_name` field; 2: another categorical-looking field. */
   rank: number;

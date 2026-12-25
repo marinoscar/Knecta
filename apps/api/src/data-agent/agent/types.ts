@@ -284,6 +284,8 @@ export interface StepResult {
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
   /** Empty-result probe (DA3.2): set when the query returned no rows and its filters were probed. */
   emptyResultProbe?: EmptyResultProbeInfo;
+  /** Period coverage (#855): the period the query asks for and the one the data covers. Absent without a date filter. */
+  periodCoverage?: PeriodCoverage;
   /**
    * Closest ontology names given to the repair call (DA3.5) when the dry run
    * failed on an unknown table or column; empty when none was similar enough.
@@ -454,7 +456,7 @@ export interface AnswerCheckMetadata {
 // ─── Cannot Answer Artifact ───
 
 export interface CannotAnswerArtifact {
-  /** Human-readable reason, or a code such as 'sql_generation_failed' or 'source_changed' */
+  /** Human-readable reason, or a code such as 'sql_generation_failed', 'source_changed' or 'read_only' */
   reason: string;
   /** Extra detail for coded reasons (e.g. the underlying error) */
   detail?: string;
@@ -513,6 +515,8 @@ export type DataAgentPhase =
   | 'research_scope'
   /** Deep research only (DA4.11, #344): the reflection after each sub-run or batch (`research/reflect.node.ts`). */
   | 'research_reflect'
+  /** Deep research only (#859): the retrieve, probe and submit loop of a sub-question (`research/tool-sub-run.ts`). */
+  | 'research_investigate'
   /** Deep research only (DA4.14, #347): the report call and its one rewrite (`research/report.node.ts`); the explainer phase model. */
   | 'research_report'
   /** Deep research only (DA4.14, #347): the separate outside-context call, web search on (`research/report.node.ts`); the explainer phase model. */
@@ -576,8 +580,9 @@ export type DataAgentEventType =
  * - `analytical`: several queries, Python or statistical work (the full pipeline)
  * - `information` (DA3.6): what the data contains, what a term or metric means,
  *   how datasets relate; answered from the context pack, no SQL (information guard on)
+ * - `write_request` (DA6.12): the user asks to change data or tables; refused in code
  */
-export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
 
 /** The query the router writes for the simple tier. */
 export interface RouterQuery {
@@ -622,8 +627,11 @@ export interface RoutingInfo {
   fastPath: boolean;
   /** The router's choice; null when the fast path is off or the router failed. */
   route: RouterRoute | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
-  /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
+  /**
+   * True when the analytical tier answered in place of the router's choice: the simple tier failed its checks
+   * twice, the router failed, or a missing concept was found on the second look (`coverage_retry`, #852).
+   */
   escalated: boolean;
   /** Why the question escalated (the checks that failed, or the router error). */
   escalationReason?: string | null;
@@ -640,8 +648,10 @@ export interface RoutingInfo {
    * when the dry run failed on an unknown table or column. Names only.
    */
   repairSuggestions?: string[];
-  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  /** Ambiguous date or join guard (#147); absent when the guard is off. */
   ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
+  /** Competing measures guard (#853): names and counts only; absent when the guard is off or no data was needed. */
+  competingMeasures?: import('./utils/competing-measures').CompetingMeasuresOutcome;
 }
 
 // ─── Discovery Result ───
@@ -691,6 +701,8 @@ export interface DataAgentMessageMetadata {
   cannotAnswer?: CannotAnswerArtifact;
   /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
   fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
+  /** Whether the message replied to a clarification, and the rounds of its chain (#850); never the text. */
+  resolvedQuestion?: { isReply: boolean; rounds: number };
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
@@ -706,6 +718,8 @@ export interface DataAgentMessageMetadata {
   routing?: RoutingInfo;
   /** Requirements check (DA3.3); absent when the guard is off. */
   requirements?: RequirementsReport;
+  /** Period coverage (#855); absent when the guard is off or no query filtered on a date. Its dates are warehouse values. */
+  periodCoverage?: PeriodCoverage;
   /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
   answerCheck?: AnswerCheckMetadata;
   /**
@@ -764,6 +778,8 @@ export interface LlmTraceInput {
   stepId?: number;
   purpose: string;
   structuredOutput: boolean;
+  /** Effort of this call when it is not the phase's (#848: a call repeated without reasoning). */
+  reasoningEffort?: string | null;
 }
 
 export interface CollectedTrace {
@@ -799,6 +815,18 @@ export interface CollectedTrace {
    * fragment and one plain invoke answered). Never silent.
    */
   streamFallback?: 'not_streamed' | 'stream_error';
+  /** DA6.1: the reply was cut at the output-token limit (`dataAgent.llm.maxOutputTokens`, or the model's own maximum). */
+  outputLimit?: true;
+  /** DA6.2 (#846): why the last attempt was stopped, when the call failed on it. */
+  timeout?: 'idle' | 'total' | 'degenerate';
+  /** DA6.2: attempts stopped because the reply went on with blank text only. */
+  degenerateOutput?: number;
+  /**
+   * DA6.2: the tokens include an estimate (streamed characters / 4) of an attempt
+   * that ended before the provider reported its usage. The token counts are those
+   * of all attempts of the call.
+   */
+  tokensEstimated?: true;
   /** DA5.1: the provider's reasoning summary (only with `dataAgent.activity.reasoningSummary.enabled`). Never logged. */
   reasoningSummary?: string;
 }
@@ -836,12 +864,61 @@ export interface EmptyResultProbeInfo {
   repairedSql?: string;
   /** Warehouse time of the probe and evidence queries and of the query not kept. */
   probeMs: number;
+  /**
+   * The dates a date column with an unmatched filter holds (#855), from the
+   * probe's own `MIN` and `MAX`; a placeholder end is null. Message metadata
+   * only, never logged.
+   */
+  ranges?: Array<{ column: string; min: string | null; max: string | null }>;
+}
+
+// ─── Period coverage (#855) ───
+
+/**
+ * - `none`: the data has nothing for the requested period
+ * - `partial`: the data covers a part of it
+ * - `full`: the data covers it
+ * - `inconclusive`: it could not be told; never a pass
+ */
+export type PeriodOverlap = 'none' | 'partial' | 'full' | 'inconclusive';
+
+/**
+ * Why a period could not be checked: the condition cannot be evaluated in
+ * code; no range is known; the known range is older than the data; an end of
+ * the range is a placeholder date; the condition allows no day at all.
+ */
+export type PeriodInconclusiveReason = 'not_evaluated' | 'range_unknown' | 'range_outdated' | 'implausible_range' | 'empty_period';
+
+/** The filter of a query on one time field. Dates are ISO days, both ends included; null is an open or unknown end. */
+export interface PeriodFilter {
+  dataset: string;
+  field: string;
+  requested: { from: string | null; to: string | null };
+  covered: { min: string | null; max: string | null };
+  overlap: PeriodOverlap;
+  reason?: PeriodInconclusiveReason;
+  /** The day the covered range was read, when that was before today. */
+  readOn?: string;
+  /** Deep research: the sub-question whose query has the filter. */
+  subQuestionId?: string;
+}
+
+/** `metadata.periodCoverage`. The dates of a range are warehouse values: message metadata, prompts and the answer only, never a log or audit row. */
+export interface PeriodCoverage {
+  overlap: PeriodOverlap;
+  filters: PeriodFilter[];
+  /** Set when the statement has a date condition that belongs to no filter above. */
+  reason?: PeriodInconclusiveReason;
 }
 
 // ─── Concept coverage (DA3.1, epic #166) ───
 
-/** What a concept of the question is: a measure or an entity that is missing makes the question unanswerable. */
-export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value';
+/**
+ * What a concept of the question is: a measure or an entity that is missing
+ * makes the question unanswerable. A `derived` one is computed from other
+ * things (#852): it is never missing itself, only what it is computed from.
+ */
+export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value' | 'derived';
 
 /** A business concept the question needs, as the Router or Planner labelled it. */
 export interface RequiredConcept {
@@ -850,6 +927,8 @@ export interface RequiredConcept {
   kind: RequiredConceptKind;
   /** Dataset, `dataset.field` or metric of the context pack that covers it; null when the pack has nothing. */
   mappedTo: string | null;
+  /** `derived` only: phrases of other concepts of the list, or names of pack objects. */
+  derivedFrom?: string[];
 }
 
 /** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
@@ -858,6 +937,18 @@ export interface ConceptCoverageInfo {
   missing: string[];
   /** Business concepts with no data mapped yet that the question needs (BO.13); absent when none. */
   noDataYet?: string[];
+  /** Attributes and filter values nothing in the pack matched (a count, #852); absent when none. */
+  unresolved?: number;
+  /** How many of them are filter values: stated as a caveat; absent when none. */
+  unresolvedFilters?: number;
+  /** Measures and entities taken as derived because they only name a calculation (a count, #852); absent when none. */
+  reclassified?: number;
+  /**
+   * The second look for the missing phrases (#852), at most one per run:
+   * how many were looked for and found. `failed`: it could not run. Absent
+   * when nothing was missing or the switch is off.
+   */
+  retried?: { phrases: number; recovered: number; failed?: true };
 }
 
 // ─── Requirements check (DA3.3, epic #166) ───

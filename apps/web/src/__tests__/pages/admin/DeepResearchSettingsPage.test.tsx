@@ -23,6 +23,7 @@ const research = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
+  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 const settings = {

@@ -71,8 +71,9 @@ describe('mcp settings schema', () => {
 });
 
 const guards = {
-  conceptCoverage: { enabled: true },
+  conceptCoverage: { enabled: true, lookAgain: { enabled: true } },
   ambiguousDate: { enabled: true },
+  competingMeasures: { enabled: false },
   emptyResultProbe: { enabled: true, maxFilters: 4 },
   requirementsCheck: { enabled: false },
   answerNumbers: { enabled: false },
@@ -80,6 +81,7 @@ const guards = {
   metricConformance: { enabled: true, repair: false },
   sourceChanges: { enabled: false, maxAgeHours: 48 },
   datasetsOnly: { enabled: true },
+  periodCoverage: { enabled: true },
 };
 
 const research = {
@@ -91,6 +93,7 @@ const research = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
+  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 describe('dataAgent research settings (epic #333, DA4.8)', () => {
@@ -128,6 +131,22 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
     expect(dataAgentSettingsPatchSchema.parse({ research: { maxQueries: 5 } }).research).toEqual({ maxQueries: 5 });
   });
 
+  it.each([
+    ['maxToolCallsPerSubQuestion', 3, 4, 60, 61],
+    ['maxProbesPerSubQuestion', -1, 0, 30, 31],
+    ['probeRowCap', 9, 10, 500, 501],
+  ])('checks the range of investigation.%s (#858)', (key, below, min, max, above) => {
+    const ok = (value: number) => researchSettingsSchema.safeParse({ investigation: { [key]: value } }).success;
+    expect([below, min, max, above].map(ok)).toEqual([false, true, true, false]);
+    expect(dataAgentSettingsPatchSchema.safeParse({ research: { investigation: { [key]: above } } }).success).toBe(false);
+  });
+
+  it('investigation: two modes only, and a patch of one key fills no default (#858)', () => {
+    expect(researchSettingsSchema.safeParse({ investigation: { mode: 'tools' } }).success).toBe(true);
+    expect(researchSettingsSchema.safeParse({ investigation: { mode: 'auto' } }).success).toBe(false);
+    expect(dataAgentSettingsPatchSchema.parse({ research: { investigation: { mode: 'tools' } } }).research).toEqual({ investigation: { mode: 'tools' } });
+  });
+
   it('accepts and strips a leftover enabled key, in the full and patch schemas (#540)', () => {
     for (const leftover of [false, true, 'yes', null]) {
       const stored = { research: { enabled: leftover, maxQueries: 5 }, fastPath: { enabled: false } };
@@ -162,7 +181,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     research,
     // DA5.1 (#471)
     activity,
-    llm: { callTimeoutSeconds: 120 },
+    llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3 (#517), DIAG.5 (#519)
     diagnostics: { enabled: true, retentionDays: 90 },
   };
@@ -180,7 +199,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120 },
+      llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
@@ -208,7 +227,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       research,
       activity,
-      llm: { callTimeoutSeconds: 120 },
+      llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
@@ -307,6 +326,13 @@ describe('source changes guard settings (OD.17, #585)', () => {
     expect(parsed.guards).toEqual({ datasetsOnly: { enabled: false } });
     expect(mergeGuardSettings(guards, parsed.guards)).toEqual({ ...guards, datasetsOnly: { enabled: false } });
     expect(guardsSettingsSchema.safeParse({ datasetsOnly: { enabled: 'no' } }).success).toBe(false);
+  });
+
+  it('period coverage is on by default and can be switched off (#855)', () => {
+    expect(resolveDataAgentSettings({ guards: {} }).guards.periodCoverage).toEqual({ enabled: true });
+    const parsed = dataAgentSettingsPatchSchema.parse({ guards: { periodCoverage: { enabled: false } } });
+    expect(mergeGuardSettings(guards, parsed.guards)).toEqual({ ...guards, periodCoverage: { enabled: false } });
+    expect(guardsSettingsSchema.safeParse({ periodCoverage: { enabled: 'no' } }).success).toBe(false);
   });
 
   const patch = (sourceChanges: unknown) => dataAgentSettingsPatchSchema.safeParse({ guards: { sourceChanges } });
@@ -502,7 +528,7 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
   it('defaults: activity on, slow after 30 s, summaries off, 120 s per call', () => {
     const s = resolveDataAgentSettings(undefined);
     expect(s.activity).toEqual({ enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } });
-    expect(s.llm).toEqual({ callTimeoutSeconds: 120 });
+    expect(s.llm).toEqual({ callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 });
   });
 
   it('enforces the bounds: slowCallSeconds 5-600, callTimeoutSeconds 0 or 10-1800', () => {
@@ -520,6 +546,28 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
       reasoningSummary: { enabled: true },
     });
     expect(dataAgentSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm).toEqual({ callTimeoutSeconds: 0 });
+  });
+
+  it('maxOutputTokens (DA6.1, #845): 16,000 by default, 0 or 1,000-128,000, patched on its own', () => {
+    for (const [maxOutputTokens, ok] of [[0, true], [1000, true], [128000, true], [500, false], [200000, false], [1500.5, false], [-1, false]] as const) {
+      expect(dataAgentSettingsSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+      expect(dataAgentSettingsPatchSchema.safeParse({ llm: { maxOutputTokens } }).success).toBe(ok);
+    }
+    expect(dataAgentSettingsPatchSchema.parse({ llm: { maxOutputTokens: 8000 } }).llm).toEqual({ maxOutputTokens: 8000 });
+  });
+
+  it('callMaxSeconds and degenerateOutputChars (DA6.2, #846): bounds, and patched on their own', () => {
+    const cases = {
+      callMaxSeconds: [[0, true], [30, true], [3600, true], [29, false], [3601, false], [60.5, false], [-1, false]],
+      degenerateOutputChars: [[0, true], [500, true], [100000, true], [499, false], [100001, false], [600.5, false], [-1, false]],
+    } as const;
+    for (const [key, values] of Object.entries(cases)) {
+      for (const [value, ok] of values) {
+        expect(dataAgentSettingsSchema.safeParse({ llm: { [key]: value } }).success).toBe(ok);
+        expect(dataAgentSettingsPatchSchema.safeParse({ llm: { [key]: value } }).success).toBe(ok);
+      }
+      expect(dataAgentSettingsPatchSchema.parse({ llm: { [key]: 1000 } }).llm).toEqual({ [key]: 1000 });
+    }
   });
 });
 

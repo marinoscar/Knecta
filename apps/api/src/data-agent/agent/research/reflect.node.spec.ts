@@ -88,6 +88,16 @@ describe('reflect node (DA4.11)', () => {
     expect(out).toMatchObject({ decision: 'continue', fallback: true });
   });
 
+  it('shows the second try as llm_retry invalid_output (DA6.2, #846)', async () => {
+    const events: any[] = [];
+    const tracer = new DataAgentTracer('m', 'openai', 'x', 0, (e) => events.push(e), undefined, { enabled: true });
+    const llm = { withStructuredOutput: () => ({ invoke: async () => ({ parsed: { decision: 'nonsense' }, raw }) }) };
+    await createResearchReflectNode({ llm, emit: (e) => events.push(e), tracer: new ResearchBudget(LIMITS).wrapTracer(tracer) })(INPUT);
+    expect(events.filter((e) => e.kind === 'llm_retry')).toMatchObject([
+      { phase: 'research_reflect', detail: { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'invalid_output' } },
+    ]);
+  });
+
   it('reports the cap when the budget refuses the call', async () => {
     const { node, invoke } = setup([], { maxLlmCalls: 0 });
     const out = await node(INPUT);

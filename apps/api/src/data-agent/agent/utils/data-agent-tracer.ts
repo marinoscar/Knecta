@@ -12,13 +12,18 @@ import {
   createActivityEmitter,
   ActivityKind,
   ActivityOptions,
+  LlmOutputLimitError,
+  LlmStopKind,
   LlmTimeoutError,
+  LlmTimeoutFailure,
   TopLevelFieldReader,
+  endsNodeRetries,
   isRetryableLlmError,
   reasoningFragmentOf,
   structuredFragmentOf,
   summarizeField,
 } from './activity';
+import { isOutputLimitError, outputLimitReached } from '../../../llm/output-limit';
 import { currentSubQuestionId } from './sub-question-context';
 
 /** Options of one traced call. */
@@ -29,9 +34,18 @@ export interface TraceCallOptions {
    * budget (`budget.ts`) counts each extra request as a model call here.
    */
   beforeExtraAttempt?: () => void;
+  /** Called with the recorded trace of a call that failed (DA6.2, #846): the research budget counts what it spent. */
+  onFailure?: (trace: CollectedTrace) => void;
+  /**
+   * The caller's own end of the call, over all its attempts and the waits
+   * between them (DA6.3, #847): the research budget's deadline, the report's
+   * limit. When it aborts, the request is aborted and the call throws the
+   * signal's reason: no retry, and not a model that timed out (`llm_timeout`).
+   */
+  signal?: AbortSignal;
 }
 
-/** What a model call receives from the tracer: the attempt's abort signal (set when a time limit applies). */
+/** What a model call receives from the tracer: the attempt's abort signal (set when a limit applies). Every call site passes it on. */
 export interface TracedCallOptions {
   signal?: AbortSignal;
 }
@@ -44,12 +58,20 @@ export const THINKING_MAX_CHARS = 280;
 /** The scope of a time-limit failure outside a research sub-question. */
 const RUN_SCOPE = '__run__';
 
+/** The tracer stopped an attempt: a time limit, or a reply of blank text only. */
 class AttemptTimeout extends Error {
-  constructor() {
+  constructor(readonly kind: LlmStopKind) {
     super('attempt timed out');
     this.name = 'AttemptTimeout';
   }
 }
+
+/** `llm_retry.reason` of a stopped attempt. */
+const STOP_REASONS: Record<LlmStopKind, string> = {
+  idle: 'timeout',
+  total: 'total_timeout',
+  degenerate: 'degenerate_output',
+};
 
 /** State of one traced call (all attempts). */
 interface CallState {
@@ -61,6 +83,17 @@ interface CallState {
   watchdog?: ReturnType<typeof setTimeout>;
   /** Re-arms the current attempt's time limit (a fragment arrived). */
   rearm?: () => void;
+  /** Stops the current attempt: aborts its request and rejects it (set while a limit applies). */
+  abort?: (kind: LlmStopKind) => void;
+  /** Consecutive blank characters at the end of the current attempt's streamed reply. */
+  blankRun: number;
+  /** Characters of the reply the current attempt streamed so far, and the usage its fragments reported. */
+  streamedChars: number;
+  streamedUsage: { prompt: number; completion: number };
+  /** What the failed attempts of the call spent. */
+  spent: { prompt: number; completion: number; estimated: boolean };
+  /** Attempts stopped with kind `degenerate`. */
+  degenerate: number;
   attempts: number;
   /** Reasoning summary text (only with `reasoningSummary` on). */
   reasoning: string;
@@ -76,7 +109,7 @@ export class DataAgentTracer {
   private traces: CollectedTrace[] = [];
   private readonly activity: ActivityOptions;
   /** Time-limit failures by scope: a sub-question id, or the run. */
-  private readonly timeouts = new Map<string, { phase: string; limitMs: number }>();
+  private readonly timeouts = new Map<string, LlmTimeoutFailure>();
 
   constructor(
     private readonly messageId: string,
@@ -114,14 +147,14 @@ export class DataAgentTracer {
    * The time-limit failure of a scope: the run (no argument, or outside a
    * sub-question) or a research sub-question. Null when none timed out.
    */
-  timeoutFailure(subQuestionId?: string | null): { phase: string; limitMs: number } | null {
+  timeoutFailure(subQuestionId?: string | null): LlmTimeoutFailure | null {
     return this.timeouts.get(subQuestionId ?? RUN_SCOPE) ?? null;
   }
 
   /** Throws when a call of the current scope already timed out: the run (or sub-question) is ending. */
   assertNotTimedOut(): void {
     const failure = this.timeouts.get(currentSubQuestionId() ?? RUN_SCOPE);
-    if (failure) throw new LlmTimeoutError(failure.phase, failure.limitMs, 0);
+    if (failure) throw new LlmTimeoutError(failure.phase, failure.limitMs, 0, failure.kind);
   }
 
   /** Model, effort and temperature of the model that makes this call. */
@@ -132,24 +165,38 @@ export class DataAgentTracer {
   } {
     const info = this.phaseInfo?.[phaseForTrace(input)] ?? this.phaseInfo?.default;
     if (!info) {
-      return { model: this.model, temperature: this.temperature, reasoningEffort: null };
+      return { model: this.model, temperature: this.temperature, reasoningEffort: input.reasoningEffort ?? null };
     }
     return {
       model: info.model || this.model,
       temperature: info.temperature,
-      reasoningEffort: info.reasoningEffort,
+      reasoningEffort: input.reasoningEffort !== undefined ? input.reasoningEffort : info.reasoningEffort,
     };
   }
 
   // ─── Shared call machinery (DA5.1) ───
 
+  /** What ends a call from outside: the caller's `signal`, the owner's stop (#817), or either. */
+  private signalOf(opts: TraceCallOptions | undefined): AbortSignal | undefined {
+    if (!this.stopSignal || !opts?.signal) return this.stopSignal ?? opts?.signal;
+    return AbortSignal.any([this.stopSignal, opts.signal]);
+  }
+
+  /** What a call that `signal` ended throws. The stop of the answer goes first: a caller's signal may follow it. */
+  private endReason(signal: AbortSignal): unknown {
+    return this.stopSignal?.aborted ? new AnswerStoppedError() : signal.reason;
+  }
+
   private begin(
     input: LlmTraceInput,
     messages: BaseMessage[],
     streaming: boolean,
+    signal: AbortSignal | undefined,
   ): { call: CallState; settings: ReturnType<DataAgentTracer['callSettings']>; promptMessages: Array<{ role: string; content: string }> } {
     if (this.stopSignal) throwIfStopped(this.stopSignal);
     this.assertNotTimedOut();
+    // Nothing is sent, and no trace is written, for a call whose caller has already ended
+    signal?.throwIfAborted();
     const callIndex = this.callCounter++;
     const startedAt = Date.now();
     const settings = this.callSettings(input);
@@ -189,6 +236,11 @@ export class DataAgentTracer {
       phase: input.phase,
       startedAt,
       lastActivityAt: startedAt,
+      blankRun: 0,
+      streamedChars: 0,
+      streamedUsage: { prompt: 0, completion: 0 },
+      spent: { prompt: 0, completion: 0, estimated: false },
+      degenerate: 0,
       attempts: 0,
       reasoning: '',
       thinkingSentAt: 0,
@@ -225,7 +277,7 @@ export class DataAgentTracer {
     call.watchdog = setTimeout(check, period);
   }
 
-  /** A fragment arrived: the watchdog and the attempt's time limit start again. */
+  /** A fragment arrived: the watchdog and the attempt's idle limit start again (never its total limit). */
   private touch(call: CallState): void {
     const now = Date.now();
     call.lastActivityAt = now;
@@ -269,53 +321,80 @@ export class DataAgentTracer {
   }
 
   /**
-   * One attempt under the time limit: idle time since the last fragment (or the start) may not exceed `callTimeoutMs`.
-   * It also ends when the answer is stopped.
+   * The reply text of a streamed fragment (DA6.2, #846): counted for the usage
+   * estimate, and watched for a reply that has stopped making progress. A run
+   * of `degenerateOutputChars` blank characters stops the attempt: no valid
+   * reply holds one, and a model that repeats line breaks inside a structured
+   * reply does so until its output limit. Reasoning text does not count.
    */
-  private runAttempt<R>(call: CallState, run: (options: TracedCallOptions) => Promise<R>): Promise<R> {
-    const limit = this.activity.callTimeoutMs;
-    const stopSignal = this.stopSignal;
-    if (!(limit > 0) && !stopSignal) {
+  private trackOutput(call: CallState, chunk: any, fragment: string): void {
+    const usage = extractTokenUsage(chunk);
+    call.streamedUsage.prompt += usage.prompt;
+    call.streamedUsage.completion += usage.completion;
+    if (!fragment) return;
+    call.streamedChars += fragment.length;
+    const trailing = fragment.length - fragment.trimEnd().length;
+    call.blankRun = trailing === fragment.length ? call.blankRun + trailing : trailing;
+    const limit = this.activity.degenerateOutputChars;
+    if (limit > 0 && call.blankRun >= limit) call.abort?.('degenerate');
+  }
+
+  /**
+   * One attempt under its limits: idle time since the last fragment (or the
+   * start) up to `callTimeoutMs`, total time up to `callMaxMs` (never started
+   * again by a fragment), and `call.abort` for `trackOutput`. A stop aborts the
+   * request's signal and rejects at once, whether or not the client reacts.
+   * So does `signal`: the caller's own end (DA6.3, #847), or the owner's stop (#817).
+   */
+  private runAttempt<R>(call: CallState, signal: AbortSignal | undefined, run: (options: TracedCallOptions) => Promise<R>): Promise<R> {
+    call.blankRun = 0;
+    call.streamedChars = 0;
+    call.streamedUsage = { prompt: 0, completion: 0 };
+    const { callTimeoutMs, callMaxMs, degenerateOutputChars } = this.activity;
+    if (!signal && !(callTimeoutMs > 0 || callMaxMs > 0 || degenerateOutputChars > 0)) {
       call.rearm = undefined;
+      call.abort = undefined;
       return run({});
     }
     const controller = new AbortController();
     return new Promise<R>((resolve, reject) => {
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => {
-        if (settled || !(limit > 0)) return;
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => abandon(new AttemptTimeout()), limit);
-      };
-      const stop = () => abandon(new AnswerStoppedError());
-      const settle = () => {
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      let total: ReturnType<typeof setTimeout> | undefined;
+      const settle = (): boolean => {
+        if (settled) return false;
         settled = true;
-        if (timer) clearTimeout(timer);
-        stopSignal?.removeEventListener('abort', stop);
+        clearTimeout(idle);
+        clearTimeout(total);
+        signal?.removeEventListener('abort', onAbort);
+        return true;
       };
-      const abandon = (error: Error) => {
-        if (settled) return;
-        settle();
+      const end = (reason: unknown) => {
+        if (!settle()) return;
         controller.abort();
-        reject(error);
+        reject(reason);
       };
-      stopSignal?.addEventListener('abort', stop, { once: true });
-      if (stopSignal?.aborted) return stop();
+      const onAbort = () => end(this.endReason(signal!));
+      const stop = (kind: LlmStopKind) => end(new AttemptTimeout(kind));
+      const arm = () => {
+        if (settled || !(callTimeoutMs > 0)) return;
+        clearTimeout(idle);
+        idle = setTimeout(() => stop('idle'), callTimeoutMs);
+      };
       call.rearm = arm;
+      call.abort = stop;
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
       arm();
+      if (callMaxMs > 0) total = setTimeout(() => stop('total'), callMaxMs);
       Promise.resolve()
         .then(() => run({ signal: controller.signal }))
         .then(
           (value) => {
-            if (settled) return;
-            settle();
-            resolve(value);
+            if (settle()) resolve(value);
           },
           (error) => {
-            if (settled) return;
-            settle();
-            reject(error);
+            if (settle()) reject(error);
           },
         );
     });
@@ -323,51 +402,127 @@ export class DataAgentTracer {
 
   /**
    * Runs a call's attempts: the first, then up to `maxRetries` retries on a
-   * timeout or a retryable error, each announced with `llm_retry`. The last
-   * timeout emits `llm_timeout`, records the failure for the scope and throws
-   * `LlmTimeoutError`.
+   * stop or a retryable error, each announced with `llm_retry` and its reason.
+   * The last stop emits `llm_timeout`, records the failure for the scope and
+   * throws `LlmTimeoutError`.
+   *
+   * A structured reply cut at the output-token limit (`cutReply`, or the
+   * OpenAI client's own refusal to parse one) is asked for once more, whatever
+   * `maxRetries` says: a partial reply cannot be trusted, and a reply that ran
+   * away rarely does so twice (DA6.2, #846). Cut again, it throws
+   * `LlmOutputLimitError`.
+   *
+   * Once the caller's `signal` has aborted, the call ends with its reason,
+   * whatever the attempt ended with, a wait between attempts included
+   * (DA6.3, #847). The owner's stop ends it the same way, with
+   * `AnswerStoppedError` (#817).
    */
   private async attempts<R>(
     call: CallState,
     opts: TraceCallOptions | undefined,
     run: (options: TracedCallOptions, attempt: number) => Promise<R>,
-    canRetry: () => boolean = () => true,
+    { canRetry = () => true, cutReply }: { canRetry?: () => boolean; cutReply?: (result: R) => { prompt: number; completion: number } | null } = {},
   ): Promise<R> {
-    const maxAttempts = 1 + Math.max(0, this.activity.maxRetries);
+    let maxAttempts = 1 + Math.max(0, this.activity.maxRetries);
+    let cutBefore = false;
+    const signal = this.signalOf(opts);
     for (let attempt = 1; ; attempt++) {
       if (attempt > 1) opts?.beforeExtraAttempt?.();
       call.attempts = attempt;
+      let cut: { prompt: number; completion: number } | null = null;
+      let reason: string | null = null;
+      let failure: unknown;
       try {
-        return await this.runAttempt(call, (o) => run(o, attempt));
+        const result = await this.runAttempt(call, signal, (o) => run(o, attempt));
+        cut = cutReply?.(result) ?? null;
+        if (!cut) return result;
+        failure = new LlmOutputLimitError(call.phase);
       } catch (error) {
-        if (error instanceof AnswerStoppedError) throw error;
-        if (error instanceof AttemptTimeout) {
-          if (attempt < maxAttempts && canRetry()) {
-            this.emitActivity(call.phase, 'llm_retry', { callIndex: call.callIndex, attempt: attempt + 1, maxAttempts, reason: 'timeout' });
-            await this.backoff(attempt);
-            continue;
-          }
-          const limitMs = this.activity.callTimeoutMs;
-          this.emitActivity(call.phase, 'llm_timeout', { callIndex: call.callIndex, limitMs });
-          const scope = currentSubQuestionId() ?? RUN_SCOPE;
-          if (!this.timeouts.has(scope)) this.timeouts.set(scope, { phase: call.phase, limitMs });
-          throw new LlmTimeoutError(call.phase, limitMs, attempt);
-        }
-        if (attempt < maxAttempts && canRetry() && isRetryableLlmError(error)) {
-          this.emitActivity(call.phase, 'llm_retry', { callIndex: call.callIndex, attempt: attempt + 1, maxAttempts, reason: 'error' });
-          await this.backoff(attempt);
-          continue;
-        }
-        throw error;
+        failure = isOutputLimitError(error) ? new LlmOutputLimitError(call.phase) : error;
       }
+      this.addSpent(call, cut);
+      if (signal?.aborted) throw this.endReason(signal);
+
+      if (failure instanceof LlmOutputLimitError) {
+        if (!cutBefore) {
+          reason = 'output_limit';
+          maxAttempts = Math.max(maxAttempts, attempt + 1);
+        }
+        cutBefore = true;
+      } else if (failure instanceof AttemptTimeout) {
+        if (failure.kind === 'degenerate') call.degenerate += 1;
+        if (attempt < maxAttempts) reason = STOP_REASONS[failure.kind];
+      } else if (attempt < maxAttempts && isRetryableLlmError(failure)) {
+        reason = 'error';
+      }
+      if (reason && canRetry()) {
+        this.emitActivity(call.phase, 'llm_retry', { callIndex: call.callIndex, attempt: attempt + 1, maxAttempts, reason });
+        if (reason !== 'output_limit') await this.backoff(attempt, signal);
+        continue;
+      }
+      if (!(failure instanceof AttemptTimeout)) throw failure;
+
+      const { kind } = failure;
+      const limitMs = kind === 'idle' ? this.activity.callTimeoutMs : kind === 'total' ? this.activity.callMaxMs : 0;
+      this.emitActivity(call.phase, 'llm_timeout', { callIndex: call.callIndex, limitMs, kind });
+      const scope = currentSubQuestionId() ?? RUN_SCOPE;
+      if (!this.timeouts.has(scope)) this.timeouts.set(scope, { phase: call.phase, limitMs, kind });
+      throw new LlmTimeoutError(call.phase, limitMs, attempt, kind);
     }
   }
 
-  private backoff(attempt: number): Promise<void> {
+  /**
+   * Adds what a failed attempt spent to its call: the usage of the reply when
+   * there is one (`reported`), else the usage its fragments reported or, when
+   * more was streamed than that, an estimate of one token per 4 characters.
+   */
+  private addSpent(call: CallState, reported: { prompt: number; completion: number } | null): void {
+    const { prompt, completion } = reported ?? call.streamedUsage;
+    const estimate = reported ? 0 : Math.ceil(call.streamedChars / 4);
+    call.spent.prompt += prompt;
+    call.spent.completion += Math.max(completion, estimate);
+    if (estimate > completion) call.spent.estimated = true;
+  }
+
+  /** The token fields of a trace: every attempt of the call, `last` being the usage of the one that answered. */
+  private tokensOf(
+    call: CallState,
+    last: { prompt: number; completion: number; total: number } = { prompt: 0, completion: 0, total: 0 },
+  ): Pick<CollectedTrace, 'promptTokens' | 'completionTokens' | 'totalTokens' | 'tokensEstimated'> {
+    const { prompt, completion, estimated } = call.spent;
+    return {
+      promptTokens: last.prompt + prompt,
+      completionTokens: last.completion + completion,
+      totalTokens: last.total + prompt + completion,
+      ...(estimated ? { tokensEstimated: true as const } : {}),
+    };
+  }
+
+  /** The usage of a structured call's reply when it was cut at the output limit, else null (`attempts`). */
+  private cutReply(input: LlmTraceInput): ((response: any) => { prompt: number; completion: number } | null) | undefined {
+    if (!input.structuredOutput) return undefined;
+    return (response) => {
+      const raw = response?.raw ?? response;
+      return outputLimitReached(raw) ? extractTokenUsage(raw) : null;
+    };
+  }
+
+  /** The wait before a retry; ends with the reason of `signal` when that aborts first. */
+  private backoff(attempt: number, signal: AbortSignal | undefined): Promise<void> {
     const base = this.activity.retryBackoffMs ?? 1000;
     if (!(base > 0)) return Promise.resolve();
     const ms = Math.min(base * 2 ** (attempt - 1), 30_000);
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(this.endReason(signal!));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   private record(trace: CollectedTrace): void {
@@ -383,7 +538,7 @@ export class DataAgentTracer {
     extractResponse?: (result: T) => { content: string; toolCalls?: any[]; raw?: any },
     opts?: TraceCallOptions,
   ): Promise<{ response: T; trace: CollectedTrace }> {
-    const { call, settings, promptMessages } = this.begin(input, messages, false);
+    const { call, settings, promptMessages } = this.begin(input, messages, false, opts?.signal);
     const base = {
       phase: input.phase,
       callIndex: call.callIndex,
@@ -398,7 +553,7 @@ export class DataAgentTracer {
     };
 
     try {
-      const response = await this.attempts(call, opts, (o) => invokeFn(o));
+      const response = await this.attempts(call, opts, (o) => invokeFn(o), { cutReply: this.cutReply(input) });
       this.end(call);
       const completedAt = Date.now();
 
@@ -421,14 +576,14 @@ export class DataAgentTracer {
           name: tc.name,
           args: tc.args,
         })),
-        promptTokens: tokenUsage.prompt,
-        completionTokens: tokenUsage.completion,
-        totalTokens: tokenUsage.total,
+        ...this.tokensOf(call, tokenUsage),
         startedAt: call.startedAt,
         completedAt,
         durationMs: completedAt - call.startedAt,
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
+        ...(call.degenerate ? { degenerateOutput: call.degenerate } : {}),
         ...(reasoning ? { reasoningSummary: reasoning } : {}),
+        ...(outputLimitReached((response as any)?.raw ?? response) ? { outputLimit: true as const } : {}),
       };
 
       // Emit SSE event: llm_call_end
@@ -450,7 +605,7 @@ export class DataAgentTracer {
       return { response, trace };
     } catch (error) {
       this.end(call);
-      throw this.recordFailure(input, call, base, error, '');
+      throw this.recordFailure(input, call, base, error, '', opts);
     }
   }
 
@@ -460,6 +615,7 @@ export class DataAgentTracer {
     base: Omit<CollectedTrace, 'responseContent' | 'promptTokens' | 'completionTokens' | 'totalTokens' | 'startedAt' | 'completedAt' | 'durationMs'>,
     error: unknown,
     responseContent: string,
+    opts: TraceCallOptions | undefined,
     extra: Partial<CollectedTrace> = {},
   ): unknown {
     const completedAt = Date.now();
@@ -467,15 +623,16 @@ export class DataAgentTracer {
     const trace: CollectedTrace = {
       ...base,
       responseContent,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
+      ...this.tokensOf(call),
       startedAt: call.startedAt,
       completedAt,
       durationMs: completedAt - call.startedAt,
       ...(call.firstTokenAt !== undefined ? { timeToFirstTokenMs: call.firstTokenAt - call.startedAt } : {}),
       ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
+      ...(call.degenerate ? { degenerateOutput: call.degenerate } : {}),
+      ...(error instanceof LlmTimeoutError ? { timeout: error.kind } : {}),
       ...(call.reasoning.trim() ? { reasoningSummary: call.reasoning.trim() } : {}),
+      ...(error instanceof LlmOutputLimitError ? { outputLimit: true as const } : {}),
       ...extra,
       error: errorMsg,
     };
@@ -486,9 +643,13 @@ export class DataAgentTracer {
       stepId: input.stepId,
       purpose: input.purpose,
       durationMs: trace.durationMs,
+      ...(trace.totalTokens > 0
+        ? { promptTokens: trace.promptTokens, completionTokens: trace.completionTokens, totalTokens: trace.totalTokens }
+        : {}),
       error: errorMsg,
     });
     this.record(trace);
+    opts?.onFailure?.(trace);
     return error;
   }
 
@@ -518,7 +679,7 @@ export class DataAgentTracer {
     onText: (delta: string) => void,
     opts?: TraceCallOptions,
   ): Promise<{ response: any; text: string; trace: CollectedTrace }> {
-    const { call, settings, promptMessages } = this.begin(input, messages, true);
+    const { call, settings, promptMessages } = this.begin(input, messages, true, opts?.signal);
     const base = {
       phase: input.phase,
       callIndex: call.callIndex,
@@ -544,12 +705,13 @@ export class DataAgentTracer {
           aggregate = undefined;
           const stream = await streamFn(o);
           for await (const chunk of stream) {
-            // Leaving the loop closes the stream, also of a caller that passes no signal on
-            if (this.stopSignal) throwIfStopped(this.stopSignal);
+            if (o.signal?.aborted) return;
             this.touch(call);
             aggregate = aggregate === undefined ? chunk : concat(aggregate, chunk);
             this.addReasoning(call, reasoningFragmentOf(chunk));
             const delta = extractTextContent(chunk?.content);
+            this.trackOutput(call, chunk, delta);
+            if (o.signal?.aborted) return;
             if (delta) {
               if (firstTextAt === undefined) firstTextAt = Date.now();
               text += delta;
@@ -557,7 +719,7 @@ export class DataAgentTracer {
             }
           }
         },
-        () => text === '',
+        { canRetry: () => text === '' },
       );
       this.end(call);
       const completedAt = Date.now();
@@ -569,15 +731,15 @@ export class DataAgentTracer {
         toolCalls: aggregate?.tool_calls?.length
           ? aggregate.tool_calls.map((tc: any) => ({ name: tc.name, args: tc.args }))
           : undefined,
-        promptTokens: tokenUsage.prompt,
-        completionTokens: tokenUsage.completion,
-        totalTokens: tokenUsage.total,
+        ...this.tokensOf(call, tokenUsage),
         startedAt: call.startedAt,
         completedAt,
         durationMs: completedAt - call.startedAt,
         timeToFirstTokenMs: firstTextAt !== undefined ? firstTextAt - call.startedAt : undefined,
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
+        ...(call.degenerate ? { degenerateOutput: call.degenerate } : {}),
         ...(call.reasoning.trim() ? { reasoningSummary: call.reasoning.trim() } : {}),
+        ...(outputLimitReached(aggregate) ? { outputLimit: true as const } : {}),
       };
 
       this.emit({
@@ -599,7 +761,7 @@ export class DataAgentTracer {
       return { response: aggregate, text, trace };
     } catch (error) {
       this.end(call);
-      throw this.recordFailure(input, call, base, error, text, {
+      throw this.recordFailure(input, call, base, error, text, opts, {
         timeToFirstTokenMs: firstTextAt !== undefined ? firstTextAt - call.startedAt : undefined,
       });
     }
@@ -644,7 +806,7 @@ export class DataAgentTracer {
       );
     }
 
-    const { call, settings, promptMessages } = this.begin(input, messages, true);
+    const { call, settings, promptMessages } = this.begin(input, messages, true, opts?.signal);
     const base = {
       phase: input.phase,
       callIndex: call.callIndex,
@@ -662,18 +824,21 @@ export class DataAgentTracer {
     let chunks = 0;
     let fallbackUsed = false;
 
-    const handler = () => {
+    const handler = (signal?: AbortSignal) => {
       const toolReader = new TopLevelFieldReader();
       const textReader = new TopLevelFieldReader();
       const h = BaseCallbackHandler.fromMethods({
         handleLLMNewToken: (_token: string, _idx: unknown, _runId: string, _parent?: string, _tags?: string[], fields?: any) => {
           const message = fields?.chunk?.message;
-          if (!message) return;
+          // A fragment that arrives after the attempt was stopped belongs to no attempt
+          if (!message || signal?.aborted) return;
           chunks += 1;
           this.touch(call);
           this.addReasoning(call, reasoningFragmentOf(message));
           const toolChunks = message.tool_call_chunks;
           const fragment = structuredFragmentOf(message);
+          this.trackOutput(call, message, fragment);
+          if (signal?.aborted) return;
           const reader = Array.isArray(toolChunks) && toolChunks.length > 0 ? toolReader : textReader;
           for (const { field, value } of reader.push(fragment)) this.sendField(call, field, value);
         },
@@ -688,7 +853,7 @@ export class DataAgentTracer {
         if (!fallbackUsed) {
           const before = chunks;
           try {
-            const result = await runnable.invoke(messages, { ...(o.signal ? { signal: o.signal } : {}), callbacks: [handler()] });
+            const result = await runnable.invoke(messages, { ...(o.signal ? { signal: o.signal } : {}), callbacks: [handler(o.signal)] });
             if (chunks === before && streamFallback === undefined) streamFallback = 'not_streamed';
             return result;
           } catch (error) {
@@ -701,7 +866,7 @@ export class DataAgentTracer {
           }
         }
         return o.signal ? runnable.invoke(messages, { signal: o.signal }) : runnable.invoke(messages);
-      });
+      }, { cutReply: this.cutReply(input) });
       this.end(call);
       const completedAt = Date.now();
       const extracted = this.defaultExtract(response);
@@ -713,9 +878,7 @@ export class DataAgentTracer {
         ...base,
         responseContent: extracted.content,
         toolCalls: extracted.toolCalls?.map((tc: any) => ({ name: tc.name, args: tc.args })),
-        promptTokens: tokenUsage.prompt,
-        completionTokens: tokenUsage.completion,
-        totalTokens: tokenUsage.total,
+        ...this.tokensOf(call, tokenUsage),
         startedAt: call.startedAt,
         completedAt,
         durationMs: completedAt - call.startedAt,
@@ -723,7 +886,9 @@ export class DataAgentTracer {
         streamed: streamFallback === undefined,
         ...(streamFallback ? { streamFallback } : {}),
         ...(call.attempts > 1 ? { attempts: call.attempts } : {}),
+        ...(call.degenerate ? { degenerateOutput: call.degenerate } : {}),
         ...(reasoning ? { reasoningSummary: reasoning } : {}),
+        ...(outputLimitReached((response as any)?.raw ?? response) ? { outputLimit: true as const } : {}),
       };
 
       this.emit({
@@ -746,7 +911,7 @@ export class DataAgentTracer {
       return { response, trace };
     } catch (error) {
       this.end(call);
-      throw this.recordFailure(input, call, base, error, '', {
+      throw this.recordFailure(input, call, base, error, '', opts, {
         streamed: streamFallback === undefined && chunks > 0,
         ...(streamFallback ? { streamFallback } : {}),
       });
@@ -778,14 +943,13 @@ export class DataAgentTracer {
 /**
  * A streaming failure a plain `invoke` may get past: a client error (a 4xx
  * the provider client would not retry, e.g. a model that refuses to stream
- * structured output). Not an abort, a timeout, a budget stop, or an error
- * worth a retry (those go through the retry path).
+ * structured output). Not an abort, a stop, a budget stop, a cut reply, or an
+ * error worth a retry (those go through the retry path).
  */
 function isStreamRefusal(error: unknown): boolean {
   const e = error as { name?: string; message?: string } | null;
   if (!e) return false;
-  if (e.name === 'AbortError' || (typeof e.message === 'string' && e.message.startsWith('AbortError'))) return false;
-  if (e.name === 'ResearchBudgetStopError' || e.name === 'LlmTimeoutError') return false;
+  if (endsNodeRetries(error) || isOutputLimitError(error)) return false;
   return !isRetryableLlmError(error);
 }
 
@@ -806,5 +970,28 @@ export function traceStructured<T = any>(
   if (typeof tracer.traceStructuredStream === 'function') {
     return tracer.traceStructuredStream<T>(input, messages, runnable, opts);
   }
-  return tracer.trace<T>(input, messages, () => runnable.invoke(messages), undefined, opts);
+  return tracer.trace<T>(
+    input,
+    messages,
+    (o) => (o?.signal ? runnable.invoke(messages, { signal: o.signal }) : runnable.invoke(messages)),
+    undefined,
+    opts,
+  );
+}
+
+/**
+ * Announces a node's own second request after a reply that did not match its
+ * schema (DA6.2, #846): the Router, the Planner, the SQL Builder, the research
+ * brief and the reflection. Does nothing on a tracer without activity (a stub).
+ */
+export function emitInvalidOutputRetry(
+  tracer: Partial<Pick<DataAgentTracer, 'emitActivity' | 'getTraces'>>,
+  phase: string,
+  attempt: number,
+  maxAttempts: number,
+): void {
+  if (typeof tracer.emitActivity !== 'function') return;
+  // The call that returned the unusable reply is the last trace of its node
+  const callIndex = tracer.getTraces?.().filter((t) => t.phase === phase).at(-1)?.callIndex ?? null;
+  tracer.emitActivity(phase, 'llm_retry', { callIndex, attempt, maxAttempts, reason: 'invalid_output' });
 }

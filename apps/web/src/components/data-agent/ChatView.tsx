@@ -17,6 +17,7 @@ import { createVerifiedQuery } from '../../services/api';
 import { ConnectionNotice } from '../../ui';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
 import { savableSqlOf, questionFor } from './verifiedQuery';
+import { clarifiedQuestion } from './clarificationReply';
 
 interface ChatViewProps {
   chat: DataChat | null;
@@ -29,7 +30,7 @@ interface ChatViewProps {
   onDelete: () => Promise<void>;
   insightsPanelOpen: boolean;
   onToggleInsightsPanel: () => void;
-  /** `mode`: the mode of the message that asked (a Deep research clarification is answered in Deep research). */
+  /** `originalQuestion`: the question before the first round of clarification (#850). `mode`: the mode of the message that asked (a Deep research clarification is answered in Deep research). */
   onClarificationAnswer?: (originalQuestion: string, response: string, mode?: AgentMode) => void;
   onProceedWithAssumptions?: (originalQuestion: string, assumptions: string, mode?: AgentMode) => void;
   onOpenPreferences?: () => void;
@@ -342,15 +343,11 @@ export function ChatView({
                           });
                       })()}
                       onClarificationAnswer={(response) => {
-                        const prevUserMsg = index > 0 ? messages[index - 1] : null;
-                        const originalQuestion =
-                          prevUserMsg?.role === 'user' ? prevUserMsg.content : '';
+                        const originalQuestion = clarifiedQuestion(messages, index);
                         onClarificationAnswer?.(originalQuestion, response, isResearchMessage(message) ? 'deep_research' : undefined);
                       }}
                       onProceedWithAssumptions={() => {
-                        const prevUserMsg = index > 0 ? messages[index - 1] : null;
-                        const originalQuestion =
-                          prevUserMsg?.role === 'user' ? prevUserMsg.content : '';
+                        const originalQuestion = clarifiedQuestion(messages, index);
                         const assumptions = (
                           message.metadata?.clarificationQuestions || []
                         )

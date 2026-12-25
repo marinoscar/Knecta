@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { traceStructured } from '../utils/data-agent-tracer';
-import { isLlmTimeoutError } from '../utils/activity';
+import { emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
+import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { z } from 'zod';
@@ -16,11 +16,14 @@ import type { BusinessSearchService } from '../../../ontologies/business/busines
 import { deriveStatus, type MappingStatus } from '../../../ontologies/business/mapping-status';
 import type { EmitFn } from '../graph';
 import type { CannotAnswerArtifact, CannotAnswerConcept } from '../types';
+import type { ToolCallingModel } from '../../../llm/llm.service';
+import { isToolCallShapeError } from '../../../llm/tool-calling-errors';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { extractTextContent } from '../utils/content-extractor';
 import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import { noDataYetSentence } from '../utils/result-caveats';
+import { ResearchBudgetStopError } from './budget';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { cut } from './tools/concept-tool-format';
 import {
@@ -35,6 +38,7 @@ import {
 } from './prompts/scope.prompt';
 import type {
   ConceptStatus,
+  ConceptToolsUnavailable,
   ResearchAlternative,
   ResearchBrief,
   ResearchBriefConcept,
@@ -46,8 +50,9 @@ import type {
  * Research scope stage (DA4.9, #342; docs/specs/DATA_AGENT_RESEARCH.md
  * sections 2, 4 and 5). Stage 1 of a Deep research run:
  *
- * 0. Code proposes: one business search for the question (one embedding call,
- *    no chat model) gives the starting concepts, with definitions and status.
+ * 0. Code proposes: two business searches for the question (one embedding
+ *    call, no chat model), one for entity concepts and one for value types,
+ *    give the starting entities with their matched attributes (#851).
  * 1. The model expands: a bounded loop over the concept tools of #341 (at most
  *    `maxConceptToolCalls` tool calls and `MAX_SCOPE_MODEL_TURNS` model turns,
  *    purpose `research_scope`). A question the starting concepts cover needs
@@ -74,8 +79,15 @@ const logger = new Logger('ResearchScope');
 /** Model turns of the tool loop (the brief call is not one of them). */
 export const MAX_SCOPE_MODEL_TURNS = 6;
 
-/** Starting concepts the business search proposes. */
+/** Starting concepts (entities) the business search proposes. */
 export const MAX_STARTING_CONCEPTS = 10;
+
+/** Hits of the two starting searches (#851). */
+const STARTING_ENTITY_HITS = 8;
+const STARTING_VALUE_HITS = 6;
+
+/** Matched attributes listed under one starting concept. */
+const MAX_MATCHED_ATTRIBUTES = 3;
 
 /** Longest concept definition in the brief (characters). */
 export const BRIEF_DEFINITION_MAX_CHARS = 1200;
@@ -89,6 +101,9 @@ const SEARCH_MAX_CHARS = 200;
 
 /** Clarification rounds after which an ambiguous question is answered on its most likely reading (as Standard mode). */
 export const MAX_CLARIFICATION_ROUNDS = 3;
+
+/** The run was stopped while scope was at work (#847). */
+export const STOPPED_BEFORE_PLAN_CAVEAT = 'The research was stopped before a plan was written, so no data was queried.';
 
 export const CLARIFICATION_QUESTION = 'Your question can be read in more than one way. Which reading do you mean?';
 
@@ -126,27 +141,35 @@ export const ResearchBriefOutputSchema = z.object({
 export type ResearchBriefOutput = z.infer<typeof ResearchBriefOutputSchema>;
 
 export interface ResearchScopeDeps {
-  /** The `research_scope` phase model (`resolveGraphModels(...).researchScope`): `bindTools` for the loop, `withStructuredOutput` for the brief. */
+  /** The `research_scope` phase model (`resolveGraphModels(...).researchScope`): `withStructuredOutput` for the brief. */
   llm: any;
+  /** The same phase's clients for the tool loop (`researchScopeTools`, #848): `bindTools`. */
+  toolLlm: ToolCallingModel;
   emit: EmitFn;
   tracer: DataAgentTracer;
   /** The run's ontology (the chat's). */
   ontologyId: string;
   readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
   slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
-  search: Pick<BusinessSearchService, 'search'>;
+  search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
   /** From `dataAgent.research`, read once at the start of the run. */
   limits: { maxConceptToolCalls: number; maxSubQuestions: number };
 }
 
 export interface ResearchScopeInput {
   question: string;
+  /** What the starting concepts are searched with: the original question of a clarification reply (#850). Default: `question`. */
+  searchText?: string;
+  /** What the user replied, when the message answers a clarification (#850). */
+  clarificationReply?: string;
   /** The run's conversation context; reduced in code to questions, assumptions and message text. */
   conversationContext?: string;
   userPreferences?: Array<{ key: string; value: string }>;
   /** Clarification rounds already asked in this chat (as `DataAgentState.clarificationRound`). */
   clarificationRound?: number;
-  /** "Answer now" / Stop: ends exploration; the brief is still written. */
+  /** The UTC date of the run (#855). */
+  today?: string;
+  /** "Answer now" / Stop: the run's time is up: ends exploration. The calls themselves end through the tracer (#847). */
   signal?: AbortSignal;
 }
 
@@ -180,6 +203,8 @@ export interface ResearchScopeResult {
   /** Caveats of the stage (exploration cut at a cap, search failed, sub-questions cut): the report lists them. */
   caveats: string[];
   error?: string;
+  /** Set when no concept tool could run (#848); stored at `metadata.research.scope`. */
+  toolsUnavailable?: ConceptToolsUnavailable;
   /** Every concept tool call, names and outcomes only (no search text, no description). */
   toolCalls: ConceptToolCallRecord[];
   /** Model calls the stage made (loop turns and brief attempts); count against `maxLlmCalls`. */
@@ -193,6 +218,8 @@ interface ConceptFacts {
   name: string;
   displayName: string;
   type: 'entity' | 'value';
+  /** Value types: the entities whose attribute it is, best mapped first, then layer order. */
+  owners: string[];
   domain: string | null;
   status: ConceptStatus;
   definition: string | null;
@@ -227,18 +254,20 @@ export function createConceptFacts(layer: BusinessLayer): (name: string) => Conc
   const docs = layer.document.concepts;
   const semanticModel = layer.ontology.semanticModel ?? null;
 
-  const valueTypeStatus = (name: string): ConceptStatus => {
-    let best: ConceptStatus = 'none';
+  const valueTypeOwners = (name: string): Array<{ name: string; status: ConceptStatus }> => {
+    const owners: Array<{ name: string; status: ConceptStatus }> = [];
     for (const owner of layer.concepts) {
       const rels = (owner.document.relationships ?? []).filter((r) => (r.roles ?? []).some((role) => role.concept === name));
       if (rels.length === 0 || owner.document.type === 'ValueType') continue;
+      let best: ConceptStatus = 'none';
       const derived = deriveStatus(owner.document, owner.mapping, semanticModel, docs);
       for (const rel of rels) {
         const s = toConceptStatus(derived.relationships.find((r) => r.name === rel.name)?.status ?? null);
         if (s && STATUS_RANK[s] > STATUS_RANK[best]) best = s;
       }
+      owners.push({ name: owner.name, status: best });
     }
-    return best;
+    return owners.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
   };
 
   return (name: string) => {
@@ -248,11 +277,13 @@ export function createConceptFacts(layer: BusinessLayer): (name: string) => Conc
     if (stored) {
       const detail = describeConcept(layer, stored);
       const isValue = stored.document.type === 'ValueType';
-      const status = toConceptStatus(detail.status) ?? (isValue ? valueTypeStatus(name) : 'partial');
+      const owners = isValue ? valueTypeOwners(name) : [];
+      const status = toConceptStatus(detail.status) ?? (isValue ? (owners[0]?.status ?? 'none') : 'partial');
       facts = {
         name: detail.name,
         displayName: detail.displayName ?? detail.name,
         type: isValue ? 'value' : 'entity',
+        owners: owners.map((o) => o.name),
         domain: detail.domain,
         status,
         definition: cut(detail.document.description ?? null, BRIEF_DEFINITION_MAX_CHARS),
@@ -408,6 +439,15 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     ];
   }
 
+  // Only value types: add the entities they belong to, so Locate has a mapping to follow (#851)
+  if (concepts.every((c) => ctx.facts(c.name)!.type === 'value')) {
+    for (const c of concepts.filter((k) => k.status !== 'none')) {
+      const { owners } = ctx.facts(c.name)!;
+      const owner = owners.find((o) => ctx.returned.has(o)) ?? owners[0];
+      if (owner && ctx.facts(owner)!.status !== 'none') addConcept(owner, 'entity');
+    }
+  }
+
   // Alternatives: two or more readings pause the run as a clarification.
   const alternatives = (raw.alternatives ?? []).filter((a) => a?.label?.trim() && a?.interpretation?.trim());
   if (alternatives.length >= 2) {
@@ -453,15 +493,42 @@ function toolCallTraceEntry(record: ConceptToolCallRecord): { name: string; args
   };
 }
 
+/**
+ * The brief of a run that a cap or "Answer now" stopped before the model wrote
+ * one (#847): the question as asked, which then does not run. The report says
+ * what stopped the run and that the question was not answered.
+ */
+function unplannedBrief(question: string, toolCalls: number): ResearchBrief {
+  return {
+    interpretation: question,
+    concepts: [],
+    population: null,
+    timeScope: null,
+    subQuestions: [{ id: 'sq1', text: question, purpose: 'Answer the question as asked', dependsOn: [], concepts: [] }],
+    noData: [],
+    assumptions: [],
+    dropped: { concepts: 0, subQuestions: 0 },
+    toolCalls,
+  };
+}
+
 /** Build the scope stage of one research run. */
 export function createResearchScopeNode(deps: ResearchScopeDeps) {
-  const { llm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
+  const { llm, toolLlm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
 
   return async (input: ResearchScopeInput): Promise<ResearchScopeResult> => {
     const startedAt = Date.now();
     let tokensUsed = { prompt: 0, completion: 0, total: 0 };
     let llmCalls = 0;
+    let toolsFallback = false;
+    let toolsUnavailable: ConceptToolsUnavailable | undefined;
     const caveats: string[] = [];
+    const conceptToolsUnavailable = (code: ConceptToolsUnavailable['code']) => {
+      toolsUnavailable = { code };
+      caveats.push(
+        `The business concepts could not be explored (code: ${code}); the brief was written from the starting concepts only.`,
+      );
+    };
     const records: ConceptToolCallRecord[] = [];
     const budget = createConceptToolBudget(limits.maxConceptToolCalls);
 
@@ -470,6 +537,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     const finish = (result: Omit<ResearchScopeResult, 'toolCalls' | 'llmCalls' | 'tokensUsed' | 'durationMs' | 'caveats'> & { caveats?: string[] }): ResearchScopeResult => {
       const full: ResearchScopeResult = {
         ...result,
+        ...(result.brief && toolsFallback ? { brief: { ...result.brief, toolsFallback: 'no_reasoning' as const } } : {}),
+        ...(toolsUnavailable ? { toolsUnavailable } : {}),
         caveats: [...caveats, ...(result.caveats ?? [])],
         toolCalls: records,
         llmCalls,
@@ -481,6 +550,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       emit({ type: 'phase_complete', phase: 'research_scope' });
       logger.log(
         `Research scope ontology=${ontologyId} outcome=${full.outcome} toolCalls=${budget.used}/${budget.max} ` +
+          (toolsUnavailable ? `toolsUnavailable=${toolsUnavailable.code} ` : '') +
           `llmCalls=${llmCalls} concepts=${full.brief?.concepts.length ?? 0} subQuestions=${full.brief?.subQuestions.length ?? 0} ` +
           `dropped=${full.brief?.dropped.concepts ?? 0}/${full.brief?.dropped.subQuestions ?? 0} durationMs=${full.durationMs}`,
       );
@@ -514,25 +584,42 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       caveats.push('The business model summary could not be read for scoping.');
     }
 
-    // 0. Code proposes: starting concepts from one business search.
+    // 0. Code proposes: starting entities from two business searches, with the attributes the question matched (#851).
     const startingConcepts: ScopeStartingConcept[] = [];
-    const q = input.question.trim().slice(0, SEARCH_MAX_CHARS);
+    const q = (input.searchText ?? input.question).trim().slice(0, SEARCH_MAX_CHARS);
     if (q.length >= SEARCH_MIN_CHARS) {
       try {
-        const response = await search.search(ontologyId, { q, types: ['concept'], limit: MAX_STARTING_CONCEPTS });
-        for (const hit of response.results) {
-          if (hit.type !== 'concept' || startingConcepts.length >= MAX_STARTING_CONCEPTS) continue;
-          const f = facts(hit.key);
-          if (!f || startingConcepts.some((s) => s.name === f.name)) continue;
+        const embedding = await search.embedQuery(ontologyId, q);
+        const [entityHits, valueHits] = await Promise.all([
+          search.search(ontologyId, { q, types: ['concept'], conceptKind: 'entity', limit: STARTING_ENTITY_HITS }, embedding),
+          search.search(ontologyId, { q, types: ['concept'], conceptKind: 'value', limit: STARTING_VALUE_HITS }, embedding),
+        ]);
+        const startWith = (name: string): ScopeStartingConcept | null => {
+          const listed = startingConcepts.find((s) => s.name === name);
+          if (listed) return listed;
+          const f = facts(name);
+          if (f?.type !== 'entity' || startingConcepts.length >= MAX_STARTING_CONCEPTS) return null;
           returned.add(f.name);
-          startingConcepts.push({
+          const added: ScopeStartingConcept = {
             name: f.name,
             displayName: f.displayName !== f.name ? f.displayName : null,
-            type: f.type,
             domain: f.domain,
             status: f.status,
             definition: cut(f.definition, STARTING_DEFINITION_MAX_CHARS),
-          });
+            attributes: [],
+          };
+          startingConcepts.push(added);
+          return added;
+        };
+        for (const hit of entityHits.results) startWith(hit.key);
+        for (const hit of valueHits.results) {
+          const value = facts(hit.key);
+          // A value type no entity uses has no data and no place in the list.
+          const owner = value?.owners.find((o) => startingConcepts.some((s) => s.name === o)) ?? value?.owners[0];
+          const entity = owner ? startWith(owner) : null;
+          if (!value || !entity || entity.attributes.length >= MAX_MATCHED_ATTRIBUTES) continue;
+          returned.add(value.name);
+          entity.attributes.push({ name: value.name, status: value.status });
         }
       } catch (error) {
         caveats.push('The business search for starting concepts failed; scope relied on the concept tools.');
@@ -544,9 +631,11 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       summary,
       startingConcepts,
       conversation: scopeConversationContext(input.conversationContext),
+      ...(input.clarificationReply ? { clarificationReply: input.clarificationReply } : {}),
       preferences: (input.userPreferences ?? []).map((p) => ({ key: p.key, value: p.value })),
       maxConceptToolCalls: budget.max,
       maxSubQuestions: limits.maxSubQuestions,
+      ...(input.today ? { today: input.today } : {}),
     };
 
     // 1. The model expands: bounded tool loop.
@@ -576,8 +665,11 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     });
     const toolsByName = new Map(tools.map((t) => [t.name, t]));
 
-    if (budget.max > 0 && typeof llm?.bindTools === 'function') {
-      const bound = llm.bindTools(tools);
+    if (budget.max > 0 && typeof toolLlm.model?.bindTools !== 'function') {
+      conceptToolsUnavailable('tools_not_supported');
+    } else if (budget.max > 0) {
+      let bound = toolLlm.model.bindTools!(tools);
+      let retriedWithoutReasoning = false;
       const messages: BaseMessage[] = [
         new SystemMessage(buildResearchScopePrompt(promptInput)),
         new HumanMessage(input.question),
@@ -595,9 +687,14 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         let turnTrace: { toolCalls?: Array<{ name: string; args: Record<string, unknown> }> };
         try {
           const traced = await tracer.trace<AIMessage>(
-            { phase: 'research_scope', purpose: 'research_scope', structuredOutput: false },
+            {
+              phase: 'research_scope',
+              purpose: 'research_scope',
+              structuredOutput: false,
+              ...(retriedWithoutReasoning ? { reasoningEffort: 'none' } : {}),
+            },
             messages,
-            () => bound.invoke(messages),
+            (options) => bound.invoke(messages, options) as Promise<AIMessage>,
             namesOnly,
           );
           response = traced.response;
@@ -606,11 +703,29 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           llmCalls += 1;
           // A model call past its time limit fails the run (DA5.1)
           if (isLlmTimeoutError(error)) throw error;
-          caveats.push('Concept exploration stopped after a model error; the brief was written with what was found.');
+          // The run's time, a cap or "Answer now" ended it (#847): the brief call below ends the same way
+          if (error instanceof ResearchBudgetStopError) break;
+          // Tools refused together with the reasoning effort: once per run, the loop starts again without one (#848)
+          if (turns === 1 && !retriedWithoutReasoning && toolLlm.withoutReasoning?.bindTools && isToolCallShapeError(error)) {
+            retriedWithoutReasoning = true;
+            bound = toolLlm.withoutReasoning.bindTools(tools);
+            turns = 0;
+            continue;
+          }
+          if (budget.used === 0) {
+            const notSupported = turns === 1 && (retriedWithoutReasoning || isToolCallShapeError(error));
+            conceptToolsUnavailable(notSupported ? 'tools_not_supported' : 'model_error');
+          } else {
+            caveats.push('Concept exploration stopped after a model error (code: model_error); the brief was written with what was found.');
+          }
           logger.warn(`Research scope tool loop call failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
           break;
         }
         llmCalls += 1;
+        if (retriedWithoutReasoning && !toolsFallback) {
+          toolsFallback = true;
+          caveats.push('The model does not accept tools together with reasoning; the business concepts were explored without reasoning.');
+        }
         tokensUsed = mergeTokenUsage(tokensUsed, extractTokenUsage(response));
         const calls = response.tool_calls ?? [];
         if (calls.length === 0) break;
@@ -674,7 +789,9 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     const structured = llm.withStructuredOutput(ResearchBriefOutputSchema, { name: 'write_research_brief', includeRaw: true });
     let raw: ResearchBriefOutput | null = null;
     let lastFailure = 'structured output produced no brief';
+    let stopped = false;
     for (let attempt = 1; attempt <= MAX_BRIEF_ATTEMPTS && !raw; attempt++) {
+      if (attempt > 1) emitInvalidOutputRetry(tracer, 'research_scope', attempt, MAX_BRIEF_ATTEMPTS);
       try {
         const { response } = await traceStructured<any>(tracer, 
           { phase: 'research_scope', purpose: attempt === 1 ? 'research_brief' : 'research_brief_retry', structuredOutput: true },
@@ -691,7 +808,12 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         // A model call past its time limit fails the run (DA5.1)
         if (isLlmTimeoutError(error)) throw error;
         lastFailure = error instanceof Error ? error.constructor.name : 'error';
+        stopped = error instanceof ResearchBudgetStopError;
+        if (endsNodeRetries(error)) break;
       }
+    }
+    if (!raw && stopped) {
+      return finish({ outcome: 'brief', brief: unplannedBrief(input.question, budget.used), caveats: [STOPPED_BEFORE_PLAN_CAVEAT] });
     }
     if (!raw) {
       return finish({ outcome: 'failed', brief: null, error: `Research scope failed: ${lastFailure}` });

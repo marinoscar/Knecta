@@ -1,5 +1,5 @@
 import type { OSIDataset, OSIMetric, OSIRelationship } from '../../semantic-models/agent/osi/types';
-import { capitalize, firstDimensionOfMetric, metricLabel } from './dimensions';
+import { capitalize, type DimensionField, type FieldNames, firstDimensionOfMetric, metricDatasets, metricExpression, metricLabel, questionLabel } from './dimensions';
 import { compileDenyPatterns } from '../value-index/deny-patterns';
 
 /**
@@ -39,20 +39,42 @@ export function modelParts(model: unknown): StarterModelParts {
   };
 }
 
+/** A metric and the dimension its template question groups by. */
+export interface TemplateDimension {
+  metric: OSIMetric;
+  dimension: DimensionField;
+}
+
 /**
- * "{Metric} by {dimension}" per metric, in model order, with business
- * labels; a metric without a dimension is skipped. Deny patterns (the value
- * index's) keep sensitive fields, such as a person's name, out.
+ * The dimension of each metric, in model order; a metric without one is
+ * skipped. Deny patterns (the value index's) keep sensitive fields, such as a
+ * person's name, out.
  */
-export function templateQuestions(parts: StarterModelParts, denyPatterns: ReadonlyArray<string> = []): string[] {
+export function templateDimensions(parts: StarterModelParts, denyPatterns: ReadonlyArray<string> = []): TemplateDimension[] {
   const deny = compileDenyPatterns(denyPatterns);
-  const out: string[] = [];
-  for (const m of parts.metrics) {
-    const dim = firstDimensionOfMetric(m, parts.datasets, parts.relationships, deny);
-    if (!dim) continue;
-    out.push(`${capitalize(metricLabel(m.name))} by ${dim.label}`);
-  }
-  return out;
+  return parts.metrics.flatMap((metric) => {
+    const dimension = firstDimensionOfMetric(metric, parts.datasets, parts.relationships, deny);
+    return dimension ? [{ metric, dimension }] : [];
+  });
+}
+
+/**
+ * "{Metric} by {dimension}" per metric with a dimension, with business labels
+ * (`questionLabel`): `names` are the display names of the business model.
+ */
+export function templateQuestions(
+  parts: StarterModelParts,
+  denyPatterns: ReadonlyArray<string> = [],
+  names?: FieldNames,
+  dimensions: ReadonlyArray<TemplateDimension> = templateDimensions(parts, denyPatterns),
+): string[] {
+  const datasetNames = parts.datasets.map((d) => d.name);
+  return dimensions.map(({ metric, dimension }) => {
+    const dataset = parts.datasets.find((d) => d.name === dimension.dataset)!;
+    const field = dataset.fields!.find((f) => f?.name === dimension.field)!;
+    const otherDataset = !metricDatasets(metricExpression(metric), datasetNames).includes(dataset.name);
+    return `${capitalize(metricLabel(metric.name))} by ${questionLabel(dataset, field, { otherDataset, names })}`;
+  });
 }
 
 /**

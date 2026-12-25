@@ -24,7 +24,10 @@
  *  9. a stop that only the database holds (another API process got it) ends
  *     the answer, and no model call or warehouse statement follows
  * 10. a Deep research answer is stopped through the route, with the same end
- * 11. no question text, sub-question text or SQL reached a log line
+ * 11. a question with `research.investigation.mode: tools` (#859): each
+ *     sub-question probes, submits a join the model invented (refused before the
+ *     warehouse), then submits the statement that answers
+ * 12. no question text, sub-question text or SQL reached a log line
  *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
@@ -52,7 +55,7 @@ import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.serv
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
 import { DiscoveryService } from '../src/discovery/discovery.service';
-import { FakeResearchLlm, PARTIAL_ANSWER } from './helpers/fake-research-llm';
+import { FakeResearchLlm, PARTIAL_ANSWER, PROBE_PURPOSE, PROBE_SQL } from './helpers/fake-research-llm';
 
 const enabled = process.env.BENCHMARK_E2E_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
@@ -86,6 +89,8 @@ const SQ2_ID = 'j2_products_per_category';
 const QUESTION_HTTP = 'Research e2e marker alpha: how many customers do we have and how many products are in each category?';
 const QUESTION_STOP = 'Research e2e marker bravo: how many customers do we have and how many products are in each category?';
 const QUESTION_MCP = 'Research e2e marker charlie: how many customers do we have and how many products are in each category?';
+
+const QUESTION_TOOLS = 'Research e2e marker delta: how many customers do we have and how many products are in each category?';
 
 const fakeEmbeddings = {
   getDimensions: () => 1536,
@@ -285,7 +290,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     jest.spyOn(llm, 'getDefaultProvider').mockResolvedValue('openai');
     jest.spyOn(llm, 'resolveModelName').mockResolvedValue('fake-model');
     jest.spyOn(llm, 'getPhaseModels').mockImplementation(async () => {
-      const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'research_scope', 'research_reflect'];
+      const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'research_scope', 'research_reflect', 'research_investigate'];
       const models: any = {};
       const info: any = {};
       for (const k of keys) {
@@ -294,6 +299,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       }
       return { models, info };
     });
+    jest.spyOn(llm, 'getToolCallingModel').mockImplementation(async () => ({ model: fake, withoutReasoning: null }));
 
     // An admin user with the permissions of the path, signed in with a real JWT
     const permissions = [];
@@ -486,6 +492,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const messageId: string = sent.data.assistantMessage.id;
 
     const gate = fake.holdNextReflection();
+    const reportGate = fake.holdNextReport();
     const running = stream(chatId, messageId);
     await gate.entered; // sub-question 1 ended; the model waits in the reflection
 
@@ -494,9 +501,12 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const stopped = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
     expect(stopped.status).toBe(202);
     expect(stopped.data).toMatchObject({ messageId, status: 'stopping' });
+    // The stop ends the waiting reflection call itself (#847): the run goes on to its report without `gate.release()`
+    await reportGate.entered;
     const again = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
-    expect(again.status).toBe(202); // already stopping, still accepted
+    expect(again.status).toBe(202); // still writing the report: already stopping, still accepted
     gate.release();
+    reportGate.release();
 
     const events = await running;
     const types = events.map((e) => e.type);
@@ -719,7 +729,56 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     }
   });
 
-  it('11. no question text, sub-question text or SQL reached a log line', async () => {
+  it('11. mode tools: probes, is refused an invented join, and answers from the accepted statement (#859)', async () => {
+    await setResearch({ investigation: { mode: 'tools' } });
+    try {
+      const chatId = await createChat('research e2e: tools');
+      const sent = await sendMessage(chatId, QUESTION_TOOLS, 'deep_research');
+      expect(sent.status).toBe(201);
+      const routed = fake.stages.sql;
+      const events = await stream(chatId, sent.data.assistantMessage.id);
+      expect(events.map((e) => e.type)).not.toContain('message_error');
+      expect(fake.stages.investigate).toBe(6);
+      expect(fake.stages.sql).toBe(routed); // no router and no SQL writer
+
+      const { metadata } = events.find((e) => e.type === 'message_complete');
+      const { research } = metadata;
+      expect(research.limits.investigation.mode).toBe('tools');
+      expect(research.subQuestions).toEqual(
+        ['sq1', 'sq2'].map((subQuestionId) => ({
+          subQuestionId,
+          investigation: { mode: 'tools', toolCalls: 3, retrieves: 0, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }] },
+        })),
+      );
+      expect(research.report.findings).toHaveLength(2);
+      for (const f of research.report.findings) {
+        expect(['confirmed', 'inconclusive']).toContain(f.status);
+        expect(f.rowCount).toBeGreaterThan(0);
+      }
+      expect(research.report.unanswered).toEqual([]);
+
+      const queries: any[] = metadata.executedQueries;
+      const probes = queries.filter((q) => q.kind === 'exploration');
+      expect(probes).toHaveLength(2);
+      for (const q of probes) expect(q).toMatchObject({ sql: PROBE_SQL, purpose: PROBE_PURPOSE, rowCount: 1 });
+      // The refused statement never reached the warehouse
+      expect(queries.some((q) => q.sql.includes('p.id = c.id'))).toBe(false);
+      for (const sql of sqlTexts) expect(queries.some((q) => q.kind !== 'exploration' && q.sql.trim() === sql)).toBe(true);
+
+      const activity = events.filter((e) => e.type === 'activity' && ['probe_done', 'submit_checked'].includes(e.kind));
+      expect(activity.filter((e) => e.kind === 'submit_checked').map((e) => [e.detail.accepted, e.detail.code]).sort()).toEqual([
+        [false, 'join_not_declared'],
+        [false, 'join_not_declared'],
+        [true, undefined],
+        [true, undefined],
+      ]);
+      expect(JSON.stringify(activity)).not.toMatch(/SELECT|marker/);
+    } finally {
+      await setResearch({ investigation: { mode: 'pipeline' } });
+    }
+  });
+
+  it('12. no question text, sub-question text or SQL reached a log line', async () => {
     expect(logLines.length).toBeGreaterThan(0); // the capture saw the run
     const joined = logLines.join('');
     expect(joined).toContain('Research run'); // ...including the research graph's own lines
@@ -727,6 +786,8 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       'marker alpha',
       'marker bravo',
       'marker charlie',
+      'marker delta',
+      PROBE_PURPOSE,
       QUESTION_HTTP,
       PARTIAL_ANSWER,
       sq1Text,

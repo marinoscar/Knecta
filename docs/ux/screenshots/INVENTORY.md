@@ -8,8 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 85 Markdown files (this one not counted); 42 embed images, 341 rows below.
-- 1215 committed files in `docs/ux/screenshots/`; 224 added, 239 regenerated, 752 unchanged; 12 removed.
+- 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
+- 1280 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -339,6 +340,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
 |---|---|---|---|---|
 | `web-semantic-model-wizard-tables` | screenshot (ux-screens) | desktop dark | yes | unchanged |
+| `web-semantic-model-wizard-sources` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/DATABASE-CONNECTIONS.md
 
@@ -539,6 +541,28 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `06-dataset-editor-form` in `docs/ux/mocks/semantic-model-query-datasets/` | mock | one | - | unchanged |
 | `07-phone-query` in `docs/ux/mocks/semantic-model-query-datasets/` | mock | one | - | unchanged |
 
+### docs/ux/mocks/semantic-model-table-picker/README.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `01-sources` | mock | one | - | added |
+| `02-databases` | mock | one | - | added |
+| `03-tables` | mock | one | - | added |
+| `04-search-in-database` | mock | one | - | added |
+| `05-sources-with-selection` | mock | one | - | added |
+| `06-second-source` | mock | one | - | added |
+| `07-review-selection` | mock | one | - | added |
+| `08-find-across-sources` | mock | one | - | added |
+| `09-new-connection` | mock | one | - | added |
+| `10-connection-added` | mock | one | - | added |
+| `11-problem-states` | mock | one | - | added |
+| `12-no-connections` | mock | one | - | added |
+| `13-phone-sources` | mock | one | - | added |
+| `14-phone-tables` | mock | one | - | added |
+| `15-phone-review` | mock | one | - | added |
+| `16-phone-new-connection` | mock | one | - | added |
+| `proof-tablet` | mock | one | - | added |
+
 ### docs/ux/mocks/semantic-model-suggestions/README.md
 
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
@@ -645,6 +669,7 @@ A shot still writes them.
 | `web-admin-diagnostics-empty` | desktop dark, phone dark | no | regenerated |
 | `web-admin-diagnostics-export` | desktop dark, phone dark | no | regenerated |
 | `web-admin-hub` | desktop light, phone light | no | regenerated |
+| `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
 | `web-admin-llm-providers` | desktop light | no | regenerated |
 | `web-admin-ontology-doctor` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-semantic-models` | desktop light, phone dark, phone light | no | regenerated |
@@ -678,10 +703,12 @@ A shot still writes them.
 | `web-agent-query-dataset` | desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-query-dataset-queries` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-query-dataset-refusal` | desktop light, phone dark, phone light | no | unchanged |
+| `web-agent-research-exploration` | desktop dark, desktop light, phone dark, phone light, w360 dark, w360 light | no | added |
 | `web-agent-research-findings` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-research-queries` | desktop dark, desktop light | no | regenerated |
 | `web-agent-research-report` | desktop light, phone light | no | unchanged |
 | `web-agent-research-running` | desktop light, phone dark, phone light | yes | regenerated |
+| `web-agent-research-steps` | desktop dark, desktop light | no | added |
 | `web-agent-research-toggle` | desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-streaming` | desktop light, phone dark, phone light, tablet dark, tablet light, w1024 dark, w1024 light, w360 light, w900 dark, w900 light | yes | unchanged |
 | `web-agent-verified` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
@@ -709,6 +736,8 @@ A shot still writes them.
 | `web-change-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-chats` | desktop light, phone light | no | unchanged |
 | `web-confirm-dialog` | desktop light | no | unchanged |
+| `web-connection-new` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-connection-new-from-wizard` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
 | `web-connections` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-data-import-cancelled` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-data-import-connection-lost` | desktop dark, desktop light, phone dark, phone light | yes | added |
@@ -937,14 +966,18 @@ A shot still writes them.
 | `web-semantic-model-synonyms-banner-running` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-semantic-model-synonyms-banner-waiting` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-semantic-model-validate` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
-| `web-semantic-model-wizard-browse` | phone dark, phone light | yes | unchanged |
-| `web-semantic-model-wizard-columns` | desktop dark, desktop light, phone dark, phone light | yes | unchanged |
+| `web-semantic-model-wizard-columns` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | yes | unchanged |
 | `web-semantic-model-wizard-context` | desktop light, phone dark, phone light | yes | unchanged |
 | `web-semantic-model-wizard-context-empty` | desktop dark, desktop light, phone dark, phone light | yes | unchanged |
 | `web-semantic-model-wizard-context-over` | desktop dark, desktop light, phone dark, phone light | yes | unchanged |
-| `web-semantic-model-wizard-partial` | desktop dark, desktop light, phone dark, phone light | yes | unchanged |
-| `web-semantic-model-wizard-selected` | phone dark, phone light | yes | unchanged |
-| `web-semantic-model-wizard-tables` | desktop light, phone dark, phone light | yes | unchanged |
+| `web-semantic-model-wizard-databases` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-find` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-problems` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-problems-tables` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-search` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-selection` | desktop dark, desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-sources` | desktop light, phone dark, phone light, tablet dark, tablet light | no | added |
+| `web-semantic-model-wizard-tables` | desktop light, phone dark, phone light, tablet dark, tablet light | yes | unchanged |
 | `web-semantic-models` | desktop light, phone dark, phone light | yes | added |
 | `web-semantic-models-connections` | desktop dark, desktop light, phone dark, phone light | yes | regenerated |
 | `web-semantic-models-deleted` | desktop dark, desktop light, phone dark, phone light | yes | added |
@@ -955,6 +988,8 @@ A shot still writes them.
 | `web-settings-connected-apps` | desktop light, phone light | no | unchanged |
 | `web-settings-hub` | desktop light, phone light | no | unchanged |
 | `web-settings-security` | desktop light, phone dark, phone light | no | unchanged |
+| `web-sign-in-cancelled` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-sign-in-expired` | phone dark | no | added |
 | `web-user-menu` | desktop light | no | unchanged |
 | `web-verified-query-dialog` | desktop dark, desktop light | no | unchanged |
 | `web-verified-query-source-choice` | desktop dark, phone dark | no | unchanged |
@@ -978,3 +1013,6 @@ Views that no longer exist.
 | `web-semantic-model-run-live` | desktop dark, desktop light, phone dark, phone light | yes | removed |
 | `web-semantic-model-run-page-connections` | desktop dark, desktop light, phone dark, phone light | yes | removed |
 | `web-semantic-model-run-view` | desktop dark, desktop light, phone dark, phone light | yes | removed |
+| `web-semantic-model-wizard-browse` | phone dark, phone light | yes | removed |
+| `web-semantic-model-wizard-partial` | desktop dark, desktop light, phone dark, phone light | yes | removed |
+| `web-semantic-model-wizard-selected` | phone dark, phone light | yes | removed |

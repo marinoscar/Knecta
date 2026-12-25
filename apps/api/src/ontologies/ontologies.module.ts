@@ -10,6 +10,7 @@ import { GraphSlicesService } from './graph-slices.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
 import { BusinessTermsReader } from './grounding/business-terms.reader';
+import { ValueIndexReadService } from './value-index/value-index-read.service';
 import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
@@ -36,7 +37,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
 // read-only BusinessSlicesService and BusinessSearchService (DA4.9).
 // DomainSuggestionService (SMQ.20) is not exported either: only the business
 // controller reaches it, and it makes the one model call of this module
-// (LlmModule imports PrismaModule only, so there is no import cycle).
+// (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
   controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, DeletionPreviewController],
@@ -48,6 +49,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     GroundingService,
     BusinessTermsReader,
     ValueIndexService,
+    ValueIndexReadService,
     VerifiedQueriesService,
     StarterQuestionsService,
     BusinessOntologyService,

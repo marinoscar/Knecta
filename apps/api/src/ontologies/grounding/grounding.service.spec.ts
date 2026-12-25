@@ -189,6 +189,75 @@ describe('GroundingService', () => {
     expect(neoOntology.getDatasetsByNames).toHaveBeenCalledWith(ONTOLOGY, ['products', 'customers', 'order_items', 'orders']);
   });
 
+  describe('extendContextPack (#852)', () => {
+    const packs = async (question: string, missing: string, options = { maxDatasets: 1 }) => ({
+      pack: await service.buildContextPack(ONTOLOGY, question, [], [], options),
+      found: await service.buildContextPack(ONTOLOGY, missing, [], [], options),
+    });
+
+    it('adds the found dataset with its reason, resolves the joins again and keeps what the pack held', async () => {
+      const { pack, found } = await packs('customers by name', 'product list price');
+      expect(pack.datasets.map((d) => d.name)).toEqual(['customers']);
+      const embeddings = embedding.getProvider.mock.calls.length;
+
+      const larger = await service.extendContextPack(pack, { found, datasets: ['products'], metrics: [] }, { maxDatasets: 1 });
+
+      expect(larger.datasets.map((d) => [d.name, d.role, d.reasons])).toEqual([
+        ['customers', 'candidate', pack.datasets[0].reasons],
+        ['products', 'candidate', ['coverage_retry']],
+        ['order_items', 'bridge', ['bridge']],
+        ['orders', 'bridge', ['bridge']],
+      ]);
+      expect(larger.joins.status).toBe('ok');
+      expect(larger.joins.tree!.bridgeDatasets).toEqual(['order_items', 'orders']);
+      expect(larger.relationships).toHaveLength(3);
+      expect(larger.datasets.find((d) => d.name === 'products')!.yaml).toContain('list_price');
+      // The metrics whose datasets are now all in the pack come with them
+      expect(larger.metrics.map((m) => m.name).sort()).toEqual(['gross_revenue', 'order_count']);
+      expect(larger.decisions?.datasets.map((d) => d.name)).toEqual(larger.datasets.map((d) => d.name));
+      expect(larger.retrieval.some((h) => h.dataset === 'products' || h.node === 'products')).toBe(true);
+      // No embedding, and the pack given is not changed
+      expect(embedding.getProvider.mock.calls.length).toBe(embeddings);
+      expect(pack.datasets).toHaveLength(1);
+    });
+
+    it('brings the date ranges of the datasets found (#854)', async () => {
+      const { pack, found } = await packs('customers by name', 'product list price');
+      const range = (dataset: string) => ({ dataset, field: 'created_at', min: '2024-01-01', max: '2024-12-31', refreshedAt: '2025-01-01T00:00:00.000Z' });
+      const larger = await service.extendContextPack(
+        { ...pack, timeRanges: [range('customers')] },
+        { found: { ...found, timeRanges: [range('customers'), range('products')] }, datasets: ['products'], metrics: [] },
+        { maxDatasets: 1 },
+      );
+      expect(larger.timeRanges!.map((r) => r.dataset)).toEqual(['customers', 'products']);
+      expect(larger.decisions?.timeRangeCount).toBe(2);
+    });
+
+    it('takes a bridge that covers the concept as a candidate, once', async () => {
+      setVectorHits({ Dataset: [{ name: 'products' }, { name: 'customers' }] });
+      const { pack, found } = await packs('product names bought by clients', 'orders', { maxDatasets: 2 });
+      expect(pack.datasets.find((d) => d.name === 'orders')!.role).toBe('bridge');
+
+      const larger = await service.extendContextPack(pack, { found, datasets: ['orders'], metrics: [] }, { maxDatasets: 2 });
+      expect(larger.datasets.filter((d) => d.name === 'orders')).toEqual([expect.objectContaining({ role: 'candidate', reasons: ['coverage_retry'] })]);
+    });
+
+    it('stays within the schema budget and still shows the matched fields', async () => {
+      const extra = Array.from({ length: 40 }, (_, i) => ({ name: `extra_${i}`, description: `Extra column ${i}` }));
+      neoOntology.getDatasetsByNames.mockImplementation(async (_id: string, names: string[]) =>
+        names.map((n) => {
+          const doc: any = yaml.load(datasetYaml(n));
+          return { name: n, description: n, source: `shop.${n}`, yaml: yaml.dump({ ...doc, fields: [...doc.fields, ...extra] }) };
+        }),
+      );
+      const { pack, found } = await packs('customers by name', 'product list price');
+      const larger = await service.extendContextPack(pack, { found, datasets: ['products'], metrics: [] }, { schemaTokenBudget: 150 });
+      expect(larger.trimming).toMatchObject({ applied: true, budgetTokens: 150 });
+      expect(larger.warnings).toContain('schemas_trimmed');
+      expect(larger.datasets.find((d) => d.name === 'products')!.yaml).toContain('list_price');
+    });
+  });
+
   it('adds the datasets a matched metric uses, beyond the cap, and puts the metric with its dialect expression in the pack', async () => {
     setVectorHits({ Dataset: [{ name: 'regions' }] });
 
@@ -382,6 +451,7 @@ describe('GroundingService', () => {
 describe('GroundingService with the value index (DA2.14)', () => {
   let neoOntology: any;
   let valueIndex: any;
+  let valueIndexRead: any;
   let service: GroundingService;
 
   beforeEach(() => {
@@ -407,7 +477,51 @@ describe('GroundingService with the value index (DA2.14)', () => {
       matchQuestion: jest.fn().mockResolvedValue([]),
       fieldValueLists: jest.fn().mockResolvedValue([]),
     };
-    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex, undefined, emptyBusinessReader());
+    valueIndexRead = { timeRanges: jest.fn().mockResolvedValue([]) };
+    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex, undefined, emptyBusinessReader(), valueIndexRead);
+  });
+
+  describe('time ranges (#854)', () => {
+    const RANGE = { dataset: 'orders', field: 'order_date', min: '2024-01-07', max: '2026-05-31', refreshedAt: '2026-12-01T10:00:00.000Z' };
+    const buildPack = () => service.buildContextPack(ONTOLOGY, 'orders by status', [], [], { maxDatasets: 1 });
+
+    it('the pack carries the range of the time fields of its datasets, the decisions their count, the log no date', async () => {
+      valueIndexRead.timeRanges.mockResolvedValue([RANGE]);
+      const logged: string[] = [];
+      for (const level of ['log', 'warn'] as const) {
+        jest.spyOn((service as any).logger, level).mockImplementation((...args: unknown[]) => logged.push(args.map(String).join(' ')));
+      }
+      const pack = await buildPack();
+      // Only time fields, and only of the datasets in the pack
+      expect(valueIndexRead.timeRanges).toHaveBeenCalledWith(ONTOLOGY, [{ dataset: 'orders', field: 'order_date' }], true);
+      expect(pack.timeRanges).toEqual([RANGE]);
+      expect(pack.decisions!.timeRangeCount).toBe(1);
+      expect(JSON.stringify(pack.decisions)).not.toMatch(/2024-01-07|2026-05-31/);
+      expect(logged.length).toBeGreaterThan(0);
+      expect(logged.join('\n')).not.toMatch(/2024-01-07|2026-05-31/);
+    });
+
+    it('none stored: no ranges, counted as 0', async () => {
+      const pack = await buildPack();
+      expect(pack.timeRanges).toBeUndefined();
+      expect(pack.decisions!.timeRangeCount).toBe(0);
+    });
+
+    it('none when the index is off, and none is looked up', async () => {
+      valueIndex.getSettings.mockResolvedValue({ enabled: false });
+      const pack = await buildPack();
+      expect(valueIndexRead.timeRanges).not.toHaveBeenCalled();
+      expect(pack.timeRanges).toBeUndefined();
+      expect(pack.decisions).not.toHaveProperty('timeRangeCount');
+    });
+
+    it('a failed read is a warning: the pack is built without ranges', async () => {
+      valueIndexRead.timeRanges.mockRejectedValue(new Error('db down'));
+      const pack = await buildPack();
+      expect(pack.datasets.map((d) => d.name)).toEqual(['orders']);
+      expect(pack.warnings).toEqual(['time_ranges_failed']);
+      expect(pack.timeRanges).toBeUndefined();
+    });
   });
 
   it('lists every value of small fields of pack datasets with the pack', async () => {

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import {
   DeepResearchSettingsForm,
+  INVESTIGATION_LIMITS,
   RESEARCH_DEFAULTS,
   RESEARCH_LIMITS,
   limitError,
@@ -19,6 +20,7 @@ const settings: ResearchSettings = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
+  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 describe('DeepResearchSettingsForm (DRD.1)', () => {
@@ -70,11 +72,11 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     expect(Object.keys(payload).sort()).toEqual(Object.keys(RESEARCH_DEFAULTS).sort());
   });
 
-  it('has no on/off switch, and drops a leftover "enabled" of older settings on save (#540)', async () => {
+  it('has no on/off switch for the mode, and drops a leftover "enabled" of older settings on save (#540)', async () => {
     const user = userEvent.setup();
     renderForm({ settings: { ...settings, enabled: false } as ResearchSettings });
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    // The one switch is the investigation's (#858)
+    expect(screen.getAllByRole('checkbox')).toEqual([screen.getByLabelText('Let the agent search again and probe (experimental)')]);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     const field = screen.getByLabelText('Most queries');
     await user.clear(field);
@@ -145,9 +147,55 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     expect(limitError(budget, 'abc')).toBe('An amount from 0.05 to 100');
   });
 
+  it('investigation (#858): off by default, and saved with the block', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const toggle = screen.getByLabelText('Let the agent search again and probe (experimental)');
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByLabelText('Most steps per sub-question')).toHaveValue(24);
+    expect(screen.getByLabelText('Most probes per sub-question')).toHaveValue(10);
+    const rows = screen.getByLabelText('Most rows per probe');
+    expect(rows).toHaveValue(100);
+    await user.click(toggle);
+    await user.clear(rows);
+    await user.type(rows, '50');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith({ ...settings, investigation: { ...settings.investigation, mode: 'tools', probeRowCap: 50 } }),
+    );
+  });
+
+  it('investigation (#859): says what it does, what it costs and that the AI model sees the rows', () => {
+    renderForm();
+    const help = screen.getByLabelText('Let the agent search again and probe (experimental)').getAttribute('aria-describedby')!;
+    const text = document.getElementById(help)!.textContent!;
+    expect(text).toContain('Off, each sub-question is answered in one pass.');
+    expect(text).toContain('search the ontology again and look at small samples of the data (probes)');
+    expect(text).toContain('uses more model calls and more queries, within the limits of the run');
+    expect(text).toContain('at most the number of rows set here, and the AI model sees those rows');
+    expect(text).toContain('read-only and join only on declared relationships');
+  });
+
+  it('investigation (#858): the defaults when the API does not send it, and the ranges of the API', async () => {
+    const user = userEvent.setup();
+    renderForm({ settings: { ...settings, investigation: undefined } });
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    expect(INVESTIGATION_LIMITS.map((l) => [l.key, l.min, l.max])).toEqual([
+      ['maxToolCallsPerSubQuestion', 4, 60],
+      ['maxProbesPerSubQuestion', 0, 30],
+      ['probeRowCap', 10, 500],
+    ]);
+    const probes = screen.getByLabelText('Most probes per sub-question');
+    await user.clear(probes);
+    await user.type(probes, '31');
+    expect(screen.getByText('A whole number from 0 to 30')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+
   it('is read-only without write permission', () => {
     renderForm({ disabled: true });
-    for (const limit of RESEARCH_LIMITS) expect(screen.getByLabelText(limit.label)).toBeDisabled();
+    for (const limit of [...RESEARCH_LIMITS, ...INVESTIGATION_LIMITS]) expect(screen.getByLabelText(limit.label)).toBeDisabled();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
 });

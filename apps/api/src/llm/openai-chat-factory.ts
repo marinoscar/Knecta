@@ -22,7 +22,19 @@ function explicitReasoning(self: { reasoning?: unknown }, options?: any): any {
   return reasoning;
 }
 
-export class ExplicitReasoningCompletions extends ChatOpenAICompletions {
+/**
+ * Sends the output-token limit as `max_completion_tokens` (DA6.1, #845). The
+ * library does so only for the names its own check knows and sends the
+ * deprecated `max_tokens` otherwise, which reasoning models refuse.
+ */
+export class MaxCompletionTokensCompletions extends ChatOpenAICompletions {
+  override invocationParams(options?: any, extra?: any): any {
+    const { max_tokens: limit, ...params } = super.invocationParams(options, extra) as any;
+    return limit === undefined ? params : { ...params, max_completion_tokens: limit };
+  }
+}
+
+export class ExplicitReasoningCompletions extends MaxCompletionTokensCompletions {
   protected override _getReasoningParams(options?: any): any {
     return explicitReasoning(this, options);
   }
@@ -32,10 +44,35 @@ export class ExplicitReasoningResponses extends ChatOpenAIResponses {
   protected override _getReasoningParams(options?: any): any {
     return explicitReasoning(this, options);
   }
+
+  /**
+   * The library drops the last event of a streamed reply that was cut
+   * (`response.incomplete`), and with it the reason and the token usage. It
+   * is passed on as the completed event it knows; the text format is left
+   * out, so the library does not parse the cut JSON (DA6.1, #845).
+   */
+  override async completionWithRetry(request: any, requestOptions?: any): Promise<any> {
+    const result: any = await super.completionWithRetry(request, requestOptions);
+    return request?.stream ? withIncompleteAsCompleted(result) : result;
+  }
+}
+
+async function* withIncompleteAsCompleted(events: AsyncIterable<any>): AsyncGenerator<any> {
+  for await (const event of events) {
+    yield event?.type === 'response.incomplete'
+      ? { ...event, type: 'response.completed', response: { ...event.response, text: undefined } }
+      : event;
+  }
+}
+
+/** Azure OpenAI takes `max_completion_tokens` from API version 2024-09-01-preview on. */
+function takesMaxCompletionTokens(fields: Record<string, any>): boolean {
+  const version = fields.configuration?.defaultQuery?.['api-version'];
+  return typeof version !== 'string' || version.slice(0, 10) >= '2024-09-01';
 }
 
 export interface OpenAiChatModelInput {
-  /** Constructor fields without temperature/reasoning (key, model, retries, configuration). */
+  /** Constructor fields without temperature/reasoning (key, model, retries, output limit as `maxTokens`, configuration). */
   fields: Record<string, any>;
   /** Model name used to look up capabilities (for Azure: model, else deployment). */
   capabilityModel: string | undefined;
@@ -52,6 +89,58 @@ export interface OpenAiChatModelInput {
    * verified before summaries are returned.
    */
   reasoningSummary?: boolean;
+  /**
+   * #848: the client is for function tools (`bindTools`). `reasoning` keeps
+   * the effort and sends it through the Responses API, because newer models
+   * refuse function tools with an effort in Chat Completions; a model that
+   * takes no effort stays on Chat Completions. `no_reasoning` is the fallback:
+   * Chat Completions with effort `none`, sent whatever the capability table
+   * says, since leaving it out means the model's own default effort.
+   */
+  toolCalling?: ToolCallingMode;
+  /** Azure OpenAI: the fields that differ on the Responses API (its address has no deployment in it). */
+  responsesFields?: Record<string, any>;
+}
+
+export type ToolCallingMode = 'reasoning' | 'no_reasoning';
+
+/**
+ * The Responses API without server-side state. It stores every response by
+ * default (Chat Completions does not) and a next turn then refers to the
+ * stored reasoning items, which fails for an organisation without storage.
+ * `zdrEnabled` sends `store: false` and drops item ids from the history;
+ * `include` returns the reasoning encrypted, and the client sends it back with
+ * the tool results.
+ */
+const STATELESS_RESPONSES_FIELDS = {
+  useResponsesApi: true,
+  zdrEnabled: true,
+  modelKwargs: { include: ['reasoning.encrypted_content'] },
+};
+
+/** First dated Azure OpenAI API version with the Responses API: `2025-03-01-preview` and later. */
+const AZURE_RESPONSES_SINCE = '2025-03-01';
+
+export function azureSupportsResponsesApi(apiVersion: string | undefined): boolean {
+  const date = /^(\d{4}-\d{2}-\d{2})/.exec((apiVersion ?? '').trim())?.[1];
+  return date !== undefined && date >= AZURE_RESPONSES_SINCE;
+}
+
+/**
+ * The `responsesFields` of an Azure OpenAI client, or undefined when its API
+ * version has no Responses API. The address is `<endpoint>/openai/responses`
+ * and the deployment goes in the body as `model`; only Chat Completions has
+ * the deployment in its path.
+ */
+export function azureResponsesFields(
+  fields: Record<string, any>,
+  azure: { endpoint: string; deployment: string; apiVersion: string },
+): Record<string, any> | undefined {
+  if (!azureSupportsResponsesApi(azure.apiVersion)) return undefined;
+  return {
+    modelName: azure.deployment,
+    configuration: { ...fields.configuration, baseURL: `${azure.endpoint}/openai` },
+  };
 }
 
 /**
@@ -63,24 +152,30 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   model: ChatOpenAI;
   settings: OpenAiRequestSettings;
 } {
-  const settings = resolveOpenAiRequest(
+  const resolved = resolveOpenAiRequest(
     input.capabilityModel,
     input.reasoningLevel,
     input.temperature,
     input.effortIsDefault,
   );
+  const withoutReasoning = input.toolCalling === 'no_reasoning' && resolved.effort !== undefined;
+  const settings: OpenAiRequestSettings = withoutReasoning ? { effort: 'none' } : resolved;
+  const responsesForTools = input.toolCalling === 'reasoning' && settings.effort !== undefined;
 
   const fields: Record<string, any> = {
     ...input.fields,
     ...(settings.temperature !== undefined ? { temperature: settings.temperature } : {}),
     ...(settings.effort
-      ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary ? { summary: 'auto' } : {}) } }
+      ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary && !withoutReasoning ? { summary: 'auto' } : {}) } }
       : {}),
+    ...(responsesForTools ? { ...STATELESS_RESPONSES_FIELDS, ...(input.responsesFields ?? {}) } : {}),
   };
 
   if (settings.effort) {
     fields.completions = new ExplicitReasoningCompletions(fields);
     fields.responses = new ExplicitReasoningResponses(fields);
+  } else if (fields.maxTokens !== undefined && takesMaxCompletionTokens(fields)) {
+    fields.completions = new MaxCompletionTokensCompletions(fields);
   }
 
   return { model: new ChatOpenAI(fields), settings };

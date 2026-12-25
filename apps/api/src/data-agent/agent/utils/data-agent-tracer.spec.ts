@@ -542,5 +542,83 @@ describe('DataAgentTracer', () => {
       expect(text).toEqual(['Half']);
       expect(closed).toBe(true);
     });
+
+    it('goes before the end of the caller\'s own signal, also when that one follows the stop', async () => {
+      const stop = new AbortController();
+      const caller = AbortSignal.any([stop.signal]);
+      const traced = stoppable(stop.signal);
+      const call = traced.trace(input, messages, () => new Promise<never>(() => undefined), undefined, { signal: caller });
+      await new Promise((r) => setImmediate(r));
+      stop.abort();
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+    });
+
+    it('leaves the caller\'s own signal its reason while nobody stopped the answer', async () => {
+      const caller = new AbortController();
+      const reason = new Error('budget');
+      const call = stoppable(new AbortController().signal).trace(input, messages, () => new Promise<never>(() => undefined), undefined, {
+        signal: caller.signal,
+      });
+      await new Promise((r) => setImmediate(r));
+      caller.abort(reason);
+      await expect(call).rejects.toBe(reason);
+    });
+
+    it('ends the wait before a retry', async () => {
+      const stop = new AbortController();
+      const invoke = jest.fn(async () => {
+        throw new Error('overloaded');
+      });
+      const traced = new DataAgentTracer('m', 'openai', 'x', 0, emitMock, undefined, { maxRetries: 2, retryBackoffMs: 60_000 }, stop.signal);
+      const call = traced.trace(input, messages, invoke);
+      await new Promise((r) => setImmediate(r));
+      stop.abort();
+      await expect(call).rejects.toBeInstanceOf(AnswerStoppedError);
+      expect(invoke).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('outputLimit (DA6.1, #845)', () => {
+    const input: LlmTraceInput = { phase: 'planner', purpose: 'plan', structuredOutput: true };
+    const cut = new AIMessage({ content: '{"a":1', response_metadata: { finish_reason: 'length' } });
+
+    // DA6.2 (#846): a cut structured reply is asked for once more, then fails; a text is returned as it is
+    it('trace: set on a cut reply, plain or structured; absent on a complete one', async () => {
+      await tracer.trace({ ...input, structuredOutput: false }, [], async () => cut);
+      await expect(tracer.trace(input, [], async () => ({ raw: cut, parsed: null }))).rejects.toThrow('cut at the output limit');
+      await tracer.trace(input, [], async () => new AIMessage({ content: 'ok', response_metadata: { finish_reason: 'stop' } }));
+      expect(tracer.getTraces().map((t) => t.outputLimit)).toEqual([true, true, undefined]);
+      expect(tracer.getTraces()[2]).not.toHaveProperty('outputLimit');
+    });
+
+    it('traceStream: read from the aggregated chunks', async () => {
+      const { trace } = await tracer.traceStream(
+        input,
+        [],
+        async () =>
+          (async function* () {
+            yield new AIMessageChunk({ content: 'Hel', additional_kwargs: { stop_reason: null } });
+            yield new AIMessageChunk({ content: '', additional_kwargs: { stop_reason: 'max_tokens' } });
+          })(),
+        () => undefined,
+      );
+      expect(trace.outputLimit).toBe(true);
+    });
+
+    it('traceStructuredStream: read from the raw reply', async () => {
+      const on = new DataAgentTracer('m', 'openai', 'x', 0, emitMock, undefined, { enabled: true });
+      const invoke = jest.fn(async () => ({ raw: cut, parsed: null }));
+      await expect(on.traceStructuredStream(input, [], { invoke })).rejects.toThrow('cut at the output limit');
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(on.getTraces()[0].outputLimit).toBe(true);
+    });
+
+    it('set on the failed trace when the client refuses to parse a cut reply', async () => {
+      const failing = async () => {
+        throw new Error('Could not parse response content as the length limit was reached');
+      };
+      await expect(tracer.trace(input, [], failing)).rejects.toThrow('cut at the output limit');
+      expect(tracer.getTraces()[0].outputLimit).toBe(true);
+    });
   });
 });

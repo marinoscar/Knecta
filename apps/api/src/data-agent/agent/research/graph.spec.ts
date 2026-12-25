@@ -4,13 +4,15 @@
  * the end of a run at each scope outcome, the shared executed-query ids and
  * that "Answer now" (an aborted signal) still produces a report.
  */
+import { StubChatModel } from '../utils/__tests__/stub-chat-model';
 import type { ExecutedQuery } from '../executed-queries/types';
 import { buildResearchGraph, collectExecutedQueries, type ResearchGraphDeps } from './graph';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { tagSubQuestionEvents } from './budget';
 import type { ResearchInvestigateResult } from './investigate.node';
+import { oneConceptBusiness } from './one-concept-business.fixture';
 import type { ResearchReportInput, ResearchReportResult } from './report.node';
-import type { ResearchScopeResult } from './scope.node';
+import { STOPPED_BEFORE_PLAN_CAVEAT, type ResearchScopeResult } from './scope.node';
 import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
 
 const limits: ResearchLimits = {
@@ -351,6 +353,81 @@ describe('buildResearchGraph', () => {
     expect(types.indexOf('research_stopped')).toBeLessThan(types.indexOf('report'));
     expect(events.find((e) => e.type === 'research_stopped')).toMatchObject({ cap: 'user' });
     expect(result.executedQueries).toEqual([]);
+  });
+});
+
+describe('the caps stop work in flight (DA6.3, #847)', () => {
+  afterEach(() => jest.useRealTimers());
+
+  /** The real scope and report stages over a business layer of one concept, with this model. */
+  function realRun(model: StubChatModel, over: Partial<ResearchGraphDeps> = {}) {
+    const { deps, events, input } = setup({ locate: jest.fn() }, over.signal);
+    const tracer = new DataAgentTracer('m-1', 'openai', 'stub', undefined, deps.graph.emit as any, undefined, {
+      enabled: true, startedAt: Date.now(), slowCallMs: 0, callTimeoutMs: 0, maxRetries: 2, reasoningSummary: false, retryBackoffMs: 0,
+    });
+    const run = buildResearchGraph({
+      ...deps,
+      ...over,
+      graph: { ...deps.graph, llm: model, structuredLlm: model, tracer } as any,
+      business: oneConceptBusiness(),
+      stages: { locate: jest.fn(), ...over.stages },
+    }).invoke(input);
+    return { run, events, tracer };
+  }
+
+  it('a run whose scope model call hangs ends with a report at maxDurationSeconds', async () => {
+    jest.useFakeTimers();
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const started = Date.now();
+    const { run, events, tracer } = realRun(model);
+    let ended: number | null = null;
+    const done = run.then((r) => {
+      ended = Date.now() - started;
+      return r;
+    });
+    await jest.advanceTimersByTimeAsync(299_000);
+    expect(ended).toBeNull();
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(ended).toBe(300_000);
+    const result = await done;
+
+    expect(result.outcome).toBe('report');
+    expect(result.stoppedBy?.cap).toBe('maxDurationSeconds');
+    expect(result.scope.caveats).toEqual([STOPPED_BEFORE_PLAN_CAVEAT]);
+    expect(result.findingsRaw.map((f) => `${f.outcome}:${f.reason}`)).toEqual(['not_run:maxDurationSeconds']);
+    expect(result.report?.report.answer).toContain('maxDurationSeconds');
+    // The request saw the abort, was not sent again, and is no time limit of the model
+    expect(model.requests.generate + model.requests.stream).toBe(1);
+    expect(model.aborted).toBe(1);
+    expect(tracer.timeoutFailure()).toBeNull();
+    expect(JSON.stringify(events)).not.toContain('llm_timeout');
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('the report runs after the deadline, within its own limit', async () => {
+    jest.useFakeTimers();
+    const finding = { id: 'f1', subQuestionId: 'sq1', statement: 's', status: 'confirmed', primary: true, columns: ['n'], rowCount: 1, truncated: false,
+      evidence: { concepts: [], path: [], mappings: [], metrics: [], datasets: [], columns: [], joins: [], filters: [], timeWindow: null, grain: null, queries: [], checks: [], caveats: [], source: 'parsed_sql' } } as any;
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const started = Date.now();
+    const { run, tracer } = realRun(model, {
+      callMaxMs: 30_000,
+      stages: {
+        scope: async () => scopeResult({}),
+        investigate: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 300_000));
+          return { research: { findingsRaw: [rawFinding({ resultData: { 1: { columns: ['n'], rows: [[1]], rowCount: 1, truncated: false } } as any })], located: [], reflections: [], brief, droppedSubQuestions: [], stoppedBy: null }, caveats: [], durationMs: 1 } as any;
+        },
+        corroborate: async () => ({ findings: [finding], corroboration: [] }) as any,
+      },
+    });
+    const done = run.then((r) => ({ r, ms: Date.now() - started }));
+    await jest.advanceTimersByTimeAsync(400_000);
+    const { r, ms } = await done;
+    expect(ms).toBe(330_000);
+    expect(r.report?.report.writer).toBe('rows');
+    expect(model.aborted).toBeGreaterThan(0);
+    expect(tracer.timeoutFailure()).toBeNull();
   });
 });
 

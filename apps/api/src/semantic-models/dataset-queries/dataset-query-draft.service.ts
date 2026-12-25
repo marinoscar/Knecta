@@ -541,7 +541,7 @@ export class DatasetQueryDraftService {
     try {
       const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE);
-      return { llm: await this.llmService.getChatModel(provider, config, ...(client ? [client] : [])), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

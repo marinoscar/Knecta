@@ -161,6 +161,7 @@ const PHASES = [
   'chart',
   'research_scope',
   'research_reflect',
+  'research_investigate',
 ];
 Object.assign(LlmService.prototype, {
   getEnabledProviders: async () => [
@@ -175,6 +176,7 @@ Object.assign(LlmService.prototype, {
       PHASES.map((phase) => [phase, { model: 'fake-model', reasoningEffort: null, temperature: 0 }])
     ),
   }),
+  getToolCallingModel: async () => ({ model: llm, withoutReasoning: null }),
 });
 
 const vector = (text: string): number[] => {

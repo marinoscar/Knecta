@@ -41,6 +41,7 @@ export const SIGNALS = [
   'stream_fallback',
   'llm_retry',
   'llm_timeout',
+  'degenerate_output',
   'slow_call',
   'result_truncated',
   'guard_fired',
@@ -48,6 +49,7 @@ export const SIGNALS = [
   'clarification_asked',
   'cannot_answer',
   'budget_exhausted',
+  'submit_rejected',
 ] as const;
 
 export const FULL_LEVEL_WARNING = 'A full bundle can hold data values. Keep it inside your deployment.';

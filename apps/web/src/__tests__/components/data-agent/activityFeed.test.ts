@@ -47,6 +47,7 @@ describe('activity labels (one map from kind to words)', () => {
       act(3200, 'llm_thinking', { callIndex: 0, text: 'No dataset holds stores; territory is the closest match' }),
       { main: 'Model is thinking', detail: '“No dataset holds stores; territory is the closest match”' },
     ],
+    ['llm_field write request', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'write_request' }), { main: 'Model decided', detail: 'it asks to change data, and data can only be read' }],
     ['llm_field decision', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'simple' }), { main: 'Model decided', detail: 'one query answers this' }],
     [
       'llm_field datasets',
@@ -55,8 +56,11 @@ describe('activity labels (one map from kind to words)', () => {
     ],
     ['llm_field SQL', act(9000, 'llm_field', { callIndex: 0, field: 'sql', summary: { lines: 14 } }), { main: 'Model is writing the query', detail: '14 lines so far' }],
     ['llm_slow', act(30_000, 'llm_slow', { callIndex: 0, waitedMs: 30_000 }), { main: 'The model is slow to reply', detail: 'no reply for 30 s', tone: 'warning' }],
-    ['llm_retry', act(60_000, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' }), { main: 'Asking the model again', detail: 'attempt 2 of 2', tone: 'warning' }],
+    ['llm_retry', act(60_000, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' }), { main: 'Asking the model again', detail: 'attempt 2 of 2, the reply took too long', tone: 'warning' }],
     ['llm_timeout', act(120_000, 'llm_timeout', { callIndex: 0, limitMs: 120_000 }), { main: 'The model did not reply', detail: 'stopped after 120 s', tone: 'error' }],
+    ['llm_timeout idle', act(120_000, 'llm_timeout', { callIndex: 0, limitMs: 120_000, kind: 'idle' }), { main: 'The model did not reply', detail: 'stopped after 120 s', tone: 'error' }],
+    ['llm_timeout total', act(300_000, 'llm_timeout', { callIndex: 0, limitMs: 300_000, kind: 'total' }), { main: 'The model did not finish its reply', detail: 'stopped after 300 s', tone: 'error' }],
+    ['llm_timeout degenerate', act(9000, 'llm_timeout', { callIndex: 0, limitMs: 0, kind: 'degenerate' }), { main: 'The model stopped making progress', detail: 'the reply went on with blank text only', tone: 'error' }],
     [
       'concept_lookup',
       act(400, 'concept_lookup', { tool: 'search_concepts', concept: 'Sales', used: 6, limit: 15 }, 'research_scope'),
@@ -483,6 +487,30 @@ describe('llm_field summaries as the API sends them', () => {
     expect(feedOf(act(100, 'llm_field', { callIndex: 0, field: 'datasetsUsed', summary: { count: 0, names: [], more: 0 } }))).toHaveLength(0);
   });
 
+  it.each([
+    ['timeout', 'the reply took too long'],
+    ['total_timeout', 'the reply took too long'],
+    ['degenerate_output', 'the model stopped making progress'],
+    ['output_limit', 'the reply was cut at the output limit'],
+    ['error', 'the request failed'],
+    ['invalid_output', 'the reply was not valid'],
+  ])('llm_retry says why the model is asked again: %s (#846)', (reason, phrase) => {
+    const [row] = feedOf(act(100, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 4, reason }));
+    expect(row).toMatchObject({ main: 'Asking the model again', detail: `attempt 2 of 4, ${phrase}` });
+  });
+
+  it('llm_retry with an unknown reason shows the attempt only', () => {
+    expect(feedOf(act(100, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'new_reason' }))[0].detail).toBe('attempt 2 of 2');
+  });
+
+  it('a second try of the step after a retry of its call has a row of its own (#846)', () => {
+    const rows = feedOf(
+      act(100, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 4, reason: 'timeout' }),
+      act(200, 'llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'invalid_output' }),
+    );
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2);
+  });
+
   it('llm_retry without a call index gets a stable id per phase and attempt', () => {
     const events = [
       act(100, 'llm_retry', { callIndex: null, attempt: 2, maxAttempts: 3, reason: 'invalid_output' }),
@@ -490,7 +518,7 @@ describe('llm_field summaries as the API sends them', () => {
     ];
     const a = feedOf(...events);
     const b = feedOf(...events);
-    expect(a.map((r) => r.detail)).toEqual(['attempt 2 of 3', 'attempt 3 of 3']);
+    expect(a.map((r) => r.detail)).toEqual(['attempt 2 of 3, the reply was not valid', 'attempt 3 of 3, the reply was not valid']);
     expect(a.map((r) => r.id)).toEqual(b.map((r) => r.id));
     expect(a.some((r) => r.id.includes('?'))).toBe(false);
   });

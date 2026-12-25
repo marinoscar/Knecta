@@ -79,6 +79,17 @@ describe('SemanticModelSettingsPage', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { llm: { callTimeoutSeconds: 30 } } }));
   });
 
+  it('loads and saves the output token limit of a model call (#845)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], { llm: { maxOutputTokens: 32000 } });
+    const tokens = screen.getByLabelText('Maximum output tokens per model call');
+    expect(tokens).toHaveValue(32000);
+    await user.clear(tokens);
+    await user.type(tokens, '8000');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { llm: { maxOutputTokens: 8000 } } }));
+  });
+
   it('shows the defaults, read-only, for an API without the block and a user without write', () => {
     setup(['system_settings:read']);
     expect(screen.getByLabelText('Find relationships between connections')).toBeChecked();

@@ -108,6 +108,7 @@ describe('DiagnosticsDownloadMenu', () => {
 describe('signalLabel', () => {
   it('words a known code, and reads an unknown one as words', () => {
     expect(signalLabel('llm_timeout')).toBe('Model call timed out');
+    expect(signalLabel('degenerate_output')).toBe('Model stopped making progress');
     expect(signalLabel('new_thing_happened')).toBe('New thing happened');
   });
 });
