@@ -419,10 +419,13 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
+| `semanticModel.llm.callTimeoutSeconds` | Integer: `0`, or 10-1800 | `120` | #828: time limit of one model call of a suggestion or a draft, passed to the provider client; `0` means none. The request as a whole ends after 50 seconds (504 `REQUEST_TIMED_OUT`), so only a value under 50 ends a call sooner. Generation runs do not use it. Editable at Administration > Semantic models |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
 ```
+
+**Bulk synonym suggestions** run as a background job (#827), outside any request: there `semanticModel.llm.callTimeoutSeconds` is the time limit of each batch's model call (a batch past it is skipped with `llm_timeout`).
 
 #### Traces of AI suggestions and drafts (`semanticModel.traces`, #741)
 
