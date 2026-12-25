@@ -69,7 +69,7 @@ describe('follow-up questions on the fixture ontology (DA4.22)', () => {
       resultData: { 1: { columns: ['status', 'net_revenue'], rows: [['Completed', 10]], rowCount: 1, truncated: false } },
     });
     // orders has no dimension but status (the grain); order_items has none: no drill, no period: no compare
-    expect(followUps).toEqual([{ text: 'Net revenue for status "Completed"', kind: 'detail' }]);
+    expect(followUps).toEqual([{ text: 'Net revenue for order status "Completed"', kind: 'detail' }]);
   });
 
   it('omits compare without a resolved period, and detail for a single total', () => {
@@ -91,7 +91,23 @@ describe('follow-up questions on the fixture ontology (DA4.22)', () => {
     expect(followUps.map((f) => f.kind)).not.toContain('detail');
     expect(followUps.some((f) => f.text.includes('Ada'))).toBe(false);
     // customer_name is denied: the drill takes the next dimension of a dataset read (orders, then customers)
-    expect(followUps).toEqual([{ text: 'Net revenue by status', kind: 'drill' }]);
+    expect(followUps).toEqual([{ text: 'Net revenue by order status', kind: 'drill' }]);
+  });
+
+  it('names the dataset of a field that is not of the measure, and prefers the display name of the business model (#856)', () => {
+    const suppliers = { name: 'suppliers', yaml: 'name: suppliers\nfields:\n  - name: legal_name\n    dimension: { is_time: false }\n' };
+    const lines = { name: 'cost_lines', yaml: 'name: cost_lines\nfields:\n  - name: amount\n  - name: play\n    dimension: { is_time: false }\n' };
+    const input = {
+      evidence: evidence({
+        metrics: [{ name: 'actual_cost', expression: 'SUM(cost_lines.amount)', fingerprint: 'f', usage: 'verbatim' }],
+        datasets: ['cost_lines', 'suppliers'],
+        grain: 'suppliers.legal_name',
+      }),
+      packDatasets: [lines, suppliers],
+      resultData: {},
+    };
+    expect(buildFollowUps(input).map((f) => f.text)).toEqual(['Actual cost by play for 2024', 'Actual cost by supplier legal name for 2023']);
+    expect(buildFollowUps({ ...input, fieldNames: new Map([['suppliers.legal_name', 'Vendor']]) })[1].text).toBe('Actual cost by supplier vendor for 2023');
   });
 
   it('an answer with nothing to build from has none', () => {

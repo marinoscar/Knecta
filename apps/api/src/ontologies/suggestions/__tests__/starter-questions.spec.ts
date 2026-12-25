@@ -2,7 +2,7 @@ import { buildOsiModel } from '../../../benchmarks/packs/knecta-fixture/osi-mode
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../common/schemas/settings.schema';
 import { buildStarterQuestions, MAX_STARTER_QUESTIONS, modelParts, templateQuestions } from '../starter-questions';
 import { compileDenyPatterns } from '../../value-index/deny-patterns';
-import { dimensionFields, firstDimensionOfMetric, humanize, metricDatasets } from '../dimensions';
+import { dimensionFields, firstDimensionOfMetric, humanize, metricDatasets, questionLabel } from '../dimensions';
 
 /**
  * Starter questions (DA4.22, #356) on the benchmark fixture ontology
@@ -89,6 +89,61 @@ describe('starter questions on the fixture ontology (DA4.22)', () => {
     const fields = ['Full Name', 'E-Mail', 'Order Status'].map((name) => ({ name, dimension: { is_time: false } })) as any;
     const deny = compileDenyPatterns(DEFAULT_VALUE_INDEX_DENY_PATTERNS);
     expect(dimensionFields({ name: 'people', fields }, deny).map((d) => d.field)).toEqual(['Order Status']);
+  });
+
+  describe('names of dimensions (#856)', () => {
+    const metric = (name: string, expression: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+    const declared = (name: string, label?: string) => ({ name, ...(label ? { label } : {}), dimension: { is_time: false } });
+    const model = {
+      datasets: [
+        { name: 'cost_lines', source: 'db.s.cost_lines', fields: [{ name: 'amount' }, { name: 'supplier_id' }] },
+        { name: 'suppliers', source: 'db.s.suppliers', fields: [{ name: 'supplier_id' }, declared('legal_name')] },
+        { name: 'wells', source: 'db.s.wells', fields: [{ name: 'depth' }, declared('play')] },
+        { name: 'orders', source: 'db.s.orders', fields: [{ name: 'total' }, declared('status')] },
+      ],
+      relationships: [{ name: 'lines_supplier', from: 'cost_lines', to: 'suppliers', from_columns: ['supplier_id'], to_columns: ['supplier_id'] }],
+      metrics: [
+        metric('actual_cost_net_share', 'SUM(cost_lines.amount)'),
+        metric('average_depth', 'AVG(wells.depth)'),
+        metric('order_total', 'SUM(orders.total)'),
+      ],
+    } as any;
+
+    it('names the dataset of a generic field and of a field of another dataset; a specific label is unchanged', () => {
+      expect(templateQuestions(model)).toEqual([
+        'Actual cost net share by supplier legal name',
+        'Average depth by play',
+        'Order total by order status',
+      ]);
+    });
+
+    it("prefers the business model's display name", () => {
+      const names = new Map([['suppliers.legal_name', 'Registered name'], ['wells.play', 'Geological play']]);
+      expect(templateQuestions(model, [], names).slice(0, 2)).toEqual([
+        'Actual cost net share by supplier registered name',
+        'Average depth by geological play',
+      ]);
+    });
+
+    it.each([
+      // dataset, field, label, of another dataset, result
+      ['products', 'product_name', undefined, true, 'product name'],
+      ['product_categories', 'name', undefined, false, 'product category name'],
+      ['order_items', 'item_status', undefined, true, 'order item status'],
+      ['dim_suppliers', 'name', undefined, false, 'supplier name'],
+      ['suppliers', 'nm', 'Trade name', true, 'supplier trade name'],
+      ['suppliers', 'supplier', undefined, true, 'supplier'],
+      ['stores', 'region', undefined, false, 'region'],
+      ['stores', 'region', undefined, true, 'store region'],
+      ['stores', 'category_group', undefined, false, 'store category group'],
+      ['addresses', 'type', undefined, false, 'address type'],
+    ])('%s.%s (label %s, other dataset %s) reads "%s"', (name, field, label, otherDataset, expected) => {
+      expect(questionLabel({ name }, { name: field, label }, { otherDataset })).toBe(expected);
+    });
+
+    it("uses the dataset's own label", () => {
+      expect(questionLabel({ name: 'VND01', label: 'Vendors' } as any, { name: 'status' })).toBe('vendor status');
+    });
   });
 
   it('never takes a key or a time field as a dimension', () => {

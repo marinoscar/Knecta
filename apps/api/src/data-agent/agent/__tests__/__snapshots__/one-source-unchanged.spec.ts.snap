@@ -13,6 +13,7 @@ SELECT o.customer_id, SUM(o.amount) AS total FROM public.orders o JOIN public.cu
 ## Routes
 
 - **conversational**: no database query is needed. Questions about data concepts, explanations of prior answers, schema questions that the schemas below already answer ("what tables are there?", "what does grain mean?", "explain your last answer").
+- **write_request**: the user asks to insert, update, delete, load, create or drop data or tables ("delete the events of 2025", "add a customer"). You only read data: leave \`query\` null and never explain how to make the change. Asking for a chart, a report or a table of results, or to be updated on a topic, is not a write request.
 - **clarify**: a critical ambiguity that would change the answer (see the Clarification Decision Framework below). Fill \`clarificationQuestions\`.
 - **simple**: ONE SQL statement answers the question, with any number of joins, CTEs, window functions and filters, and no Python. Most data questions are simple: totals, counts, averages, rankings, top N, breakdowns by one or more dimensions, trends over time, comparisons between groups, ratios and shares, follow-ups that change a filter or grouping. Fill \`query\`.
 - **analytical**: the question needs several separate queries whose results are combined in a later step, Python, or statistical work (correlation, regression, forecasting, significance tests, outlier detection, variance decomposition, multi-step "why" investigations). Leave \`query\` null; a planner takes over.
@@ -75,7 +76,7 @@ When proceeding with assumptions, document each assumption in the \`ambiguities\
 When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
 When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
 
-In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, write_request, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
 
 ### Which date field or join
 - When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, choose route = "clarify" and ask which date to use, naming the candidate fields. Do not pick one silently.
@@ -739,6 +740,7 @@ Available datasets in this ontology:
 ## Routes
 
 - **conversational**: no database query is needed. Questions about data concepts, explanations of prior answers, schema questions that the schemas below already answer ("what tables are there?", "what does grain mean?", "explain your last answer").
+- **write_request**: the user asks to insert, update, delete, load, create or drop data or tables ("delete the events of 2025", "add a customer"). You only read data: leave \`query\` null and never explain how to make the change. Asking for a chart, a report or a table of results, or to be updated on a topic, is not a write request.
 - **clarify**: a critical ambiguity that would change the answer (see the Clarification Decision Framework below). Fill \`clarificationQuestions\`.
 - **simple**: ONE SQL statement answers the question, with any number of joins, CTEs, window functions and filters, and no Python. Most data questions are simple: totals, counts, averages, rankings, top N, breakdowns by one or more dimensions, trends over time, comparisons between groups, ratios and shares, follow-ups that change a filter or grouping. Fill \`query\`.
 - **analytical**: the question needs several separate queries whose results are combined in a later step, Python, or statistical work (correlation, regression, forecasting, significance tests, outlier detection, variance decomposition, multi-step "why" investigations). Leave \`query\` null; a planner takes over.
@@ -801,7 +803,7 @@ When proceeding with assumptions, document each assumption in the \`ambiguities\
 When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
 When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
 
-In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, write_request, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
 
 ### Which date field or join
 - When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, choose route = "clarify" and ask which date to use, naming the candidate fields. Do not pick one silently.
@@ -1222,6 +1224,7 @@ exports[`one connection: nothing of an answer changes (#649) prompts, model call
 ## Routes
 
 - **conversational**: no database query is needed. Questions about data concepts, explanations of prior answers, schema questions that the schemas below already answer ("what tables are there?", "what does grain mean?", "explain your last answer").
+- **write_request**: the user asks to insert, update, delete, load, create or drop data or tables ("delete the events of 2025", "add a customer"). You only read data: leave \`query\` null and never explain how to make the change. Asking for a chart, a report or a table of results, or to be updated on a topic, is not a write request.
 - **clarify**: a critical ambiguity that would change the answer (see the Clarification Decision Framework below). Fill \`clarificationQuestions\`.
 - **simple**: ONE SQL statement answers the question, with any number of joins, CTEs, window functions and filters, and no Python. Most data questions are simple: totals, counts, averages, rankings, top N, breakdowns by one or more dimensions, trends over time, comparisons between groups, ratios and shares, follow-ups that change a filter or grouping. Fill \`query\`.
 - **analytical**: the question needs several separate queries whose results are combined in a later step, Python, or statistical work (correlation, regression, forecasting, significance tests, outlier detection, variance decomposition, multi-step "why" investigations). Leave \`query\` null; a planner takes over.
@@ -1284,7 +1287,7 @@ When proceeding with assumptions, document each assumption in the \`ambiguities\
 When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
 When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
 
-In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, write_request, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
 
 ### Which date field or join
 - When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, choose route = "clarify" and ask which date to use, naming the candidate fields. Do not pick one silently.

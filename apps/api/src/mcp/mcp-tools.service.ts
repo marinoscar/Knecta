@@ -212,7 +212,7 @@ const askQuestionOutput = {
   answer: z.string(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
-  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13), `source_changed` (OD.17) or, for data in several connections (#649), `connection_link_not_checked` or `input_truncated`. `no_data_for_period` (#855): the query ran, and the data has nothing for the period. */
+  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13), `source_changed` (OD.17), `read_only` (a request to change data, DA6.12) or, for data in several connections (#649), `connection_link_not_checked` or `input_truncated`. `no_data_for_period` (#855): the query ran, and the data has nothing for the period. */
   reason: z.string().optional(),
   /** With reason `no_data_for_period`: the period asked for and the dates the data covers (ISO days, null for an open or unknown end). */
   details: z

@@ -845,6 +845,25 @@ describe('McpToolsService', () => {
       expect(partial.structuredContent).not.toHaveProperty('reason');
     });
 
+    it('carries the read_only reason of a request to change data (DA6.12)', async () => {
+      const content = 'I can only read data. I cannot change, add or delete anything in the warehouse.';
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content,
+          metadata: {
+            cannotAnswer: { reason: 'read_only', detail: content },
+            routing: { fastPath: true, route: 'write_request', tier: 'write_request', escalated: false, repairs: 0 },
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Delete the downtime events for 2025' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'cannot_answer', reason: 'read_only', answer: content }));
+      expect(result.structuredContent).not.toHaveProperty('caveats');
+    });
+
     it('carries the source_changed reason of the source changes guard (OD.17)', async () => {
       const content = 'I cannot answer this now: amount on orders changed in the source (the column was removed). An administrator can see it in the Ontology Doctor.';
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
