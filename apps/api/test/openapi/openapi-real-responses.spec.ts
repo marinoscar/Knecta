@@ -73,6 +73,30 @@ describe('Real responses match the API reference', () => {
       connection: { name: 'Warehouse', dbType: 'postgresql' },
       sources: [source()],
     });
+  const step = (key: string, state: string, done: number | null = null, total: number | null = null) => ({ key, state, done, total, errorCode: null });
+  /** A generation run over several connections, at work. */
+  const semanticRun = (values = {}) =>
+    heldRow('SemanticModelRun', {
+      id: ID,
+      semanticModelId: ID,
+      status: 'executing',
+      progress: {
+        steps: [step('profile_tables', 'done', 2, 2), step('describe_datasets', 'done', 2, 2), step('cross_source_relationships', 'running', 1, 3)],
+        errorCode: null,
+        currentStep: 'cross_source_relationships',
+        failedTables: ['public.orders'],
+        tokensUsed: { prompt: 10, completion: 5, total: 15 },
+        relationships: [
+          {
+            fromDataset: 'orders', fromColumns: ['customer_id'], toDataset: 'customers', toColumns: ['id'],
+            crossSource: true, outcome: 'failed', reasonCode: 'low_match', engine: 'duckdb', sampledKeys: 10, matchedKeys: 1, matchRate: 0.1,
+          },
+        ],
+      },
+      startedAt: new Date(),
+      createdByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
+      ...values,
+    });
   const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
 
   describe('connections', () => {
@@ -111,8 +135,10 @@ describe('Real responses match the API reference', () => {
       db.semanticModel.findUnique.mockResolvedValue(model());
       db.semanticModelSource.findMany.mockResolvedValue([source()]);
       db.dataConnection.findMany.mockResolvedValue([connection()]);
-      db.semanticModelRun.findMany.mockResolvedValue([heldRow('SemanticModelRun', { semanticModelId: ID })]);
-      expect((await matches('get', '/api/semantic-models/{id}/runs', 200, { params: { id: ID } })).data).toHaveLength(1);
+      // The second is from before a run had steps (#821)
+      db.semanticModelRun.findMany.mockResolvedValue([semanticRun(), semanticRun({ status: 'completed', progress: null, startedAt: null })]);
+      const { data } = await matches('get', '/api/semantic-models/{id}/runs', 200, { params: { id: ID } });
+      expect(data.map((run: any) => run.progress.status)).toEqual(['running', 'completed']);
     });
 
     it('unknown model', async () => {
@@ -223,7 +249,7 @@ describe('Real responses match the API reference', () => {
 
   // Their services return loosely typed values, which the compiler cannot compare with the schema
   describe('responses the compiler cannot check', () => {
-    const run = () => heldRow('SemanticModelRun', { id: ID, semanticModelId: ID, semanticModel: { id: ID, name: 'Sales' } });
+    const run = (values = {}) => semanticRun({ semanticModel: { id: ID, name: 'Sales' }, ...values });
     const provider = () => prismaRow('LlmProvider', { id: ID, type: 'openai', encryptedConfig: 'SECRET', createdByUser: null, updatedByUser: null });
     const dataImport = () => prismaRow('DataImport', { id: ID, sourceFileType: 'csv', connection: null, _count: { runs: 0 } });
 
@@ -240,9 +266,16 @@ describe('Real responses match the API reference', () => {
 
     it('one run', async () => {
       db.semanticModelRun.findUnique.mockResolvedValue(run());
-      await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } });
+      const { progress } = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(progress).toMatchObject({ kind: 'generate', startedBy: { id: OTHER, name: 'Lucía Herrera' }, profiledTables: 2, canCancel: true });
+      expect(progress.relationships).toHaveLength(1);
       db.semanticModelRun.update.mockResolvedValue(run());
-      await matches('post', '/api/semantic-models/runs/{runId}/cancel', 201, { params: { runId: ID } });
+      await matches('post', '/api/semantic-models/runs/{runId}/cancel', 202, { params: { runId: ID } });
+
+      const errorDetails = { contextTokens: 10, modelWindowTokens: 5 };
+      db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'failed', progress: { errorCode: 'context_exceeds_model_window', errorDetails } }));
+      const failed = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.progress;
+      expect(failed).toMatchObject({ status: 'failed', errorDetails });
     });
 
     it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {

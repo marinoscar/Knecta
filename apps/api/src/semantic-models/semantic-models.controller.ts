@@ -16,7 +16,6 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
-  ApiExtraModels,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -38,9 +37,7 @@ import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
-import { JobProgressDto } from '../common/jobs/job-progress.dto';
 import { ApiTag } from '../openapi/api-tags';
-import { RUN_PROGRESS_SCHEMA } from './dto/run-progress.schema';
 import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
 import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
 
@@ -51,7 +48,6 @@ const RUN_SUMMARY_DESCRIPTION =
   'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
   '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
 
-@ApiExtraModels(JobProgressDto)
 @ApiTag('SEMANTIC_MODELS')
 @Controller('semantic-models')
 export class SemanticModelsController {
@@ -94,7 +90,7 @@ export class SemanticModelsController {
       `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
       'The name must be one no semantic model has, compared trimmed and without case.',
   })
-  @ApiData(SemanticModelRunSchema, { status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `selection` and `progress`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
@@ -129,7 +125,7 @@ export class SemanticModelsController {
       RUN_SUMMARY_DESCRIPTION,
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiData(SemanticModelRunDetailSchema, { description: 'Run found' })
+  @ApiData(SemanticModelRunDetailSchema, { description: 'The run, with its `progress`' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
@@ -163,7 +159,7 @@ export class SemanticModelsController {
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Cancel a run', description: 'The run is cancelled at once and saves no model; its work stops shortly after.' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiData(SemanticModelRunSchema, { status: 201, description: 'Run cancelled' })
+  @ApiData(SemanticModelRunSchema, { status: 202, description: 'The run, which is cancelled' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   @ApiResponse({ status: 409, description: 'RUN_ENDED: the run has already ended, and stays as it is' })
   async cancelRun(

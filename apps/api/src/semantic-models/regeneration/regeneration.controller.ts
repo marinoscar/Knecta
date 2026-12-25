@@ -10,7 +10,6 @@ import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 import { ApiTag } from '../../openapi/api-tags';
-import { RUN_PROGRESS_SCHEMA } from '../dto/run-progress.schema';
 import { ApiData } from '../../openapi/response-schema';
 import { SchemaDriftSchema, SemanticModelRunSchema } from '../semantic-models.responses';
 
@@ -44,7 +43,7 @@ export class SemanticModelRegenerationController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
-  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The pending run (with `plan`: the scope)' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `progress` and its `plan` (the scope)' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE, UNKNOWN_SOURCE or NOT_FAILED_TABLES (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })

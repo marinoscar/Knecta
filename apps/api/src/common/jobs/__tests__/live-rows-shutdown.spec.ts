@@ -1,4 +1,4 @@
-/** #819, #820: SIGTERM ends the rows of all three kinds: each registers with the one `JobRunner`, which `main.ts` shuts down before the exit. */
+/** #819, #820: SIGTERM ends the live rows of every kind: each registers with the one `JobRunner`, which `main.ts` shuts down before the exit. */
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { LiveAnswersService } from '../../../data-agent/live-answers.service';
