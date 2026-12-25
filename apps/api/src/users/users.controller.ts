@@ -13,7 +13,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -31,15 +30,16 @@ import { UpdateUserRolesDto } from './dto/update-user-roles.dto';
 import { CreateUserDto, InviteUserDto, SetUserPasswordDto } from './dto/admin-users.dto';
 import { PasswordEnabledGuard } from '../auth/password/password-enabled.guard';
 import { SsoEnabledGuard } from './sso-enabled.guard';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Users')
+@ApiTag('USERS')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.USERS_READ] })
-  @ApiOperation({ summary: 'List users (Admin only)' })
+  @ApiOperation({ summary: 'List users and pending invitations' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -71,7 +71,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(PasswordEnabledGuard)
   @ApiOperation({
-    summary: 'Add a user with an email and password (Admin only)',
+    summary: 'Add a user with an email and password',
     description:
       'Adds the email to the allowlist when missing (marked claimed), creates the user with the role, ' +
       'the local identity and the password. mustChange (default true) makes the user choose a new ' +
@@ -92,7 +92,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(SsoEnabledGuard)
   @ApiOperation({
-    summary: 'Invite a single sign-on account with a role (Admin only)',
+    summary: 'Invite a single sign-on account with a role',
     description:
       'Adds the email to the allowlist with the role the user gets at first single sign-on. ' +
       'No user and no password are created. Available whenever Google or Microsoft is configured.',
@@ -112,7 +112,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(PasswordEnabledGuard)
   @ApiOperation({
-    summary: 'Generate a password that passes the policy (Admin only)',
+    summary: 'Generate a password that passes the policy',
     description: 'Returns one generated password. Nothing is stored or logged.',
   })
   @ApiResponse({ status: 200, description: '{ password }' })
@@ -126,7 +126,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(PasswordEnabledGuard)
   @ApiOperation({
-    summary: "Set a user's password (Admin only)",
+    summary: "Set a user's password",
     description:
       'Sets or replaces the password (also for a single sign-on user without one), clears the lock ' +
       'and the failure count, and signs the user out of every device. Not for your own account.',
@@ -148,7 +148,7 @@ export class UsersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(PasswordEnabledGuard)
-  @ApiOperation({ summary: 'Unlock a locked account (Admin only)' })
+  @ApiOperation({ summary: 'Unlock a locked account' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Lock and failure count cleared' })
   @ApiResponse({ status: 404, description: 'Unknown user, or password sign-in is off' })
@@ -165,7 +165,7 @@ export class UsersController {
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @UseGuards(PasswordEnabledGuard)
   @ApiOperation({
-    summary: 'Require a new password at next sign-in (Admin only)',
+    summary: 'Require a new password at next sign-in',
     description: 'Also signs the user out of every device.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -183,7 +183,7 @@ export class UsersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
   @ApiOperation({
-    summary: 'Sign a user out of every device (Admin only)',
+    summary: 'Sign a user out of every device',
     description: "Revokes all of the user's refresh tokens. Any sign-in method.",
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -198,7 +198,7 @@ export class UsersController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.USERS_READ] })
-  @ApiOperation({ summary: 'Get user by ID (Admin only)' })
+  @ApiOperation({ summary: 'Get a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'User details' })
   @ApiResponse({ status: 404, description: 'User not found' })
@@ -208,7 +208,7 @@ export class UsersController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.USERS_WRITE] })
-  @ApiOperation({ summary: 'Update user (Admin only)' })
+  @ApiOperation({ summary: 'Update a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Updated user' })
   @ApiResponse({ status: 404, description: 'User not found' })
@@ -223,7 +223,7 @@ export class UsersController {
 
   @Put(':id/roles')
   @Auth({ permissions: [PERMISSIONS.RBAC_MANAGE] })
-  @ApiOperation({ summary: 'Update user roles (Admin only)' })
+  @ApiOperation({ summary: 'Replace the roles of a user' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Updated user with new roles' })
   @ApiResponse({ status: 404, description: 'User not found' })

@@ -16,18 +16,18 @@ import {
   ApiOperation,
   ApiParam,
   ApiResponse,
-  ApiTags,
 } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { CreatePatDto } from './dto/create-pat.dto';
 import { CreatedPatResponseDto, PatListItemDto } from './dto/pat-response.dto';
 import { PatService } from './pat.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /**
  * Personal Access Tokens: any signed-in user manages their own tokens.
  */
-@ApiTags('Personal Access Tokens')
+@ApiTag('PERSONAL_ACCESS_TOKENS')
 @Controller('pat')
 @Auth()
 export class PatController {
@@ -48,7 +48,7 @@ export class PatController {
   }
 
   @Get()
-  @ApiOperation({ summary: "List the caller's personal access tokens (newest first, never the token or its hash)" })
+  @ApiOperation({ summary: 'List your personal access tokens', description: 'Newest first. Never returns a token or its hash.' })
   @ApiResponse({ status: 200, description: 'Token list', type: [PatListItemDto] })
   async list(@CurrentUser('id') userId: string) {
     return this.patService.listTokens(userId);
@@ -66,7 +66,7 @@ export class PatController {
 
   @Delete(':id/permanent')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Permanently delete a revoked or expired personal access token' })
+  @ApiOperation({ summary: 'Delete a revoked or expired personal access token', description: 'The token cannot be restored.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiNoContentResponse({ description: 'Token deleted' })
   @ApiNotFoundResponse({ description: 'Unknown token or not yours' })

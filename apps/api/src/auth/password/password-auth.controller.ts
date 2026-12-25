@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { Public } from '../decorators/public.decorator';
 import { AllowDuringPasswordChange } from '../decorators/password-change.decorator';
@@ -14,12 +14,13 @@ import { PasswordEnabledGuard } from './password-enabled.guard';
 import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { PasswordLoginService } from './password-login.service';
 import { PasswordLoginDto, PasswordLoginResponseDto } from './password-login.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * Email and password sign-in (AUTH.4, epic #381). Public; 404 while
  * password sign-in is off (#477: the auth.password.enabled setting).
  */
-@ApiTags('Authentication')
+@ApiTag('SIGN_IN')
 @Controller('auth')
 export class PasswordAuthController {
   constructor(

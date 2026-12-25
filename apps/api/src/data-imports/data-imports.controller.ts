@@ -14,7 +14,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -35,8 +34,9 @@ import {
   RunQueryDto,
   CreateImportRunDto,
 } from './dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Data Imports')
+@ApiTag('DATA_IMPORTS')
 @Controller('data-imports')
 export class DataImportsController {
   constructor(private readonly service: DataImportsService) {}
@@ -59,7 +59,7 @@ export class DataImportsController {
       },
     },
   })
-  @ApiOperation({ summary: 'Upload a CSV or Excel file to create a new data import' })
+  @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file.' })
   @ApiResponse({ status: 201, description: 'Import created' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
   async upload(
@@ -95,7 +95,7 @@ export class DataImportsController {
 
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Create a new import run' })
+  @ApiOperation({ summary: 'Create an import run' })
   @ApiResponse({ status: 201, description: 'Run created' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -110,7 +110,7 @@ export class DataImportsController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get run status by ID' })
+  @ApiOperation({ summary: 'Get an import run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
@@ -121,7 +121,7 @@ export class DataImportsController {
 
   @Post('runs/:runId/cancel')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Cancel an active or pending run' })
+  @ApiOperation({ summary: 'Cancel an import run', description: 'Only an active or pending run.' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run cancelled' })
   @ApiResponse({ status: 400, description: 'Run cannot be cancelled in its current state' })
@@ -134,7 +134,7 @@ export class DataImportsController {
   @Delete('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a failed or cancelled run' })
+  @ApiOperation({ summary: 'Delete a failed or cancelled import run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Run deleted' })
   @ApiResponse({ status: 400, description: 'Only failed or cancelled runs can be deleted' })
@@ -176,7 +176,7 @@ export class DataImportsController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get a data import by ID' })
+  @ApiOperation({ summary: 'Get a data import' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Import found' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -187,7 +187,7 @@ export class DataImportsController {
 
   @Get(':id/preview')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Get the auto-detected parse result for an import' })
+  @ApiOperation({ summary: 'Get the detected structure of a file' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Parse result' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -198,7 +198,7 @@ export class DataImportsController {
 
   @Post(':id/preview')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'Preview rows from a specific Excel sheet and range' })
+  @ApiOperation({ summary: 'Preview rows of an Excel sheet and range' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
@@ -213,7 +213,7 @@ export class DataImportsController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Update import name or parsing configuration' })
+  @ApiOperation({ summary: 'Update the name or parsing settings of a data import' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Import updated' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
@@ -229,7 +229,7 @@ export class DataImportsController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a data import and all associated resources' })
+  @ApiOperation({ summary: 'Delete a data import and its resources' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Import deleted' })
   @ApiResponse({ status: 404, description: 'Import not found' })
@@ -239,7 +239,7 @@ export class DataImportsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List runs for a specific import' })
+  @ApiOperation({ summary: 'List the runs of a data import' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })

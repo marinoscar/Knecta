@@ -1,5 +1,5 @@
 import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
@@ -10,6 +10,7 @@ import { SourceChoice, assertMayNameConnection } from '../sources/source-choice'
 import { ElementAuthoringService } from './element-authoring.service';
 import { ElementCheckService } from './element-check.service';
 import { parseModelVersion } from './semantic-model-elements.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 const namesConnection = (body: { datasetSource?: SourceChoice }) => !!body.datasetSource && 'connectionId' in body.datasetSource;
 
@@ -20,7 +21,7 @@ const IF_MATCH = {
 };
 
 /** SMA.2 (#620): add, replace and check one element of a semantic model. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_ELEMENTS')
 @Controller('semantic-models/:id/elements')
 export class ElementAuthoringController {
   constructor(
@@ -69,6 +70,7 @@ export class ElementAuthoringController {
   }
 
   @Post('from-query')
+  @ApiTag('DATASET_QUERIES')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Add a dataset whose source is a query',

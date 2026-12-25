@@ -1,11 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AuthStatusService } from './auth-status.service';
 import { AuthStatus } from './auth-status.types';
+import { ApiTag } from '../openapi/api-tags';
 
 const method = {
   type: 'object',
@@ -22,7 +23,7 @@ const passwordMethod = {
   },
 } as const;
 
-@ApiTags('Admin')
+@ApiTag('SIGN_IN_METHODS')
 @Controller('admin/auth-status')
 export class AuthStatusController {
   constructor(private readonly authStatusService: AuthStatusService) {}
@@ -30,7 +31,7 @@ export class AuthStatusController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_READ] })
   @ApiOperation({
-    summary: 'Sign-in methods, user counts and the first administrator (requires system_settings:read)',
+    summary: 'Get the sign-in methods, user counts and first administrator',
     description:
       'The deployment\'s sign-in configuration: which single sign-on providers are on and the environment ' +
       'variables that switch them; email and password sign-in (the auth.password.enabled setting, whether it is ' +

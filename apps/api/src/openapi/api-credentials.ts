@@ -89,7 +89,7 @@ curl -H "Authorization: Bearer $KNECTA_PAT" "$KNECTA_URL/api/auth/me"
 
 To try operations on this page, choose \`${PAT_SCHEME}\` and enter the token without \`Bearer\`.
 
-A token acts as you, with the permissions your roles give you at that moment. An operation lists the permissions it needs under **Required permissions**; you need all of them. Without them the answer is \`403\`.
+A token acts as you, with the permissions your roles give you at that moment. An operation lists the permissions it needs under **Required permissions**; you need all of them. Without them the answer is \`403\`. Some requests need one more permission, depending on what they ask for; the operation's text says which.
 
 ### Expiry and revocation
 
@@ -100,6 +100,8 @@ Every token expires after the duration you chose (1 to 999 minutes, days or mont
 - Call the operations below. They manage accounts, passwords, sessions or consent, need \`${WEB_SESSION_SCHEME}\`, and answer \`403\` to a token.
 - Connect an AI client over MCP. The MCP endpoint (\`/api/data-agent/mcp\`) accepts only its own OAuth access tokens, never a personal access token.
 - Work while you must change your password: every request gets \`403 PASSWORD_CHANGE_REQUIRED\`.
+
+The operations that need \`${WEB_SESSION_SCHEME}\`:
 
 ${webSessionOnly.join('\n')}
 `;

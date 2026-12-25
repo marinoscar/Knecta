@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
@@ -9,9 +9,10 @@ import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check
 import { DatasetColumnsService } from './dataset-columns.service';
 import { FieldRemapService } from './field-remap.service';
 import { parseModelVersion } from './semantic-model-elements.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** OD.16 (#584): follow a renamed column without generating the dataset again. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_ELEMENTS')
 @Controller('semantic-models/:id/elements')
 export class FieldRemapController {
   constructor(
@@ -23,7 +24,7 @@ export class FieldRemapController {
   @Get(':elementId/columns')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'The columns behind a dataset: of its table, or of the result of its query',
+    summary: 'List the columns behind a dataset',
     description:
       'For "Add from columns" and the remap of a field. A table dataset answers the live columns of its table, read from the catalog. ' +
       'A dataset whose `source` is a query (`sourceKind: "query"`) answers the columns and types of the result of its query, by a run of zero rows in the read-only session: no row is read. ' +

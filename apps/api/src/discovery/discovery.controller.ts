@@ -5,7 +5,6 @@ import {
   ParseUUIDPipe,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiParam,
   ApiResponse,
@@ -14,15 +13,16 @@ import {
 import { DiscoveryService } from './discovery.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Discovery')
+@ApiTag('SCHEMA_DISCOVERY')
 @Controller('connections')
 export class DiscoveryController {
   constructor(private readonly discoveryService: DiscoveryService) {}
 
   @Get(':id/databases')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'List databases on a connection' })
+  @ApiOperation({ summary: 'List the databases of a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiResponse({ status: 200, description: 'List of databases' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
@@ -35,7 +35,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'List schemas in a database' })
+  @ApiOperation({ summary: 'List the schemas of a database' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
   @ApiResponse({ status: 200, description: 'List of schemas' })
@@ -50,7 +50,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas/:schema/tables')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'List tables in a schema' })
+  @ApiOperation({ summary: 'List the tables of a schema' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
   @ApiParam({ name: 'schema', type: String, description: 'Schema name' })
@@ -67,7 +67,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas/:schema/tables/:table/columns')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
-  @ApiOperation({ summary: 'List columns for a table' })
+  @ApiOperation({ summary: 'List the columns of a table' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
   @ApiParam({ name: 'schema', type: String, description: 'Schema name' })

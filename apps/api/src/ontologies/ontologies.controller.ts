@@ -12,7 +12,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -29,8 +28,9 @@ import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { OntologyListResponseDto, OntologyResponseDto } from './dto/ontology-response.dto';
 import { ValueIndexService } from './value-index/value-index.service';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Ontologies')
+@ApiTag('ONTOLOGIES')
 @Controller('ontologies')
 export class OntologiesController {
   constructor(
@@ -60,7 +60,7 @@ export class OntologiesController {
 
   @Get(':id')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'Get ontology by ID' })
+  @ApiOperation({ summary: 'Get an ontology' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Ontology found, with its latest build', type: OntologyResponseDto })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -71,7 +71,7 @@ export class OntologiesController {
   @Post()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Create a new ontology from semantic model',
+    summary: 'Create an ontology from a semantic model',
     description:
       'Checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
   })
@@ -88,7 +88,7 @@ export class OntologiesController {
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Switch the ontology on or off for the Data Agent',
+    summary: 'Switch an ontology on or off for the Data Agent',
     description:
       'Sets "Available in the Data Agent". When off, the ontology is not offered for new chats, sending a message on its chats is refused with 409 ONTOLOGY_NOT_AVAILABLE, and MCP treats it as unknown; existing chats stay readable and share links keep working. Requires ontologies:write. Audited as ontology.data_agent_availability_changed.',
   })
@@ -161,7 +161,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Rebuild the ontology graph from its semantic model',
+    summary: 'Rebuild an ontology from its semantic model',
     description:
       'Starts the rebuild in the background and answers at once with the ontology in `creating` and its `build`; poll GET /api/ontologies/:id. The rebuild deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), regenerates embeddings, then checks the business concepts and projects them again; no concept is changed, and an ontology without any gets the ones a creation makes. When it ends the status is "ready" or "failed", and `build.report` names the verified queries it disabled and the concepts whose table or field is gone. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
   })
@@ -205,7 +205,7 @@ export class OntologiesController {
   @Get(':id/values')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Value index status of the ontology',
+    summary: 'Get the status of the value index',
     description:
       'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. Never returns the stored values. Requires ontologies:read.',
   })
@@ -220,7 +220,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Rebuild the value index of the ontology',
+    summary: 'Refresh the value index',
     description:
       'Starts a background build that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
   })
@@ -235,9 +235,10 @@ export class OntologiesController {
   }
 
   @Get(':id/graph')
+  @ApiTag('ONTOLOGY_GRAPH')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Get graph representation for visualization',
+    summary: 'Get the whole data graph',
     description:
       'Dataset, Field and Metric nodes and their edges with their stored properties, except embedding vectors, which never leave the API.',
   })
@@ -249,8 +250,9 @@ export class OntologiesController {
   }
 
   @Get(':id/rdf')
+  @ApiTag('ONTOLOGY_GRAPH')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'Export ontology as RDF Turtle' })
+  @ApiOperation({ summary: 'Export the data graph as RDF Turtle' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'RDF Turtle exported' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })

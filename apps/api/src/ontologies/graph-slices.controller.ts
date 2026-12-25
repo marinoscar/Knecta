@@ -1,5 +1,5 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -10,9 +10,10 @@ import {
   GraphSearchQueryDto,
 } from './dto/graph-search.dto';
 import { GraphSlicesService } from './graph-slices.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /** Small reads of the physical graph (OB.8, #698). */
-@ApiTags('Ontologies')
+@ApiTag('ONTOLOGY_GRAPH')
 @Controller('ontologies/:id/graph')
 export class GraphSlicesController {
   constructor(private readonly service: GraphSlicesService) {}
@@ -20,7 +21,7 @@ export class GraphSlicesController {
   @Get('overview')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Overview of the data graph (ontologies:read)',
+    summary: 'Get an overview of the data graph',
     description:
       'Datasets with their field counts, relationships and metrics, ordered by name, without fields, YAML or descriptions. from, to and a metric\'s datasets are indices into datasets; a metric\'s datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics: truncated says that something is left out, and totals always hold the real counts.',
   })
@@ -40,7 +41,7 @@ export class GraphSlicesController {
   @Get('datasets/:name')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'One dataset of the data graph with its neighbours (ontologies:read)',
+    summary: 'Get one dataset of the data graph with its neighbours',
     description:
       'The dataset, its fields, its relationships in both directions with the datasets at the other end, and the metrics that use it. Nodes and edges have the shape, ids and properties of GET /api/ontologies/{id}/graph, without embeddings; the datasets in related also come without yaml. At most 2,000 fields, 500 relationships and 500 metrics: truncated says that something is left out.',
   })
@@ -60,7 +61,7 @@ export class GraphSlicesController {
   @Get('search')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'Search datasets, metrics and fields by name (ontologies:read)',
+    summary: 'Search datasets, metrics and fields by name',
     description:
       'Names and labels that contain q, ignoring case: datasets first, then metrics, then fields; within each, exact matches, then prefixes. The query text is never logged or audited.',
   })

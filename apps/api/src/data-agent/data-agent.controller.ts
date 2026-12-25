@@ -14,7 +14,6 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
-  ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -36,8 +35,9 @@ import { PreferenceQueryDto } from './dto/preference-query.dto';
 import { CreateShareDto } from './dto/create-share.dto';
 import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Data Agent')
+@ApiTag('CHATS')
 @Controller('data-agent')
 export class DataAgentController {
   constructor(
@@ -51,7 +51,7 @@ export class DataAgentController {
   @Get('features')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({
-    summary: 'Which Data Agent features are on',
+    summary: 'Get which Data Agent features are on',
     description:
       'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
       '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled) ' +
@@ -67,7 +67,7 @@ export class DataAgentController {
   @Get('ontologies/:id/starter-questions')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({
-    summary: 'Starter questions of an ontology for a new chat',
+    summary: 'List starter questions for a new chat',
     description:
       'At most 6 questions built in code, no model call: the question text of active verified queries (most recently validated first), ' +
       'then "{metric} by {dimension}" templates over the semantic model. Never a value of a field. ' +
@@ -86,8 +86,9 @@ export class DataAgentController {
   // ─── Preferences endpoints ───
 
   @Get('preferences')
+  @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
-  @ApiOperation({ summary: 'List user data agent preferences' })
+  @ApiOperation({ summary: 'List your preferences' })
   @ApiQuery({ name: 'ontologyId', required: false, type: String })
   @ApiQuery({ name: 'scope', required: false, enum: ['global', 'ontology', 'all'] })
   @ApiResponse({ status: 200, description: 'Preferences returned' })
@@ -100,8 +101,9 @@ export class DataAgentController {
   }
 
   @Post('preferences')
+  @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Create or update a data agent preference' })
+  @ApiOperation({ summary: 'Create or update a preference' })
   @ApiResponse({ status: 201, description: 'Preference created or updated' })
   async createPreference(
     @Body() dto: CreatePreferenceDto,
@@ -111,8 +113,9 @@ export class DataAgentController {
   }
 
   @Patch('preferences/:id')
+  @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Update a data agent preference value' })
+  @ApiOperation({ summary: 'Update a preference' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Preference updated' })
   @ApiResponse({ status: 404, description: 'Preference not found' })
@@ -125,9 +128,10 @@ export class DataAgentController {
   }
 
   @Delete('preferences/:id')
+  @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a data agent preference' })
+  @ApiOperation({ summary: 'Delete a preference' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Preference deleted' })
   @ApiResponse({ status: 404, description: 'Preference not found' })
@@ -139,9 +143,10 @@ export class DataAgentController {
   }
 
   @Delete('preferences')
+  @ApiTag('AGENT_PREFERENCES')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Clear all data agent preferences for the user' })
+  @ApiOperation({ summary: 'Delete all your preferences' })
   @ApiQuery({ name: 'ontologyId', required: false, type: String })
   @ApiResponse({ status: 204, description: 'Preferences cleared' })
   async clearPreferences(
@@ -154,8 +159,9 @@ export class DataAgentController {
   // ─── Public share endpoint — MUST be before chats/:id to avoid route collision ───
 
   @Get('share/:shareToken')
+  @ApiTag('CHAT_SHARING')
   @Public()
-  @ApiOperation({ summary: 'View a publicly shared chat (no auth required)' })
+  @ApiOperation({ summary: 'Get a shared chat', description: 'Public: anyone with the link can read the chat.' })
   @ApiParam({ name: 'shareToken', type: String })
   @ApiResponse({ status: 200, description: 'Shared chat data returned' })
   @ApiResponse({ status: 404, description: 'Share not found' })
@@ -166,7 +172,7 @@ export class DataAgentController {
 
   @Post('chats')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Create a new data agent chat' })
+  @ApiOperation({ summary: 'Create a chat' })
   @ApiResponse({ status: 201, description: 'Chat created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -184,7 +190,7 @@ export class DataAgentController {
 
   @Get('chats')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
-  @ApiOperation({ summary: 'List data agent chats' })
+  @ApiOperation({ summary: 'List your chats' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -201,8 +207,9 @@ export class DataAgentController {
   }
 
   @Get('chats/:chatId/messages/:messageId/traces')
+  @ApiTag('DIAGNOSTICS')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
-  @ApiOperation({ summary: 'Get LLM traces for a message' })
+  @ApiOperation({ summary: 'List the LLM traces of an answer' })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'LLM traces returned' })
@@ -218,7 +225,7 @@ export class DataAgentController {
 
   @Get('chats/:id')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
-  @ApiOperation({ summary: 'Get data agent chat with messages' })
+  @ApiOperation({ summary: 'Get a chat with its messages' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -244,7 +251,7 @@ export class DataAgentController {
 
   @Patch('chats/:id')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Rename a data agent chat' })
+  @ApiOperation({ summary: 'Rename a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Chat updated' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
@@ -259,7 +266,7 @@ export class DataAgentController {
   @Delete('chats/:id')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a data agent chat' })
+  @ApiOperation({ summary: 'Delete a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Chat deleted' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
@@ -272,7 +279,7 @@ export class DataAgentController {
 
   @Post('chats/:id/messages')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Send a message to the data agent' })
+  @ApiOperation({ summary: 'Send a message', description: 'Stores your message and a pending answer. The stream route then runs the Data Agent.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: 'Message sent, assistant response pending' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
@@ -295,8 +302,9 @@ export class DataAgentController {
   // ─── Share management endpoints (owner-only) ───
 
   @Post('chats/:id/share')
+  @ApiTag('CHAT_SHARING')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Create a share link for a chat' })
+  @ApiOperation({ summary: 'Create a share link', description: 'Anyone with the link can read the chat.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: 'Share link created' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
@@ -309,8 +317,9 @@ export class DataAgentController {
   }
 
   @Get('chats/:id/share')
+  @ApiTag('CHAT_SHARING')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
-  @ApiOperation({ summary: 'Get share status for a chat' })
+  @ApiOperation({ summary: 'Get the share link of a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Share status returned' })
   @ApiResponse({ status: 404, description: 'Chat or share not found' })
@@ -324,9 +333,10 @@ export class DataAgentController {
   }
 
   @Delete('chats/:id/share')
+  @ApiTag('CHAT_SHARING')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Revoke share link for a chat' })
+  @ApiOperation({ summary: 'Revoke the share link of a chat' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Share revoked' })
   @ApiResponse({ status: 404, description: 'Chat or share not found' })

@@ -1,10 +1,11 @@
 import { Controller, Logger, Post, Req, Res } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { REGISTRATION_BODY } from './oauth-openapi';
 import { OAuthService } from './oauth.service';
 import { OAuthRegistrationService, RegistrationError } from './oauth-registration.service';
 import { InMemoryRateLimiter, clientIpOf } from './rate-limiter';
+import { ApiTag } from '../openapi/api-tags';
 
 export const REGISTRATION_RATE_LIMIT = 20;
 export const REGISTRATION_RATE_WINDOW_MS = 60 * 60 * 1000;
@@ -13,7 +14,7 @@ export const REGISTRATION_RATE_WINDOW_MS = 60 * 60 * 1000;
  * Dynamic client registration endpoint (RFC 7591, MCP.5 #97). Public (no
  * auth). Answers raw RFC 7591 JSON, not the `{ data }` envelope.
  */
-@ApiTags('OAuth 2.1')
+@ApiTag('OAUTH')
 @Controller('oauth')
 export class OAuthRegistrationController {
   private readonly logger = new Logger(OAuthRegistrationController.name);
@@ -27,7 +28,7 @@ export class OAuthRegistrationController {
 
   @Post('register')
   @ApiOperation({
-    summary: 'Dynamic client registration (RFC 7591)',
+    summary: 'Register a client dynamically (RFC 7591)',
     description:
       'token_endpoint_auth_method none (or absent) creates a public client; client_secret_post or ' +
       'client_secret_basic creates a confidential client whose client_secret is returned once. ' +

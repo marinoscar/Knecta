@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Put } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -7,12 +7,13 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { UpdateGenerationContextDto } from '../dto/generation-context.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { GenerationContextService } from './generation-context.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 const VIEW_DESCRIPTION =
   '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file, title, text, addedBy: { id, name } | null, addedAt }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
 
 /** SMS.1 (#460): the generation context every AI run on a semantic model reads. */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_CONTEXT')
 @Controller('semantic-models/:id/context')
 export class GenerationContextController {
   constructor(private readonly service: GenerationContextService) {}
@@ -20,7 +21,7 @@ export class GenerationContextController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Get the generation context of a semantic model (semantic_models:read)',
+    summary: 'Get the generation context',
     description:
       'What every AI step on the model reads, whole and first in its prompt: an ordered list of parts, each a text or the text of a file. ' +
       '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none.',
@@ -36,7 +37,7 @@ export class GenerationContextController {
   @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Replace the generation context of a semantic model (semantic_models:write)',
+    summary: 'Replace the generation context',
     description:
       'Body { parts: [{ id?, kind: text|file, title, text }] } (the whole list, in order), or { context } (one text). An empty list or text ' +
       'clears the context. A part with the id of a stored part keeps who added it and when. A text is stored as it is sent; a part with ' +

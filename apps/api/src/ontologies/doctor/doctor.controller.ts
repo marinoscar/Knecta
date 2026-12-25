@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -20,6 +20,7 @@ import {
   DoctorScheduleDto,
   StartDoctorRunDto,
 } from './dto/doctor.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** Exports per user per window (in memory, per process). */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
@@ -32,7 +33,7 @@ export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
  * `ontologies:read`; the other routes need `ontologies:write`. A check-up
  * changes nothing but its own report.
  */
-@ApiTags('Ontology Doctor')
+@ApiTag('ONTOLOGY_DOCTOR')
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
   /** 20 exports per user per minute. */
@@ -49,7 +50,7 @@ export class DoctorController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The latest check-up of an ontology and the one in progress',
+    summary: 'Get the latest check-up and the one in progress',
     description:
       '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
@@ -65,7 +66,7 @@ export class DoctorController {
   @Get('schedule')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The check-up switches of an ontology and its next check-ups',
+    summary: 'Get the check-up schedule',
     description:
       '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTimeUtc, fullWeekday, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings (UTC; weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. `emailAvailable` is false when the deployment cannot send an email; `emailEnabled` then has no effect. Requires ontologies:read.',
   })
@@ -80,7 +81,7 @@ export class DoctorController {
   @Put('schedule')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Change the check-up switches of an ontology',
+    summary: 'Change the check-up schedule',
     description: 'All four switches are required. Returns the schedule. Requires ontologies:write. A change is audited as ontology.doctor_schedule_changed.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -115,7 +116,7 @@ export class DoctorController {
   @Get('runs')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'List the check-ups of an ontology, newest first',
+    summary: 'List check-ups',
     description:
       '`startedBy` is the person who started the run, or `{ id: null, name: "Schedule" }`. The verdict and counts of the latest completed run leave out the findings acknowledged now; older runs are as recorded. Requires ontologies:read.',
   })
@@ -131,7 +132,7 @@ export class DoctorController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'One check-up with its layers and progress', description: 'Requires ontologies:read.' })
+  @ApiOperation({ summary: 'Get a check-up', description: 'Requires ontologies:read.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The run; `progress` is null once it has ended' })
@@ -161,7 +162,7 @@ export class DoctorController {
   @Get('runs/:runId/findings')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'The findings of a check-up, the worst first',
+    summary: 'List the findings of a check-up',
     description:
       'A finding that another one explains is not listed: its cause has `foldedCount`, and the finding route returns it under `folded`. `counts` is for the whole run; `groups` has only the business concepts that the findings of this page belong to (concept null = the whole ontology), each with its count over all pages under the severity, layer and acknowledged filters: collect them page by page. `isNew` marks a finding the previous completed run does not have. In the latest completed run a finding acknowledged now has `acknowledged` and is not in `counts`; an older run is as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL. Requires ontologies:read.',
   })
@@ -188,7 +189,7 @@ export class DoctorController {
   @Get('runs/:runId/findings/:findingId')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
-    summary: 'One finding with what it affects, the findings folded under it and its treatment',
+    summary: 'Get a finding and the findings folded under it',
     description:
       '`resolved` holds the current question of each verified query and the domain of each concept it names; what was deleted since is left out. Requires ontologies:read.',
   })

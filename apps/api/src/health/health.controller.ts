@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   HealthCheck,
   HealthCheckService,
@@ -8,8 +8,9 @@ import {
 import { Public } from '../auth/decorators/public.decorator';
 import { DatabaseHealthIndicator } from './indicators/database.indicator';
 import { Neo4jHealthIndicator } from './indicators/neo4j.indicator';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Health')
+@ApiTag('HEALTH')
 @Controller('health')
 export class HealthController {
   constructor(
@@ -21,7 +22,7 @@ export class HealthController {
   @Get('live')
   @Public()
   @ApiOperation({
-    summary: 'Liveness probe',
+    summary: 'Check that the API is running',
     description: 'Checks if the application process is running. Used by orchestrators to detect hung processes.',
   })
   @ApiResponse({
@@ -46,7 +47,7 @@ export class HealthController {
   @Public()
   @HealthCheck()
   @ApiOperation({
-    summary: 'Readiness probe',
+    summary: 'Check that the API can serve requests',
     description: 'Checks if the application is ready to receive traffic. Includes database connectivity check.',
   })
   @ApiResponse({
@@ -110,7 +111,7 @@ export class HealthController {
   @Public()
   @HealthCheck()
   @ApiOperation({
-    summary: 'Full health check',
+    summary: 'Check the API and its dependencies',
     description: 'Comprehensive health check including all dependencies.',
   })
   @ApiResponse({ status: 200, description: 'All checks passed' })

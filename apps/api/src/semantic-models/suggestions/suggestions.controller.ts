@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -7,12 +7,13 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BulkSynonymSuggestionsDto, SuggestionsRequestDto } from '../dto/suggestions.dto';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SuggestionsService } from './suggestions.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for one dataset
  * or field (SMA.4, #622: also a relationship or metric); SMS.4 (#463): synonyms for many fields in one request.
  */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_SUGGESTIONS')
 @Controller('semantic-models/:id')
 export class SuggestionsController {
   constructor(
@@ -25,7 +26,7 @@ export class SuggestionsController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Suggest synonyms or descriptions for a dataset, field or metric, or descriptions for a relationship (semantic_models:write)',
+    summary: 'Suggest synonyms or descriptions for one element',
     description:
       'Body { target: synonyms|description, mode: grounded|creative (default grounded), context? (any length; ' +
       'used instead of the saved generation context for this request only, "" for none), count? (synonyms 1-8, default 8; descriptions at most 3) }. ' +
@@ -67,7 +68,7 @@ export class SuggestionsController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Suggest synonyms for many fields in one request (semantic_models:write)',
+    summary: 'Suggest synonyms for many fields',
     description:
       'Body { elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), ' +
       'mode: grounded|creative (default grounded), context? (any length, this request only, "" for none), ' +

@@ -1,12 +1,13 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthenticatedUser, RequestUser, toRequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { HomeService } from './home.service';
 import { HOME_SUMMARY_SCHEMA, HomeSummary } from './dto/home-summary.dto';
+import { ApiTag } from '../openapi/api-tags';
 
-@ApiTags('Home')
+@ApiTag('HOME')
 @Controller('home')
 export class HomeController {
   constructor(private readonly homeService: HomeService) {}
@@ -14,7 +15,7 @@ export class HomeController {
   @Get('summary')
   @Auth()
   @ApiOperation({
-    summary: 'Everything the home page shows (any signed-in user)',
+    summary: 'Get everything the home page shows',
     description:
       'One request for home. Each section is returned only when the caller holds its permission, otherwise it is null: ' +
       '`ontologies` needs data_agent:read and ontologies:read; `recentChats` needs data_agent:read; ' +

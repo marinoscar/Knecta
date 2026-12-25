@@ -1,9 +1,10 @@
 import { Controller, Get, Res } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { OAuthService } from './oauth.service';
 import { SCOPES_SUPPORTED, mcpResourceUri } from './oauth.constants';
 import { CLIENT_ASSERTION_ALGORITHMS } from './client-assertion.service';
+import { ApiTag } from '../openapi/api-tags';
 
 /**
  * OAuth discovery (MCP.1, #93). nginx maps `/.well-known/*` to
@@ -12,7 +13,7 @@ import { CLIENT_ASSERTION_ALGORITHMS } from './client-assertion.service';
  *
  * Responses are the raw RFC 8414 / RFC 9728 JSON documents (no `{ data }` envelope).
  */
-@ApiTags('OAuth 2.1 Discovery')
+@ApiTag('OAUTH_DISCOVERY')
 @Controller('oauth/.well-known')
 export class WellKnownController {
   constructor(private readonly oauthService: OAuthService) {}
@@ -22,14 +23,14 @@ export class WellKnownController {
   // ---------------------------------------------------------------------------
 
   @Get('oauth-protected-resource/api/data-agent/mcp')
-  @ApiOperation({ summary: 'Protected Resource Metadata for the MCP endpoint (RFC 9728, path-suffixed)' })
+  @ApiOperation({ summary: 'Get the metadata of the MCP endpoint (RFC 9728)', description: 'The same metadata as the root address, at the path of the MCP endpoint.' })
   @ApiResponse({ status: 200, description: 'Protected resource metadata' })
   async protectedResourceForMcp(@Res() res: FastifyReply) {
     return this.send(res, this.protectedResourceMetadata());
   }
 
   @Get('oauth-protected-resource')
-  @ApiOperation({ summary: 'Protected Resource Metadata (RFC 9728, root)' })
+  @ApiOperation({ summary: 'Get the protected resource metadata (RFC 9728)' })
   @ApiResponse({ status: 200, description: 'Protected resource metadata' })
   async protectedResource(@Res() res: FastifyReply) {
     return this.send(res, this.protectedResourceMetadata());
@@ -37,7 +38,7 @@ export class WellKnownController {
 
   /** Legacy path, kept for existing clients. */
   @Get('protected-resource')
-  @ApiOperation({ summary: 'Protected Resource Metadata (legacy path)' })
+  @ApiOperation({ summary: 'Get the protected resource metadata (legacy path)' })
   async protectedResourceLegacy(@Res() res: FastifyReply) {
     return this.send(res, this.protectedResourceMetadata());
   }
@@ -47,21 +48,21 @@ export class WellKnownController {
   // ---------------------------------------------------------------------------
 
   @Get('oauth-authorization-server')
-  @ApiOperation({ summary: 'Authorization Server Metadata (RFC 8414)' })
+  @ApiOperation({ summary: 'Get the authorization server metadata (RFC 8414)' })
   @ApiResponse({ status: 200, description: 'Authorization server metadata' })
   async authorizationServer(@Res() res: FastifyReply) {
     return this.send(res, await this.authorizationServerMetadata());
   }
 
   @Get('openid-configuration')
-  @ApiOperation({ summary: 'Authorization Server Metadata at the OpenID discovery address' })
+  @ApiOperation({ summary: 'Get the authorization server metadata (OpenID path)' })
   async openidConfiguration(@Res() res: FastifyReply) {
     return this.send(res, await this.authorizationServerMetadata());
   }
 
   /** Legacy path, kept for existing clients. */
   @Get('authorization-server')
-  @ApiOperation({ summary: 'Authorization Server Metadata (legacy path)' })
+  @ApiOperation({ summary: 'Get the authorization server metadata (legacy path)' })
   async authorizationServerLegacy(@Res() res: FastifyReply) {
     return this.send(res, await this.authorizationServerMetadata());
   }

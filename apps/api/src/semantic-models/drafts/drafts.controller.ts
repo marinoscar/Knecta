@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -7,13 +7,14 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { DraftRequestDto } from '../dto/drafts.dto';
 import { DRAFTS_RATE_LIMIT, MAX_DRAFT_REQUEST_LENGTH, MAX_RELATIONSHIP_CANDIDATES } from './draft-types';
 import { DraftsService } from './drafts.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /**
  * SMA.4 (#622): AI drafts for the semantic model editors. `elements/draft` is
  * a fixed path: the router matches it before `elements/:elementId`, whichever
  * controller is registered first.
  */
-@ApiTags('Semantic Models')
+@ApiTag('MODEL_SUGGESTIONS')
 @Controller('semantic-models/:id')
 export class DraftsController {
   constructor(private readonly service: DraftsService) {}
@@ -23,7 +24,7 @@ export class DraftsController {
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Draft a dataset description, a relationship or a metric with AI (semantic_models:write)',
+    summary: 'Draft dataset texts, a relationship or a metric',
     description:
       'Body { kind: dataset|relationship|metric, fragment? (the form state, may be partial), elementId? (a stored element), ' +
       `request? (the person's sentence, at most ${MAX_DRAFT_REQUEST_LENGTH} characters; required for a new metric), from?, to?, dataset?, ` +

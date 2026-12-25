@@ -1,12 +1,13 @@
 import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { DeletionPreviewService } from './deletion-preview.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** What deleting an ontology would remove (#749). */
-@ApiTags('Ontologies')
+@ApiTag('ONTOLOGIES')
 @Controller('ontologies/:id/deletion')
 export class DeletionPreviewController {
   constructor(private readonly service: DeletionPreviewService) {}
@@ -14,7 +15,7 @@ export class DeletionPreviewController {
   @Get('preview')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_DELETE] })
   @ApiOperation({
-    summary: 'What deleting an ontology would remove (ontologies:delete)',
+    summary: 'Preview what deleting an ontology would remove',
     description:
       'Counts only: never a chat title, a question or the name of a person. Changes nothing and is not audited. chats leaves benchmark chats out: people counts their owners, yours is the caller\'s own, activeShares counts links that are neither revoked nor expired. concepts.byPeople counts concepts that a person added or reviewed; an edit of a seeded draft does not count. graph is null when Neo4j does not answer within 3 seconds or the ontology has no graph. blockedBy says why a deletion would be refused now. The semantic model is not deleted.',
   })

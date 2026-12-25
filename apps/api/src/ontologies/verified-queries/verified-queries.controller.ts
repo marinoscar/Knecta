@@ -12,7 +12,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -24,6 +24,7 @@ import {
   VerifiedQueryListQueryDto,
   validateVerifiedQuerySchema,
 } from './dto/verified-query.dto';
+import { ApiTag } from '../../openapi/api-tags';
 
 const SOURCE_REFUSED = {
   status: 422,
@@ -42,14 +43,14 @@ const SOURCE_RULE =
  * request with `ontologies:write`. Verified queries change answers for
  * everyone who uses the ontology. Listing needs `ontologies:read`.
  */
-@ApiTags('Ontologies')
+@ApiTag('VERIFIED_QUERIES')
 @Controller('ontologies/:id/verified-queries')
 export class VerifiedQueriesController {
   constructor(private readonly service: VerifiedQueriesService) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'List the verified queries of an ontology (ontologies:read)' })
+  @ApiOperation({ summary: 'List verified queries' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'] })
   @ApiResponse({ status: 200, description: 'Verified queries, active first' })
@@ -61,7 +62,7 @@ export class VerifiedQueriesController {
   @Post()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Create a verified query (ontologies:write)',
+    summary: 'Create a verified query',
     description:
       'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids and the source key only).' + SOURCE_RULE,
   })
@@ -82,7 +83,7 @@ export class VerifiedQueriesController {
   @Patch(':queryId')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
-    summary: 'Update a verified query (ontologies:write)',
+    summary: 'Update a verified query',
     description:
       'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again; so does another sourceKey (null clears it). Changed SQL drops the stored sourceKey unless the request sends one that is needed. Audited as verified_query.updated (ids, field names and the source key only).' + SOURCE_RULE,
   })
@@ -105,7 +106,7 @@ export class VerifiedQueriesController {
   @Delete(':queryId')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a verified query (ontologies:write). Audited as verified_query.deleted.' })
+  @ApiOperation({ summary: 'Delete a verified query', description: 'Audited as verified_query.deleted.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Deleted' })
@@ -123,7 +124,7 @@ export class VerifiedQueriesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Dry-run a verified query now and store the result (ontologies:write)',
+    summary: 'Validate a verified query again',
     description:
       'A failing active verified query is disabled with the error; so is one across connections, or whose stored sourceKey is no longer valid, and the answer is then 422. Nothing is stored for any other 422.' +
       SOURCE_RULE,

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { z } from 'zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -7,6 +7,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteKeyParamDto } from '../suites/dto/suite-key.dto';
 import { PublicPackService } from './public-pack.service';
+import { ApiTag } from '../../openapi/api-tags';
 
 /** Body of `POST /api/benchmarks/public-packs/:key/install`. */
 export const installPublicPackSchema = z
@@ -25,7 +26,7 @@ export const installPublicPackSchema = z
  * install and uninstall `benchmarks:run`. An installed pack is then a suite
  * like any other (`/api/benchmarks/suites/:key`), with generated semantics.
  */
-@ApiTags('Benchmarks')
+@ApiTag('BENCHMARK_PACKS')
 @Controller('benchmarks/public-packs')
 export class PublicPacksController {
   constructor(private readonly service: PublicPackService) {}
@@ -33,7 +34,7 @@ export class PublicPacksController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({
-    summary: 'List the optional public packs with source, licence, download size and install state (benchmarks:read)',
+    summary: 'List public packs',
     description:
       'Nothing is downloaded. Each pack lists its files (official address, host, size, whether the SHA-256 is pinned or overridden), files the administrator must supply, the grading rule, hints, sample option, and blockers that stop an install.',
   })
@@ -44,7 +45,7 @@ export class PublicPacksController {
 
   @Get(':key')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'One public pack: source, licence, files, install state and exclusions (benchmarks:read)' })
+  @ApiOperation({ summary: 'Get a public pack', description: 'Its source, licence, files, install state and exclusions.' })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiResponse({ status: 404, description: 'Unknown public pack' })
   async get(@Param() params: SuiteKeyParamDto) {
@@ -55,7 +56,7 @@ export class PublicPacksController {
   @HttpCode(HttpStatus.ACCEPTED)
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Download, verify and install a public pack in the background (benchmarks:run; 202)',
+    summary: 'Install a public pack in the background',
     description:
       'Requires acknowledgeSourceAndLicence: true. Downloads each file from the publisher, verifies its SHA-256 (a mismatch deletes the file and fails the install), loads the pack into its own PostgreSQL database with a read-only login, runs each gold SQL once and excludes those that fail. ' +
       '409 CHECKSUM_UNKNOWN (names the override variable) or SUPPLIED_FILE_MISSING before anything is downloaded; a blocked download fails the install naming the host. Semantics are generated afterwards (POST /api/benchmarks/suites/:key/generated).',
@@ -79,7 +80,7 @@ export class PublicPacksController {
   @Delete(':key')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Uninstall a public pack (benchmarks:run)',
+    summary: 'Uninstall a public pack',
     description: 'Drops its database and login, deletes its connection and generated variant; benchmark rows are kept. Downloads stay unless deleteFiles=true.',
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
