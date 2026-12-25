@@ -1867,7 +1867,7 @@ Contract:
 - **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested.
 - **Export limit:** an export holds at most the newest 500 answers. When the API cuts it, an info `Alert` says "Exported the newest 500 of 1,234 answers."
 - **Settings** are not here: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-agents-diagnostics`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-answers-settings`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
@@ -2482,7 +2482,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
-| `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
+| `admin-answers-settings` | `/admin/settings/answers?tab=settings` (tall) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
 | `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |

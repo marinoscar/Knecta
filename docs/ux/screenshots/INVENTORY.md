@@ -9,8 +9,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 ## Totals
 
 - 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
-- 1282 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). Their new rows say `no` and `added`.
+- 1288 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -655,13 +655,15 @@ A shot still writes them.
 | `web-admin-about` | desktop light, phone light | no | regenerated |
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
-| `web-admin-agents-diagnostics` | desktop dark, phone dark | no | regenerated |
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ai-clients` | desktop light, phone light | no | regenerated |
 | `web-admin-answers` | phone dark | no | added |
 | `web-admin-answers-download` | desktop dark, phone dark | no | added |
 | `web-admin-answers-empty` | desktop dark, phone dark | no | added |
+| `web-admin-answers-off` | desktop dark, phone dark | no | added |
+| `web-admin-answers-settings` | desktop dark, phone dark | no | added |
+| `web-admin-answers-shorten` | desktop dark, phone dark | no | added |
 | `web-admin-answers-to-verify` | desktop dark, phone dark | no | added |
 | `web-admin-api-reference` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-admin-api-reference-off` | desktop dark, phone dark | no | unchanged |
@@ -697,6 +699,7 @@ A shot still writes them.
 | `web-agent-evidence` | desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback-form` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-agent-feedback-off` | desktop dark, phone dark | no | added |
 | `web-agent-insights` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-insights-research` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-insights-sheet` | w360 dark, w360 light | no | unchanged |
