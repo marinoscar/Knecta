@@ -2,6 +2,10 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 
 export const TOKEN_BUDGET_EXCEEDED = 'TOKEN_BUDGET_EXCEEDED';
 
+/** For the 429 of a route that starts model calls, in the API reference. */
+export const TOKEN_BUDGET_429 =
+  'TOKEN_BUDGET_EXCEEDED (details: { limit, used, resetsAt }; Retry-After): your daily AI budget is used up. No model was called and nothing was created';
+
 export interface TokenBudgetDetails {
   limit: number;
   used: number;

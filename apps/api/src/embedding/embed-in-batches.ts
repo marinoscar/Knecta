@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { WriteRefusedError } from '../common/utils/write-refused-error';
 import type { EmbeddingProvider } from './providers/embedding-provider.interface';
 
@@ -33,6 +34,8 @@ export type EmbedErrorKind =
   | 'connection'
   | 'refused_key'
   | 'quota_exhausted'
+  /** The person who started the work reached their daily cap (#991); nothing was sent. */
+  | 'budget_exceeded'
   | 'invalid_request'
   | 'vector_count'
   | 'store_failed'
@@ -40,7 +43,7 @@ export type EmbedErrorKind =
 
 const RETRYABLE: ReadonlySet<EmbedErrorKind> = new Set(['rate_limit', 'timeout', 'server_error', 'connection']);
 /** Every other batch would fail the same way, so nothing more is sent. */
-const FATAL: ReadonlySet<EmbedErrorKind> = new Set(['refused_key', 'quota_exhausted', 'invalid_request']);
+const FATAL: ReadonlySet<EmbedErrorKind> = new Set(['refused_key', 'quota_exhausted', 'budget_exceeded', 'invalid_request']);
 
 export interface EmbedInBatchesOptions<T> {
   provider: Pick<EmbeddingProvider, 'generateEmbeddings'>;
@@ -72,7 +75,7 @@ export interface EmbedInBatchesResult {
   failedBatches: number;
   /**
    * True when the run stopped starting batches: a refused key, an exhausted
-   * quota, an invalid request, or too many failed batches in a row.
+   * quota, a daily cap that is reached, an invalid request, or too many failed batches in a row.
    */
   stopped: boolean;
   /** The refusal that stopped the run, else the first one. Absent when every item was stored. */
@@ -208,6 +211,8 @@ export async function embedInBatches<T>(options: EmbedInBatchesOptions<T>): Prom
 /** The kind of a provider error, from its status, name and codes; never from its message. */
 export function classifyEmbeddingError(error: unknown): EmbedErrorKind {
   if (error instanceof EmbedBatchError) return error.kind;
+  // A 429 too, but another try is refused as well
+  if (error instanceof TokenBudgetExceededException) return 'budget_exceeded';
   if (typeof error !== 'object' || error === null) return 'unknown';
   const e = error as Record<string, any>;
   if (e.name === 'InsufficientQuotaError' || e.code === 'insufficient_quota' || e.error?.code === 'insufficient_quota') {
