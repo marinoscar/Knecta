@@ -860,7 +860,7 @@ Frames that wrap it (all in `pages/`):
 | Frame | For | Adds |
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
-| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers, Diagnostics | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
+| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
 | `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
 
 A card page is tiny:
@@ -985,10 +985,10 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id` | `BenchmarkDetailPage` | `RequireSettingsCard` (Benchmarks card) | One benchmark: summary, leaderboard, charts, questions, trials (§9.7h) |
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
-| `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` | The answers of one ontology (§9.7k); tab, ontology, period, filters and page live in the address |
+| `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` | What people asked about one ontology and how each answer went (§9.7k); ontology, tab, period, filters and page live in the address |
 | `/admin/settings/answers/:ontologyId/:messageId` | `AnswerPage` | `RequireSettingsCard` (Answers card) | One answer (§9.7l) |
 | `/ontologies/:id/answers/:messageId` | `OntologyAnswerPage` | none on the route; the page needs `ontologies:write` | The same page from the ontology's Review tab (§9.7l); not an admin page |
-| `/admin/settings/diagnostics` | redirect → `/admin/settings/answers` | | old address; keeps the query string |
+| `/admin/settings/diagnostics` | redirect | | Old address: goes to `/admin/settings/answers` and keeps the query string |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
@@ -1601,9 +1601,9 @@ When no ontology is ready, `/agent` shows home's first-run guidance instead (§9
 
 ### 9.5b Diagnostics download menu
 
-One menu (`components/diagnostics/DiagnosticsDownloadMenu.tsx`) serves every diagnostics download, so the choice looks the same everywhere. Behaviour and contents of the files: `docs/specs/DATA_AGENT.md` §17.
+Every diagnostics download offers the same choice, so it looks the same everywhere. The chat uses `components/diagnostics/DiagnosticsDownloadMenu.tsx`; the **Download** menu of the Answers page (`components/answers/AnswersDownloadMenu.tsx`, §9.7k) has the same two levels in its Diagnostics group. Behaviour and contents of the files: `docs/specs/DATA_AGENT.md` §17.
 
-It has two parts, top to bottom:
+The choice has two parts, top to bottom:
 
 1. **Contents**: two radio items. **Safe to share** ("Data values removed") is selected every time the menu opens. **Full** ("The stored record, unchanged") shows an inline warning `Alert` under the two items: "A full file can hold data values. Share it only with people who may see the data." There is no confirmation dialog.
 2. **Download as**: one item per format. Choosing one closes the menu and starts the download.
@@ -1613,7 +1613,7 @@ It has two parts, top to bottom:
 | **Download diagnostics** button in the header of the Insights panel, for the answer shown | Chat owner | JSON, Markdown |
 | **Download chat diagnostics** in the chat header's More menu (opens the menu at the More button) | Chat owner | JSON Lines, Markdown |
 | **Download diagnostics** on the page of one answer (§9.7l) | `data_agent:diagnostics` | JSON, Markdown |
-| **Download** on Administration > Answers (§9.7k; its own menu, with the spreadsheets) | `data_agent:diagnostics` | JSON Lines, Markdown |
+| **Download** on Administration > Answers, Diagnostics group (§9.7k) | `data_agent:diagnostics` | JSON Lines, Markdown |
 
 - The chat entry points appear only when `GET /api/data-agent/features` reports `diagnostics.enabled`, and never on a benchmark trial chat or the public share page. The Insights button is also absent while an answer is being written.
 - Feedback goes through `useSaveFeedback`: "Diagnostics downloaded", or the error. A 429 names the wait ("Too many downloads. Try again in 30 seconds.").
@@ -1862,11 +1862,18 @@ Contract:
 
 ### 9.7k Answers (admin card page)
 
-`/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, spec `docs/specs/ANSWERS.md`) is an admin card page. Card "Answers" in the AI group, permission `data_agent:diagnostics`.
+`/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, `components/answers/`, spec `docs/specs/ANSWERS.md`) is an admin card page: card "Answers" in the AI group, permission `data_agent:diagnostics`. It uses `SettingsPage` (`wide`) directly. The old address `/admin/settings/diagnostics` redirects here and keeps the query string.
 
-- **Ontology and period first;** without an ontology: `EmptyState` "Choose an ontology".
-- **List:** tiles, filter buttons, **Download**, then a `ResponsiveList` with the question, outcome, rating, verified state, model, tokens, duration and **Open**. Cards on a phone. No cost. "Opening an answer is recorded in the audit log."
-- **Settings** of diagnostics are still the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
+- **Header:** an **Ontology** picker and a **Period** picker (Last 7 days, Last 30 days by default, Last 90 days, All time, Choose days with From and To). An old link with `from` or `to` and no `period` counts as chosen days; one with no dates shows the last 30 days.
+- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`. Only **Answers** exists today. Without an ontology: `EmptyState` "Choose an ontology".
+- **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `rating=up` and `verified=no`; pressed again it clears them. The period stays.
+- **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. **Clear filters** appears with two or more.
+- **List:** a `ResponsiveList`: Question (at most three lines, with "asked by · time" and a Follow-up chip), Outcome, Rating (reason and "review asked" under "Not right"), Verified (a dash unless the outcome is an answer), Model ("+N" with a tooltip, or "Not recorded"), Tokens, Duration. Below `md` it is cards: the question in full, then the chips, then model, tokens and duration. 25, 50 or 100 rows per page. **No cost in money anywhere.**
+- **Open** on each row opens that answer (§9.7l). "Opening an answer is recorded in the audit log."
+- **Download** (`AnswersDownloadMenu.tsx`): **Answers** (Excel, CSV; the current filters) and **Diagnostics** (JSONL, Markdown, with the level choice of §9.5b; at most the newest 500 answers). The Verified and Model filters do not apply to the diagnostics files, and the menu says so. The menu says how many answers a file holds; a cut file shows an info `Alert` ("Exported the newest 500 of 1,234 answers.").
+- **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
+- **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
+- **Settings** are not here yet: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
 - Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-agents-diagnostics`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
@@ -2817,7 +2824,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

@@ -18,12 +18,6 @@ vi.mock('../../../services/answers', () => ({
 }));
 vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn() }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
-vi.mock('../../../components/answers/paths', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../components/answers/paths')>()),
-  get ANSWER_PAGE_ENABLED() {
-    return paths.enabled;
-  },
-}));
 
 import { exportOntologyDiagnostics } from '../../../services/diagnostics';
 import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswers } from '../../../services/answers';
