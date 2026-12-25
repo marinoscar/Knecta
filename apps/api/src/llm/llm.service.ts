@@ -10,7 +10,7 @@ import {
   ProviderType,
   DatabricksProviderConfig,
 } from './types/provider-config.types';
-import { createOpenAiChatModel } from './openai-chat-factory';
+import { azureResponsesFields, createOpenAiChatModel, type ToolCallingMode } from './openai-chat-factory';
 import {
   getOpenAiCapability,
   lowestEffort,
@@ -76,6 +76,23 @@ export interface ChatClientOptions {
    * Cortex and Databricks: not requested.
    */
   reasoningSummary?: boolean;
+  /**
+   * #848: the client is for function tools. OpenAI and Azure OpenAI only
+   * (`openai-chat-factory.ts`); the other providers are built as without it.
+   * Set by `getToolCallingModel`.
+   */
+  toolCalling?: ToolCallingMode;
+}
+
+/** The clients of a phase that binds function tools (#848). */
+export interface ToolCallingModel {
+  model: BaseChatModel;
+  /**
+   * The same phase without a reasoning effort, tried once when the provider
+   * refuses the first call's shape (`isToolCallShapeError`). Null when `model`
+   * sends no effort: there is nothing to leave out.
+   */
+  withoutReasoning: BaseChatModel | null;
 }
 
 /** What a phase's model actually sends; recorded on each LLM trace. */
@@ -376,6 +393,32 @@ export class LlmService {
   }
 
   /**
+   * The model of one Data Agent phase for binding function tools (#848). With
+   * a reasoning effort, OpenAI and Azure OpenAI (where the API version has it)
+   * use the Responses API: Chat Completions refuses tools with an effort on
+   * newer models. Call it with `invoke`: a streamed reply does not carry the
+   * reasoning the next turn sends back. Structured calls keep the model of
+   * `getPhaseModels`.
+   */
+  async getToolCallingModel(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: PhaseModelKey,
+    client?: ChatClientOptions,
+  ): Promise<ToolCallingModel> {
+    const { config: resolved, info } = await this.resolvePhaseConfig(provider, config, phase);
+    const providerType = await this.resolveProviderType(provider);
+    const sendsEffort =
+      (providerType === 'openai' || providerType === 'azure_openai') && info.reasoningEffort !== null;
+    return {
+      model: await this.getChatModel(provider, resolved, { ...client, toolCalling: 'reasoning' }),
+      withoutReasoning: sendsEffort
+        ? await this.getChatModel(provider, resolved, { ...client, toolCalling: 'no_reasoning' })
+        : null,
+    };
+  }
+
+  /**
    * One model per Data Agent phase plus the provider-level `default` model.
    * Phases that resolve to the same settings share one model instance.
    */
@@ -491,6 +534,7 @@ export class LlmService {
           temperature: runtimeConfig?.temperature,
           effortIsDefault: runtimeConfig?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
+          toolCalling: client?.toolCalling,
         }).model;
       }
 
@@ -555,17 +599,22 @@ export class LlmService {
         const model = runtimeConfig?.model || defaultModel || deployment;
         const version = apiVersion || '2024-02-01';
 
-        return createOpenAiChatModel({
-          fields: {
-            openAIApiKey: apiKey,
-            maxRetries,
-            ...(timeout ? { timeout } : {}),
-            configuration: {
-              baseURL: `${endpoint}/openai/deployments/${deployment}`,
-              defaultQuery: { 'api-version': version },
-              defaultHeaders: { 'api-key': apiKey },
-            },
+        const fields = {
+          openAIApiKey: apiKey,
+          maxRetries,
+          ...(timeout ? { timeout } : {}),
+          configuration: {
+            baseURL: `${endpoint}/openai/deployments/${deployment}`,
+            defaultQuery: { 'api-version': version },
+            defaultHeaders: { 'api-key': apiKey },
           },
+        };
+        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion: version });
+
+        return createOpenAiChatModel({
+          fields,
+          // #848: without the Responses API a tool call starts on Chat Completions, as before
+          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -663,6 +712,7 @@ export class LlmService {
           temperature: config?.temperature,
           effortIsDefault: config?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
+          toolCalling: client?.toolCalling,
         }).model;
       }
 
@@ -725,17 +775,22 @@ export class LlmService {
           throw new BadRequestException('Azure OpenAI not fully configured');
         }
 
-        return createOpenAiChatModel({
-          fields: {
-            openAIApiKey: apiKey,
-            maxRetries,
-            ...(timeout ? { timeout } : {}),
-            configuration: {
-              baseURL: `${endpoint}/openai/deployments/${deployment}`,
-              defaultQuery: { 'api-version': apiVersion },
-              defaultHeaders: { 'api-key': apiKey },
-            },
+        const fields = {
+          openAIApiKey: apiKey,
+          maxRetries,
+          ...(timeout ? { timeout } : {}),
+          configuration: {
+            baseURL: `${endpoint}/openai/deployments/${deployment}`,
+            defaultQuery: { 'api-version': apiVersion },
+            defaultHeaders: { 'api-key': apiKey },
           },
+        };
+        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion });
+
+        return createOpenAiChatModel({
+          fields,
+          // #848: without the Responses API a tool call starts on Chat Completions, as before
+          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
           capabilityModel: deployment,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,

@@ -121,7 +121,8 @@ const fallback = (name: DiagnosticFallbackName) => name;
  *   origin `repaired`.
  * - `fallback_taken`: `routing.escalated`, `discovery.retrievalMode ===
  *   'lexical'`, `answerCheck.outcome === 'fallback'`,
- *   `research.report.writer === 'rows'`, `research.reflections[].fallback`.
+ *   `research.report.writer === 'rows'`, `research.reflections[].fallback`,
+ *   `research.scope.toolsUnavailable`.
  * - `stream_fallback`, `llm_retry`, `slow_call`: the trace summaries
  *   (`streamFallback`, `attempts`, `durationMs`); without traces, the
  *   `llm_retry` and `llm_slow` activity events.
@@ -181,6 +182,9 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     out.add('fallback_taken', { phase: 'explainer', name: fallback('answer_rows') });
   }
   if (report?.writer === 'rows') out.add('fallback_taken', { phase: 'research_report', name: fallback('report_rows') });
+  if (rec(rec(research?.scope)?.toolsUnavailable)) {
+    out.add('fallback_taken', { phase: 'research_scope', name: fallback('concept_tools_unavailable') });
+  }
   for (const r of list(research?.reflections).map(rec)) {
     if (r?.fallback === true) out.add('fallback_taken', { phase: 'research_reflect', name: fallback('reflection') });
   }

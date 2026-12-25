@@ -107,6 +107,8 @@ const report = {
   outsideContext: null,
 };
 
+const toolModel = { model: {}, withoutReasoning: null };
+
 function runResult(over: Record<string, unknown> = {}) {
   return {
     outcome: 'report',
@@ -150,6 +152,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const llm = {
       getChatModel: jest.fn().mockReturnValue({}),
       getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
+      getToolCallingModel: jest.fn().mockResolvedValue(toolModel),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
@@ -242,6 +245,20 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.toolCalls).toEqual([{ phase: 'research_scope', name: 'search_concepts', args: {}, result: 'ok: 1 concepts' }]);
     // The run is unregistered once it ends
     expect(registry.size).toBe(0);
+  });
+
+  it('gives the graph the tool-calling model and stores why the concept tools could not run (#848)', async () => {
+    const scope = { ...runResult().scope, toolsUnavailable: { code: 'tools_not_supported' } };
+    invoke.mockResolvedValueOnce(runResult({ scope }));
+    await run('deep_research');
+    expect(researchDeps.graph.toolModels).toEqual({ research_scope: toolModel });
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.scope).toEqual({ toolsUnavailable: { code: 'tools_not_supported' } });
+    expect(metadata.diagnostics.signals).toContainEqual({
+      code: 'fallback_taken',
+      phase: 'research_scope',
+      name: 'concept_tools_unavailable',
+    });
   });
 
   it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {

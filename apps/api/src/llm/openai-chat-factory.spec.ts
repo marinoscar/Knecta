@@ -1,4 +1,7 @@
-import { createOpenAiChatModel } from './openai-chat-factory';
+import { DynamicStructuredTool, type StructuredToolInterface } from '@langchain/core/tools';
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
+import { z } from 'zod';
+import { azureResponsesFields, azureSupportsResponsesApi, createOpenAiChatModel, type ToolCallingMode } from './openai-chat-factory';
 
 /**
  * These tests build real ChatOpenAI clients (no network) and read the
@@ -102,4 +105,160 @@ describe('createOpenAiChatModel', () => {
     expect(unknownExplicit.temperature).toBeUndefined();
   });
 
+});
+
+/**
+ * #848: what a model bound to a function tool puts on the wire. The client's
+ * `fetch` is replaced, so the address and the body are the ones the installed
+ * `@langchain/openai` and `openai` packages really send.
+ */
+describe('createOpenAiChatModel for function tools', () => {
+  const getConcept = new DynamicStructuredTool({
+    name: 'get_concept',
+    description: 'Read one concept',
+    schema: z.object({ name: z.string() }),
+    func: async () => 'x',
+    // Erased config, as in concept-tools.ts: the inferred type is too deep for the compiler
+  } as never) as unknown as StructuredToolInterface;
+
+  const RESPONSES_REPLY = {
+    id: 'resp_1',
+    object: 'response',
+    created_at: 1,
+    model: 'gpt-6.3-astra',
+    status: 'completed',
+    output: [
+      { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'ENC' },
+      { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'get_concept', arguments: '{"name":"Order"}', status: 'completed' },
+      { type: 'function_call', id: 'fc_2', call_id: 'call_2', name: 'get_concept', arguments: '{"name":"Store"}', status: 'completed' },
+    ],
+    usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+  };
+  const CHAT_REPLY = {
+    id: 'chatcmpl_1',
+    object: 'chat.completion',
+    created: 1,
+    model: 'gpt-6.3-astra',
+    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ready' } }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+
+  function client(options: { model: string; toolCalling: ToolCallingMode; level?: string; azureVersion?: string; reasoningSummary?: boolean }) {
+    const requests: Array<{ url: string; body: any }> = [];
+    const fetch = async (url: any, init: any) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      const reply = String(url).includes('/responses') ? RESPONSES_REPLY : CHAT_REPLY;
+      return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const azure = options.azureVersion
+      ? { endpoint: 'https://example.openai.azure.com', deployment: 'prod', apiVersion: options.azureVersion }
+      : null;
+    const fields: Record<string, any> = {
+      apiKey: 'sk-test',
+      maxRetries: 0,
+      ...(azure ? {} : { modelName: options.model }),
+      configuration: azure
+        ? {
+            baseURL: `${azure.endpoint}/openai/deployments/${azure.deployment}`,
+            defaultQuery: { 'api-version': azure.apiVersion },
+            defaultHeaders: { 'api-key': 'sk-test' },
+            fetch,
+          }
+        : { fetch },
+    };
+    const { model } = createOpenAiChatModel({
+      fields,
+      capabilityModel: options.model,
+      reasoningLevel: options.level,
+      reasoningSummary: options.reasoningSummary,
+      toolCalling: options.toolCalling,
+      ...(azure ? { responsesFields: azureResponsesFields(fields, azure) } : {}),
+    });
+    return { bound: model.bindTools([getConcept]), requests };
+  }
+
+  const start = [new SystemMessage('scope'), new HumanMessage('question')];
+
+  it('sends the tools and the effort together through the Responses API, storing nothing', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'reasoning' });
+    const reply = (await bound.invoke(start)) as AIMessage;
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe('https://api.openai.com/v1/responses');
+    expect(requests[0].body).toMatchObject({
+      model: 'gpt-6.3-astra',
+      reasoning: { effort: 'medium' },
+      tools: [{ type: 'function', name: 'get_concept', parameters: { type: 'object', required: ['name'] } }],
+      store: false,
+      include: ['reasoning.encrypted_content'],
+    });
+    expect(requests[0].body.reasoning_effort).toBeUndefined();
+    expect(reply.tool_calls?.map((c) => [c.id, c.args])).toEqual([
+      ['call_1', { name: 'Order' }],
+      ['call_2', { name: 'Store' }],
+    ]);
+  });
+
+  it('sends the calls, their results and the encrypted reasoning back on the next turn, without stored item ids', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'reasoning' });
+    const reply = (await bound.invoke(start)) as AIMessage;
+    await bound.invoke([
+      ...start,
+      reply,
+      new ToolMessage({ content: 'An order', tool_call_id: 'call_1', name: 'get_concept' }),
+      new ToolMessage({ content: 'A store', tool_call_id: 'call_2', name: 'get_concept' }),
+    ]);
+
+    expect(requests[1].url).toBe('https://api.openai.com/v1/responses');
+    expect(requests[1].body.input).toEqual([
+      { type: 'message', role: 'system', content: 'scope' },
+      { type: 'message', role: 'user', content: 'question' },
+      { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'ENC' },
+      { type: 'function_call', name: 'get_concept', arguments: '{"name":"Order"}', call_id: 'call_1' },
+      { type: 'function_call', name: 'get_concept', arguments: '{"name":"Store"}', call_id: 'call_2' },
+      { type: 'function_call_output', call_id: 'call_1', output: 'An order' },
+      { type: 'function_call_output', call_id: 'call_2', output: 'A store' },
+    ]);
+  });
+
+  it('keeps Chat Completions for a model that takes no effort', async () => {
+    const { bound, requests } = client({ model: 'gpt-4o', level: 'medium', toolCalling: 'reasoning' });
+    await bound.invoke(start);
+    expect(requests[0].url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests[0].body.tools).toHaveLength(1);
+    expect(requests[0].body.reasoning_effort).toBeUndefined();
+  });
+
+  it('falls back to Chat Completions with effort none, also with reasoning summaries on', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'no_reasoning', reasoningSummary: true });
+    await bound.invoke(start);
+    expect(requests[0].url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests[0].body.reasoning_effort).toBe('none');
+    expect(requests[0].body.tools).toHaveLength(1);
+  });
+
+  it('uses the Responses address of Azure OpenAI, with the deployment as model', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'reasoning', azureVersion: '2025-04-01-preview' });
+    await bound.invoke(start);
+    expect(requests[0].url).toBe('https://example.openai.azure.com/openai/responses?api-version=2025-04-01-preview');
+    expect(requests[0].body).toMatchObject({ model: 'prod', reasoning: { effort: 'medium' }, tools: [{ name: 'get_concept' }] });
+  });
+
+  it('keeps the deployment address of Azure OpenAI for the fallback', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'no_reasoning', azureVersion: '2025-04-01-preview' });
+    await bound.invoke(start);
+    expect(requests[0].url).toBe('https://example.openai.azure.com/openai/deployments/prod/chat/completions?api-version=2025-04-01-preview');
+    expect(requests[0].body.reasoning_effort).toBe('none');
+  });
+
+  it.each([
+    ['2024-02-01', false],
+    ['2025-02-01-preview', false],
+    ['2025-03-01-preview', true],
+    ['2025-04-01-preview', true],
+    ['preview', false],
+    [undefined, false],
+  ])('Azure API version %s has the Responses API: %s', (version, expected) => {
+    expect(azureSupportsResponsesApi(version)).toBe(expected);
+  });
 });

@@ -444,6 +444,7 @@ describeIf('Two-source suite end to end (PostgreSQL + Neo4j, fake chat model, HT
       }
       return { models, info };
     });
+    jest.spyOn(llm, 'getToolCallingModel').mockImplementation(async () => ({ model: fake, withoutReasoning: null }));
 
     const permissions = [];
     for (const name of PERMISSIONS) permissions.push(await prisma.permission.upsert({ where: { name }, update: {}, create: { name } }));

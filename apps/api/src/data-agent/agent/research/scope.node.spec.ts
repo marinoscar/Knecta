@@ -21,6 +21,7 @@ import {
   type ResearchBriefOutput,
   type ResearchScopeDeps,
 } from './scope.node';
+import { ResearchBudgetStopError } from './budget';
 import { CONCEPT_TOOL_LIMIT_TEXT } from './tools';
 
 /**
@@ -170,6 +171,8 @@ function setup(options: {
   maxSubQuestions?: number;
   /** DA5.1: activity on for the run's tracer. */
   activity?: boolean;
+  /** #848: the tool loop's client and its fallback; default the stub model, no fallback. */
+  toolLlm?: { model: unknown; withoutReasoning: unknown };
 }) {
   const services = makeServices(options.starting);
   const model = stubModel(options.turns ?? [], options.brief);
@@ -186,6 +189,7 @@ function setup(options: {
   );
   const deps: ResearchScopeDeps = {
     llm: model.llm,
+    toolLlm: (options.toolLlm ?? { model: model.llm, withoutReasoning: null }) as never,
     emit,
     tracer,
     ontologyId: ONTOLOGY,
@@ -511,5 +515,109 @@ describe('research scope node (DA4.9)', () => {
       'research_scope',
       'research_scope',
     ]);
+  });
+
+  describe('when the provider refuses the tool call (#848)', () => {
+    const REFUSAL = Object.assign(
+      new Error(
+        "400 On this model, function tools conflict with the requested 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'. For reasoning across tool turns, check whether /v1/responses supports your model and settings.",
+      ),
+      { status: 400 },
+    );
+    const failing = (...errors: Error[]) => {
+      const queue = [...errors];
+      const invoke = jest.fn(async () => {
+        throw queue.shift() ?? errors[errors.length - 1];
+      });
+      return { invoke, llm: { bindTools: jest.fn(() => ({ invoke })) } };
+    };
+    const storeBrief = () => brief({ concepts: [{ name: 'Store', role: 'entity' }] });
+    const unavailable = (code: string) =>
+      `The business concepts could not be explored (code: ${code}); the brief was written from the starting concepts only.`;
+
+    it('starts the loop again once without reasoning, and records it', async () => {
+      const first = failing(REFUSAL);
+      const retry = stubModel([callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1'))], storeBrief());
+      const { node, tracer, events } = setup({ starting: [], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(first.invoke).toHaveBeenCalledTimes(1);
+      expect(retry.loopInvoke).toHaveBeenCalledTimes(2);
+      expect(result.outcome).toBe('brief');
+      expect(result.brief).toMatchObject({ toolCalls: 1, toolsFallback: 'no_reasoning', dropped: { concepts: 0 } });
+      // The concept only the tool returned is allowed in the brief
+      expect(result.brief?.concepts.map((c) => c.name)).toEqual(['Store']);
+      expect(events.find((e) => e.type === 'research_brief')?.brief.toolsFallback).toBe('no_reasoning');
+      expect(result.toolsUnavailable).toBeUndefined();
+      expect(result.caveats).toEqual(['The model does not accept tools together with reasoning; the business concepts were explored without reasoning.']);
+      expect(result.llmCalls).toBe(4);
+      const loop = tracer.getTraces().filter((t) => t.purpose === 'research_scope');
+      expect(loop.map((t) => t.reasoningEffort)).toEqual([null, 'none', 'none']);
+    });
+
+    it('says tools_not_supported when the retry fails too, and still writes the brief', async () => {
+      const first = failing(REFUSAL);
+      const retry = failing(REFUSAL);
+      const { node, model } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(first.invoke).toHaveBeenCalledTimes(1);
+      expect(retry.invoke).toHaveBeenCalledTimes(1);
+      expect(model.briefInvoke).toHaveBeenCalledTimes(1);
+      expect(result.outcome).toBe('brief');
+      expect(result.brief?.toolCalls).toBe(0);
+      expect(result.brief?.toolsFallback).toBeUndefined();
+      expect(result.toolsUnavailable).toEqual({ code: 'tools_not_supported' });
+      expect(result.caveats).toEqual([unavailable('tools_not_supported')]);
+    });
+
+    it('says tools_not_supported for a model that cannot bind tools', async () => {
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: {}, withoutReasoning: null } });
+      const result = await node({ question: REVENUE_QUESTION });
+      expect(result.toolsUnavailable).toEqual({ code: 'tools_not_supported' });
+    });
+
+    it('says model_error for any other error, with no retry', async () => {
+      const first = failing(Object.assign(new Error('500 server error'), { status: 500 }));
+      const retry = failing(REFUSAL);
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: first.llm, withoutReasoning: retry.llm } });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(retry.invoke).not.toHaveBeenCalled();
+      expect(result.outcome).toBe('brief');
+      expect(result.toolsUnavailable).toEqual({ code: 'model_error' });
+      expect(result.caveats).toEqual([unavailable('model_error')]);
+    });
+
+    it('does not say the concepts were not explored when a later turn fails', async () => {
+      const { node, model } = setup({
+        starting: [],
+        turns: [callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1'))],
+        brief: storeBrief(),
+      });
+      const firstTurn = model.loopInvoke.getMockImplementation()!;
+      let calls = 0;
+      model.loopInvoke.mockImplementation(async (messages: BaseMessage[]) => {
+        if (++calls > 1) throw new Error('server error');
+        return firstTurn(messages);
+      });
+
+      const result = await node({ question: REVENUE_QUESTION });
+
+      expect(result.brief?.toolCalls).toBe(1);
+      expect(result.toolsUnavailable).toBeUndefined();
+      expect(result.caveats).toEqual(['Concept exploration stopped after a model error (code: model_error); the brief was written with what was found.']);
+    });
+
+    it('does not call a limit of the run a model error', async () => {
+      const stop = new ResearchBudgetStopError({ cap: 'maxDurationSeconds', limit: 1, used: 1, message: 'x' });
+      const { node } = setup({ starting: ['Store'], brief: storeBrief(), toolLlm: { model: failing(stop).llm, withoutReasoning: null } });
+      const result = await node({ question: REVENUE_QUESTION });
+      expect(result.toolsUnavailable).toBeUndefined();
+      expect(result.caveats).toEqual(['Concept exploration stopped when the run reached a limit; the brief was written with what was found.']);
+    });
   });
 });
