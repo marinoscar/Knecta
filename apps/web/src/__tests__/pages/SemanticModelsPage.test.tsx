@@ -884,13 +884,13 @@ describe('SemanticModelsPage', () => {
       const user = userEvent.setup();
       render(<SemanticModelsPage />);
       await user.click(screen.getByRole('tab', { name: 'Runs' }));
-      await screen.findByRole('button', { name: 'Follow progress' });
+      await screen.findByRole('button', { name: 'See progress of Retail sales' });
       return user;
     }
 
     it('opens a running run to follow its progress and a completed run on its model report', async () => {
       const user = await openRunsTab();
-      await user.click(screen.getByRole('button', { name: 'Follow progress' }));
+      await user.click(screen.getByRole('button', { name: 'See progress of Retail sales' }));
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/runs/run-live');
       const reports = screen.getAllByRole('button', { name: 'Open the run report' });
       await user.click(reports[0]);

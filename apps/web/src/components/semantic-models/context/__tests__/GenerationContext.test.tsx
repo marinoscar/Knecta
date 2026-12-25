@@ -10,7 +10,7 @@ import { useRegenerationFlow } from '../../regeneration/useRegenerationFlow';
 import type { RegenerationTarget } from '../../regeneration/RegenerateDialog';
 import { STALE_VERSION_MESSAGE } from '../../../../services/semanticModelElements';
 
-vi.mock('../../AgentLog', () => ({ AgentLog: () => <div data-testid="agent-log" /> }));
+vi.mock('../../runs/RunProgressView', () => ({ RunProgressView: () => <div data-testid="run-view" /> }));
 
 const MODEL = 'model-1';
 const VERSION = 9;

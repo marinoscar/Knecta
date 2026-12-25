@@ -17,11 +17,6 @@ if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
   Range.prototype.getBoundingClientRect = () => empty;
 }
 
-// The regeneration run view (AgentLog) scrolls to its last line; jsdom has no scrollIntoView
-if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
-  Element.prototype.scrollIntoView = () => undefined;
-}
-
 const mockNavigate = vi.fn();
 let mockCanDelete = true;
 let mockCanWrite = true;

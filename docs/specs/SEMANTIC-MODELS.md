@@ -58,7 +58,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                                                               │
 │  NewSemanticModelPage (3-step wizard)                       │
 │         ↓                                                    │
-│  AgentLog (log-style progress view)                         │
+│  RunProgressView (progress card, polled)                    │
 │         ↓                                                    │
 │  SemanticModelDetailPage (7 tabs)                           │
 └────────────────────────────┬────────────────────────────────┘
@@ -109,7 +109,7 @@ Before each run the agent fetches the OSI specification of a pinned release from
 
 #### Frontend
 - **NewSemanticModelPage**: wizard of 3 steps (Choose tables → Name and context → Generate) over tables of any connection, see [NewSemanticModelPage](#2-newsemanticmodelpage)
-- **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
+- **RunProgressView**: The one view of a run, a progress card fed by polling, with a collapsed Activity log (`AgentLog`) fed by the stream
 - **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`; the wizard's state is in `components/semantic-models/wizard/`
@@ -1743,7 +1743,7 @@ The agent executes autonomously with read-only access and safety guardrails:
 1. User chooses tables, then a name and context, in the 3-step wizard and starts the run
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
-4. Real-time progress is streamed via SSE to the AgentLog component
+4. The web polls the run for its progress; the event stream only feeds the activity log
 
 This prevents unexpected database modifications while allowing autonomous discovery.
 
@@ -3209,7 +3209,7 @@ Going back and forth keeps the name, description and context.
 
 #### Step 3: Generate
 
-The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunFollow`: `AgentLog` feeding `RunOverview` from its stream and the [polled run](#following-a-run-816)), which says that the page can be left.
+The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunProgressView`, fed by the [polled run](#following-a-run-816)), which says that the page can be left.
 
 **The address holds the run** (`?run=<id>`, #816). A reload, or coming back to that address, reads the run and shows the same one at step 3; no new run is created. A completed run with a model goes to that model's **Run report** tab instead. A run that cannot be read shows the error with **Try again**. **Retry** in the run view is offered only for a run that ended `failed` or `cancelled`; it goes back to the start button and clears `?run`.
 
@@ -3219,28 +3219,25 @@ If the run cannot be created, the step says why and offers **Test the connection
 
 **Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of one [chosen connection](#adding-and-editing-datasets-web-sma5-623) and has no type filter.
 
-**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read), `context`, `context-empty` and `context-over` (step 2) on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-view-*.png` is the run view.
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read), `context`, `context-empty` and `context-over` (step 2) on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-connections-*.png` is the run view.
 
 #### Run view over connections (#646)
 
-`RunOverview` (`components/semantic-models/runs/`) is the live view of a run, the same in step 3 of the wizard (fed by the stream and by polling) and on the [run page](#reopening-a-run-smq14) (fed by polling).
+`RunProgressView` (`components/semantic-models/runs/`, #822) is the one view of a run: the same in step 3 of the wizard, on the [run page](#reopening-a-run-smq14) and Run report tab, and in the dialog of a [regeneration](#regenerating-part-of-a-model-web-smq16-324). It reads the run's `progress`; every word is in `runs/runText.ts`.
 
-- **Summary**: the model name; tables (and in how many connections or databases); the context size in estimated tokens (characters ÷ 4) and files, never its text; who started it (the run page names only the signed-in user); elapsed time; tokens; and the tables of each connection.
-- **Progress**: percent, the current step, the failed tables, **Cancel run**, and the phases as Done, In progress, Waiting or Stopped. With several sources they include **Relationships inside each connection** and the separate step **Relationships across connections**, each with what was checked (proved, not proven, not added).
+- **Status line** (`RunStatusLine`; in the page header on the run page): the chip, "Started by … at …" and "Running for …" (`Elapsed`, on a phone the time only), counted from the start the server recorded.
+- **Card** (`RunProgressCard`, the `StepProgressCard` of `docs/UX-DESIGN-SYSTEM.md`, "Long-running work"): "Step 2 of 6", the percentage, and the steps with their counts ("46 of 120, 2 failed") as Done, Working, Waiting, Skipped, Stopped or Failed. With several sources the steps are seven: **Relationships inside each connection** and the separate step **Relationships across connections**. The foot says that the page can be left and the browser closed; it promises nothing about a restart of Knecta.
+- **Stop the run** while the API says it can be cancelled (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the polls go on until the run has ended, and a 409 `RUN_ENDED` reads how it ended.
+- **A run that failed or was cancelled**: the step where it stopped, the reason in words (never a code) and what is kept, with **Start again** (wizard and run page; not for a regeneration, which starts from the model's page).
+- **Activity**: collapsed under the card, only while the stream has something to say (`AgentLog`).
+- **What the run covers** (`RunOverview`; not in the dialog): the tables (and in how many connections or databases), the context size in estimated tokens (characters ÷ 4) and files, never its text, the tokens, and the tables of each connection.
 - **With several sources** also **Relationships found so far** (from, to, kind **Across connections** or **Same connection**, and the proof or why it was not added; the ones across come first, and more than 3 inside a connection wait behind a button), and three steps that explain how links across connections are found.
 
-In the wizard the log waits behind **Show the detailed log**; how the run ended is shown above the phases.
+When the run saved its model, the wizard and the run page go to the model's **Run report** tab (`/semantic-models/:id/run-report`).
 
-![Run view with the run summary, progress by phase and the steps that find relationships across connections](../ux/screenshots/web-semantic-model-run-view-desktop-dark.png)
+![A generation run over two connections: the card with its steps, what the run covers, and the relationships found so far](../ux/screenshots/web-semantic-model-run-connections-desktop-dark.png)
 
 *A generation run over two connections.*
-
-**Agent UI** (`AgentLog` on its own, as in the regeneration run view):
-- Linear progress bar showing percentage completion
-- Elapsed timer (mm:ss format) and tokens split into prompt and completion (`1,500 in · 800 out`)
-- Per-table status list (discovering → generating → complete/failed)
-- **Cancel run** while the run is running (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the view shows "The run was cancelled. No model was saved." (also on the `run_cancelled` event)
-- On completion with a model it goes to the model's **Run report** tab (`/semantic-models/:id/run-report`) instead of a success line
 
 ---
 
@@ -3248,30 +3245,23 @@ In the wizard the log waits behind **Show the detailed log**; how the run ended 
 
 File: `apps/web/src/components/semantic-models/AgentLog.tsx`
 
-**Purpose:** Log-style progress view for agent execution
+**Purpose:** The collapsed "Activity" section under the card of a run (#822)
 
 **Key Features:**
-- Linear progress bar (0-100% based on completed tables)
-- Elapsed time display (mm:ss format)
-- Per-table status list with phases:
-  - Discovering (blue)
-  - Generating (blue)
-  - Complete (green)
-  - Failed (red)
-- Log entries with markdown rendering (react-markdown)
-- Syntax-highlighted code blocks (react-syntax-highlighter)
-- Auto-scroll to latest entry
-- Success/error final state
-- Failed tables summary
+- One section per step the stream tells, with the time it began; a view opened in the middle of a step names it from the first `run_progress`
+- One line per table: Discovering, Generating, Complete, or Failed with the reason
+- The text of the AI model as markdown, code blocks highlighted
+- Keeps the newest line in view, inside the section only
+- Not shown while the stream is not connected and said nothing. It never shows progress, an error or the end of a run: the card does
 
 #### Following a run (#816)
 
-The polled run (`GET /semantic-models/runs/:runId`, `useFollowRun`) decides whether a run is live and how it ended. The stream adds log lines and may tell the end sooner; the end is handled once, whichever comes first.
+The polled run (`GET /semantic-models/runs/:runId`, `useFollowRun`) decides whether a run is live and how it ended. A run starts with its `POST`, so nothing depends on the stream: it adds log lines, and when it ends the run is read at once. The end is told once.
 
-- **Interval:** every 3 seconds (`RUN_POLL_MS`), every 15 seconds while the stream is open (`STREAMING_POLL_MS`). The run is also read as soon as the stream closes.
-- **Not an error:** a failed or refused stream request, and a stream that ends with no `run_complete`, `run_error` or `run_cancelled`, leave the run shown from the polls. The run works without the stream. After 3 failed polls in a row the connection notice shows (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work").
+- **Interval:** every 3 seconds (`RUN_POLL_MS`).
+- **Not an error:** a failed or refused stream request, and a stream that ends with no `run_complete`, `run_error` or `run_cancelled`, leave the run shown from the polls, and show nothing. After 3 failed polls in a row the connection notice shows (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work").
 - **The end:** `completed`, `failed` or `cancelled` from the run; a 404 says the run was deleted.
-- **Retry** shows only for a `failed` or `cancelled` run, where the caller offers one.
+- **Start again** shows only for a `failed` or `cancelled` run, where the caller offers one.
 
 **SSE Connection:**
 ```typescript
@@ -3350,13 +3340,13 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 #### Reopening a run (SMQ.14)
 
-- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). While the tab is open and a listed run is live, the list is read again every 3 seconds, without a loading state; repeated failures show the connection notice. Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
-- **Run page**: a run that is still going shows `RunProgressView`, which renders the [run view](#run-view-over-connections-646). It polls `GET /semantic-models/runs/:runId` every 3 seconds (`RUN_POLL_MS`) and does not use the SSE stream. A failed poll keeps the last state and, after 3 in a row, shows the connection notice (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"); a run deleted meanwhile (404) ends the polling with a message. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run shows its report here with **Retry**.
-- **Cancel** (run view, run page): `POST /semantic-models/runs/:runId/cancel` after a confirmation ("Cancel this run?"); needs `semantic_models:generate`.
+- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). A live run shows how far it is (`JobStatusCompact`: chip, percentage, step) with **See progress**; a failed one shows the step where it stopped. While the tab is open and a listed run is live, the list is read again every 3 seconds, without a loading state; repeated failures show the connection notice. Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
+- **Models list** (Models tab): the row of a model with a live regeneration shows its progress in place of the status, and a first run, which has no model yet, has a row of its own above the models; both have **See progress**. The live runs are read once (`?status=executing`) and again every 3 seconds while there is one; when one ends, the models are read again.
+- **Run page**: shows `RunProgressView`, the [run view](#run-view-over-connections-646), with the chip and the times in the page header. A failed poll keeps the last state and, after 3 in a row, shows the connection notice (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"); a run deleted meanwhile (404) ends the polling with a message. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run keeps its card, with **Start again**, and its report below when there is one.
 
 **Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
 
-**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `run-page-connections`, `runs-connections`, `run-report-connections` and `overview-connections`.
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-running-*.png`, `run-connection-lost` and `run-stopped` (the run page), `web-semantic-model-regeneration-running-*.png` (the dialog of a regeneration), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `runs-connections`, `run-report-connections` and `overview-connections`.
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -3416,8 +3406,8 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 - **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (no length limit) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
 - **Tables by source** (#647, `modelSources.ts`). With one source a table is sent as `"schema.table"`; with several as `{ sourceKey, schema, table }`, and the dialog names each table with its connection. A table of a source that covers every database, with a database reported for it, is sent as `{ connectionId, database, schema, table }`, which the API allows only with `connections:read`. **Keep the model up to date** and the failed tables of the dialog say which connection each one is on.
 - **Links that add tables** (`?addTables=<schema.table>`, used by the Ontology Doctor; #648). With several sources the link also has `&source=<key>`, and `&database=<name>` when that source covers several databases. When the source or database cannot be told, the page opens **Schema changes** instead.
-- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` [follows the run](#following-a-run-816), streaming `POST /semantic-models/runs/:runId/stream` and polling it (optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Before the end the dialog says the run keeps working on the server and its button is **Hide**. Closing after the end reloads the model and the counts.
-- **Status card** (`RegenerationStatus`, #816): after the dialog is closed while the run works, the model page shows a card with the status, the title and current step, the percentage and **See progress** (opens the dialog again); it polls the run every 3 seconds. When the run ends, the card goes, the model is reloaded and a snackbar says how it ended. The card lives in the page's state: it is gone after a reload or after leaving the page.
+- **Run view** (`RegenerationRunDialog`): the same [`RunProgressView`](#run-view-over-connections-646) as the wizard, without what the run covers; the dialog stays on the model page. When the run ends, the `regeneration` block of its report is shown as `RegenerationSummary`. Before the end the button is **Hide**, after it **Close**. Closing after the end reloads the model and the counts.
+- **Status card** (`RegenerationStatus`, #816): after the dialog is closed while the run works, the model page shows a card with the status, the title and current step, the percentage and **See progress** (opens the dialog again); it polls the run every 3 seconds. When the run ends, the card goes, the model is reloaded and a snackbar says how it ended. When the page opens it reads the model's runs once, and a regeneration that is still live shows this card again (#822), also one that somebody else started.
 - **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab renders the same component for a regeneration run.
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
   - **Several sources** (#647). One group per connection, each with its own verdict and lists; **Add the new tables** and **Regenerate** stand above the groups, because one run can take tables and datasets of all of them. A group whose source is `unavailable` reads "This connection could not be checked, so its changes are not known." and a `partial` one "Only part of this connection was checked."; only a `checked` group reads "No changes found.". The headline reads "Could not check any of the connections" or "part of the model was not checked". Datasets whose source cannot be told are under **Connection not known**. With one source the dialog is as above.
@@ -3579,67 +3569,36 @@ const unfollow = this.runs.follow(runId, { event: emit, ended: wakeUp });
 // finally: unfollow(); end();
 ```
 
-**Frontend Setup:**
+**Frontend Setup** (`AgentLog.tsx`): the request goes through `fetchWithSession`, never raw `fetch`, so a 401 refreshes the session. What goes wrong with the stream is not shown: the run works without it, and the polls follow it.
 
 ```typescript
-import { useEffect, useState } from 'react';
-import { api } from '../../services/api';
-
-function AgentLog({ runId }: { runId: string }) {
-  useEffect(() => {
-    const abortController = new AbortController();
-
-    const connectToStream = async () => {
-      // 100ms delay for React StrictMode — cleanup aborts before fetch starts
+useEffect(() => {
+  if (!live) return undefined;
+  const abort = new AbortController();
+  const follow = async () => {
+    try {
+      // React StrictMode mounts twice: the first mount is gone before it asks
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (abortController.signal.aborted) return;
-
-      const token = api.getAccessToken();
-      const response = await fetch(`/api/semantic-models/runs/${runId}/stream`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        signal: abortController.signal,
-      });
-
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // Parse data: <json>\n\n format manually
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-
-        for (const part of parts) {
-          if (part.startsWith('data: ')) {
-            const event = JSON.parse(part.slice(6));
-            handleEvent(event);
-          }
-        }
-      }
-    };
-
-    connectToStream();
-
-    return () => {
-      abortController.abort();
-    };
-  }, [runId]);
-
-  // Render log entries
-}
+      if (abort.signal.aborted) return;
+      const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, { method: 'POST', signal: abort.signal });
+      if (!response.ok || !response.body) throw await errorFromResponse(response);
+      const reader = response.body.getReader();
+      // readBody(() => reader.read()) until done; split at '\n\n', parse each `data: <json>`, stop at the final event
+    } catch {
+      // The run works without its log
+    }
+    if (!abort.signal.aborted) onStreamEnded(); // reads the run now
+  };
+  void follow();
+  return () => abort.abort();
+}, [runId, live]);
 ```
 
 **Key Points:**
 - `res.hijack()` is **mandatory** for Fastify — prevents automatic `res.end()` when controller returns
 - 100ms delay before fetch handles React StrictMode double-firing (cleanup aborts before request starts)
 - Keep-alive heartbeat every 30s prevents proxy/CDN timeouts
-- Use `fetch()` + `ReadableStream` (not EventSource) for POST method + auth headers
+- Use `fetchWithSession` + `ReadableStream` (not EventSource) for POST method + auth headers
 
 ---
 
@@ -4002,7 +3961,8 @@ apps/web/
 └── src/
     ├── components/
     │   └── semantic-models/
-    │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
+    │       ├── AgentLog.tsx                    # The Activity section under a run, fed by the stream
+    │       ├── runs/                           # The view of a run (RunProgressView, RunProgressCard, runText) and the run report
     │       ├── wizard/                         # New semantic model: the three steps and their state
     │       ├── tables/                         # Table list, search, pager, type filter, column preview (shared)
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors

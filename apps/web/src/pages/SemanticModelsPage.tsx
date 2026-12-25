@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
+  Button,
   Card,
   CardContent,
   CircularProgress,
@@ -37,6 +38,8 @@ import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies
 import { severalSources } from '../components/semantic-models/modelSources';
 import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
+import { runErrorText, runJobStatus } from '../components/semantic-models/runs/runText';
+import { useLiveRuns } from '../components/semantic-models/runs/useLiveRuns';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelInUseDetails, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -44,11 +47,11 @@ import {
   ConnectionNotice,
   EmptyState,
   ErrorBanner,
+  JobStatusCompact,
   ListSkeleton,
   PageContainer,
   PageHeader,
   ResponsiveList,
-  StatusChip,
   statusLabel,
   useConfirm,
   type Column,
@@ -56,7 +59,19 @@ import {
 
 const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed'];
 
-const RUN_STATUS_OPTIONS = ['pending', 'planning', 'executing', 'completed', 'failed', 'cancelled'] as const;
+/** The status of a run row, in the words its chip uses. */
+const RUN_STATUS_OPTIONS: [status: string, label: string][] = [
+  ['executing', 'Generating'],
+  ['completed', 'Completed'],
+  ['failed', 'Run stopped'],
+  ['cancelled', 'Cancelled'],
+];
+
+/** A row of the Models tab: a model, with the run that works on it, or a run that has no model yet (#822). */
+type ModelRow = { model: SemanticModel; run: SemanticModelRun | null } | { model: null; run: SemanticModelRun };
+
+const rowKey = ({ model, run }: ModelRow): string => model?.id ?? `run:${run?.id}`;
+const runName = (run: SemanticModelRun): string => run.name || 'Generation run';
 
 export default function SemanticModelsPage() {
   const navigate = useNavigate();
@@ -96,10 +111,6 @@ export default function SemanticModelsPage() {
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
 
-  // Runs name their connections; an older API gave ids only, and the names are looked up
-  const nameOf = useConnectionNames(activeTab === 1 && runs.some(needsNames));
-  const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
-
   // The run whose Retry is reading it. The ref blocks a second press before the state renders.
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const retrying = useRef(false);
@@ -134,6 +145,11 @@ export default function SemanticModelsPage() {
       status: statusFilter || undefined,
     });
   }, [page, pageSize, search, statusFilter, fetchModels]);
+
+  const { runs: liveRuns, failing: liveFailing } = useLiveRuns(activeTab === 0, () => fetchModels(currentParams()));
+  // Runs name their connections; an older API gave ids only, and the names are looked up
+  const nameOf = useConnectionNames((activeTab === 1 ? runs : liveRuns).some(needsNames));
+  const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
 
   /** Counts the loads: an answer that a newer load overtook is dropped. */
   const runsLoad = useRef(0);
@@ -292,8 +308,23 @@ export default function SemanticModelsPage() {
 
   // ---- Models ----
 
-  const modelActions = (model: SemanticModel) => (
-    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+  const runStatus = (run: SemanticModelRun, fullWidth = false) => <JobStatusCompact {...runJobStatus(run, runName(run))} fullWidth={fullWidth} />;
+
+  const seeProgress = (run: SemanticModelRun) => (
+    <Button size="small" onClick={() => navigate(`/semantic-models/runs/${run.id}`)} aria-label={`See progress of ${runName(run)}`} sx={{ minHeight: 44, whiteSpace: 'nowrap' }}>
+      See progress
+    </Button>
+  );
+
+  const modelActions = ({ model, run }: ModelRow) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', alignItems: 'center' }}>
+      {run && seeProgress(run)}
+      {model && modelIcons(model)}
+    </Box>
+  );
+
+  const modelIcons = (model: SemanticModel) => (
+    <>
       <Tooltip title="View details">
         <IconButton size="small" aria-label={`View ${model.name}`} onClick={() => handleView(model.id)}>
           <VisibilityIcon />
@@ -313,60 +344,79 @@ export default function SemanticModelsPage() {
           </IconButton>
         </Tooltip>
       )}
-    </Box>
+    </>
   );
 
-  const modelName = (model: SemanticModel) => (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
-        {model.name}
-      </Typography>
-      {model.description && (
-        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          {model.description}
+  const modelName = ({ model, run }: ModelRow) => {
+    const by = !model && run.progress?.startedBy?.name;
+    const under = model ? model.description : by && `Started by ${by}`;
+    return (
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+          {model ? model.name : runName(run)}
         </Typography>
-      )}
-    </Box>
-  );
+        {under && (
+          <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+            {under}
+          </Typography>
+        )}
+      </Box>
+    );
+  };
 
   /** Several names wrap within a readable width; one name keeps its line. */
-  const namesCell = (model: SemanticModel, minWidth: number, names: React.ReactNode) =>
-    severalSources(model.sources) ? <Box sx={{ whiteSpace: 'normal', minWidth }}>{names}</Box> : names;
+  const namesCell = (several: boolean, minWidth: number, names: React.ReactNode) => (several ? <Box sx={{ whiteSpace: 'normal', minWidth }}>{names}</Box> : names);
+  const connectionCell = ({ model, run }: ModelRow) =>
+    model ? namesCell(severalSources(model.sources), 180, <ModelConnectionNames model={model} />) : namesCell(true, 180, connectionsOf(run));
+  /** The connection of a run that has no model yet names its database already. */
+  const databaseCell = ({ model }: ModelRow) => (model ? namesCell(severalSources(model.sources), 120, <ModelDatabaseNames model={model} />) : '-');
 
-  const modelColumns: Column<SemanticModel>[] = [
+  const modelStatus = (row: ModelRow, fullWidth = false) =>
+    row.model && !row.run ? <JobStatusCompact status={row.model.status} /> : row.run && runStatus(row.run, fullWidth);
+
+  const modelColumns: Column<ModelRow>[] = [
     { key: 'name', header: 'Name', render: modelName },
-    { key: 'connection', header: 'Connection', render: (m) => namesCell(m, 180, <ModelConnectionNames model={m} />) },
-    { key: 'database', header: 'Database', render: (m) => namesCell(m, 120, <ModelDatabaseNames model={m} />) },
-    { key: 'status', header: 'Status', render: (m) => <StatusChip status={m.status} /> },
-    { key: 'tables', header: 'Tables', align: 'right', render: (m) => m.tableCount },
-    { key: 'fields', header: 'Fields', align: 'right', render: (m) => m.fieldCount },
-    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: (m) => formatDate(m.updatedAt) },
+    { key: 'connection', header: 'Connection', render: connectionCell },
+    { key: 'database', header: 'Database', render: databaseCell },
+    { key: 'status', header: 'Status', render: (r) => modelStatus(r) },
+    { key: 'tables', header: 'Tables', align: 'right', render: ({ model, run }) => (model ? model.tableCount : tablesOfRun(run)) },
+    { key: 'fields', header: 'Fields', align: 'right', render: ({ model }) => (model ? model.fieldCount : '-') },
+    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => formatDate(model ? model.updatedAt : run.createdAt) },
     { key: 'actions', header: 'Actions', align: 'right', render: modelActions },
   ];
 
-  const modelCard = (model: SemanticModel) => (
-    <Card variant="outlined">
-      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-          <Box sx={{ flexGrow: 1, minWidth: 0 }}>{modelName(model)}</Box>
-          <StatusChip status={model.status} />
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-          {severalSources(model.sources) ? (
-            <ModelConnectionNames model={model} />
-          ) : (
-            [model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'
-          )}
-        </Typography>
-        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
-          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {model.tableCount} tables · {model.fieldCount} fields · Updated {formatDate(model.updatedAt)}
+  const modelCard = (row: ModelRow) => {
+    const { model, run } = row;
+    const facts = model
+      ? `${model.tableCount} tables · ${model.fieldCount} fields · Updated ${formatDate(model.updatedAt)}`
+      : `${tablesOfRun(run)} tables · Started ${formatDate(run.createdAt)}`;
+    return (
+      <Card variant="outlined">
+        <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+            <Box sx={{ flexGrow: 1, minWidth: 0 }}>{modelName(row)}</Box>
+            {!run && modelStatus(row)}
+          </Stack>
+          {run && <Box sx={{ mt: 1 }}>{modelStatus(row, true)}</Box>}
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
+            {!model ? (
+              connectionsOf(run)
+            ) : severalSources(model.sources) ? (
+              <ModelConnectionNames model={model} />
+            ) : (
+              [model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'
+            )}
           </Typography>
-          {modelActions(model)}
-        </Stack>
-      </CardContent>
-    </Card>
-  );
+          <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+              {facts}
+            </Typography>
+            {modelActions(row)}
+          </Stack>
+        </CardContent>
+      </Card>
+    );
+  };
 
   // ---- Runs ----
 
@@ -374,11 +424,15 @@ export default function SemanticModelsPage() {
 
   const runActions = (run: SemanticModelRun) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-      <Tooltip title={isRunLive(run.status) ? 'Follow progress' : 'Open the run report'}>
-        <IconButton size="small" aria-label={isRunLive(run.status) ? 'Follow progress' : 'Open the run report'} onClick={() => openRun(run)}>
-          <VisibilityIcon />
-        </IconButton>
-      </Tooltip>
+      {isRunLive(run.status) ? (
+        seeProgress(run)
+      ) : (
+        <Tooltip title="Open the run report">
+          <IconButton size="small" aria-label="Open the run report" onClick={() => openRun(run)}>
+            <VisibilityIcon />
+          </IconButton>
+        </Tooltip>
+      )}
       {isRetryable(run) && canGenerate && (
         <Tooltip title="Retry">
           {/* aria-disabled, not disabled: a disabled button lets the click through to the row, which opens the run, and loses focus. */}
@@ -404,21 +458,26 @@ export default function SemanticModelsPage() {
     </Box>
   );
 
-  const runError = (run: SemanticModelRun) =>
-    run.errorMessage ? (
-      <Tooltip title={run.errorMessage}>
+  /** Why it failed: the sentence of its code; the stored message is all an old run has. */
+  const runErrorOf = (run: SemanticModelRun): string | null => (run.status === 'failed' && run.progress?.errorCode ? runErrorText(run.progress.errorCode) : run.errorMessage);
+
+  const runError = (run: SemanticModelRun) => {
+    const error = runErrorOf(run);
+    return error ? (
+      <Tooltip title={error}>
         <Typography variant="caption" color="error" noWrap sx={{ maxWidth: 200, display: 'block' }}>
-          {run.errorMessage}
+          {error}
         </Typography>
       </Tooltip>
     ) : (
       '-'
     );
+  };
 
   const runColumns: Column<SemanticModelRun>[] = [
     { key: 'connections', header: 'Connections', render: (r) => <Box sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{connectionsOf(r)}</Box> },
     { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfRun(r) },
-    { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
+    { key: 'status', header: 'Status', render: (r) => runStatus(r) },
     { key: 'error', header: 'Error', render: runError },
     { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
     { key: 'actions', header: 'Actions', align: 'right', render: runActions },
@@ -431,11 +490,12 @@ export default function SemanticModelsPage() {
           <Typography variant="body2" sx={{ fontWeight: 500, flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
             {connectionsOf(run)}
           </Typography>
-          <StatusChip status={run.status} />
+          {!isRunLive(run.status) && runStatus(run)}
         </Stack>
-        {run.errorMessage && (
+        {isRunLive(run.status) && <Box sx={{ mt: 1 }}>{runStatus(run, true)}</Box>}
+        {runErrorOf(run) && (
           <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
-            {run.errorMessage}
+            {runErrorOf(run)}
           </Typography>
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
@@ -449,8 +509,14 @@ export default function SemanticModelsPage() {
   );
 
   const filtered = Boolean(search || statusFilter);
+  // A run that has no model yet comes first, where the filters let a model that is being generated through
+  const starting = page === 1 && (!statusFilter || statusFilter === 'generating') ? liveRuns.filter((r) => !r.semanticModelId && runName(r).toLowerCase().includes(search.trim().toLowerCase())) : [];
+  const rows: ModelRow[] = [
+    ...starting.map((run) => ({ model: null, run })),
+    ...models.map((model) => ({ model, run: liveRuns.find((r) => r.semanticModelId === model.id) ?? null })),
+  ];
   const showSkeleton = !firstLoadDone && !error;
-  const modelsEmpty = firstLoadDone && !isLoading && models.length === 0;
+  const modelsEmpty = firstLoadDone && !isLoading && rows.length === 0;
   const runsEmpty = runsLoaded && !runsLoading && runs.length === 0;
 
   return (
@@ -503,6 +569,8 @@ export default function SemanticModelsPage() {
             </FormControl>
           </Stack>
 
+          {liveFailing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
+
           <ErrorBanner error={error} onRetry={() => fetchModels(currentParams())} />
 
           {showSkeleton && <ListSkeleton rows={5} />}
@@ -537,14 +605,14 @@ export default function SemanticModelsPage() {
             />
           )}
 
-          {models.length > 0 && (
+          {rows.length > 0 && (
             <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
               <ResponsiveList
                 aria-label="Semantic models"
-                items={models}
+                items={rows}
                 columns={modelColumns}
-                getKey={(m) => m.id}
-                getLabel={(m) => m.name}
+                getKey={rowKey}
+                getLabel={({ model, run }) => (model ? model.name : runName(run))}
                 renderCard={modelCard}
                 footer={
                   <TablePagination
@@ -570,9 +638,9 @@ export default function SemanticModelsPage() {
               <InputLabel>Status</InputLabel>
               <Select value={runsStatusFilter} onChange={(e) => setRunsStatusFilter(e.target.value)} label="Status">
                 <MenuItem value="">All</MenuItem>
-                {RUN_STATUS_OPTIONS.map((key) => (
-                  <MenuItem key={key} value={key}>
-                    {statusLabel(key)}
+                {RUN_STATUS_OPTIONS.map(([status, label]) => (
+                  <MenuItem key={status} value={status}>
+                    {label}
                   </MenuItem>
                 ))}
               </Select>

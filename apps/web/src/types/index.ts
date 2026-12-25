@@ -1,5 +1,6 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
+import type { RunProgress } from '../services/semanticModelRunProgress';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
 import type { JobProgressView } from './jobProgress';
 
@@ -616,6 +617,7 @@ export interface SemanticModelRun {
   contextParts?: ContextPartInput[] | null;
   status: RunStatus;
   plan: Record<string, unknown> | null;
+  /** Null only from an API before #821. */
   progress: RunProgress | null;
   /** The run report once the run ended (SMQ.2); a regeneration adds `regeneration` (SMQ.16). */
   report?: Record<string, unknown> | null;
@@ -624,13 +626,6 @@ export interface SemanticModelRun {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface RunProgress {
-  currentStep: number;
-  totalSteps: number;
-  currentTable: string;
-  message: string;
 }
 
 /** A table of any connection, its names as the catalog gives them (they may hold dots). */

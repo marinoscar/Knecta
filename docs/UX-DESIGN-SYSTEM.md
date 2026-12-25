@@ -1864,7 +1864,7 @@ Contract:
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build, the ontology deletion and the Ontology Doctor's check-up use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. The ontology build, the ontology deletion, the Ontology Doctor's check-up and semantic model runs (`RunProgressCard`, #822) use the card today, and the Data Agent chat uses the connection notice and `usePolling` (#817); the other processes keep their own progress views until the later issues of the epic move them.
 
 **The card** (`ui/StepProgressCard.tsx`), for a job with named steps: an outlined card with a title, a status line ("Step 2 of 5" or the outcome, then the elapsed time), a large percentage and a bar, the steps as an ordered list, a foot and buttons. The caller gives every word.
 
@@ -1874,30 +1874,30 @@ Contract:
 - `role="status"` holds the step or the outcome, so it is announced when the step changes, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
 - `notice` is the slot above the title for the connection notice. While it shows, the status line ends with "last update at HH:mm:ss" (`lastUpdateAt`) in place of the elapsed time.
 
-**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). The semantic model page uses it for a regeneration whose dialog was closed (`RegenerationStatus`). The ontology page header uses it for a running check-up (`doctorJobStatus` in `doctorProgressText.ts`): only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
+**The compact form** (`ui/JobStatusCompact.tsx`), for a list row or a header card: the status chip and, when there is something to say, the percentage, a thin bar and one line ("Step 2 of 5 · …"). `percent` works as on the card; `fullWidth` for a phone card. `components/ontologies/ontologyJobStatus.ts` fills it for an ontology's build or deletion (Ontologies list, benchmark suite page). `runJobStatus` (`components/semantic-models/runs/runText.ts`) fills it for a generation run: the semantic models list and its Runs tab show a live run with **See progress**, and a model's page shows a regeneration whose dialog is closed (`RegenerationStatus`). The ontology page header uses it for a running check-up (`doctorJobStatus` in `doctorProgressText.ts`): only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
 
-**The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), on the message being written: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the build and deletion cards; elsewhere it stands with the view that it concerns.
+**The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), on the message being written: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the build, deletion and run cards; elsewhere it stands with the view that it concerns.
 
 **Polling** (`hooks/usePolling.ts`). Reading a `GET` is the source of truth for progress. `usePolling(fn, { active, intervalMs })` returns `{ failing, lastSuccessAt }`.
 
 | Rule | Value |
 |---|---|
-| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s, a semantic model run whose stream is open 15 s |
+| Interval | 3 s (`POLL_MS`) unless the caller says otherwise: Ontology Doctor 2 s, benchmark screens 5 s (the suite page follows one ontology build at 3 s), a stopped ontology deletion 15 s |
 | Overlap | None: the next wait starts when the call before it has ended |
 | After a failure | The wait doubles, up to 15 s (`POLL_MAX_WAIT_MS`), or stays at the interval if that is longer; a success resets it |
 | `failing` | True after 3 failures in a row (`POLL_FAILING_AFTER`) |
 | Hidden tab | No calls; one call at once when the tab shows again |
 | End | `active: false` stops it and clears `failing` |
 
-`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import uses the hook too: its event stream only adds the log.
+`fn` keeps what is on screen and rejects when the poll failed. A 404 is the caller's to decide (a deleted ontology is finished): it handles it and resolves. A screen that follows a job uses this hook and builds no timer loop of its own. Home's first-run block still polls with its own timer (§9.6), and a data import and a semantic model run use the hook too: their event streams only add the log (for a run, the collapsed **Activity** section under the card).
 
-**Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
+**Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (an ontology deletion, not a build or a generation run). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 
-**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs, benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build and an ontology deletion cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
+**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs (**Stop the run**), benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build and an ontology deletion cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
 
-**Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). The card already takes its step states from it (`JobStepState`); the ontology build and deletion still return their own shapes.
+**Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). A semantic model run returns it; the card takes its step states from it (`JobStepState`), and the ontology build and deletion still return their own shapes.
 
-Screenshots: `ontology-build-connection-lost`, `agent-connection-lost` and `agent-answer-in-progress` in `scripts/ux-screens/web.mjs`.
+Screenshots: `semantic-model-run-running`, `semantic-model-run-connection-lost`, `semantic-model-run-stopped`, `ontology-build-connection-lost`, `agent-connection-lost` and `agent-answer-in-progress` in `scripts/ux-screens/web.mjs`.
 
 ---
 
@@ -2202,7 +2202,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
-| `semantic-models` | `/semantic-models` | desktop | light, dark |
+| `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
 | `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
@@ -2212,7 +2212,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
-| `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-run-connection-lost` | `/semantic-models/runs/r-live` (three polls failed) | desktop, phone | light, dark |
+| `semantic-model-run-stopped` | `/semantic-models/runs/r-stopped` | desktop, phone | light, dark |
+| `semantic-model-regeneration-running` | `/semantic-models/m-1` (a live regeneration, its dialog open) | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-wizard-browse` | `/semantic-models/new` (the Browse tab) | phone | light, dark |
@@ -2222,9 +2225,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
 | `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
-| `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
-| `semantic-model-run-page-connections` | `/semantic-models/runs/r-646` | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
 | `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |

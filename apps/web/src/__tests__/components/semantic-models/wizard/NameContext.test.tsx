@@ -10,7 +10,7 @@ import {
   serveCatalog, tableBox, type, type CatalogLog, type FakeOptions,
 } from './fixtures';
 
-vi.mock('../../../../components/semantic-models/AgentLog', () => ({ AgentLog: () => <div data-testid="agent-log" /> }));
+vi.mock('../../../../components/semantic-models/runs/RunProgressView', () => ({ RunProgressView: () => <div data-testid="run-view" /> }));
 
 const nameField = () => screen.getByRole('textbox', { name: /model name/i });
 const descriptionField = () => screen.getByRole('textbox', { name: /short description/i });
@@ -42,7 +42,7 @@ async function toNameRetried(over: Record<string, unknown>) {
 async function startRun(log: CatalogLog) {
   await goToGenerate();
   click('Start Agent');
-  await screen.findByTestId('agent-log');
+  await screen.findByTestId('run-view');
   return run(log);
 }
 
@@ -113,7 +113,7 @@ describe('the name', () => {
     await goToGenerate();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     click('Start Agent');
-    expect(await screen.findByTestId('agent-log')).toBeInTheDocument();
+    expect(await screen.findByTestId('run-view')).toBeInTheDocument();
   });
 
   it('after a 409 on submit the name shows as taken at once, until it changes', async () => {
