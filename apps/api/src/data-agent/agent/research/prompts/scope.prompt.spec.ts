@@ -1,5 +1,6 @@
 import {
   FIXED_INTERPRETATION_SENTENCE,
+  NO_PERIOD_SCOPE_RULE,
   buildResearchBriefPrompt,
   buildResearchScopePrompt,
   type ScopePromptInput,
@@ -49,5 +50,17 @@ describe.each([
     expect(without).not.toContain(FIXED_RULE);
     expect(without).toContain(ALTERNATIVES_RULE);
     expect(without).toContain('The user answered a clarification: the second');
+  });
+});
+
+describe.each([
+  ['tool loop', buildResearchScopePrompt],
+  ['brief', buildResearchBriefPrompt],
+])('the %s prompt and periods (#962)', (_name, build) => {
+  it('asks for a period only when the question states one', () => {
+    const prompt = build(input);
+    expect(prompt).toContain(NO_PERIOD_SCOPE_RULE);
+    expect(prompt).toContain('When the question names no period, do not add one');
+    expect(prompt).toContain('Never move a period to match the data.');
   });
 });

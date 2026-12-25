@@ -27,6 +27,8 @@ import { ResearchBudgetStopError } from './budget';
 import { resolveQuestion } from '../conversation/resolve-question';
 import type { ConversationMessage } from '../conversation/conversation-context';
 import { buildResearchGraph } from './graph';
+import { NO_PERIOD_ASSUMPTION } from '../utils/question-period';
+import type { FieldTimeRange } from '../../../ontologies/value-index/value-index.types';
 import { FIXED_INTERPRETATION_SENTENCE } from './prompts/scope.prompt';
 import { CONCEPT_TOOL_LIMIT_TEXT } from './tools';
 
@@ -234,6 +236,8 @@ function setup(options: {
   layer?: BusinessLayer;
   /** #848: the tool loop's client and its fallback; default the stub model, no fallback. */
   toolLlm?: { model: unknown; withoutReasoning: unknown };
+  /** #962: the stored date ranges of the concepts' time fields. */
+  timeRanges?: ResearchScopeDeps['timeRanges'];
 }) {
   const services = makeServices(options.starting, options.layer);
   const model = stubModel(options.turns ?? [], options.brief);
@@ -258,6 +262,7 @@ function setup(options: {
     slices: services.slices as never,
     search: services.search as never,
     limits: { maxConceptToolCalls: options.maxConceptToolCalls ?? 15, maxSubQuestions: options.maxSubQuestions ?? 8 },
+    ...(options.timeRanges ? { timeRanges: options.timeRanges } : {}),
   };
   return { node: createResearchScopeNode(deps), model, events, tracer, services };
 }
@@ -1001,5 +1006,176 @@ describe('a clarification is asked once (#961)', () => {
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
+  });
+});
+
+describe('a question that names no period (#962)', () => {
+  const TODAY = '2026-12-25';
+  const WINDOW = 'Use November 2026 as a recent complete comparison window because no period was specified; do not substitute a different period merely to match available data.';
+  const OTHER = 'Peers are the wells of the same field.';
+  const F1 = 'Which wells are underperforming?';
+  const invented = (over: Partial<ResearchBriefOutput> = {}) =>
+    brief({
+      concepts: [
+        { name: 'LineAmount', role: 'measure' },
+        { name: 'Region', role: 'entity' },
+      ],
+      timeScope: 'November 2026',
+      assumptions: [WINDOW, OTHER],
+      subQuestions: [{ id: 'sq1', text: 'Production per well', purpose: 'Answer', dependsOn: [], concepts: ['LineAmount', 'Region'] }],
+      ...over,
+    });
+  const stored = (min: string, max: string): FieldTimeRange[] => [{ dataset: 'orders', field: 'order_date', min, max, refreshedAt: '2026-12-24T03:00:00.000Z' }];
+  const scoped = (output: ResearchBriefOutput, timeRanges?: ResearchScopeDeps['timeRanges']) =>
+    setup({ starting: ['Region', 'LineAmount'], brief: output, ...(timeRanges ? { timeRanges } : {}) });
+
+  it('F1: the invented time scope and window assumption are removed, and the brief says all data is used', async () => {
+    const timeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+    const { node, events } = scoped(invented(), timeRanges);
+    const result = await node({ question: F1, today: TODAY });
+
+    expect(result.outcome).toBe('brief');
+    expect(result.periodDropped).toBe(true);
+    expect(result.brief!.timeScope).toBeNull();
+    expect(result.brief!.periodSource).toBe('none');
+    expect(result.brief!.assumptions).toEqual([OTHER, NO_PERIOD_ASSUMPTION]);
+    expect(events.find((e) => e.type === 'research_brief')!.brief).toEqual(result.brief);
+    // The data's coverage never picks a period for a question with no time words
+    expect(timeRanges).not.toHaveBeenCalled();
+  });
+
+  it('a brief that had no period is told so without periodDropped', async () => {
+    const { node } = scoped(invented({ timeScope: null, assumptions: [OTHER] }));
+    const result = await node({ question: F1, today: TODAY });
+    expect(result).not.toHaveProperty('periodDropped');
+    expect(result.brief).toMatchObject({ timeScope: null, periodSource: 'none', assumptions: [OTHER, NO_PERIOD_ASSUMPTION] });
+  });
+
+  it.each([
+    'Which wells underperformed last quarter?',
+    'Which wells underperformed last month?',
+    'Which wells underperform this year?',
+    'Which wells underperformed in October?',
+    'Which wells underperformed in Q3 2025?',
+  ])('a stated period is kept as the model wrote it: %j', async (question) => {
+    const timeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+    const { node } = scoped(invented(), timeRanges);
+    const result = await node({ question, today: TODAY });
+
+    expect(result.brief!.timeScope).toBe('November 2026');
+    expect(result.brief!.assumptions).toEqual([WINDOW, OTHER]);
+    expect(result.brief).not.toHaveProperty('periodSource');
+    expect(result).not.toHaveProperty('periodDropped');
+    expect(timeRanges).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the original question before a clarification', { question: F1, searchText: 'Which wells underperformed last quarter?' }],
+    ['the conversation', { question: F1, conversationContext: '## Previous turn\nQuestion: production per well in 2025' }],
+    ['a saved preference', { question: F1, userPreferences: [{ key: 'reporting period', value: 'last quarter' }] }],
+  ])('a period stated in %s keeps the time scope', async (_name, input) => {
+    const { node } = scoped(invented());
+    const result = await node({ today: TODAY, ...input });
+    expect(result.brief!.timeScope).toBe('November 2026');
+    expect(result.brief).not.toHaveProperty('periodSource');
+    expect(result).not.toHaveProperty('periodDropped');
+  });
+
+  describe('a recency word', () => {
+    const question = 'Which wells underperformed recently?';
+
+    it('is read as the last complete month the data of the measure covers', async () => {
+      const timeRanges = jest.fn(async (_names: string[]) => stored('2023-01-02', '2026-05-31'));
+      const { node } = scoped(invented(), timeRanges);
+      const result = await node({ question, today: TODAY });
+
+      expect(timeRanges).toHaveBeenCalledTimes(1);
+      expect(timeRanges).toHaveBeenCalledWith(['LineAmount']);
+      expect(result.brief!.timeScope).toBe('May 2026 (2026-05-01 to 2026-05-31)');
+      expect(result.brief!.periodSource).toBe('data');
+      expect(result.brief!.assumptions).toEqual([OTHER, 'Recently was read as May 2026, the last complete month the data covers.']);
+      expect(result.periodDropped).toBe(true);
+    });
+
+    it('takes the dates of every concept of the brief when the measure has none', async () => {
+      const timeRanges = jest.fn(async (names: string[]) => (names.includes('Region') ? stored('2023-01-02', '2026-06-17') : []));
+      const { node } = scoped(invented({ timeScope: null, assumptions: [] }), timeRanges);
+      const result = await node({ question, today: TODAY });
+
+      expect(timeRanges.mock.calls.map((c) => c[0])).toEqual([['LineAmount'], ['LineAmount', 'Region']]);
+      expect(result.brief!.timeScope).toBe('May 2026 (2026-05-01 to 2026-05-31)');
+      expect(result).not.toHaveProperty('periodDropped');
+    });
+
+    it.each([
+      ['no stored range', jest.fn(async () => [] as FieldTimeRange[])],
+      ['no range reader', undefined],
+      ['a failed read', jest.fn(async (): Promise<FieldTimeRange[]> => { throw new Error('SECRET 2026-05-31'); })],
+    ])('with %s uses all the data and says the word could not be read', async (_name, timeRanges) => {
+      const { node } = scoped(invented(), timeRanges);
+      const result = await node({ question, today: TODAY });
+
+      expect(result.outcome).toBe('brief');
+      expect(result.brief!.timeScope).toBeNull();
+      expect(result.brief!.periodSource).toBe('none');
+      expect(result.brief!.assumptions).toEqual([
+        OTHER,
+        'Recently could not be read as a period, because the dates the data covers are not known; all available data is used.',
+      ]);
+    });
+
+    it.each([
+      ['read', jest.fn(async () => stored('2023-01-02', '2026-05-17'))],
+      ['read failure', jest.fn(async (): Promise<FieldTimeRange[]> => { throw new Error('range 2023-01-02 to 2026-05-17'); })],
+    ])('logs no date of the ranges (%s)', async (_name, timeRanges) => {
+      const logs: string[] = [];
+      const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+        jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logs.push(JSON.stringify(args))),
+      );
+      try {
+        const { node } = scoped(invented(), timeRanges);
+        await node({ question, today: TODAY });
+
+        expect(timeRanges).toHaveBeenCalled();
+        const written = logs.join('\n');
+        expect(written).toContain('periodSource=');
+        expect(written).toContain('periodDropped=true');
+        expect(written).not.toMatch(/2023-01-02|2026-05-17|2026-04-01|2026-04-30|April 2026/);
+      } finally {
+        spies.forEach((s) => s.mockRestore());
+      }
+    });
+  });
+
+  it('the graph reads the ranges through the grounding service of the run', async () => {
+    const services = makeServices(['LineAmount', 'Region']);
+    const model = stubModel([], invented());
+    const loadConceptTimeRanges = jest.fn(async () => stored('2023-01-02', '2026-05-31'));
+    const investigate = jest.fn(async (input: any) => ({
+      research: { findingsRaw: [], located: [], reflections: [], brief: input.brief, droppedSubQuestions: [], stoppedBy: null },
+      caveats: [],
+      durationMs: 1,
+    }));
+    const report = jest.fn(async () => ({
+      report: { findings: [], unanswered: [] },
+      evidence: null,
+      caveats: [],
+      cannotAnswer: null,
+      tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      llmCalls: 0,
+      durationMs: 0,
+    }));
+    const graph = buildResearchGraph({
+      graph: { llm: model.llm, structuredLlm: model.llm, emit: () => undefined, tracer: new DataAgentTracer('msg-1', 'openai', 'test-model', 0, () => undefined), ontologyId: ONTOLOGY, connectionId: 'conn-1', databaseType: 'postgresql', discoveryService: {} } as any,
+      limits: { maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, maxParallel: 1, budgetUsd: 2, intermediateRowCap: 10000 },
+      business: services as any,
+      grounding: { loadConceptTimeRanges } as any,
+      stages: { investigate: investigate as any, corroborate: (async () => ({ findings: [], corroboration: [] })) as any, report: report as any },
+    });
+    const out = await graph.invoke({ question: 'Which wells underperformed recently?', chatId: 'c-1', messageId: 'm-1', userId: 'u-1', userPreferences: [], ontologyDatasetNames: [] });
+
+    expect(loadConceptTimeRanges).toHaveBeenCalledWith(ONTOLOGY, ['LineAmount']);
+    expect(out.brief!.periodSource).toBe('data');
+    expect(out.scope.periodDropped).toBe(true);
   });
 });

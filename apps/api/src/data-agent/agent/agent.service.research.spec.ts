@@ -407,6 +407,12 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.research.scope).toEqual({ clarificationResolved: 'ordinal' });
   });
 
+  it('records a removed period at metadata.research.scope.periodDropped (#962)', async () => {
+    invoke.mockResolvedValueOnce(runResult({ scope: { ...runResult().scope, periodDropped: true } }));
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].research.scope).toEqual({ periodDropped: true });
+  });
+
   it('gives the graph no reading for a new question, and keeps both scope details (#961)', async () => {
     const scope = { ...runResult().scope, clarificationResolved: 'repeated', toolsUnavailable: { code: 'model_error' } };
     invoke.mockResolvedValueOnce(runResult({ scope }));

@@ -2,6 +2,7 @@
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ResearchBudget } from './budget';
 import { createResearchInvestigateNode } from './investigate.node';
+import { DATA_PERIOD_INVESTIGATE_NOTE, NO_PERIOD_INVESTIGATE_LINE } from './prompts/investigate.prompt';
 import { runSubQuestion, type SubRunResult } from './sub-run';
 import { runSubQuestionWithTools } from './tool-sub-run';
 import type { ResearchBrief, ResearchLimits, ResearchSubQuestion } from './types';
@@ -35,7 +36,7 @@ const sources = {
   },
 };
 
-async function run(subQuestions: ResearchSubQuestion[], over: { mode?: 'tools' | 'pipeline' | null; located?: string[]; sources?: boolean; grounding?: boolean } = {}) {
+async function run(subQuestions: ResearchSubQuestion[], over: { mode?: 'tools' | 'pipeline' | null; located?: string[]; sources?: boolean; grounding?: boolean; brief?: Partial<ResearchBrief> } = {}) {
   const located = over.located ?? ['orders'];
   const limits: ResearchLimits = {
     maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, maxParallel: 1, budgetUsd: 2, intermediateRowCap: 10000,
@@ -55,7 +56,7 @@ async function run(subQuestions: ResearchSubQuestion[], over: { mode?: 'tools' |
         pack: { datasets: located.map((name) => ({ name })), relationships: [], metrics: [] },
       }) as never,
   });
-  const brief = { interpretation: 'i', concepts: [], population: null, timeScope: null, subQuestions, noData: [], assumptions: [], dropped: { concepts: 0, subQuestions: 0 }, toolCalls: 0 } as unknown as ResearchBrief;
+  const brief = { interpretation: 'i', concepts: [], population: null, timeScope: null, subQuestions, noData: [], assumptions: [], dropped: { concepts: 0, subQuestions: 0 }, toolCalls: 0, ...over.brief } as unknown as ResearchBrief;
   return (await node({ brief, chatId: 'c', messageId: 'm', userId: 'u', userPreferences: [], ontologyDatasetNames: [] })).research.findingsRaw;
 }
 
@@ -113,5 +114,32 @@ describe('investigate node: the sub-run of a sub-question (#859)', () => {
   ] as const)('ends %s (%s)', async (outcome, reason, over) => {
     loop.mockResolvedValue(result({ ...nothing, investigation: TOOLS, ...(over as Partial<SubRunResult>) }));
     expect((await run([sq('sq1')]))[0]).toMatchObject({ outcome, reason, investigation: TOOLS });
+  });
+});
+
+describe('investigate node: a period the question did not state (#962)', () => {
+  const none = { periodSource: 'none' as const, timeScope: null };
+  const data = { periodSource: 'data' as const, timeScope: 'May 2026 (2026-05-01 to 2026-05-31)' };
+
+  it.each([
+    ['none', none, [NO_PERIOD_INVESTIGATE_LINE]],
+    ['data', data, [`Time scope: ${data.timeScope}`, DATA_PERIOD_INVESTIGATE_NOTE]],
+  ])('the pipeline is told (periodSource %s): the flag and the line in its context', async (_name, brief, lines) => {
+    await run([sq('sq1')], { mode: 'pipeline', brief });
+    const deps = pipeline.mock.calls[0][2];
+    expect(deps.periodFromQuestion).toBe(false);
+    for (const line of lines) expect(deps.conversationContext).toContain(line);
+  });
+
+  it('the loop gets the flag and the brief', async () => {
+    await run([sq('sq1')], { brief: none });
+    expect(loop.mock.calls[0][2]).toMatchObject({ periodFromQuestion: false, brief: { periodSource: 'none' } });
+  });
+
+  it.each([['pipeline'], ['tools']] as const)('a stated period adds nothing (%s)', async (mode) => {
+    await run([sq('sq1')], { mode, brief: { timeScope: 'last quarter' } });
+    const deps = (mode === 'tools' ? loop.mock.calls[0][2] : pipeline.mock.calls[0][2]) as unknown as Record<string, unknown>;
+    expect(deps).not.toHaveProperty('periodFromQuestion');
+    expect(String(deps.conversationContext ?? '')).not.toContain('Time scope');
   });
 });
