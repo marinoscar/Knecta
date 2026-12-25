@@ -1251,7 +1251,12 @@ export class DataAgentAgentService {
   /** `metadata.research` of a run (never result rows). */
   private researchMetadata(run: ResearchRunResult, limits: ResearchLimits): MessageResearchMetadata {
     const { maxParallel: _maxParallel, ...stored } = limits;
-    const subQuestions = run.findingsRaw.flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []));
+    // In the order of the plan: they run in parallel, so `findingsRaw` is in the order they ended; one the plan lacks goes last
+    const planned = (run.brief?.subQuestions ?? []).map((sq) => sq.id);
+    const place = (id: string) => (planned.includes(id) ? planned.indexOf(id) : planned.length);
+    const subQuestions = run.findingsRaw
+      .flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []))
+      .sort((a, b) => place(a.subQuestionId) - place(b.subQuestionId));
     return {
       brief: run.brief,
       located: run.located,

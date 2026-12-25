@@ -301,6 +301,17 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     );
   });
 
+  it('lists the investigations in the order of the plan, not in the order the parallel sub-questions ended (#859)', async () => {
+    const investigation = { mode: 'tools', toolCalls: 1, retrieves: 0, probes: 0, submits: 1, rejected: [] };
+    const ended = ['sq3', 'sq9', 'sq2', 'sq1'].map((subQuestionId) => ({ subQuestionId, findingId: `f-${subQuestionId}`, outcome: 'answered', investigation }));
+    const base = runResult();
+    const brief = { ...base.brief, subQuestions: ['sq1', 'sq2', 'sq3'].map((id) => ({ id, text: id, purpose: 'p', dependsOn: [] })) };
+    invoke.mockResolvedValueOnce(runResult({ brief, findingsRaw: ended }));
+    await run('deep_research');
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.subQuestions.map((s: any) => s.subQuestionId)).toEqual(['sq1', 'sq2', 'sq3', 'sq9']);
+  });
+
   it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {
     invoke.mockResolvedValueOnce(
       runResult({ report: { ...runResult().report, report: { ...report, stoppedBy: 'maxQueries' } } }),
