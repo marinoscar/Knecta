@@ -12,6 +12,8 @@ import { ListSuitesQueryDto } from './own-ontology/list-suites-query.dto';
 import { generateSemanticsSchema, restoreSuiteSchema } from './suites/dto/generated.dto';
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { BenchmarkSuiteDetailSchema, BenchmarkSuiteSchema, GeneratedSemanticsRemovedSchema, GeneratedSemanticsSchema, GeneratedSemanticsStartedSchema, SuiteChangesSchema, SuiteInstallStatusSchema, SuiteQuestionsSchema, SuiteUninstalledSchema } from './benchmarks.responses';
 
 /** An optional JSON body: absent is `{}`; anything else must match the schema (400 otherwise). */
 function optionalBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S> {
@@ -30,6 +32,7 @@ function optionalBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S
  * and rebuild the value index as the signed-in user).
  */
 @ApiTag('BENCHMARK_SUITES')
+@ApiResponse({ status: 400, description: 'The key, the query or the body is not valid' })
 @Controller('benchmarks/suites')
 export class BenchmarkSuitesController {
   constructor(
@@ -46,7 +49,7 @@ export class BenchmarkSuitesController {
       'Built-in suites (kind built_in) with install status and factory or modified state, then, for a caller who also has ontologies:read, one entry per ready ontology (kind ontology, key ontology:<id>): its active verified query count, minVerifiedQueries (5), available (true from 5 up), state (available, too_few_verified_queries, ontology_out_of_date), version (hash of the active queries) and dataAgentEnabled. Never a question or SQL. kind narrows the list.',
   })
   @ApiQuery({ name: 'kind', required: false, enum: ['built_in', 'ontology'] })
-  @ApiResponse({ status: 200, description: 'Built-in suites, then ontology suites' })
+  @ApiData(BenchmarkSuiteSchema.array(), { description: 'Built-in suites, then ontology suites' })
   async list(@Query() query: ListSuitesQueryDto, @CurrentUser() user: RequestUser) {
     const builtIn = query.kind === 'ontology' ? [] : await this.service.list();
     const canReadOntologies = user.permissions.includes(PERMISSIONS.ONTOLOGIES_READ);
@@ -62,7 +65,7 @@ export class BenchmarkSuitesController {
       'state is not_installed, installing, reloading, restoring, failed, factory or modified. A failed install carries errorMessage and, when a database privilege is missing, adminSql: the SQL a PostgreSQL administrator runs before Retry. Value index figures are counts only.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: 'Suite detail' })
+  @ApiData(BenchmarkSuiteDetailSchema, { description: 'Suite detail' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   async get(@Param() params: SuiteKeyParamDto) {
     return this.service.get(params.key);
@@ -76,7 +79,7 @@ export class BenchmarkSuitesController {
       'One entry per differing model property, dataset, field, relationship, metric or verified example: kind, name, change (added, removed, changed), factory value and current value. ontologyOutOfDate is true when the semantic model changed after the last ontology build (reason model_changed) or the build did not record its model (build_not_recorded).',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: '{ key, state, ontologyOutOfDate, ontologyOutOfDateReason, changes[] }' })
+  @ApiData(SuiteChangesSchema, { description: '{ key, state, ontologyOutOfDate, ontologyOutOfDateReason, changes[] }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   async changes(@Param() params: SuiteKeyParamDto) {
     return this.service.changes(params.key);
@@ -86,7 +89,7 @@ export class BenchmarkSuitesController {
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
   @ApiOperation({ summary: 'List the questions of a suite', description: 'Each question with its category and reference SQL.' })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: '{ key, version, categories, total, questions[] }' })
+  @ApiData(SuiteQuestionsSchema, { description: '{ key, version, categories, total, questions[] }' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   async questions(@Param() params: SuiteKeyParamDto) {
     return this.service.questions(params.key);
@@ -101,7 +104,7 @@ export class BenchmarkSuitesController {
       'Creates the suite database, its read-only login and connection, the gold semantic model, the ontology (switched off in the Data Agent), the value index and the verified examples. Poll GET /api/benchmarks/suites/:key. Idempotent: a ready install is left unchanged; a failed one is retried. Audited as benchmark.suite_installed. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({ status: 409, description: 'The suite is busy (SUITE_BUSY)' })
@@ -117,7 +120,7 @@ export class BenchmarkSuitesController {
     description: 'Reloads schema and data, records the data fingerprint and rebuilds the value index. Semantics are not touched. Also needs `ontologies:write`.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is live (BENCHMARK_RUNNING) or the suite is busy (SUITE_BUSY)' })
@@ -135,7 +138,7 @@ export class BenchmarkSuitesController {
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { removeGenerated: { type: 'boolean' } } } })
-  @ApiResponse({ status: 202, description: '{ key, status, install }' })
+  @ApiData(SuiteInstallStatusSchema, { status: 202, description: '{ key, status, install }' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is queued or running (BENCHMARK_RUNNING), the suite is busy, or, with removeGenerated, someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is changed)' })
@@ -151,7 +154,7 @@ export class BenchmarkSuitesController {
       'Status (none, generating, ready, failed), the generated semantic model and ontology, the agent run with its tokens, the cost, whether it is stale (generated with other settings, suite version or data), and its score against the gold model: precision, recall and F1 for relationships, metrics and primary keys, with missed and extra elements. Never a warehouse value.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: 'Generated variant' })
+  @ApiData(GeneratedSemanticsSchema, { description: 'Generated variant' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   async getGenerated(@Param() params: SuiteKeyParamDto) {
     return this.generated.status(params.key);
@@ -167,7 +170,7 @@ export class BenchmarkSuitesController {
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { regenerate: { type: 'boolean' } } } })
-  @ApiResponse({ status: 202, description: 'Generated variant, with reused' })
+  @ApiData(GeneratedSemanticsStartedSchema, { status: 202, description: 'Generated variant, with reused' })
   @ApiResponse({ status: 403, description: 'Missing benchmarks:run or ontologies:write' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'Suite not ready (SUITE_NOT_READY), busy (SUITE_BUSY), version mismatch, or a benchmark is live (BENCHMARK_RUNNING)' })
@@ -182,7 +185,7 @@ export class BenchmarkSuitesController {
     description: 'Deletes the generated semantic model and its ontology (Neo4j graph included). Audited as benchmark.suite_generated_removed.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: '{ key, removed }' })
+  @ApiData(GeneratedSemanticsRemovedSchema, { description: '{ key, removed }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'Generating (SUITE_BUSY), a benchmark is live (BENCHMARK_RUNNING), or someone built another ontology on the generated model (SEMANTIC_MODEL_IN_USE; nothing is removed)' })
   async removeGenerated(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {
@@ -197,7 +200,7 @@ export class BenchmarkSuitesController {
       'Drops the suite database and its read-only login, deletes the connection, semantic model and ontology (Neo4j graph included), and the generated variant. Benchmark results are kept. Audited as benchmark.suite_uninstalled.',
   })
   @ApiParam({ name: 'key', type: String, example: 'knecta-fixture' })
-  @ApiResponse({ status: 200, description: '{ key, uninstalled: true }' })
+  @ApiData(SuiteUninstalledSchema, { description: '{ key, uninstalled: true }' })
   @ApiResponse({ status: 404, description: 'Unknown or not installed suite' })
   @ApiResponse({ status: 409, description: 'A benchmark on the suite is live, the suite is busy, another semantic model uses its connection (CONNECTION_IN_USE), or someone built another ontology on its model (SEMANTIC_MODEL_IN_USE); nothing is removed' })
   async uninstall(@Param() params: SuiteKeyParamDto, @CurrentUser() user: RequestUser) {

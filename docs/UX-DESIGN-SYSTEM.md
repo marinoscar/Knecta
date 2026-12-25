@@ -1658,7 +1658,7 @@ The send of a new question is owned by the screen: home creates the chat, then o
 
 ### 9.7 Auth pages (outside the shell)
 
-`AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. With password sign-in on, Login also has the email and password fields and a **Forgot password?** link, and `/forgot-password` and `/change-password` use the same card. No rail, no bottom bar.
+`AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. With password sign-in on, Login also has the email and password fields and a **Forgot password?** link, and `/forgot-password` and `/change-password` use the same card. No rail, no bottom bar. A refused Google or Microsoft sign-in comes back to the callback page with a fixed code, shown as a sentence: cancelled is an info `Alert`, expired a warning, anything else an error; the API's own messages (not authorized, for example) show as they are.
 
 The signed-in side of sign-in is two card pages inside the shell: **Sign-in and security** (`/settings/security`) and **Authentication** (`/admin/settings/authentication`). Behaviour: `docs/guides/PASSWORD-SIGN-IN.md`.
 
@@ -2368,6 +2368,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `login-wrong-password` | `/login` | desktop | light, dark |
 | `login-locked` | `/login` | desktop, phone | dark |
 | `login-password-changed` | `/login?passwordChanged=1` | desktop | dark |
+| `sign-in-cancelled` | `/auth/callback?error=sign_in_cancelled` | desktop, phone | light, dark |
+| `sign-in-expired` | `/auth/callback?error=sign_in_expired` | phone | dark |
 | `forgot-password` | `/forgot-password` | desktop, phone | light, dark |
 | `change-password` | `/change-password` | desktop, phone | light, dark |
 | `device-activate` | `/activate?code=KNCT-7Q4M` (approve or deny a device) | desktop, phone | dark |

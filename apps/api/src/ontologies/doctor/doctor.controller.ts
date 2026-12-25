@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -21,6 +21,9 @@ import {
   StartDoctorRunDto,
 } from './dto/doctor.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
+import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunDetailSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorScheduleSchema } from './doctor.responses';
+
 
 /** Exports per user per window (in memory, per process). */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
@@ -55,7 +58,7 @@ export class DoctorController {
       '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The overview' })
+  @ApiData(DoctorOverviewSchema, { description: 'The overview' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async overview(@Param('id', ParseUUIDPipe) id: string) {
@@ -71,7 +74,7 @@ export class DoctorController {
       '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTimeUtc, fullWeekday, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings (UTC; weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. `emailAvailable` is false when the deployment cannot send an email; `emailEnabled` then has no effect. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The schedule' })
+  @ApiData(DoctorScheduleSchema, { description: 'The schedule' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getSchedule(@Param('id', ParseUUIDPipe) id: string) {
@@ -86,7 +89,7 @@ export class DoctorController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody({ type: DoctorScheduleDto })
-  @ApiResponse({ status: 200, description: 'The schedule after the change' })
+  @ApiData(DoctorScheduleSchema, { description: 'The schedule after the change' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -104,7 +107,7 @@ export class DoctorController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { tier: { type: 'string', enum: ['quick', 'full'], default: 'quick' } } } })
-  @ApiResponse({ status: 202, description: '`{ runId, status: "queued" }`' })
+  @ApiData(DoctorRunStartedSchema, { status: 202, description: '`{ runId, status: "queued" }`' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write, or DOCTOR_DISABLED: switched off in system settings' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -123,7 +126,7 @@ export class DoctorController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
-  @ApiResponse({ status: 200, description: '`{ items, total, page, pageSize }`' })
+  @ApiData(DoctorRunPageSchema, { description: '`{ items, total, page, pageSize }`' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async listRuns(@Param('id', ParseUUIDPipe) id: string, @Query() query: DoctorRunsQueryDto) {
@@ -135,7 +138,7 @@ export class DoctorController {
   @ApiOperation({ summary: 'Get a check-up', description: 'Requires ontologies:read.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The run; `progress` is null once it has ended' })
+  @ApiData(DoctorRunDetailSchema, { description: 'The run; `progress` is null once it has ended' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(@Param('id', ParseUUIDPipe) id: string, @Param('runId', ParseUUIDPipe) runId: string) {
@@ -151,7 +154,7 @@ export class DoctorController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: '`{ runId, status: "cancelling" }`' })
+  @ApiData(DoctorRunCancellingSchema, { status: 202, description: '`{ runId, status: "cancelling" }`' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   @ApiResponse({ status: 409, description: 'DOCTOR_NOT_LIVE: the run has already ended' })
@@ -174,7 +177,7 @@ export class DoctorController {
   @ApiQuery({ name: 'acknowledged', required: false, enum: ['true', 'false'], description: 'Only the acknowledged findings, or only the others' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
-  @ApiResponse({ status: 200, description: '`{ items, total, page, pageSize, counts, groups }`' })
+  @ApiData(DoctorFindingPageSchema, { description: '`{ items, total, page, pageSize, counts, groups }`' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async listFindings(
@@ -196,7 +199,7 @@ export class DoctorController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiParam({ name: 'findingId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The finding' })
+  @ApiData(DoctorFindingDetailSchema, { description: 'The finding' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run or finding not found' })
   async getFinding(
@@ -218,8 +221,7 @@ export class DoctorController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiQuery({ name: 'format', required: false, enum: DOCTOR_EXPORT_FORMATS, description: 'Default json' })
-  @ApiProduces('application/json', 'text/markdown')
-  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiDownload({ 'application/json': openObject('A knecta.doctor.report/v1 document. Its JSON Schema is docs/specs/schemas/doctor-report-v1.schema.json in the repository.'), 'text/markdown': null }, { description: 'The file' })
   @ApiResponse({ status: 400, description: 'Unknown format' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
@@ -256,7 +258,7 @@ export class DoctorController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'fingerprint', type: String, description: 'The `fingerprint` of the finding (64 hex characters)' })
   @ApiBody({ schema: { type: 'object', required: ['days'], properties: { days: { type: 'integer', minimum: 1, maximum: 30 } } } })
-  @ApiResponse({ status: 200, description: '`{ fingerprint, until }`' })
+  @ApiData(DoctorAcknowledgementSchema, { description: '`{ fingerprint, until }`' })
   @ApiResponse({ status: 400, description: '`days` is not a whole number from 1 to 30' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or its latest completed run has no such finding' })
