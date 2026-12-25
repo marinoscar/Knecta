@@ -577,7 +577,7 @@ erDiagram
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
 | `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
-| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users (see "Diagnostics downloads") | ✅ | ❌ | ❌ |
+| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users, and read every user's answers and questions (see "Diagnostics downloads" and "Answers") | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
@@ -1159,6 +1159,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Ontology deletion (`ontology.deletion_started`, `.deletion_stopped` with step and code, `.deletion_continued` with step, and `ontology.deleted` with the name and the items deleted per step; never a chat title, question, description, person's name or value)
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
+- Answers reads (`data_agent.answers_listed`, `data_agent.answer_viewed`), with ids, filters, page numbers and counts only (see "Answers")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
 
@@ -1692,7 +1693,7 @@ A verified query is a saved question and SQL pair that the Data Agent shows to t
 Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`). The rating, reason and optional comment (at most 1,000 characters) are stored in `data_agent_answer_feedback`, one row per message and user, deleted with the message, chat, ontology or user.
 
 - **Who writes it.** Only the chat's owner, with `data_agent:write`, through `PUT` and `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback`. Another user's chat answers 404. Benchmark trial chats take no feedback (409).
-- **Who reads it.** The owner sees their own feedback on their messages. The review queue (`GET /api/ontologies/:id/answer-feedback`) and the review status (`PATCH .../:feedbackId`) need `ontologies:write`. **A reviewer sees the question, the final SQL, an evidence summary, the rating, the reason and the comment of answers other people received on that ontology**, and the display name of who left the feedback. They see this because they administer the ontology: they can already read and change its verified queries and business layer, which shape every answer on it. A Viewer cannot open the queue. Benchmark trial chats are never listed.
+- **Who reads it.** The owner sees their own feedback on their messages. The review queue (`GET /api/ontologies/:id/answer-feedback`) and the review status (`PATCH .../:feedbackId`) need `ontologies:write`. **A reviewer sees the question, the final SQL, an evidence summary, the rating, the reason and the comment of answers other people received on that ontology**, and the display name of who left the feedback. They see this because they administer the ontology: they can already read and change its verified queries and business layer, which shape every answer on it. A Viewer cannot open the queue. Benchmark trial chats are never listed. An administrator with `data_agent:diagnostics` also reads feedback, with its comment, through the [Answers](#answers) routes.
 - **No automatic change.** Feedback is a signal. Nothing creates a verified query from it: "Save as verified query" opens the existing verified-query dialog prefilled, and the reviewer saves it through `POST /api/ontologies/:id/verified-queries` with the same validation as any other. `apps/api/test/architecture/verified-queries.spec.ts` is unchanged, and `apps/api/test/architecture/answer-feedback.spec.ts` checks that only the feedback service writes the table, that the feedback code never touches verified queries, and that no MCP, OAuth or job code reaches it. No MCP tool reads or writes feedback.
 - **Audited with ids only.** `data_agent.feedback_recorded` (ids, the rating, whether a review was asked), `data_agent.feedback_removed` (ids) and `data_agent.feedback_reviewed` (ids, old and new review status). Never the comment, the question, SQL or a value.
 
@@ -1706,6 +1707,19 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Retention exemption.** `keepTraces` keeps the answer's traces, which can hold data values, past `retentionDays`. It is off by default, set per answer, audited when it changes, and reversible (turn it off or remove the review). Deleting the chat still removes everything.
 - **In diagnostics.** A bundle has a `review` section with no person. `full` holds the SQL and note as written, so the owner of the chat can read them in their own download. `shareable` keeps the cause, the outcome, dataset and concept names, `tracesKept` and `reviewedAt`, replaces the SQL's literals and omits the note.
 - **Never logged or audited:** the note, the SQL, a name, the question or a check message. Audit meta holds ids, the cause and outcome codes, counts and booleans.
+
+### Answers
+
+`GET /api/ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` (ANS.2, `apps/api/src/data-agent/answers/`; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). A web session or a personal access token may use them.
+
+- **What an administrator sees.** With `data_agent:diagnostics`: every user's question text, display name (never an email), outcome, rating, model, tokens and duration, and for one answer its content and metadata (which hold SQL and result rows as stored), the feedback comments, the answer review and the conversation's other questions.
+- **What a reviewer sees.** With `ontologies:write` only: one answer, when it has feedback or a review (else 403), with the same content, metadata, comments and review as an administrator. This is more than the review queue shows. Of its chat they see only the answers that have feedback or a review. The other questions of that chat are not returned. No list and no summary.
+- **The switch.** `dataAgent.diagnostics.enabled` off closes the administrator's path: the list, the summary and one answer answer 404. A reviewer keeps the access above, so the ontology's Review tab keeps working. A caller with both permissions is then treated as a reviewer, and gets 404 for an answer without feedback or a review.
+- **Never returned.** Benchmark trial chats and answers still being written.
+- **Limits.** 120 lists, 120 summaries and 20 opened answers per user per minute (429, in memory, per API process).
+- **Audited with ids only.** `data_agent.answers_listed`: `ontologyId`, `filters` (codes, ids, times and a model name without spaces), `page`, `pageSize`, `count`, `total`. `data_agent.answer_viewed`: `ontologyId`, `chatId`, `messageId`. The summary is not audited. No question, comment, SQL, answer or value is ever logged or audited. A failed audit write never fails the request.
+- **No MCP, no share view.** `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` forbids `src/mcp` importing the Answers code.
+- **Writes nothing** but its audit rows. A verified query is still created only through the verified-query endpoints.
 
 ### Answer audit
 
@@ -1729,6 +1743,7 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
   - No part of either is free text copied from a message, so a value quoted in an error or printed in a prompt is not carried over. Lengths and names still say something about the data.
   - Categories also appear for older messages, because they are derived at download time. First-attempt errors exist only for answers given after #544 shipped; they are stored without their text.
 - **Limits.** 20 downloads per user per minute across both routes. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **Question text.** The [Answers](#answers) routes return it to administrators and, for an answer with feedback or a review, to reviewers.
 - **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
 - **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 
