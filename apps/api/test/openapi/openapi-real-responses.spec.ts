@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
@@ -12,6 +13,14 @@ import { resetPrismaMock } from '../mocks/prisma.mock';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
 const OTHER = '123e4567-e89b-42d3-a456-426614174999';
+
+/** A row of a job that a process holds: every job column of its table is set (#874). */
+function heldRow(model: Parameters<typeof prismaRow>[0], values: Record<string, unknown> = {}) {
+  const row = prismaRow(model, values);
+  const held = JOB_COLUMNS.filter((column) => column in row);
+  if (held.length === 0) throw new Error(`${model} has no job column`);
+  return { ...row, ...Object.fromEntries(held.map((column) => [column, column === 'claimToken' ? OTHER : new Date()])) };
+}
 
 /**
  * What the API sends, compared strictly with the API reference: a missing
@@ -102,7 +111,7 @@ describe('Real responses match the API reference', () => {
       db.semanticModel.findUnique.mockResolvedValue(model());
       db.semanticModelSource.findMany.mockResolvedValue([source()]);
       db.dataConnection.findMany.mockResolvedValue([connection()]);
-      db.semanticModelRun.findMany.mockResolvedValue([prismaRow('SemanticModelRun', { semanticModelId: ID })]);
+      db.semanticModelRun.findMany.mockResolvedValue([heldRow('SemanticModelRun', { semanticModelId: ID })]);
       expect((await matches('get', '/api/semantic-models/{id}/runs', 200, { params: { id: ID } })).data).toHaveLength(1);
     });
 
@@ -115,7 +124,7 @@ describe('Real responses match the API reference', () => {
   describe('ontologies', () => {
     beforeEach(() => {
       db.ontologyBuild.findMany.mockResolvedValue([
-        prismaRow('OntologyBuild', {
+        heldRow('OntologyBuild', {
           ontologyId: ID,
           status: 'running',
           steps: [{ key: 'load_graph', state: 'running', done: 1, total: 3, errorCode: null }],
@@ -144,7 +153,7 @@ describe('Real responses match the API reference', () => {
 
   describe('Data Agent chats', () => {
     const chat = () => prismaRow('DataChat', { id: ID, ownerId: admin.id, ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: true } });
-    const message = (values: object) => prismaRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });
+    const message = (values: object) => heldRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });
 
     it('list', async () => {
       db.dataChat.findMany.mockResolvedValue([{ ...chat(), messages: [{ status: 'complete', metadata: {} }] }]);
@@ -181,6 +190,15 @@ describe('Real responses match the API reference', () => {
       expect(body.data.messages.map((m: any) => m.feedback?.rating)).toEqual([undefined, 'up', undefined]);
     });
 
+    it('a question sent, with its pending answer', async () => {
+      db.dataChat.findFirst.mockResolvedValue(chat());
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.dataChatMessage.create.mockImplementation(({ data }: any) => message(data));
+      db.$transaction.mockImplementation((writes: any) => Promise.all(writes));
+      const body = await matches('post', '/api/data-agent/chats/{id}/messages', 201, { params: { id: ID }, body: { content: 'How many orders?' } });
+      expect(body.data.assistantMessage.status).toBe('generating');
+    });
+
     it('unknown chat', async () => {
       db.dataChat.findFirst.mockResolvedValue(null);
       await matches('get', '/api/data-agent/chats/{id}', 404, { params: { id: OTHER } });
@@ -194,7 +212,7 @@ describe('Real responses match the API reference', () => {
 
   // Their services return loosely typed values, which the compiler cannot compare with the schema
   describe('responses the compiler cannot check', () => {
-    const run = () => prismaRow('SemanticModelRun', { id: ID, semanticModelId: ID, semanticModel: { id: ID, name: 'Sales' } });
+    const run = () => heldRow('SemanticModelRun', { id: ID, semanticModelId: ID, semanticModel: { id: ID, name: 'Sales' } });
     const provider = () => prismaRow('LlmProvider', { id: ID, type: 'openai', encryptedConfig: 'SECRET', createdByUser: null, updatedByUser: null });
     const dataImport = () => prismaRow('DataImport', { id: ID, sourceFileType: 'csv', connection: null, _count: { runs: 0 } });
 
@@ -212,6 +230,15 @@ describe('Real responses match the API reference', () => {
     it('one run', async () => {
       db.semanticModelRun.findUnique.mockResolvedValue(run());
       await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } });
+      db.semanticModelRun.update.mockResolvedValue(run());
+      await matches('post', '/api/semantic-models/runs/{runId}/cancel', 201, { params: { runId: ID } });
+    });
+
+    it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {
+      db.semanticModel.findUnique.mockResolvedValue(model());
+      db.semanticModelRun.findFirst.mockResolvedValue({ id: ID, report: { outcome } });
+      const body = await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID } });
+      expect(body.data.lastRun.outcome).toBe(outcome);
     });
 
     it('LLM providers', async () => {
@@ -231,6 +258,26 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
       db.dataImport.update.mockResolvedValue(prismaRow('DataImport', { id: ID, sourceFileType: 'csv' }));
       await matches('patch', '/api/data-imports/{id}', 200, { params: { id: ID }, body: { name: 'New' } });
+    });
+
+    it('runs of a data import', async () => {
+      const importRun = () => heldRow('DataImportRun', { id: ID, importId: ID, progress: { phase: 'converting', tablesDone: 1, tablesTotal: 2, rowsDone: 10 } });
+      db.$transaction.mockImplementation((work: any) => work(db));
+      db.dataImport.findUnique.mockResolvedValue({ ...dataImport(), runs: [importRun()] });
+      const detail = await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
+      expect(detail.data.liveRun.id).toBe(ID);
+
+      db.dataImportRun.findMany.mockResolvedValue([importRun()]);
+      db.dataImportRun.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/data-imports/{id}/runs', 200, { params: { id: ID } })).data.items).toHaveLength(1);
+      db.dataImportRun.findUnique.mockResolvedValue(importRun());
+      await matches('get', '/api/data-imports/runs/{runId}', 200, { params: { runId: ID } });
+      db.dataImportRun.update.mockResolvedValue(importRun());
+      await matches('post', '/api/data-imports/runs/{runId}/cancel', 202, { params: { runId: ID } });
+      db.dataImport.findUnique.mockResolvedValue(dataImport());
+      db.dataImportRun.deleteMany.mockResolvedValue({ count: 0 });
+      db.dataImportRun.create.mockResolvedValue(importRun());
+      await matches('post', '/api/data-imports/runs', 201, { body: { importId: ID } });
     });
 
     it('connected apps', async () => {
@@ -279,6 +326,14 @@ describe('Real responses match the API reference', () => {
       const body = await matches('post', '/api/auth/device/token', 400, { body: { deviceCode: 'unknown' }, credential: {} });
       expect(body).toHaveProperty('error_description');
     });
+  });
+
+  it('documents no job column', () => {
+    const { components } = buildOpenApiDocument(context.app);
+    const named = Object.entries<any>(components!.schemas!).flatMap(([name, schema]) =>
+      JOB_COLUMNS.filter((column) => JSON.stringify(schema).includes(`"${column}"`)).map((column) => `${name}.${column}`),
+    );
+    expect(named).toEqual([]);
   });
 
   it('would report an extra field, a missing one and an undocumented status', () => {

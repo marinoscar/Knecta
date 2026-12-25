@@ -364,7 +364,8 @@ export const SemanticModelDetailSchema = component(
   'SemanticModelDetail',
   z.object({
     lastRun: z.object({
-      outcome: z.enum(['failed', 'completed', 'completed_with_warnings']).nullable(),
+      outcome: z.enum(['failed', 'completed', 'completed_with_warnings', 'interrupted', 'abandoned']).nullable()
+        .describe('`interrupted`: the API stopped while the run worked. `abandoned`: nobody started the run in time. Null: no report.'),
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
