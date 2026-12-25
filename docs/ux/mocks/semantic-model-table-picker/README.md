@@ -21,7 +21,7 @@ Screens 01 to 12 are a tablet (900 × 1180), 13 to 16 a phone (390 × 844). Desk
 
 ## Known simplifications
 
-- The New connection dialog shows only the PostgreSQL fields. The product reuses the real `ConnectionDialog`, which has more fields per type.
+- The New connection page shows only the PostgreSQL fields. The product uses the same fields as the connection form of the Connections page, which has more per type.
 - "Next" ends the mock with a note, because steps 2 and 3 do not change.
 
 ## Screens
@@ -36,14 +36,14 @@ Screens 01 to 12 are a tablet (900 × 1180), 13 to 16 a phone (390 × 844). Desk
 | [06-second-source](06-second-source.png) | Tables of a second source |
 | [07-review-selection](07-review-selection.png) | The selected tables, with remove and clear |
 | [08-find-across-sources](08-find-across-sources.png) | Find a table in every source |
-| [09-new-connection](09-new-connection.png) | New connection, tested |
+| [09-new-connection](09-new-connection.png) | New connection on its own page, tested |
 | [10-connection-added](10-connection-added.png) | The new connection's databases |
 | [11-problem-states](11-problem-states.png) | A failed test and a source that cannot be listed |
 | [12-no-connections](12-no-connections.png) | No connections yet |
 | [13-phone-sources](13-phone-sources.png) | Phone: sources |
 | [14-phone-tables](14-phone-tables.png) | Phone: tables |
 | [15-phone-review](15-phone-review.png) | Phone: the selected tables |
-| [16-phone-new-connection](16-phone-new-connection.png) | Phone: new connection |
+| [16-phone-new-connection](16-phone-new-connection.png) | Phone: the New connection page |
 
 The screens come in four groups: one source (01 to 04), several sources (05 to 08), new connection and problem states (09 to 12), and phone (13 to 16).
 
@@ -97,13 +97,13 @@ Several sources. A table name typed on the sources screen lists the matches from
 
 ## 09-new-connection
 
-New connection. The dialog filled in and tested: "Connection successful. The login can read 3 databases." The database name is optional. The buttons are Cancel, Test connection, and Save and choose tables.
+New connection. It is a page of the Connections area, not a dialog over the wizard: "Connections / New", with "Back to New semantic model" at the top and a line that says the selection is kept ("5 tables from 1 source"). The form is filled in and tested: "Connection successful. The login can read 3 databases." The database name is optional. The buttons are Cancel, Test connection, and Save and choose tables.
 
 ![09-new-connection](09-new-connection.png)
 
 ## 10-connection-added
 
-New connection. After saving, the screen goes straight to the new connection's databases. A banner says it was saved and tested and the earlier selection is kept.
+New connection. After saving, the person is back in the wizard, on the new connection's databases. A banner says it was saved and tested and the earlier selection is kept.
 
 ![10-connection-added](10-connection-added.png)
 
@@ -139,6 +139,6 @@ Phone. The selected tables in a sheet above the bottom bar.
 
 ## 16-phone-new-connection
 
-Phone. The New connection dialog fills the screen in one column and scrolls. The image shows it down to the test result; the buttons are further down.
+Phone. The New connection page in one column. The image shows it down to the database name; the rest of the form, the test result and the buttons are further down.
 
 ![16-phone-new-connection](16-phone-new-connection.png)

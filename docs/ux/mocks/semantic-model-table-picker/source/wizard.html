@@ -178,12 +178,21 @@ input[type=checkbox]{width:22px;height:22px;accent-color:#6cb4e8;margin:0;flex-s
 </sc-if>
 
 <sc-if value="{{ showDialog }}" hint-placeholder-val="{{ false }}">
-<div style="position: absolute; inset: 0; background: rgba(4,8,16,0.74); display: flex; align-items: __DLGALIGN__; justify-content: center; z-index: 5">
-<div role="dialog" aria-labelledby="dlg-title" style="width: __DLGW__; box-sizing: border-box; max-height: 100%; overflow-y: auto; background: #141d2e; border: 1px solid #3a4a68; border-radius: 16px; padding: 24px __PX__px; display: flex; flex-direction: column; gap: 16px">
-<div style="display: flex; flex-direction: column; gap: 6px">
-<h2 id="dlg-title" style="margin: 0; font-size: 22px; font-weight: 600">New connection</h2>
-<div style="color: #a0aabb; line-height: 1.45">The same form as on the Connections page. After saving you go straight to its databases and tables, and keep what you already selected.</div>
+<div style="position: absolute; inset: 0; z-index: 5; background: #0b1220; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 12px; padding: 16px __PX__px; border-bottom: 1px solid #253047">
+<svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="#6cb4e8" stroke-width="3" stroke-linecap="round"><path d="M7 4v20M7 14l12-9M7 14l12 9"/><circle cx="7" cy="14" r="3" fill="#fb923c" stroke="none"/></svg>
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px">knecta</div>
+<div style="flex: 1"></div>
+<div style="color: #a0aabb; font-size: 14px; display: __WIDE__">Connections / New</div>
 </div>
+<div role="main" aria-labelledby="dlg-title" class="scroll" style="flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 20px __PX__px 28px __PX__px; display: flex; flex-direction: column; gap: 18px">
+<button class="tap" onClick="{{ closeDialog }}" style="align-self: flex-start; min-height: 44px; padding: 0 8px 0 0; background: transparent; color: #6cb4e8; border: 0; border-radius: 10px; font-weight: 600; display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6cb4e8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Back to New semantic model</button>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 id="dlg-title" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: __H1__px">New connection</h1>
+<div style="color: #a0aabb; line-height: 1.45">This is the Connections page, not a pop-up. After saving you return to New semantic model, on this connection's databases and tables.</div>
+</div>
+<sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}"><div role="status" style="display: flex; gap: 10px; align-items: center; padding: 12px 16px; border: 1px solid #3a4a68; background: #141d2e; border-radius: 10px; color: #e8edf5"><span style="min-width: 26px; height: 26px; padding: 0 6px; box-sizing: border-box; border-radius: 13px; background: #fb923c; color: #0b1220; font-weight: 600; display: grid; place-items: center">{{ count }}</span>Your selection is kept while you are here: {{ summary }}.</div></sc-if>
+<div style="box-sizing: border-box; background: #141d2e; border: 1px solid #253047; border-radius: 12px; padding: 20px __PX__px; display: flex; flex-direction: column; gap: 16px">
 <div style="display: grid; grid-template-columns: repeat(__COLS__, minmax(0, 1fr)); gap: 14px">
 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0; grid-column: 1 / -1"><label for="f-name" style="font-size: 13px; color: #a0aabb">Connection name</label><input id="f-name" type="text" value="{{ f.name }}" onChange="{{ setName }}"  style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"></div>
 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><label for="f-type" style="font-size: 13px; color: #a0aabb">Database type</label><select id="f-type" value="{{ f.type }}" onChange="{{ setType }}" style="height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid #3a4a68; background: #0b1220; color: #e8edf5; width: 100%; box-sizing: border-box"><option>PostgreSQL</option><option>MySQL</option><option>SQL Server</option><option>Snowflake</option><option>Databricks</option><option>S3</option><option>Azure Blob</option></select></div>
@@ -194,6 +203,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:#6cb4e8;margin:0;flex-s
 <button class="tap" onClick="{{ closeDialog }}" style="min-height: 48px; padding: 0 16px; background: transparent; color: #e8edf5; border: 0; border-radius: 10px">Cancel</button>
 <button class="tap" onClick="{{ testConn }}" style="min-height: 48px; padding: 0 16px; background: transparent; color: #6cb4e8; border: 1px solid #3a4a68; border-radius: 10px; font-weight: 600">Test connection</button>
 <button onClick="{{ saveConn }}" style="min-height: 48px; padding: 0 18px; background: #6cb4e8; color: #0b1220; border: 0; border-radius: 10px; font-weight: 600">Save and choose tables</button>
+</div>
 </div>
 </div>
 </div>
@@ -263,7 +273,7 @@ const FRAMES = [
   "id": "09-new-connection",
   "scene": "dialog",
   "size": "tablet",
-  "title": "9 \u00b7 New connection, tested"
+  "title": "9 \u00b7 New connection: its own page, tested"
  },
  {
   "id": "10-connection-added",
@@ -305,7 +315,7 @@ const FRAMES = [
   "id": "16-phone-new-connection",
   "scene": "dialog",
   "size": "phone",
-  "title": "16 \u00b7 Phone: new connection"
+  "title": "16 \u00b7 Phone: New connection page"
  }
 ];
 const SIZES = {"tablet": {"W": 900, "H": 1180, "PX": 32, "H1": 32, "WIDE": "block", "WIDEI": "inline", "COLS": 2, "NEXT": "Next: name and context", "DLGALIGN": "center", "DLGW": "620px"}, "phone": {"W": 390, "H": 844, "PX": 16, "H1": 26, "WIDE": "none", "WIDEI": "none", "COLS": 1, "NEXT": "Next", "DLGALIGN": "flex-end", "DLGW": "100%"}};
@@ -454,7 +464,7 @@ class Component extends DCLogic {
       showAdded: !!conn && st.added === conn.id, addedText: conn ? conn.name + ' was saved and tested. Your earlier selection is kept.' : '',
       count, summary: count ? (PHONE ? n(count, 'table', 'tables') : n(count, 'table', 'tables') + ' from ' + n(sources, 'source', 'sources')) : 'No tables yet', badgeBg: count ? '#fb923c' : '#a0aabb',
       showSheet: st.sheet, noSel: count === 0, nextDisabled: count === 0, nextBg: count ? '#6cb4e8' : '#253047', nextColor: count ? '#0b1220' : '#a0aabb',
-      showDialog: st.dialog, tested: st.tested, f: st.form,
+      showDialog: st.dialog, hasSel: Object.keys(st.sel).length > 0, tested: st.tested, f: st.form,
       setName: setF('name'), setType: setF('type'), setHost: setF('host'), setPort: setF('port'), setDb: setF('db'), setUser: setF('user'), setPass: setF('pass'),
       openDialog: () => this.setState({ dialog: true, tested: false, sheet: false }), closeDialog: () => this.setState({ dialog: false }), testConn: () => this.setState({ tested: true }),
       saveConn: () => { const f = this.state.form, id = 'new' + this.conns.length; const dbs = f.db.trim() ? [f.db.trim()] : ['ventas', 'inventario', 'postgres']; this.conns.push({ id, name: f.name.trim() || 'New connection', type: f.type, dbs, isNew: true, files: f.type === 'S3' || f.type === 'Azure Blob' });
