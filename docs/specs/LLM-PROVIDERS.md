@@ -583,7 +583,7 @@ Rules:
 
 ### Reasoning summaries and the call time limit (DA5.1)
 
-The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, reasoningSummary? }`. Without it the clients are built exactly as before.
+The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, maxOutputTokens?, reasoningSummary? }`. Without it the clients are built exactly as before.
 
 - **`maxRetries: 0`.** The Data Agent's tracer retries instead of the client, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is retried (429, 5xx, network and time-outs), so each retry can be announced (`llm_retry`).
 - **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long.
@@ -597,6 +597,21 @@ The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `Ch
 | Snowflake Cortex, Databricks | not requested | No reasoning summary parameter |
 
 The summary is shown as `llm_thinking` activity (throttled, latest 280 characters) and stored on the trace row (`llm_traces.reasoning_summary`). It is never logged or audited and never in a share. Its cost and latency effect has not been measured, which is why the switch defaults to off.
+
+### Output-token limit (DA6.1)
+
+`ChatClientOptions.maxOutputTokens` is the most output tokens of one call, reasoning tokens included. The Data Agent and the schema-only benchmark arm pass `dataAgent.llm.maxOutputTokens`; semantic model generation, suggestions, drafts and domain suggestions pass `semanticModel.llm.maxOutputTokens` (both 16,000 by default). `0` or absent sends none, as do the provider test and embeddings.
+
+| Provider | Field sent |
+|---|---|
+| OpenAI | `max_completion_tokens` (Chat Completions), `max_output_tokens` (Responses API) |
+| Azure OpenAI | `max_completion_tokens`; `max_tokens` for a model not known to reason on an API version before `2024-09-01`, which does not know the new name |
+| Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
+| Snowflake Cortex | `max_completion_tokens` (its Chat Completions API refuses `max_tokens`) |
+| Databricks | `max_tokens` |
+
+- **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it.
+- **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `ExplicitReasoningResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage.
 
 ### Type Aliases
 

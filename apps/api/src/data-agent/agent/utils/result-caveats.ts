@@ -134,6 +134,14 @@ export const ANSWER_REWRITTEN_CAVEAT = 'The answer text was regenerated because 
 export const ANSWER_FALLBACK_CAVEAT =
   'The answer text cited figures that did not match the result, so it was replaced with the result rows.';
 
+/** Caveat when the text of the answer was cut at the output-token limit (DA6.1). */
+export const ANSWER_CUT_CAVEAT = 'The answer was cut at the output limit.';
+
+/** `ANSWER_CUT_CAVEAT` when the call that wrote the shown text was cut. */
+export function outputLimitCaveats(trace: { outputLimit?: boolean } | null | undefined): string[] {
+  return trace?.outputLimit ? [ANSWER_CUT_CAVEAT] : [];
+}
+
 /**
  * Caveats from the answer numbers check (DA3.4): a rewritten or a fallback
  * answer is always stated; `ok` and `not_applicable` add nothing.

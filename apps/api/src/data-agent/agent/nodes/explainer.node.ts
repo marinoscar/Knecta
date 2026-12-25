@@ -8,7 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, outputLimitCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
 import { answeringPlan, answeringSteps, databaseTypeOfStep } from '../utils/step-engine';
 import { isSourceRefusal } from '../utils/source-routing';
 import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
@@ -64,27 +64,27 @@ export function createExplainerNode(
     purpose: string,
     messages: BaseMessage[],
     model: any = invoker,
-  ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number } }> => {
+  ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number }; cutCaveats: string[] }> => {
     if (typeof model.stream === 'function') {
       try {
-        const { response, text } = await tracer.traceStream(
+        const { response, text, trace } = await tracer.traceStream(
           { phase: 'explainer', purpose, structuredOutput: false },
           messages,
           // DA5.1: the attempt's abort signal when a call time limit applies
           (o?: { signal?: AbortSignal }) => (o?.signal ? model.stream(messages, { signal: o.signal }) : model.stream(messages)),
           (delta) => emit({ type: 'message_chunk', content: delta }),
         );
-        return { narrative: text, tokens: extractTokenUsage(response) };
+        return { narrative: text, tokens: extractTokenUsage(response), cutCaveats: outputLimitCaveats(trace) };
       } catch {
         // Recorded as an error trace by the tracer; fall through to invoke.
       }
     }
-    const { response } = await tracer.trace<any>(
+    const { response, trace } = await tracer.trace<any>(
       { phase: 'explainer', purpose, structuredOutput: false },
       messages,
       () => model.invoke(messages),
     );
-    return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response) };
+    return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response), cutCaveats: outputLimitCaveats(trace) };
   };
 
   // The data steps with their full structured rows (up to the 500-row cap, not the 100-row state text)
@@ -106,7 +106,13 @@ export function createExplainerNode(
     state: DataAgentStateType,
     narrative: string,
     resultCaveats: string[],
-  ): Promise<{ narrative: string; answerCheck: AnswerCheckMetadata; tokens: { prompt: number; completion: number; total: number } }> => {
+  ): Promise<{
+    narrative: string;
+    answerCheck: AnswerCheckMetadata;
+    tokens: { prompt: number; completion: number; total: number };
+    /** Set when the text was replaced: whether the rewrite was cut (the rows never are) */
+    cutCaveats?: string[];
+  }> => {
     const tokens = { prompt: 0, completion: 0, total: 0 };
     const steps = dataStepsOf(state);
     const checkInput = {
@@ -122,6 +128,7 @@ export function createExplainerNode(
     const first = checkAnswerNumbers({ ...checkInput, answer: narrative });
     let answerCheck: AnswerCheckMetadata;
     let accepted = narrative;
+    let cutCaveats: string[] | undefined;
 
     if (first.outcome !== 'fail') {
       answerCheck = { outcome: first.outcome, cited: first.cited, supported: first.supported };
@@ -132,7 +139,7 @@ export function createExplainerNode(
           new SystemMessage(buildAnswerRewritePrompt(state.userQuestion, state.plan!, steps, resultCaveats)),
           new HumanMessage('Provide the answer.'),
         ];
-        const { response } = await tracer.trace<any>(
+        const { response, trace } = await tracer.trace<any>(
           { phase: 'explainer', purpose: 'narrative_rewrite', structuredOutput: false },
           messages,
           () => llm.invoke(messages),
@@ -142,6 +149,7 @@ export function createExplainerNode(
         tokens.completion += usage.completion;
         tokens.total += usage.total;
         rewritten = extractTextContent(response.content);
+        cutCaveats = outputLimitCaveats(trace);
       } catch {
         // Recorded as an error trace by the tracer; the rows are the answer
         rewritten = null;
@@ -151,6 +159,7 @@ export function createExplainerNode(
         accepted = rewritten;
         answerCheck = { outcome: 'rewritten', cited: second.cited, supported: second.supported };
       } else {
+        cutCaveats = [];
         answerCheck = {
           outcome: 'fallback',
           cited: second?.cited ?? first.cited,
@@ -163,7 +172,7 @@ export function createExplainerNode(
     logger.log(
       `answer_check outcome=${answerCheck.outcome} cited=${answerCheck.cited} supported=${answerCheck.supported} messageId=${state.messageId}`,
     );
-    return { narrative: accepted, answerCheck, tokens };
+    return { narrative: accepted, answerCheck, tokens, ...(cutCaveats ? { cutCaveats } : {}) };
   };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
@@ -292,7 +301,7 @@ export function createExplainerNode(
           conversationContext: state.conversationContext,
         });
         const messages = [new SystemMessage(prompt), new HumanMessage('Provide the answer.')];
-        const { narrative, tokens: nodeTokens } = await writeNarrative(INFORMATION_NARRATIVE, messages, llm);
+        const { narrative, tokens: nodeTokens, cutCaveats } = await writeNarrative(INFORMATION_NARRATIVE, messages, llm);
         const output: ExplainerOutput = {
           narrative,
           dataLineage: informationLineage(state.contextPack),
@@ -300,6 +309,7 @@ export function createExplainerNode(
             ...conceptCoverageCaveats(state.conceptCoverage),
             ...businessTermsCaveats(state.contextPack?.warnings),
             INFORMATION_CAVEAT,
+            ...cutCaveats,
           ],
           charts: [],
         };
@@ -328,11 +338,11 @@ export function createExplainerNode(
           new SystemMessage(conversationalPrompt),
           new HumanMessage('Provide the answer.'),
         ];
-        const { narrative, tokens: nodeTokens } = await writeNarrative('conversational_narrative', messages);
+        const { narrative, tokens: nodeTokens, cutCaveats } = await writeNarrative('conversational_narrative', messages);
         const output: ExplainerOutput = {
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
-          caveats: [],
+          caveats: cutCaveats,
           charts: [],
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
@@ -400,6 +410,7 @@ export function createExplainerNode(
       const streamed = await writeNarrative('narrative', messages);
       let narrative = streamed.narrative;
       let nodeTokens = streamed.tokens;
+      let cutCaveats = streamed.cutCaveats;
 
       // Answer numbers check (DA3.4): after the stream, so time to first text is unchanged
       let answerCheck: AnswerCheckMetadata | undefined;
@@ -407,6 +418,7 @@ export function createExplainerNode(
         const checked = await checkAndRepairAnswer(state, narrative, resultCaveats);
         narrative = checked.narrative;
         answerCheck = checked.answerCheck;
+        cutCaveats = checked.cutCaveats ?? cutCaveats;
         nodeTokens = {
           prompt: nodeTokens.prompt + checked.tokens.prompt,
           completion: nodeTokens.completion + checked.tokens.completion,
@@ -434,7 +446,7 @@ export function createExplainerNode(
       });
 
       // Build caveats
-      const caveats: string[] = [...resultCaveats, ...buildAnswerCheckCaveats(answerCheck)];
+      const caveats: string[] = [...resultCaveats, ...buildAnswerCheckCaveats(answerCheck), ...cutCaveats];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }
