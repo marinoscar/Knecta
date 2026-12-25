@@ -9,7 +9,10 @@ import type { JoinPathResolverService } from '../../../../ontologies/join-paths/
 import { compileDenyPatterns } from '../../../../ontologies/value-index/deny-patterns';
 import { statementGuardOf } from '../../../../semantic-models/sources/dataset-statement-discovery';
 import { questionTerms } from '../../../../ontologies/grounding/lexical';
+import type { QueryResult } from '../../../../connections/drivers';
+import type { GuardSettings } from '../../../../common/schemas/settings.schema';
 import { sqlDialectOf } from '../../sql/sql-analysis';
+import type { CannotAnswerArtifact, EmptyResultProbeInfo, PeriodCoverage } from '../../types';
 import { GENERIC_WORDS } from '../../utils/concept-coverage';
 import type { QueryExecutionRecord, RunValidatedQueryOptions } from '../../utils/validated-query';
 import type { ResearchBudget } from '../budget';
@@ -17,6 +20,7 @@ import { wrapAsData } from './concept-tool-format';
 import type { InvestigationBudget } from './investigation-budget';
 import { INVESTIGATION_DATA_PREAMBLE, declaredTypes, mergePacks, renderRetrieval, withJoins, type PackMerge, type RetrieveNeed, type WorkingPack } from './pack-view';
 import { renderProbe, sensitiveColumnsOfProbe } from './probe-result';
+import { checkAnswer, examineResult, type AnswerCheck, type ResultExamination } from './submit-checks';
 import {
   checkStatement,
   isStopped,
@@ -24,15 +28,17 @@ import {
   withinRun,
   type InvestigationConnection,
   type StatementBounds,
+  type StatementCheckOutcome,
   type StatementChecks,
   type StatementRejectionCode,
 } from './statement-checks';
 
 /**
- * The tools of the investigation of one sub-question (epic #844, #858;
+ * The tools of the investigation of one sub-question (epic #844, #858, #859;
  * docs/specs/DATA_AGENT_RESEARCH.md section 11): `retrieve` searches the
  * ontology again and grows the sub-question's working pack, `probe_sql` looks
- * at a small result. Deep research only.
+ * at a small result, `submit` checks and runs the statement that answers, or
+ * takes the reason why none can. Deep research only.
  *
  * - No model lists datasets or explores relationships: `retrieve` runs the
  *   grounding of the Data Agent on the words of the query, and code merges the
@@ -44,12 +50,13 @@ import {
  * - Results are wrapped as data and capped. A result holds no query of a query
  *   dataset, no message of a database and no value of a sensitive column.
  * - Each call is reported to `onToolCall`, never with rows or the query text of
- *   `retrieve`. The SQL and the purpose of a probe are in its record, for the
- *   message metadata; they are never logged.
+ *   `retrieve`. The SQL of a statement and the purpose of a probe are in its
+ *   record, for the message metadata; they are never logged.
  */
 
 export const RETRIEVE_CAPS = { queryMin: 2, queryMax: 200, maxDatasets: 6, schemaTokenBudget: 8000 } as const;
 export const PROBE_CAPS = { sqlMax: 20_000, purposeMax: 200 } as const;
+export const SUBMIT_CAPS = { listMax: 30, textMax: 300 } as const;
 
 interface ToolCallTiming {
   startedAt: number;
@@ -78,8 +85,72 @@ export interface ProbeCallRecord extends ToolCallTiming {
   checks: StatementChecks;
 }
 
+/** Why a submit was not accepted, over the codes of the statement checks. */
+export type SubmitRejectionCode = StatementRejectionCode | 'fan_out' | 'metric_adapted' | 'empty_filter' | 'look_again_first' | 'invalid_arguments';
+
+/** The checks of a submitted statement: those of every statement, then its own. */
+export interface SubmitChecks extends StatementChecks {
+  fanOut: StatementCheckOutcome;
+  metrics: StatementCheckOutcome;
+  emptyResult: StatementCheckOutcome;
+}
+
+export interface SubmitCallRecord extends ToolCallTiming {
+  tool: 'submit';
+  /** `source_changed`: a broken element is needed, which ends the sub-question. */
+  outcome: 'accepted' | SubmitRejectionCode | 'source_changed' | 'limit_reached';
+  /** The statement; null for `cannotAnswer`. Message metadata only: never logged. */
+  sql: string | null;
+  /** The reason given with `cannotAnswer`. */
+  reason?: CannotAnswerReason;
+  rowCount: number | null;
+  truncated: boolean;
+  checks: SubmitChecks;
+}
+
 /** One tool call of a sub-question. Never holds a row, nor the query text of `retrieve`. */
-export type ToolCallRecord = RetrieveCallRecord | ProbeCallRecord;
+export type ToolCallRecord = RetrieveCallRecord | ProbeCallRecord | SubmitCallRecord;
+
+export const CANNOT_ANSWER_REASONS = ['no_matching_data', 'no_join_path', 'no_data_yet', 'no_data_for_period'] as const;
+export type CannotAnswerReason = (typeof CANNOT_ANSWER_REASONS)[number];
+
+/** What ended the loop. */
+export type AcceptedSubmit =
+  | {
+      kind: 'statement';
+      sql: string;
+      measures: string[];
+      assumptions: string[];
+      /** Datasets it reads and declared relationships it joins through, from the parsed SQL. */
+      datasets: string[];
+      relationships: string[];
+      answer: AnswerCheck;
+      checks: SubmitChecks;
+      /** Every row under the row cap. In memory only. */
+      result: QueryResult;
+      emptyResultProbe: EmptyResultProbeInfo | null;
+      periodCoverage: PeriodCoverage | null;
+    }
+  | { kind: 'cannot_answer'; reason: CannotAnswerReason; missing: string[]; assumptions: string[] }
+  | { kind: 'refused'; cannotAnswer: CannotAnswerArtifact };
+
+/** What `submit` needs besides the statement checks. Without it the tool is not built. */
+export interface SubmitOptions {
+  /** Row cap of the answer. */
+  rowCap: number;
+  guards: Pick<GuardSettings, 'metricConformance' | 'emptyResultProbe' | 'periodCoverage'>;
+  /** The UTC date of the run. */
+  today: string;
+  /** Source changes guard: the refusal when the statement needs a broken element, else null. Absent when it is off. */
+  sourceChanges?: (statement: { sql: string; datasets: string[]; relationships: string[] }, error: string | null) => Promise<CannotAnswerArtifact | null>;
+  /** The submitted statement was sent for execution. It is the answer only once `onAccepted` is called. */
+  onExecuted?: (run: QueryExecutionRecord) => void;
+  /** Failures of a submitted statement, reduced (`metadata.diagnostics`). */
+  onFailure?: RunValidatedQueryOptions['onFailure'];
+  /** A statement of the empty-result probe that ran. */
+  onProbeExecuted?: (run: QueryExecutionRecord) => void;
+  onAccepted: (accepted: AcceptedSubmit) => void;
+}
 
 export interface InvestigationToolsOptions {
   /** The run's ontology (the chat's). The model cannot pass another one. */
@@ -107,9 +178,10 @@ export interface InvestigationToolsOptions {
   /** Called once per tool call, after it ends (also over a cap). Errors in it are ignored. */
   onToolCall?: (record: ToolCallRecord) => void;
   /** A probe that was sent for execution: `ExecutedQueryRecorder.hook({ kind: 'exploration', origin: 'model', ... })`. */
-  onExecuted?: (run: QueryExecutionRecord) => void;
+  onExecuted?: (run: QueryExecutionRecord, probe: { purpose: string }) => void;
   /** Failures of a probe, reduced (`metadata.diagnostics`). */
   onFailure?: RunValidatedQueryOptions['onFailure'];
+  submit?: SubmitOptions;
 }
 
 const logger = new Logger('ResearchInvestigationTools');
@@ -127,6 +199,21 @@ export const retrieveSchema = z.object({
 export const probeSqlSchema = z.object({
   sql: z.string().trim().min(1).max(PROBE_CAPS.sqlMax).describe('One read-only SELECT over the datasets shown to you'),
   purpose: z.string().trim().min(1).max(PROBE_CAPS.purposeMax).describe('What the probe checks, in a few words; shown to the user'),
+});
+
+const shortText = z.string().trim().min(1).max(SUBMIT_CAPS.textMax);
+
+export const submitSchema = z.object({
+  sql: z.string().trim().min(1).max(PROBE_CAPS.sqlMax).optional().describe('The one read-only SELECT that answers the sub-question'),
+  measures: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('The metrics (by name) and the dataset.field names the statement measures'),
+  assumptions: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('What you assumed, one short sentence each; empty when nothing'),
+  cannotAnswer: z
+    .object({
+      reason: z.enum(CANNOT_ANSWER_REASONS),
+      missing: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('What is missing, in the words of the business'),
+    })
+    .optional()
+    .describe('Instead of sql: why the data shown to you cannot answer'),
 });
 
 /** Words that name the catalog itself. With `GENERIC_WORDS`: a query of nothing else asks for a listing. */
@@ -164,10 +251,15 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
     remainingMs: () => (researchBudget.stopped ? 0 : researchBudget.remainingMs()),
     ...(options.signal ? { signal: options.signal } : {}),
   };
+  /** Searches made beyond the starting pack: a refusal needs one. */
+  let searches = 0;
   const mayRun = () => !researchBudget.stopped && !options.signal?.aborted && researchBudget.remainingMs() > 0;
 
   /** Reports one call and logs ids, counts, the outcome and the time only. */
-  function report(record: Omit<RetrieveCallRecord, keyof ToolCallTiming> | Omit<ProbeCallRecord, keyof ToolCallTiming>, startedAt: number): void {
+  function report(
+    record: Omit<RetrieveCallRecord, keyof ToolCallTiming> | Omit<ProbeCallRecord, keyof ToolCallTiming> | Omit<SubmitCallRecord, keyof ToolCallTiming>,
+    startedAt: number,
+  ): void {
     const completedAt = Date.now();
     const durationMs = completedAt - startedAt;
     const counts = record.tool === 'retrieve' ? `datasets=${record.datasetsAdded.length} metrics=${record.metricsAdded}` : `rows=${record.rowCount ?? '-'}`;
@@ -231,6 +323,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
       searching = turn.catch(() => undefined);
       try {
         const { text, nothingNew, merge } = await turn;
+        searches += 1;
         return done(nothingNew ? 'nothing_new' : 'ok', text, merge.datasetsAdded, merge.metricsAdded.length);
       } catch (error) {
         if (isStopped(error)) return done('limit_reached', refusal('limit_reached', LIMIT_MESSAGE));
@@ -275,7 +368,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
           connection,
           maxRows: options.probeRowCap,
           bounds,
-          ...(options.onExecuted ? { onExecuted: options.onExecuted } : {}),
+          ...(options.onExecuted ? { onExecuted: (run) => options.onExecuted!(run, { purpose }) } : {}),
           ...(options.onFailure ? { onFailure: options.onFailure } : {}),
         });
         if (!ran.ok) {
@@ -307,5 +400,143 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
     },
   );
 
-  return [retrieve, probeSql];
+  return options.submit ? [retrieve, probeSql, submitTool(options.submit)] : [retrieve, probeSql];
+
+  // ─── submit ───
+
+  function submitTool(submit: SubmitOptions): StructuredToolInterface {
+    let sentToLookAgain = false;
+    let emptyFilterReturned = false;
+
+    return makeTool(
+      async ({ sql, measures, assumptions, cannotAnswer }: z.infer<typeof submitSchema>) => {
+        const startedAt = Date.now();
+        const checks: SubmitChecks = { readOnly: 'not_run', datasetsOnly: 'not_run', joins: 'not_run', fanOut: 'not_run', metrics: 'not_run', emptyResult: 'not_run' };
+        let rows: { rowCount: number; truncated: boolean } | null = null;
+        const done = (outcome: SubmitCallRecord['outcome'], text: string) => {
+          report(
+            { tool: 'submit', outcome, sql: sql ?? null, ...(cannotAnswer && !sql ? { reason: cannotAnswer.reason } : {}), rowCount: rows?.rowCount ?? null, truncated: rows?.truncated ?? false, checks },
+            startedAt,
+          );
+          return text;
+        };
+        const accept = (accepted: AcceptedSubmit) => {
+          submit.onAccepted(accepted);
+          return done('accepted', wrapAsData({ accepted: true }, INVESTIGATION_DATA_PREAMBLE));
+        };
+        const reject = (code: SubmitRejectionCode | 'limit_reached', names: string[], message: string) =>
+          done(code, wrapAsData({ accepted: false, code, names, message }, INVESTIGATION_DATA_PREAMBLE));
+        const refuse = (refusal: CannotAnswerArtifact) => {
+          submit.onAccepted({ kind: 'refused', cannotAnswer: refusal });
+          return done('source_changed', wrapAsData({ accepted: false, code: 'source_changed', names: [], message: 'It needs data that changed in the source.' }, INVESTIGATION_DATA_PREAMBLE));
+        };
+
+        if (!mayRun() || !budget.tryUse('submit')) return reject('limit_reached', [], LIMIT_MESSAGE);
+        if (Boolean(sql) === Boolean(cannotAnswer)) return reject('invalid_arguments', [], 'Give either `sql` or `cannotAnswer`, not both.');
+        if (!sql) {
+          if (searches === 0 && !sentToLookAgain) {
+            sentToLookAgain = true;
+            return reject('look_again_first', [], 'Call `retrieve` first, with other words for what is missing. Then submit again.');
+          }
+          return accept({ kind: 'cannot_answer', reason: cannotAnswer!.reason, missing: cannotAnswer!.missing, assumptions });
+        }
+
+        const { discoveryService, connection } = options;
+        const { pack } = workingPack;
+        try {
+          // Checks 1 to 3: nothing is sent
+          const checked = checkStatement({ sql, discoveryService, connection, sources: options.groundingSettings.sources, pack });
+          Object.assign(checks, checked.checks);
+          if (!checked.ok) return reject(checked.rejection.code, checked.rejection.relations, checked.rejection.message);
+          for (const name of checked.datasets) workingPack.used.add(name.toLowerCase());
+
+          // Checks 4 and 5: nothing is sent
+          const { datasets, relationships } = checked;
+          const answer = checkAnswer({ sql, measures, datasets, relationships, connection, pack, metricConformance: submit.guards.metricConformance?.enabled === true });
+          Object.assign(checks, answer.checks);
+          if (answer.rejection) return reject(answer.rejection.code, answer.rejection.names, answer.rejection.message);
+
+          // The source changes guard, before the statement is sent and again when it fails
+          let broken: CannotAnswerArtifact | null = null;
+          const needsBroken = async (error: string | null) => {
+            broken = (await submit.sourceChanges?.({ sql, datasets, relationships }, error)) ?? null;
+            return broken !== null;
+          };
+          if (await needsBroken(null)) return refuse(broken!);
+
+          // Checks 6 and 7
+          const ran = await runStatement({
+            sql,
+            discoveryService,
+            connection,
+            maxRows: submit.rowCap,
+            bounds,
+            ...(submit.onExecuted ? { onExecuted: submit.onExecuted } : {}),
+            ...(submit.onFailure ? { onFailure: submit.onFailure } : {}),
+            ...(submit.sourceChanges ? { refuse: (_sql, error) => needsBroken(error) } : {}),
+          });
+          if (!ran.ok) {
+            if (broken) return refuse(broken);
+            return reject(ran.code, ran.relations, ran.code === 'limit_reached' ? LIMIT_MESSAGE : ran.message);
+          }
+          const { result } = ran.outcome;
+          rows = { rowCount: result.rowCount, truncated: result.truncated === true };
+
+          // Checks 8 and 9
+          const examined = await withinRun(bounds, () =>
+            examineResult({
+              sql,
+              result,
+              datasets: pack.datasets.filter((d) => datasets.includes(d.name)),
+              pack,
+              groupByColumns: answer.groupByColumns,
+              connection,
+              discoveryService,
+              guards: submit.guards,
+              denyPatterns: options.denyPatterns,
+              today: submit.today,
+              maxRows: submit.rowCap,
+              ...(submit.onProbeExecuted ? { onExecuted: submit.onProbeExecuted } : {}),
+            }),
+          ).catch((error): ResultExamination => {
+            // The rows are there: the finding keeps them, and says that this check did not finish
+            if (!isStopped(error)) logger.warn(`Investigation tool submit could not check a result for ontology ${options.ontologyId}: ${error instanceof Error ? error.constructor.name : 'error'}`);
+            return { outcome: 'inconclusive', emptyFilters: [], probe: null, periodCoverage: null };
+          });
+          checks.emptyResult = examined.outcome;
+          if (examined.emptyFilters.length > 0 && !emptyFilterReturned) {
+            emptyFilterReturned = true;
+            return reject(
+              'empty_filter',
+              examined.emptyFilters,
+              'The result is empty: no row matches the filter on these columns alone. Look up the stored values and correct the filter. If the filter is right, submit the same statement again.',
+            );
+          }
+          return accept({
+            kind: 'statement',
+            sql,
+            measures,
+            assumptions,
+            datasets,
+            relationships,
+            answer,
+            checks,
+            result,
+            emptyResultProbe: examined.probe,
+            periodCoverage: examined.periodCoverage,
+          });
+        } catch (error) {
+          logger.warn(`Investigation tool submit failed for ontology ${options.ontologyId}: ${error instanceof Error ? error.constructor.name : 'error'}`);
+          return reject('execution_failed', [], 'The statement could not be checked or run.');
+        }
+      },
+      {
+        name: 'submit',
+        description:
+          'Finish. Give the one read-only SELECT that answers the sub-question, or `cannotAnswer` with the reason. ' +
+          'The statement is checked and run. When it is not accepted you get the reason: correct it and submit again.',
+        schema: submitSchema,
+      },
+    );
+  }
 }

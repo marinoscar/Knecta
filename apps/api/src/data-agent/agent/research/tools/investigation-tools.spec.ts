@@ -1,3 +1,4 @@
+import { DEFAULT_GUARD_SETTINGS } from '../../../../common/schemas/settings.schema';
 import type { ContextPack, ContextPackDataset } from '../../../../ontologies/grounding/grounding.types';
 import { AnswerSources } from '../../../../ontologies/sources/answer-sources';
 import { QueryDatasets } from '../../../../semantic-models/sources/dataset-statement';
@@ -5,7 +6,7 @@ import { withQueryDatasets } from '../../../../semantic-models/sources/dataset-s
 import type { QueryExecutionRecord } from '../../utils/validated-query';
 import { ResearchBudget } from '../budget';
 import { createInvestigationBudget } from './investigation-budget';
-import { createInvestigationTools, isTooGeneric, type InvestigationToolsOptions, type ToolCallRecord } from './investigation-tools';
+import { createInvestigationTools, isTooGeneric, type AcceptedSubmit, type InvestigationToolsOptions, type SubmitOptions, type ToolCallRecord } from './investigation-tools';
 import { createWorkingPack } from './pack-view';
 
 const CONN = '11111111-1111-4111-8111-111111111111';
@@ -36,7 +37,7 @@ const payloadOf = (text: string) => JSON.parse(text.split('\n')[2]);
 function setup(
   over: Partial<InvestigationToolsOptions> & {
     names?: string[]; datasets?: unknown[]; found?: ContextPack; maxCalls?: number; maxProbes?: number; maxQueries?: number;
-    service?: { validateQuery?: jest.Mock; executeQuery?: jest.Mock }; datasetsOnly?: boolean; sourcesList?: never[]; raw?: boolean;
+    service?: { validateQuery?: jest.Mock; executeQuery?: jest.Mock }; datasetsOnly?: boolean; sourcesList?: never[]; raw?: boolean; onTools?: (tools: Array<{ name: string }>) => void;
   } = {},
 ) {
   const service = {
@@ -55,7 +56,7 @@ function setup(
   const joinPathResolver = { resolve: jest.fn().mockResolvedValue({ status: 'ok', tree: { datasets: [], bridgeDatasets: [], edges: [EDGE] } }) };
   const workingPack = createWorkingPack(pack(over.names ?? ['orders', 'customers']));
   const budget = createInvestigationBudget({ maxToolCallsPerSubQuestion: over.maxCalls ?? 24, maxProbesPerSubQuestion: over.maxProbes ?? 10 });
-  const [retrieve, probe] = createInvestigationTools({
+  const tools = createInvestigationTools({
     ontologyId: 'ont', grounding, joinPathResolver, workingPack, budget, researchBudget,
     discoveryService: (over.raw ? service : researchBudget.wrapDiscovery(wrapped as never)) as never,
     connection: { connectionId: CONN, databaseName: 'shop', databaseType: 'postgresql' },
@@ -66,6 +67,8 @@ function setup(
     onExecuted: (r) => executed.push(r),
     ...over,
   } as InvestigationToolsOptions);
+  over.onTools?.(tools);
+  const [retrieve, probe] = tools;
   const run = async (sql: string) => {
     const text = (await probe.invoke({ sql, purpose: 'look' })) as string;
     return { text, payload: payloadOf(text) };
@@ -319,5 +322,138 @@ describe('probe_sql (#858)', () => {
     expect(text).not.toMatch(/4711|v-a/);
     expect(JSON.stringify([t.calls, t.executed])).not.toContain('4711');
     expect(t.executed[0].queryDatasets).toEqual(['recent']);
+  });
+});
+
+describe('submit (#859)', () => {
+  const METRIC = { name: 'revenue', expression: 'SUM(orders.amount)', description: '', synonyms: [], datasets: ['orders'] };
+  const ONE = { data: { columns: ['n'], rows: [[3]], rowCount: 1, truncated: false } };
+  const EMPTY = { data: { columns: ['id'], rows: [], rowCount: 0, truncated: false } };
+
+  function submitSetup(over: Parameters<typeof setup>[0] = {}, options: Partial<SubmitOptions> = {}) {
+    const accepted: AcceptedSubmit[] = [];
+    const answered: QueryExecutionRecord[] = [];
+    let submitTool: { invoke(args: unknown): Promise<unknown> } | undefined;
+    const t = setup({
+      ...over,
+      submit: { rowCap: 500, guards: DEFAULT_GUARD_SETTINGS, today: '2026-12-25', onAccepted: (a) => accepted.push(a), onExecuted: (r) => answered.push(r), ...options },
+      onTools: (tools) => (submitTool = tools.find((x) => x.name === 'submit') as never),
+    });
+    const submit = async (args: Record<string, unknown>) => payloadOf((await submitTool!.invoke(args)) as string);
+    return { ...t, submit, accepted, answered };
+  }
+
+  it('is built only when asked for', () => {
+    const names: string[][] = [];
+    setup({ onTools: (tools) => names.push(tools.map((x) => x.name)) });
+    submitSetup();
+    expect(names).toEqual([['retrieve', 'probe_sql']]);
+  });
+
+  it('accepts a statement, runs it once with the row cap of the answer, and hands it over with its checks', async () => {
+    const t = submitSetup();
+    const sql = 'SELECT COUNT(*) AS n FROM public.orders';
+    expect(await t.submit({ sql, measures: [], assumptions: ['all orders'] })).toEqual({ accepted: true });
+    expect(t.service.executeQuery.mock.calls.map((c) => c[2])).toEqual([500]);
+    expect(t.accepted).toEqual([expect.objectContaining({ kind: 'statement', sql, datasets: ['orders'], relationships: [], assumptions: ['all orders'], result: expect.objectContaining({ rowCount: 1 }) })]);
+    expect(t.calls[0]).toMatchObject({
+      tool: 'submit', outcome: 'accepted', rowCount: 1,
+      checks: { readOnly: 'passed', datasetsOnly: 'passed', joins: 'passed', fanOut: 'passed', metrics: 'passed', emptyResult: 'passed' },
+    });
+    expect(t.answered).toHaveLength(1);
+    expect(t.executed).toHaveLength(0);
+  });
+
+  it.each([
+    ['not_read_only', 'DELETE FROM public.orders'],
+    ['not_a_dataset', 'SELECT * FROM public.staff'],
+    ['join_not_declared', 'SELECT c.region, COUNT(*) AS n FROM public.orders o JOIN public.customers c ON o.amount = c.id GROUP BY c.region'],
+    ['fan_out', 'SELECT SUM(c.id) AS s FROM public.customers c JOIN public.orders o ON o.customer_id = c.id'],
+    ['metric_adapted', 'SELECT AVG(orders.amount) AS revenue FROM public.orders'],
+  ])('returns %s and sends nothing', async (code, sql) => {
+    const t = submitSetup({ names: ['orders', 'customers'] });
+    t.workingPack.pack = { ...t.workingPack.pack, metrics: [METRIC] } as never;
+    expect(await t.submit({ sql, measures: [], assumptions: [] })).toMatchObject({ accepted: false, code });
+    expect(t.service.validateQuery).not.toHaveBeenCalled();
+    expect(t.service.executeQuery).not.toHaveBeenCalled();
+    expect(t.accepted).toEqual([]);
+    expect(t.calls[0].outcome).toBe(code);
+  });
+
+  it('a declared metric takes its definition; the switch turns the check off', async () => {
+    const sql = 'SELECT AVG(orders.amount) AS mean FROM public.orders';
+    const on = submitSetup();
+    on.workingPack.pack = { ...on.workingPack.pack, metrics: [METRIC] } as never;
+    const answer = await on.submit({ sql, measures: ['revenue'], assumptions: [] });
+    expect(answer).toMatchObject({ code: 'metric_adapted', names: ['revenue'] });
+    expect(answer.message).toContain(METRIC.expression);
+    const off = submitSetup({}, { guards: { ...DEFAULT_GUARD_SETTINGS, metricConformance: { ...DEFAULT_GUARD_SETTINGS.metricConformance, enabled: false } } });
+    off.workingPack.pack = on.workingPack.pack;
+    expect(await off.submit({ sql, measures: ['revenue'], assumptions: [] })).toEqual({ accepted: true });
+    expect(off.calls[0]).toMatchObject({ checks: { metrics: 'off' } });
+  });
+
+  it('gives a failed dry run and a failed execution as codes, with no text of the database', async () => {
+    for (const [code, service] of [
+      ['dry_run_failed', { validateQuery: jest.fn().mockResolvedValue({ data: { ok: false, error: 'column "x9" does not exist near SECRET' }, timings: undefined }) }],
+      ['execution_failed', { executeQuery: jest.fn().mockRejectedValue(new Error('division by zero SECRET')) }],
+    ] as const) {
+      const t = submitSetup({ service });
+      const answer = await t.submit({ sql: 'SELECT COUNT(*) AS n FROM public.orders', measures: [], assumptions: [] });
+      expect(answer.code).toBe(code);
+      expect(JSON.stringify([answer, t.calls])).not.toContain('SECRET');
+      expect(t.accepted).toEqual([]);
+    }
+  });
+
+  it('returns an empty filter once; the second time the empty result is the answer', async () => {
+    const executeQuery = jest.fn(async (_c: string, sql: string) => (/COUNT/i.test(sql) ? { data: { columns: ['n'], rows: [[0]], rowCount: 1, truncated: false } } : EMPTY));
+    const t = submitSetup({ service: { executeQuery: executeQuery as never } });
+    t.workingPack.pack = pack([], { datasets: [packDataset('customers', { yaml: 'name: customers\nfields:\n  - name: id\n  - name: region\n' })] });
+    const args = { sql: "SELECT id FROM public.customers WHERE region = 'Atlantis'", measures: [], assumptions: [] };
+    expect(await t.submit(args)).toMatchObject({ code: 'empty_filter' });
+    expect(await t.submit(args)).toEqual({ accepted: true });
+    expect(t.accepted).toHaveLength(1);
+    expect(t.accepted[0]).toMatchObject({ emptyResultProbe: { outcome: 'unmatched' } });
+  });
+
+  it('a result check that fails is inconclusive, and the rows are kept', async () => {
+    const t = submitSetup({}, { guards: { ...DEFAULT_GUARD_SETTINGS, get emptyResultProbe(): never { throw new Error('SECRET'); } } as never });
+    expect(await t.submit({ sql: 'SELECT COUNT(*) AS n FROM public.orders', measures: [], assumptions: [] })).toEqual({ accepted: true });
+    expect(t.calls[0]).toMatchObject({ checks: { emptyResult: 'inconclusive' } });
+  });
+
+  it('asks for a search before "cannot answer", once', async () => {
+    const t = submitSetup();
+    const args = { measures: [], assumptions: [], cannotAnswer: { reason: 'no_matching_data', missing: ['returns'] } };
+    expect(await t.submit(args)).toMatchObject({ code: 'look_again_first' });
+    expect(await t.submit(args)).toEqual({ accepted: true });
+    expect(t.accepted).toEqual([{ kind: 'cannot_answer', reason: 'no_matching_data', missing: ['returns'], assumptions: [] }]);
+    const searched = submitSetup();
+    await searched.retrieve.invoke({ query: 'returned goods' });
+    expect(await searched.submit(args)).toEqual({ accepted: true });
+  });
+
+  it('takes a statement or a reason, never both or none', async () => {
+    const t = submitSetup();
+    for (const args of [{}, { sql: 'SELECT 1 AS n FROM public.orders', cannotAnswer: { reason: 'no_join_path', missing: [] } }]) {
+      expect(await t.submit({ measures: [], assumptions: [], ...args })).toMatchObject({ code: 'invalid_arguments' });
+    }
+    expect(t.service.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('the source changes guard refuses before the statement is sent', async () => {
+    const cannotAnswer = { reason: 'source_changed' } as never;
+    const t = submitSetup({}, { sourceChanges: async () => cannotAnswer });
+    expect(await t.submit({ sql: 'SELECT COUNT(*) AS n FROM public.orders', measures: [], assumptions: [] })).toMatchObject({ code: 'source_changed' });
+    expect(t.accepted).toEqual([{ kind: 'refused', cannotAnswer }]);
+    expect(t.service.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('counts toward the calls of the sub-question, and does nothing over them', async () => {
+    const t = submitSetup({ maxCalls: 1, service: { executeQuery: jest.fn().mockResolvedValue(ONE) } });
+    await t.run('SELECT COUNT(*) AS n FROM public.orders');
+    expect(await t.submit({ sql: 'SELECT COUNT(*) AS n FROM public.orders', measures: [], assumptions: [] })).toMatchObject({ code: 'limit_reached' });
+    expect(t.service.executeQuery).toHaveBeenCalledTimes(1);
   });
 });
