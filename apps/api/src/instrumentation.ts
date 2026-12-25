@@ -1,4 +1,4 @@
-import { NodeSDK } from '@opentelemetry/sdk-node';
+import { NodeSDK, tracing } from '@opentelemetry/sdk-node';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
@@ -11,6 +11,7 @@ import {
 } from '@opentelemetry/semantic-conventions';
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api';
 import { redactUrl } from './common/logger/redact-url';
+import { RedactUrlSpanProcessor } from './common/logger/redact-url-span-processor';
 import { beforeExit } from './common/shutdown';
 
 // Enable OTEL diagnostics in development
@@ -37,9 +38,11 @@ export function initializeOtel(): NodeSDK | null {
 
   const sdk = new NodeSDK({
     resource,
-    traceExporter: new OTLPTraceExporter({
-      url: `${endpoint}/v1/traces`,
-    }),
+    // Addresses are redacted before a span reaches the exporter.
+    spanProcessors: [
+      new RedactUrlSpanProcessor(),
+      new tracing.BatchSpanProcessor(new OTLPTraceExporter({ url: `${endpoint}/v1/traces` })),
+    ],
     metricReader: new PeriodicExportingMetricReader({
       exporter: new OTLPMetricExporter({
         url: `${endpoint}/v1/metrics`,

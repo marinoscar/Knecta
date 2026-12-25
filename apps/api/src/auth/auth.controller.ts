@@ -21,7 +21,8 @@ import { FastifyRequest, FastifyReply } from 'fastify';
 import { AuthService, FullTokenResponse } from './auth.service';
 import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 import { MicrosoftOAuthGuard } from './guards/microsoft-oauth.guard';
-import { OAuthCallback } from './oauth-callback-refusal';
+import { OAuthCallback, OAuthProvider } from './oauth-callback-refusal';
+import { signInRedirectUrl } from './sign-in-redirect';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { ApiSignedIn, ApiWebSession } from '../openapi/api-credentials';
 import { Public } from './decorators/public.decorator';
@@ -128,7 +129,7 @@ export class AuthController {
   @ApiResponse({
     status: 302,
     description:
-      'Redirects to `/auth/callback` of the web app: with `token` and `expiresIn` when signed in; with `error` when refused. ' +
+      'Redirects to `/auth/callback` of the web app: with `token` and `expiresIn` in the fragment when signed in; with `error` in the query when refused. ' +
       'A sign-in refused before the account is looked up has a fixed code: `sign_in_cancelled` (Google answered `access_denied`), ' +
       '`sign_in_expired` (the state cookie of the browser that started it is missing, expired, used or does not match) or ' +
       '`authentication_failed` (anything else). A refused sign-in sets no session.',
@@ -146,7 +147,7 @@ export class AuthController {
         return res.redirect(`${appUrl}/auth/callback?error=authentication_failed`);
       }
       const tokens = await this.authService.handleGoogleLogin(profile);
-      return this.handleOAuthRedirect(res, tokens);
+      return this.handleOAuthRedirect(res, tokens, 'google');
     } catch (error) {
       return this.handleOAuthError(res, error);
     }
@@ -154,19 +155,18 @@ export class AuthController {
 
   /**
    * Shared OAuth callback handler
-   * Sets refresh token cookie and redirects to frontend with access token
+   * Sets refresh token cookie and redirects to frontend with the access token
+   * in the fragment. The address is never logged: it holds the token.
    */
   private handleOAuthRedirect(
     res: FastifyReply,
     tokens: FullTokenResponse,
+    provider: OAuthProvider,
   ): void {
     res.setCookie(REFRESH_TOKEN_COOKIE, tokens.refreshToken!, COOKIE_OPTIONS);
     const appUrl = this.configService.get<string>('appUrl');
-    const redirectUrl = new URL('/auth/callback', appUrl);
-    redirectUrl.searchParams.set('token', tokens.accessToken);
-    redirectUrl.searchParams.set('expiresIn', tokens.expiresIn.toString());
-    this.logger.log(`Redirecting to: ${redirectUrl.toString()}`);
-    res.status(302).redirect(redirectUrl.toString());
+    this.logger.log(`Single sign-on completed: provider=${provider}`);
+    res.status(302).redirect(signInRedirectUrl(appUrl, tokens));
   }
 
   /**
@@ -224,7 +224,7 @@ export class AuthController {
   @ApiResponse({
     status: 302,
     description:
-      'Redirects to `/auth/callback` of the web app: with `token` and `expiresIn` when signed in; with `error` when refused. ' +
+      'Redirects to `/auth/callback` of the web app: with `token` and `expiresIn` in the fragment when signed in; with `error` in the query when refused. ' +
       'A sign-in refused before the account is looked up has a fixed code: `sign_in_cancelled` (Microsoft answered `access_denied`), ' +
       '`sign_in_expired` (the state cookie of the browser that started it is missing, expired, used or does not match) or ' +
       '`authentication_failed` (anything else). A refused sign-in sets no session.',
@@ -242,7 +242,7 @@ export class AuthController {
         return res.redirect(`${appUrl}/auth/callback?error=authentication_failed`);
       }
       const tokens = await this.authService.handleMicrosoftLogin(profile);
-      return this.handleOAuthRedirect(res, tokens);
+      return this.handleOAuthRedirect(res, tokens, 'microsoft');
     } catch (error) {
       return this.handleOAuthError(res, error);
     }

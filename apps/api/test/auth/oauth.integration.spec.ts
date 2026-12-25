@@ -53,7 +53,7 @@ describe('OAuth Callback Integration', () => {
   });
 
   describe('GET /api/auth/google/callback', () => {
-    it('should include expiresIn in redirect query params', async () => {
+    it('should include expiresIn in the redirect fragment', async () => {
       const mockProfile = createMockGoogleProfile();
       MockGoogleStrategy.setMockProfile(mockProfile);
 
@@ -78,9 +78,11 @@ describe('OAuth Callback Integration', () => {
         .expect(302);
 
       const redirectUrl = new URL(response.headers.location);
-      const expiresIn = redirectUrl.searchParams.get('expiresIn');
+      const fragment = new URLSearchParams(redirectUrl.hash.slice(1));
+      const expiresIn = fragment.get('expiresIn');
+      expect(redirectUrl.searchParams.has('token')).toBe(false);
       // If successful, should have expiresIn
-      if (redirectUrl.searchParams.has('token')) {
+      if (fragment.has('token')) {
         expect(expiresIn).toBeTruthy();
         expect(Number(expiresIn)).toBeGreaterThan(0);
       }
