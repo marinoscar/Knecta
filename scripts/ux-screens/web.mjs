@@ -24,6 +24,7 @@ import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
@@ -2759,7 +2760,10 @@ const openDiagnosticsMenu = async (p) => {
 };
 
 /** The response for one request, or `undefined` for the generic fallback. */
+const AI_USAGE = aiUsageFixtures(now);
 function respond(method, path) {
+  const aiUsage = method === 'GET' ? AI_USAGE.respond(path) : undefined;
+  if (aiUsage !== undefined) return aiUsage;
   const bench = BENCH.respond(method, path);
   if (bench !== undefined) return bench;
   const doctor = DOCTOR.respondNever(method, path);
@@ -3719,6 +3723,10 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // AIU.9 (#996): Administration > AI usage, its export menu and the page of one person.
+  { name: 'admin-ai-usage', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  { name: 'admin-ai-usage-export', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { const more = p.getByRole('button', { name: 'More', exact: true }); if (await more.isVisible()) { await more.click(); await p.getByRole('menuitem', { name: 'Export' }).click(); } else { await p.getByRole('button', { name: 'Export' }).click(); } await p.getByRole('menuitemradio', { name: /^Daily totals per person/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-ai-usage-person', path: '/admin/settings/ai-usage/users/u-6', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
   // Token budgets (#995, mock 05 of docs/ux/mocks/ai-usage).
   { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
