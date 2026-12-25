@@ -107,7 +107,7 @@ export function sqlSummary(sql: unknown): { lines: number } | null {
 
 /** Fields whose value is a closed enum (or null), shown as the value. */
 const ENUM_FIELDS: Record<string, ReadonlySet<string>> = {
-  route: new Set(['conversational', 'clarify', 'simple', 'analytical', 'information']),
+  route: new Set(['conversational', 'clarify', 'simple', 'analytical', 'information', 'write_request']),
   complexity: new Set(['simple', 'analytical', 'conversational', 'information']),
   confidenceLevel: new Set(['high', 'medium', 'low']),
   followUpOf: new Set(['previous']),

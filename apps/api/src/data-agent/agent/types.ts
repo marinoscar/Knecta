@@ -454,7 +454,7 @@ export interface AnswerCheckMetadata {
 // ─── Cannot Answer Artifact ───
 
 export interface CannotAnswerArtifact {
-  /** Human-readable reason, or a code such as 'sql_generation_failed' or 'source_changed' */
+  /** Human-readable reason, or a code such as 'sql_generation_failed', 'source_changed' or 'read_only' */
   reason: string;
   /** Extra detail for coded reasons (e.g. the underlying error) */
   detail?: string;
@@ -576,8 +576,9 @@ export type DataAgentEventType =
  * - `analytical`: several queries, Python or statistical work (the full pipeline)
  * - `information` (DA3.6): what the data contains, what a term or metric means,
  *   how datasets relate; answered from the context pack, no SQL (information guard on)
+ * - `write_request` (DA6.12): the user asks to change data or tables; refused in code
  */
-export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
 
 /** The query the router writes for the simple tier. */
 export interface RouterQuery {
@@ -622,7 +623,7 @@ export interface RoutingInfo {
   fastPath: boolean;
   /** The router's choice; null when the fast path is off or the router failed. */
   route: RouterRoute | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
   /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
   escalated: boolean;
   /** Why the question escalated (the checks that failed, or the router error). */

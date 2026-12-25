@@ -165,6 +165,13 @@ describe('the list', () => {
     expect(document.body.innerHTML).not.toContain('Javier Castillo');
   });
 
+  it('writes the tier of a request to change data in words (#856)', async () => {
+    vi.mocked(getOntologyDiagnostics).mockResolvedValue({ ...list(), items: [row({ tier: 'write_request', outcome: 'cannot_answer' })], total: 1 });
+    renderPage();
+    expect(await screen.findByText('Tier: write request')).toBeInTheDocument();
+    expect(screen.queryByText(/write_request/)).not.toBeInTheDocument();
+  });
+
   it('shows cards on a phone, each with its download button', async () => {
     renderPage('?ontology=o1', viewer, 390);
     const cards = await screen.findByRole('list', { name: 'Answers' });
