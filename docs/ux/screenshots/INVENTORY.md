@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 43 embed images, 359 rows below.
-- 1276 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. Their new rows say `no` and `added`.
+- 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
+- 1280 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -684,6 +684,7 @@ A shot still writes them.
 | `web-agent-answer-card` | desktop light, phone light | yes | unchanged |
 | `web-agent-answer-card-table` | desktop light, phone light | yes | regenerated |
 | `web-agent-answer-in-progress` | desktop dark, desktop light, phone dark, phone light | yes | added |
+| `web-agent-answer-stopped` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-agent-answered` | desktop light, phone dark, phone light, tablet dark, tablet light, w360 dark, w360 light | yes | regenerated |
 | `web-agent-chat-diagnostics-menu` | desktop dark, phone dark | no | unchanged |
 | `web-agent-connection-lost` | desktop dark, desktop light, phone dark, phone light | yes | added |

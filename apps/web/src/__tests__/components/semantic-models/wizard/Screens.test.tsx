@@ -77,7 +77,9 @@ describe('moving between the screens', () => {
     const log = serveCatalog({ connections: [BRANCHES] });
     renderWizard();
     fireEvent.click(await findCard('Branches'));
-    expect(await screen.findByRole('heading', { name: 'Branches: choose a database' })).toHaveFocus();
+    const databasesHeading = await screen.findByRole('heading', { name: 'Branches: choose a database' });
+    // The focus follows in an effect, after the screen is in the document
+    await waitFor(() => expect(databasesHeading).toHaveFocus());
     expect(screen.getByText('This login can read 8 databases. The connection opens on norte by default.')).toBeInTheDocument();
     expect(await findDatabase('norte')).toHaveAccessibleName('norte, default');
     expect(within(screen.getByRole('list', { name: 'Databases' })).getAllByRole('button')).toHaveLength(8);

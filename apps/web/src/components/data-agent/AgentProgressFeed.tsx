@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, Button, ButtonBase, CircularProgress, Collapse, Typography } from '@mui/material';
 import {
+  Block as StoppedIcon,
   CheckCircle as DoneIcon,
   ErrorOutline as FailedIcon,
   ExpandMore as ExpandMoreIcon,
@@ -108,8 +109,12 @@ const reducedMotion = {
   },
 } as const;
 
-function LineIcon({ state, tone }: { state: 'running' | 'done' | 'failed'; tone: ActivityTone }) {
+type LineState = 'running' | 'done' | 'failed' | 'stopped';
+
+function LineIcon({ state, tone }: { state: LineState; tone: ActivityTone }) {
   if (state === 'failed' || tone === 'error') return <FailedIcon sx={{ fontSize: 22, color: 'error.main' }} aria-hidden />;
+  // The person stopped it: the kit's icon for cancelled work, neither success nor failure
+  if (state === 'stopped') return <StoppedIcon sx={{ fontSize: 22, color: 'text.secondary' }} aria-hidden />;
   if (state === 'done') {
     return tone === 'warning' ? (
       <WarningIcon sx={{ fontSize: 22, color: 'warning.main' }} aria-hidden />
@@ -308,7 +313,7 @@ export function AgentProgressFeed({
 
   if (!text || (feed.activity.length === 0 && !(onAnswerNow && !finished))) return null;
 
-  const state: 'running' | 'done' | 'failed' = outcome === 'running' ? 'running' : outcome === 'failed' ? 'failed' : 'done';
+  const state: LineState = outcome === 'running' || outcome === 'failed' || outcome === 'stopped' ? outcome : 'done';
   const tone: ActivityTone = text.tone;
   const runningSince = feed.line.startedAt ?? startedAt;
   const elapsedMs = outcome === 'running' && runningSince !== undefined ? Math.max(0, now - runningSince) : null;

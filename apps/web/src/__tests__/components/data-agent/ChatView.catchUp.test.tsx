@@ -87,7 +87,7 @@ describe('ChatView: catching up with an answer (#817)', () => {
     show([question, answer({ status: 'cancelled', content: 'Monterrey leads', metadata: { activity, durationMs: 4000 } })]);
     expect(screen.getByText('Monterrey leads')).toBeInTheDocument();
     expect(screen.getByTestId('message-interrupted')).toHaveTextContent('Stopped. This answer is incomplete.');
-    expect(screen.getByTestId('agent-progress-feed')).toHaveAttribute('data-state', 'done');
+    expect(screen.getByTestId('agent-progress-feed')).toHaveAttribute('data-state', 'stopped');
     expect(screen.queryByTestId('activity-line-elapsed')).not.toBeInTheDocument();
   });
 });
