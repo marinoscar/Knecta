@@ -1569,8 +1569,8 @@ export interface DataChatMessage {
     /** How the fast path routed the question (DA2.13); absent on older messages. */
     routing?: {
       fastPath: boolean;
-      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
-      tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request' | null;
+      tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
       escalated: boolean;
       escalationReason?: string | null;
       repairs: number;
