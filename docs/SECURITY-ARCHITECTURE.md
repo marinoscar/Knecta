@@ -1453,6 +1453,14 @@ CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 
 `CORS_ORIGIN` is needed only when the web app is served from another origin than `APP_URL`. It replaces the `APP_URL` origin, it does not add to it.
 
+### API reference switch (#808)
+
+The system setting `apiDocs.enabled` (default on) switches the API reference.
+
+- While it is on, anyone who can reach the server can read the page (`/api/docs`) and the OpenAPI document (`/api/openapi.json`, `/api/docs-yaml`) without signing in.
+- While it is off, these addresses answer 404, the same as an unknown address. A setting that cannot be read also means off.
+- The switch hides documentation only. No route or permission changes.
+
 ### Environment Secrets
 
 **Critical Secrets (Must Protect):**

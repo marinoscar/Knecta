@@ -1,4 +1,5 @@
 import type {
+  ApiDocsSettings,
   AuthSettings,
   BenchmarksSettings,
   DataAgentSettings,
@@ -80,6 +81,7 @@ export interface SystemSettingsValue {
   auth?: AuthSettings;
   semanticModel?: SemanticModelSettings;
   ontologyDoctor?: OntologyDoctorSettings;
+  apiDocs?: ApiDocsSettings;
 }
 
 /**

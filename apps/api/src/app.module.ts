@@ -36,6 +36,7 @@ import { DataImportsModule } from './data-imports/data-imports.module';
 import { PatModule } from './pat/pat.module';
 import { BenchmarksModule } from './benchmarks/benchmarks.module';
 import { HomeModule } from './home/home.module';
+import { ApiDocsModule } from './openapi/api-docs.module';
 
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -93,6 +94,7 @@ import configuration from './config/configuration';
     PatModule,
     BenchmarksModule,
     HomeModule,
+    ApiDocsModule,
 
     // Test modules (non-production only)
     ...(process.env.NODE_ENV !== 'production' ? [TestAuthModule] : []),

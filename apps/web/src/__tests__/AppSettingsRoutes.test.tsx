@@ -62,6 +62,7 @@ vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
 vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/FeatureFlagsPage', () => stub('feature-flags'));
+vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 vi.mock('../pages/admin/AdvancedSettingsPage', () => stub('advanced'));
 
 import App from '../App';
@@ -116,6 +117,7 @@ describe('settings routes', () => {
     ['/admin/settings/ai-clients', 'ai-clients'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/feature-flags', 'feature-flags'],
+    ['/admin/settings/api-reference', 'api-reference'],
     ['/admin/settings/advanced', 'advanced'],
   ])('routes %s for an admin', async (route, name) => {
     await visit(route, fullAdmin);
