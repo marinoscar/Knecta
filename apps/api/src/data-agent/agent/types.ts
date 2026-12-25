@@ -801,6 +801,8 @@ export interface CollectedTrace {
    * fragment and one plain invoke answered). Never silent.
    */
   streamFallback?: 'not_streamed' | 'stream_error';
+  /** DA6.1: the reply was cut at the output-token limit (`dataAgent.llm.maxOutputTokens`, or the model's own maximum). */
+  outputLimit?: true;
   /** DA5.1: the provider's reasoning summary (only with `dataAgent.activity.reasoningSummary.enabled`). Never logged. */
   reasoningSummary?: string;
 }

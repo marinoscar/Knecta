@@ -632,4 +632,40 @@ describe('LlmService', () => {
       expect(args.reasoning).toEqual({ effort: 'high' });
     });
   });
+
+  describe('output-token limit (DA6.1, #845)', () => {
+    const env: Record<string, string> = {
+      'llm.openai.apiKey': 'k', 'llm.openai.model': 'gpt-5.2',
+      'llm.anthropic.apiKey': 'k', 'llm.anthropic.model': 'claude-sonnet-4-6',
+      'llm.azure.apiKey': 'k', 'llm.azure.endpoint': 'https://x', 'llm.azure.deployment': 'prod',
+    };
+    const db: Record<string, any> = {
+      openai: { apiKey: 'k', model: 'gpt-5.2' },
+      anthropic: { apiKey: 'k', model: 'claude-sonnet-4-6' },
+      azure_openai: { apiKey: 'k', endpoint: 'https://x', deployment: 'prod' },
+      snowflake_cortex: { account: 'a', pat: 'p' },
+      databricks: { host: 'h', token: 't', endpoint: 'e' },
+    };
+    const built = (provider: string) =>
+      ((provider === 'anthropic' ? ChatAnthropic : ChatOpenAI) as unknown as jest.Mock).mock.calls.at(-1)![0];
+
+    it.each([
+      ...Object.keys(db).map((p) => ['database', p]),
+      ...['openai', 'anthropic', 'azure'].map((p) => ['environment', p]),
+    ])('%s settings, %s: the client gets the limit, and none for 0', async (source, provider) => {
+      if (source === 'database') mockLlmProviderService.getDecryptedConfig.mockImplementation(async (t: string) => db[t]);
+      else mockConfigService.get.mockImplementation((k: string) => env[k]);
+      await service.getChatModel(provider, undefined, { maxOutputTokens: 16000 });
+      expect(built(provider).maxTokens).toBe(16000);
+      await service.getChatModel(provider, undefined, { maxOutputTokens: 0 });
+      expect(built(provider)).not.toHaveProperty('maxTokens');
+    });
+
+    it.each(['database', 'environment'])('Anthropic with a thinking budget keeps the limit above it (%s)', async (source) => {
+      if (source === 'database') mockLlmProviderService.getDecryptedConfig.mockResolvedValue(db.anthropic);
+      else mockConfigService.get.mockImplementation((k: string) => env[k]);
+      await service.getChatModel('anthropic', { reasoningLevel: '20000' }, { maxOutputTokens: 16000 });
+      expect(built('anthropic')).toMatchObject({ maxTokens: 24000, thinking: { type: 'enabled', budget_tokens: 20000 } });
+    });
+  });
 });

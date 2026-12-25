@@ -108,6 +108,7 @@ const report = {
 };
 
 const toolModel = { model: {}, withoutReasoning: null };
+const toolModelCalls = jest.fn().mockResolvedValue(toolModel);
 
 function runResult(over: Record<string, unknown> = {}) {
   return {
@@ -152,7 +153,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const llm = {
       getChatModel: jest.fn().mockReturnValue({}),
       getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
-      getToolCallingModel: jest.fn().mockResolvedValue(toolModel),
+      getToolCallingModel: toolModelCalls,
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
@@ -252,6 +253,8 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     invoke.mockResolvedValueOnce(runResult({ scope }));
     await run('deep_research');
     expect(researchDeps.graph.toolModels).toEqual({ research_scope: toolModel });
+    // The tool client has the run's output limit too (#845)
+    expect(toolModelCalls.mock.calls.at(-1)![3]).toMatchObject({ maxRetries: 0, maxOutputTokens: 16000 });
     const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
     expect(metadata.research.scope).toEqual({ toolsUnavailable: { code: 'tools_not_supported' } });
     expect(metadata.diagnostics.signals).toContainEqual({

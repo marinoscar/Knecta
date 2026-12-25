@@ -10,7 +10,13 @@ import {
   ProviderType,
   DatabricksProviderConfig,
 } from './types/provider-config.types';
-import { azureResponsesFields, createOpenAiChatModel, type ToolCallingMode } from './openai-chat-factory';
+import {
+  azureResponsesFields,
+  createOpenAiChatModel,
+  MaxCompletionTokensCompletions,
+  type ToolCallingMode,
+} from './openai-chat-factory';
+import { anthropicLimitFields, outputTokenLimit } from './output-limit';
 import {
   getOpenAiCapability,
   lowestEffort,
@@ -61,13 +67,19 @@ export interface LlmModelConfig {
 /**
  * Request options of the provider clients built for one caller (DA5.1).
  * Absent: the client is built as before (`llm.maxRetries`, no time limit, no
- * reasoning summary).
+ * output limit, no reasoning summary).
  */
 export interface ChatClientOptions {
   /** Retries of the provider client; the Data Agent sets 0 and retries in its tracer (visible retries). */
   maxRetries?: number;
   /** Request time limit in ms (`dataAgent.llm.callTimeoutSeconds`); 0 or absent = none. */
   timeoutMs?: number;
+  /**
+   * Most output tokens of one call, reasoning tokens included
+   * (`dataAgent.llm.maxOutputTokens`, `semanticModel.llm.maxOutputTokens`;
+   * DA6.1); 0 or absent = none. Lowered to a known model maximum.
+   */
+  maxOutputTokens?: number;
   /**
    * `dataAgent.activity.reasoningSummary.enabled`: ask for the provider's
    * reasoning summary where the model offers one (OpenAI reasoning models:
@@ -440,9 +452,11 @@ export class LlmService {
   async getSemanticModelPhaseModels(
     provider: string | undefined,
     config: LlmModelConfig | undefined,
+    /** DA6.1: the output-token limit of `semanticModel.llm`. Absent: none. */
+    client?: ChatClientOptions,
   ): Promise<SemanticModelPhaseModels> {
     const keys: SemanticModelPhaseKey[] = ['default', ...SEMANTIC_MODEL_PHASES];
-    return this.buildPhaseModels(provider, config, keys, SEMANTIC_MODEL_PHASE_RULES);
+    return this.buildPhaseModels(provider, config, keys, SEMANTIC_MODEL_PHASE_RULES, client);
   }
 
   private async buildPhaseModels<K extends string>(
@@ -528,7 +542,7 @@ export class LlmService {
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -580,6 +594,7 @@ export class LlmService {
             };
           }
         }
+        Object.assign(opts, anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout));
         return new ChatAnthropic(opts);
       }
 
@@ -603,6 +618,7 @@ export class LlmService {
           openAIApiKey: apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(model, client),
           configuration: {
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
             defaultQuery: { 'api-version': version },
@@ -640,11 +656,12 @@ export class LlmService {
           DEFAULT_MODELS.snowflake_cortex;
         const temperature = runtimeConfig?.temperature ?? 0;
 
-        return new ChatOpenAI({
+        const fields = {
           openAIApiKey: pat,
           modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(model, client),
           temperature,
           configuration: {
             baseURL: `https://${account}.snowflakecomputing.com/api/v2/cortex/v1`,
@@ -653,7 +670,11 @@ export class LlmService {
                 'PROGRAMMATIC_ACCESS_TOKEN',
             },
           },
-        });
+        };
+        // Cortex refuses `max_tokens`: the limit goes as `max_completion_tokens`
+        return new ChatOpenAI(
+          'maxTokens' in fields ? { ...fields, completions: new MaxCompletionTokensCompletions(fields) } : fields,
+        );
       }
 
       case 'databricks': {
@@ -671,6 +692,7 @@ export class LlmService {
           modelName: runtimeConfig?.model || endpoint,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(runtimeConfig?.model || endpoint, client),
           temperature,
           configuration: {
             baseURL: `https://${host}/serving-endpoints`,
@@ -706,7 +728,7 @@ export class LlmService {
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
@@ -756,6 +778,7 @@ export class LlmService {
             };
           }
         }
+        Object.assign(opts, anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout));
         return new ChatAnthropic(opts);
       }
 
@@ -779,6 +802,7 @@ export class LlmService {
           openAIApiKey: apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
+          ...maxTokensField(deployment, client),
           configuration: {
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
             defaultQuery: { 'api-version': apiVersion },
@@ -868,4 +892,10 @@ export class LlmService {
  */
 function summarizedThinking(client?: ChatClientOptions): { display?: 'summarized' } {
   return client?.reasoningSummary ? { display: 'summarized' } : {};
+}
+
+/** The output-token limit as the `maxTokens` field of the OpenAI clients (DA6.1); nothing without a limit. */
+function maxTokensField(model: string | undefined, client?: ChatClientOptions): { maxTokens?: number } {
+  const maxTokens = outputTokenLimit(model, client?.maxOutputTokens);
+  return maxTokens === undefined ? {} : { maxTokens };
 }
