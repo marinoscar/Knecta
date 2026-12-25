@@ -1,0 +1,94 @@
+import { z } from 'zod';
+import { component, dateTime, openObject } from '../openapi/response-schema';
+
+export const ConnectionSchema = component(
+  'Connection',
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    dbType: z.enum(['databricks', 'postgresql', 'mysql', 'sqlserver', 'snowflake', 's3', 'azure_blob']),
+    host: z.string(),
+    port: z.number(),
+    databaseName: z.string().nullable(),
+    username: z.string().nullable(),
+    hasCredential: z.boolean(),
+    useSsl: z.boolean(),
+    options: openObject('Options of the database type, such as the Snowflake account or the storage bucket. Never a secret.').nullable(),
+    capabilities: z.object({
+      discovery: z.boolean(),
+    }),
+    lastTestedAt: dateTime().nullable(),
+    lastTestResult: z.boolean().nullable(),
+    lastTestMessage: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    createdByUserId: z.string().nullable(),
+  }),
+);
+
+export const ConnectionPageSchema = component(
+  'ConnectionPage',
+  z.object({
+    items: z.array(ConnectionSchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    totalPages: z.number(),
+  }),
+);
+
+export const ConnectionTestResultSchema = component(
+  'ConnectionTestResult',
+  z.object({
+    success: z.boolean(),
+    message: z.string(),
+    latencyMs: z.number(),
+    database: z.string().optional().describe('The database a successful test opened, when the driver tells (PostgreSQL).'),
+  }),
+);
+
+export const DatabaseInfoSchema = component(
+  'DatabaseInfo',
+  z.object({
+    name: z.string(),
+    catalog: z.string().optional(),
+  }),
+);
+
+export const SchemaInfoSchema = component(
+  'SchemaInfo',
+  z.object({
+    name: z.string(),
+    database: z.string(),
+  }),
+);
+
+export const TableInfoSchema = component(
+  'TableInfo',
+  z.object({
+    name: z.string(),
+    schema: z.string(),
+    database: z.string(),
+    type: z.enum(['TABLE', 'VIEW']),
+    rowCountEstimate: z.number().optional(),
+    columnCount: z.number().optional().describe("Absent when the engine's table listing does not give it."),
+    comment: z.string().optional().describe('The catalog comment; absent when there is none or the listing does not give it.'),
+  }),
+);
+
+export const ColumnInfoSchema = component(
+  'ColumnInfo',
+  z.object({
+    name: z.string(),
+    dataType: z.string(),
+    nativeType: z.string(),
+    isNullable: z.boolean(),
+    isPrimaryKey: z.boolean(),
+    defaultValue: z.string().optional(),
+    maxLength: z.number().optional(),
+    numericPrecision: z.number().optional(),
+    numericScale: z.number().optional(),
+    comment: z.string().optional(),
+  }),
+);

@@ -6,6 +6,8 @@ import { OAuthService } from './oauth.service';
 import { OAuthRegistrationService, RegistrationError } from './oauth-registration.service';
 import { InMemoryRateLimiter, clientIpOf } from './rate-limiter';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiRawJson } from '../openapi/response-schema';
+import { RegisteredClientSchema } from './oauth.responses';
 
 export const REGISTRATION_RATE_LIMIT = 20;
 export const REGISTRATION_RATE_WINDOW_MS = 60 * 60 * 1000;
@@ -36,7 +38,7 @@ export class OAuthRegistrationController {
       '20 registrations per IP per hour. 404 when dynamic registration or MCP is off.',
   })
   @ApiBody(REGISTRATION_BODY)
-  @ApiResponse({ status: 201, description: 'Registered client (RFC 7591 §3.2.1)' })
+  @ApiRawJson(RegisteredClientSchema, { status: 201, description: 'Registered client (RFC 7591 §3.2.1)' })
   @ApiResponse({ status: 400, description: '{ error: invalid_redirect_uri | invalid_client_metadata }' })
   @ApiResponse({ status: 404, description: 'Dynamic registration is off' })
   @ApiResponse({ status: 429, description: 'Too many registrations from this address' })

@@ -32,6 +32,8 @@ import { MicrosoftProfile } from './strategies/microsoft.strategy';
 import { AuthProvidersResponseDto } from './dto/auth-provider.dto';
 import { CurrentUserDto } from './dto/auth-user.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData, ApiData } from '../openapi/response-schema';
+import { AuthProvidersSchema, CurrentUserSchema, RefreshedSessionSchema } from './auth.responses';
 
 export const REFRESH_TOKEN_COOKIE = 'refresh_token';
 /** Refresh cookie options, shared by single sign-on and password sign-in. */
@@ -79,11 +81,7 @@ export class AuthController {
       'Returns the OAuth providers that are configured (client id and secret set) and whether email and password sign-in is on ' +
       '(the auth.password.enabled setting, switched in Administration → Authentication, or forced on when no single sign-on provider is configured).',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Enabled sign-in methods',
-    type: AuthProvidersResponseDto,
-  })
+  @ApiBareData(AuthProvidersSchema, { description: 'Enabled sign-in methods' })
   async getProviders(): Promise<{ data: AuthProvidersResponseDto }> {
     const providers = await this.authService.getEnabledProviders();
     return {
@@ -109,6 +107,7 @@ export class AuthController {
     status: 302,
     description: 'Redirects to Google OAuth',
   })
+  @ApiResponse({ status: 404, description: 'Google sign-in is not configured' })
   async googleAuth() {
     // Guard handles the redirect to Google
   }
@@ -128,6 +127,8 @@ export class AuthController {
     status: 302,
     description: 'Redirects to frontend with token in query params',
   })
+  @ApiResponse({ status: 404, description: 'Google sign-in is not configured' })
+  @ApiResponse({ status: 500, description: 'Sign-in refused: Google answered with an error, or the state cookie of the browser that started it is missing or does not match' })
   async googleAuthCallback(
     @Req() req: FastifyRequest & { user?: GoogleProfile },
     @Res() res: FastifyReply,
@@ -198,6 +199,7 @@ export class AuthController {
     status: 302,
     description: 'Redirects to Microsoft OAuth',
   })
+  @ApiResponse({ status: 404, description: 'Microsoft sign-in is not configured' })
   async microsoftAuth() {
     // Guard handles the redirect to Microsoft
   }
@@ -217,6 +219,8 @@ export class AuthController {
     status: 302,
     description: 'Redirects to frontend with token in query params',
   })
+  @ApiResponse({ status: 404, description: 'Microsoft sign-in is not configured' })
+  @ApiResponse({ status: 500, description: 'Sign-in refused: Microsoft answered with an error, or the state cookie of the browser that started it is missing or does not match' })
   async microsoftAuthCallback(
     @Req() req: FastifyRequest & { user?: MicrosoftProfile },
     @Res() res: FastifyReply,
@@ -250,11 +254,7 @@ export class AuthController {
       '(`signInMethods`), their password status (`password`: set, changedAt, mustChange; never the ' +
       'password), the number of live sessions (`activeSessions`) and `passwordChangeRequired`.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Current user information',
-    type: CurrentUserDto,
-  })
+  @ApiBareData(CurrentUserSchema, { description: 'Current user information' })
   @ApiResponse({
     status: 401,
     description: 'Unauthorized - invalid or missing token',
@@ -281,10 +281,7 @@ export class AuthController {
     summary: 'Refresh the access token',
     description: 'Exchanges a refresh token for a new access token',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'New access token',
-  })
+  @ApiData(RefreshedSessionSchema, { description: 'New access token' })
   @ApiResponse({
     status: 401,
     description: 'Invalid or expired refresh token',

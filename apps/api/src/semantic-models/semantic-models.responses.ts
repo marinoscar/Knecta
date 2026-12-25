@@ -1,0 +1,1528 @@
+import { z } from 'zod';
+import { component, dateTime, jsonColumn, openObject } from '../openapi/response-schema';
+
+export const OssieSchemaProblemSchema = component(
+  'OssieSchemaProblem',
+  z.object({
+    pointer: z.string().describe("JSON Pointer (RFC 6901) into the document, '' for the root."),
+    message: z.string(),
+  }),
+);
+
+export const KnectaMoveSummarySchema = component(
+  'KnectaMoveSummary',
+  z.object({
+    elements: z.number().describe('Elements whose Knecta values were moved to the extension.'),
+    values: z.number().describe('Values moved in total.'),
+  }),
+);
+
+export const OssieNormalizationSchema = component(
+  'OssieNormalization',
+  z.object({
+    versionAdded: z.boolean().describe('The root had no `version`; `"0.1.1"` was added.'),
+    knectaValuesMoved: KnectaMoveSummarySchema.describe('Knecta-only values moved from `ai_context` (or the dataset top) into the Knecta extension.'),
+  }).describe('What `prepareOssieDocument` changed. Recorded so no normalization is silent.'),
+);
+
+export const ModelValidationSchema = component(
+  'ModelValidation',
+  z.object({
+    isValid: z.boolean(),
+    fatalIssues: z.array(z.string()),
+    fixedIssues: z.array(z.string()),
+    warnings: z.array(z.string()),
+    specVersion: z.string(),
+    specValid: z.boolean(),
+    problems: z.array(OssieSchemaProblemSchema),
+    truncated: z.boolean(),
+    normalization: OssieNormalizationSchema,
+  }),
+);
+
+export const ModelSourceSchema = component(
+  'ModelSource',
+  z.object({
+    key: z.string().describe('Stable slug, unique in the model'),
+    connectionName: z.string(),
+    dbType: z.string(),
+    connectionId: z.string(),
+    databaseName: z.string().nullable().describe("Null: whatever database the dataset's source names."),
+  }).describe('A source of a model as the API returns it.'),
+);
+
+export const SemanticModelSchema = component(
+  'SemanticModel',
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    connectionId: z.string().nullable().describe('Deprecated: the first of `sources`'),
+    connection: z.object({
+      name: z.string(),
+      dbType: z.enum(['databricks', 'postgresql', 'mysql', 'sqlserver', 'snowflake', 's3', 'azure_blob']),
+    }).nullable(),
+    databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
+    sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
+    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
+    modelVersion: z.number(),
+    tableCount: z.number(),
+    fieldCount: z.number(),
+    relationshipCount: z.number(),
+    metricCount: z.number(),
+    specVersion: z.string().nullable(),
+    specValid: z.boolean().nullable(),
+    specProblems: z.array(OssieSchemaProblemSchema).nullable(),
+    specValidatedAt: dateTime().nullable(),
+    hasGenerationContext: z.boolean(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const SemanticModelPageSchema = component(
+  'SemanticModelPage',
+  z.object({
+    items: z.array(SemanticModelSchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    totalPages: z.number(),
+  }),
+);
+
+export const TableReferenceSchema = component(
+  'TableReference',
+  z.object({
+    connectionId: z.string(),
+    database: z.string(),
+    schema: z.string(),
+    table: z.string(),
+  }).describe('A table of a run (`semantic_model_runs.selection`), names as the catalog gives them.'),
+);
+
+export const SemanticModelRunSchema = component(
+  'SemanticModelRun',
+  z.object({
+    id: z.string(),
+    semanticModelId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    databaseName: z.string().nullable(),
+    selectedSchemas: z.array(z.string()),
+    selectedTables: z.array(z.string()),
+    selection: z.array(TableReferenceSchema),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    instructions: z.string().nullable(),
+    status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
+    plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
+    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    errorMessage: z.string().nullable(),
+    promptTokens: z.number().nullable(),
+    completionTokens: z.number().nullable(),
+    totalTokens: z.number().nullable(),
+    llmCalls: z.number().nullable(),
+    cachedTokens: z.number().nullable(),
+    llmProvider: z.string().nullable(),
+    llmModel: z.string().nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    startedAt: dateTime().nullable(),
+    completedAt: dateTime().nullable(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const RunSourceSchema = component(
+  'RunSource',
+  z.object({
+    key: z.string().nullable().describe("The key of the source of the run's model that reads this; null while the run has no model, or when the model has no such source (yet). Two databases read through a source that covers its whole connection share its key."),
+    connectionName: z.string().nullable().describe('Null, like `dbType`, when the connection no longer exists.'),
+    dbType: z.string().nullable(),
+    connectionId: z.string(),
+    databaseName: z.string().nullable().describe("Null: whatever database the dataset's source names."),
+  }),
+);
+
+export const RunContextSummarySchema = component(
+  'RunContextSummary',
+  z.object({
+    parts: z.number().nullable(),
+    files: z.number().nullable(),
+    characters: z.number().describe('The length of the text the AI read, as `characters` of the context measure.'),
+  }).describe('`parts` and `files` are null when the run read a text but did not record how it was put together: a regeneration, and a run of an older version.'),
+);
+
+export const SemanticModelRunSummarySchema = component(
+  'SemanticModelRunSummary',
+  z.object({
+    sources: z.array(RunSourceSchema),
+    contextSummary: RunContextSummarySchema,
+    id: z.string(),
+    semanticModelId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    databaseName: z.string().nullable(),
+    selectedSchemas: z.array(z.string()),
+    selectedTables: z.array(z.string()),
+    selection: z.array(TableReferenceSchema),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    instructions: z.string().nullable(),
+    status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
+    plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
+    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    errorMessage: z.string().nullable(),
+    promptTokens: z.number().nullable(),
+    completionTokens: z.number().nullable(),
+    totalTokens: z.number().nullable(),
+    llmCalls: z.number().nullable(),
+    cachedTokens: z.number().nullable(),
+    llmProvider: z.string().nullable(),
+    llmModel: z.string().nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    startedAt: dateTime().nullable(),
+    completedAt: dateTime().nullable(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const ContextPartContentSchema = component(
+  'ContextPartContent',
+  z.object({
+    kind: z.enum(['text', 'file']),
+    title: z.string().describe('The file name, or empty.'),
+    text: z.string(),
+  }),
+);
+
+export const SemanticModelRunDetailSchema = component(
+  'SemanticModelRunDetail',
+  z.object({
+    sources: z.array(RunSourceSchema),
+    contextSummary: RunContextSummarySchema,
+    contextParts: z.array(ContextPartContentSchema).nullable(),
+    id: z.string(),
+    semanticModelId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    databaseName: z.string().nullable(),
+    selectedSchemas: z.array(z.string()),
+    selectedTables: z.array(z.string()),
+    selection: z.array(TableReferenceSchema),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    instructions: z.string().nullable(),
+    status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
+    plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
+    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    errorMessage: z.string().nullable(),
+    promptTokens: z.number().nullable(),
+    completionTokens: z.number().nullable(),
+    totalTokens: z.number().nullable(),
+    llmCalls: z.number().nullable(),
+    cachedTokens: z.number().nullable(),
+    llmProvider: z.string().nullable(),
+    llmModel: z.string().nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    startedAt: dateTime().nullable(),
+    completedAt: dateTime().nullable(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const SemanticModelRunListItemSchema = component(
+  'SemanticModelRunListItem',
+  z.object({
+    semanticModel: z.object({
+      id: z.string(),
+      name: z.string(),
+    }).nullable(),
+    sources: z.array(RunSourceSchema),
+    contextSummary: RunContextSummarySchema,
+    id: z.string(),
+    semanticModelId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    databaseName: z.string().nullable(),
+    selectedSchemas: z.array(z.string()),
+    selectedTables: z.array(z.string()),
+    selection: z.array(TableReferenceSchema),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    instructions: z.string().nullable(),
+    status: z.enum(['pending', 'failed', 'planning', 'executing', 'completed', 'cancelled']),
+    plan: z.unknown().nullable().describe('Recorded plan of the run. Its keys depend on the kind of run and the version that wrote it.'),
+    progress: openObject('Last recorded progress. Its keys depend on the phase of the run.').nullable(),
+    errorMessage: z.string().nullable(),
+    promptTokens: z.number().nullable(),
+    completionTokens: z.number().nullable(),
+    totalTokens: z.number().nullable(),
+    llmCalls: z.number().nullable(),
+    cachedTokens: z.number().nullable(),
+    llmProvider: z.string().nullable(),
+    llmModel: z.string().nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    startedAt: dateTime().nullable(),
+    completedAt: dateTime().nullable(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const SemanticModelRunPageSchema = component(
+  'SemanticModelRunPage',
+  z.object({
+    runs: z.array(SemanticModelRunListItemSchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+  }),
+);
+
+export const LlmTraceSchema = component(
+  'LlmTrace',
+  z.object({
+    error: z.string().nullable(),
+    id: z.string(),
+    createdAt: dateTime(),
+    reasoningSummary: z.string().nullable(),
+    provider: z.string(),
+    model: z.string(),
+    temperature: z.number().nullable(),
+    semanticModelId: z.string().nullable(),
+    promptTokens: z.number(),
+    completionTokens: z.number(),
+    totalTokens: z.number(),
+    startedAt: dateTime(),
+    completedAt: dateTime(),
+    messageId: z.string().nullable(),
+    semanticModelRunId: z.string().nullable(),
+    phase: z.string(),
+    callIndex: z.number(),
+    stepId: z.number().nullable(),
+    purpose: z.string(),
+    reasoningEffort: z.string().nullable(),
+    structuredOutput: z.boolean(),
+    promptMessages: jsonColumn(z.array(z.object({ role: z.string(), content: z.string() })).nullable()),
+    responseContent: z.string(),
+    toolCalls: jsonColumn(z.array(z.object({ name: z.string(), args: z.unknown() })).nullable()),
+    durationMs: z.number(),
+    timeToFirstTokenMs: z.number().nullable(),
+  }),
+);
+
+export const SemanticModelYamlSchema = component(
+  'SemanticModelYaml',
+  z.object({
+    yaml: z.string(),
+    name: z.string(),
+    specVersion: z.string(),
+    specValid: z.boolean(),
+    problems: z.array(OssieSchemaProblemSchema),
+  }),
+);
+
+export const SemanticModelUpdatedSchema = component(
+  'SemanticModelUpdated',
+  SemanticModelSchema.extend({ validation: z.object({ fixedIssues: z.array(z.string()), warnings: z.array(z.string()), normalization: OssieNormalizationSchema.optional() }).optional().describe('Only when the request had a model.') }),
+);
+
+export const FailedTableSchema = component(
+  'FailedTable',
+  z.object({
+    table: z.string(),
+    sourceKey: z.string().nullable().optional().describe('Its source, in a run with several.'),
+    database: z.string().nullable().optional().describe('Its database, when the source covers every database of its connection.'),
+    reasonCode: z.string(),
+    message: z.string(),
+    sourceKind: z.literal('query').optional().describe('Set when what failed is a query dataset of a regeneration: `table` is `(query).<dataset>`.'),
+    dataset: z.string().optional().describe('The query dataset that failed.'),
+  }),
+);
+
+export const OutstandingFailedTableSchema = component(
+  'OutstandingFailedTable',
+  z.object({
+    table: z.string(),
+    sourceKey: z.string().optional().describe('Its source, when the model has several.'),
+    database: z.string().optional().describe('Its database, when the source covers every database of its connection.'),
+    reasonCode: z.string(),
+    message: z.string(),
+    runId: z.string(),
+    sourceKind: z.literal('query').optional().describe('Set when what failed is a query dataset: `table` is `(query).<dataset>`, and no table.'),
+    dataset: z.string().optional().describe('The query dataset that failed.'),
+  }).describe('A failed table as the run report holds it.'),
+);
+
+export const SemanticModelDetailSchema = component(
+  'SemanticModelDetail',
+  z.object({
+    lastRun: z.object({
+      outcome: z.enum(['failed', 'completed', 'completed_with_warnings']).nullable(),
+      failedTables: z.array(FailedTableSchema),
+      id: z.string(),
+    }).nullable(),
+    failedTables: z.array(OutstandingFailedTableSchema),
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    connectionId: z.string().nullable().describe('Deprecated: the first of `sources`'),
+    connection: z.object({
+      name: z.string(),
+      dbType: z.enum(['databricks', 'postgresql', 'mysql', 'sqlserver', 'snowflake', 's3', 'azure_blob']),
+    }).nullable(),
+    databaseName: z.string().nullable().describe('Deprecated: the first of `sources`'),
+    sources: z.array(ModelSourceSchema).describe('The connections and databases the model reads, first source first'),
+    status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    model: openObject('The Ossie 0.1.1 document of the model: its schema is that of the Ossie specification.').nullable(),
+    modelVersion: z.number(),
+    tableCount: z.number(),
+    fieldCount: z.number(),
+    relationshipCount: z.number(),
+    metricCount: z.number(),
+    specVersion: z.string().nullable(),
+    specValid: z.boolean().nullable(),
+    specProblems: z.array(OssieSchemaProblemSchema).nullable(),
+    specValidatedAt: dateTime().nullable(),
+    hasGenerationContext: z.boolean(),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+  }),
+);
+
+export const ElementDetailSchema = component(
+  'ElementDetail',
+  z.object({
+    id: z.string(),
+    kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+    key: z.string(),
+    origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
+    reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
+    checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+    reasonCode: z.string().nullable(),
+    evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    inModel: z.boolean(),
+    editedByUser: z.boolean(),
+    decidedByUserId: z.string().nullable(),
+    decidedAt: dateTime().nullable(),
+    runId: z.string().nullable(),
+    updatedAt: dateTime(),
+    fragment: z.record(z.unknown()).nullable(),
+    regeneratedProposal: z.object({
+      runId: z.string().nullable(),
+      fragment: z.record(z.unknown()),
+    }).nullable(),
+    modelVersion: z.number(),
+  }),
+);
+
+export const StoredElementSchema = component(
+  'StoredElement',
+  z.object({
+    id: z.string(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    key: z.string(),
+    kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+    semanticModelId: z.string(),
+    origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
+    reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
+    checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+    reasonCode: z.string().nullable(),
+    inModel: z.boolean(),
+    proposal: z.unknown().nullable().describe('The Ossie fragment of a rejected element, or the regenerated version that waits for a decision.'),
+    editedByUser: z.boolean(),
+    decidedByUserId: z.string().nullable(),
+    decidedAt: dateTime().nullable(),
+    runId: z.string().nullable(),
+  }),
+);
+
+export const ElementReviewResultSchema = component(
+  'ElementReviewResult',
+  z.object({
+    element: StoredElementSchema.nullable(),
+    changed: z.number(),
+    modelVersion: z.number(),
+    keys: z.array(z.string()),
+  }),
+);
+
+export const ModelElementSchema = component(
+  'ModelElement',
+  z.object({
+    reviewCounts: z.object({
+      total: z.number(),
+      needs_review: z.number(),
+      accepted: z.number(),
+      rejected: z.number(),
+    }).optional(),
+    id: z.string(),
+    kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+    key: z.string(),
+    name: z.string(),
+    dataset: z.string().nullable(),
+    summary: z.record(z.unknown()),
+    origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
+    reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
+    checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+    reasonCode: z.string().nullable(),
+    evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    inModel: z.boolean(),
+    editedByUser: z.boolean(),
+    decidedByUserId: z.string().nullable(),
+    decidedAt: dateTime().nullable(),
+    runId: z.string().nullable(),
+    updatedAt: dateTime(),
+    regeneratedProposal: z.object({
+      runId: z.string().nullable(),
+      summary: z.record(z.unknown()),
+    }).nullable(),
+  }),
+);
+
+export const ElementPageSchema = component(
+  'ElementPage',
+  z.object({
+    items: z.array(ModelElementSchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    totalPages: z.number(),
+    modelVersion: z.number(),
+  }),
+);
+
+export const ElementsSummarySchema = component(
+  'ElementsSummary',
+  z.object({
+    byKind: z.object({
+      dataset: z.object({
+        total: z.number(),
+        needs_review: z.number(),
+        accepted: z.number(),
+        rejected: z.number(),
+        checks: z.object({
+          passed: z.number(),
+          failed: z.number(),
+          inconclusive: z.number(),
+          not_checked: z.number(),
+        }),
+      }),
+      field: z.object({
+        total: z.number(),
+        needs_review: z.number(),
+        accepted: z.number(),
+        rejected: z.number(),
+        checks: z.object({
+          passed: z.number(),
+          failed: z.number(),
+          inconclusive: z.number(),
+          not_checked: z.number(),
+        }),
+      }),
+      relationship: z.object({
+        total: z.number(),
+        needs_review: z.number(),
+        accepted: z.number(),
+        rejected: z.number(),
+        checks: z.object({
+          passed: z.number(),
+          failed: z.number(),
+          inconclusive: z.number(),
+          not_checked: z.number(),
+        }),
+      }),
+      metric: z.object({
+        total: z.number(),
+        needs_review: z.number(),
+        accepted: z.number(),
+        rejected: z.number(),
+        checks: z.object({
+          passed: z.number(),
+          failed: z.number(),
+          inconclusive: z.number(),
+          not_checked: z.number(),
+        }),
+      }),
+    }),
+    total: z.number(),
+    needs_review: z.number(),
+    accepted: z.number(),
+    rejected: z.number(),
+    checks: z.object({
+      passed: z.number(),
+      failed: z.number(),
+      inconclusive: z.number(),
+      not_checked: z.number(),
+    }),
+    modelVersion: z.number(),
+  }),
+);
+
+export const BulkCountsSchema = component(
+  'BulkCounts',
+  z.object({
+    dataset: z.number(),
+    field: z.number(),
+    relationship: z.number(),
+    metric: z.number(),
+    total: z.number(),
+  }).describe('Elements a bulk action would change, per kind.'),
+);
+
+export const BulkExcludedSchema = component(
+  'BulkExcluded',
+  z.object({
+    failedChecks: z.number().describe('Checks failed or inconclusive (relationships and metrics: also not checked). With `includeFailedChecks`, only metrics that do not run and relationships whose proof failed.'),
+    rejected: z.number().describe('Rejected, or a field or metric that left the model with a rejected dataset.'),
+  }).describe('Elements in scope that a filtered accept leaves as they are.'),
+);
+
+export const ElementsBulkResultSchema = component(
+  'ElementsBulkResult',
+  z.union([z.object({
+    action: z.literal('add_synonyms'),
+    changed: z.number(),
+    modelVersion: z.number(),
+    keys: z.array(z.string()),
+    counts: BulkCountsSchema,
+    synonyms: z.object({
+      requested: z.number(),
+      added: z.number(),
+      duplicates: z.number(),
+      overCap: z.number(),
+    }),
+    fields: z.array(z.object({
+      elementId: z.string(),
+      key: z.string(),
+      added: z.number(),
+      synonyms: z.array(z.string()),
+    })),
+  }), z.object({
+    deleted: z.number(),
+    modelVersion: z.number(),
+    keys: z.array(z.string()),
+  }), z.object({
+    dryRun: z.literal(true),
+    modelVersion: z.number(),
+    counts: BulkCountsSchema,
+    excluded: BulkExcludedSchema,
+  }), z.object({
+    counts: BulkCountsSchema,
+    excluded: BulkExcludedSchema,
+    changed: z.number(),
+    modelVersion: z.number(),
+    keys: z.array(z.string()),
+    dryRun: z.literal(false),
+  })]),
+);
+
+export const ProposalResultSchema = component(
+  'ProposalResult',
+  z.object({
+    action: z.enum(['apply', 'dismiss']),
+    modelVersion: z.number(),
+    element: StoredElementSchema.nullable(),
+  }),
+);
+
+export const RecheckResultSchema = component(
+  'RecheckResult',
+  z.object({
+    modelVersion: z.number(),
+    element: z.object({
+      id: z.string(),
+      kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+      key: z.string(),
+      name: z.string(),
+      dataset: z.string().nullable(),
+      summary: z.record(z.unknown()),
+      origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
+      reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
+      checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+      reasonCode: z.string().nullable(),
+      evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+      inModel: z.boolean(),
+      editedByUser: z.boolean(),
+      decidedByUserId: z.string().nullable(),
+      decidedAt: dateTime().nullable(),
+      runId: z.string().nullable(),
+      updatedAt: dateTime(),
+    }),
+  }),
+);
+
+export const SourceDriftStatusSchema = component(
+  'SourceDriftStatus',
+  z.object({
+    key: z.string(),
+    status: z.enum(['checked', 'partial', 'unavailable']),
+    reasonCode: z.string().optional(),
+  }).describe('`unavailable`: no read of the source answered.'),
+);
+
+export const SchemaDriftSchema = component(
+  'SchemaDrift',
+  z.object({
+    failedTables: z.array(OutstandingFailedTableSchema),
+    status: z.enum(['inconclusive', 'checked', 'partial']).describe('`checked`: every read answered; `partial`: some did not; `inconclusive`: none did.'),
+    counts: z.object({
+      newTables: z.number(),
+      removedTables: z.number(),
+      newColumns: z.number(),
+      removedColumns: z.number(),
+      changedTypes: z.number(),
+    }),
+    uncheckedFields: z.number().describe('Fields with a computed expression: no column to compare.'),
+    schemas: z.array(z.object({
+      schema: z.string(),
+      status: z.enum(['inconclusive', 'checked']),
+      reasonCode: z.string().optional(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    newTables: z.array(z.object({
+      table: z.string(),
+      type: z.string(),
+      previouslyFailed: z.boolean(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    removedTables: z.array(z.object({
+      dataset: z.string(),
+      table: z.string(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    newColumns: z.array(z.object({
+      dataset: z.string(),
+      table: z.string(),
+      column: z.string(),
+      dataType: z.string(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    removedColumns: z.array(z.object({
+      dataset: z.string(),
+      table: z.string(),
+      field: z.string(),
+      column: z.string(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    changedTypes: z.array(z.object({
+      dataset: z.string(),
+      table: z.string(),
+      field: z.string(),
+      column: z.string(),
+      modelType: z.string(),
+      liveType: z.string(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })),
+    inconclusiveTables: z.array(z.object({
+      dataset: z.string(),
+      table: z.string(),
+      column: z.string().optional(),
+      reasonCode: z.string(),
+      sourceKey: z.string().optional(),
+      database: z.string().optional(),
+      sourceKeys: z.array(z.string()).optional().describe('The sources of a query dataset over several sources, in place of `sourceKey`.'),
+      sourceKind: z.literal('query').optional(),
+    })).describe('Tables of model datasets whose columns could not be read. `column`: of a query dataset over several sources, the column of `table` that the reason is about (`input_type_not_supported`); a name only.'),
+    sources: z.array(SourceDriftStatusSchema).optional().describe('One entry per source that was to be read: one with nothing to read is left out, not `checked`. Absent with one source.'),
+    semanticModelId: z.string(),
+    modelVersion: z.number(),
+    checkedAt: z.string(),
+  }),
+);
+
+export const RunDomainsReportSchema = component(
+  'RunDomainsReport',
+  z.object({
+    answer: z.enum(['failed', 'suggested', 'skipped', 'schema_only']).describe('`suggested`: the model call answered; `schema_only`: the call failed and the schema domains were used; `failed`: the call failed and there was no schema domain to fall back on; `skipped`: the step did not run.'),
+    suggested: z.number().describe('Domains suggested by this run.'),
+    fromSchema: z.number().describe('Of those, schema domains kept as they were.'),
+    fromAi: z.number().describe('Of those, domains the model named, split or merged.'),
+    unassignedDatasets: z.number().describe('Datasets the run looked at and left without a domain.'),
+    droppedNames: z.number().describe('Dataset names in the answer that the model does not hold.'),
+    fallback: z.enum(['llm_error', 'invalid_response']).optional().describe("Why the schema domains were used instead of the model's answer."),
+    skippedReason: z.string().optional().describe('Why the step did not run (`domains_disabled`, `fewer_than_two_datasets`, `nothing_to_assign`, `model_has_no_domains`).'),
+  }).describe('suggest_domains: how the domain suggestion went. Counts and reason codes only: never a domain description or a reason text.'),
+);
+
+export const DomainSuggestionsSchema = component(
+  'DomainSuggestions',
+  z.object({
+    modelVersion: z.number(),
+    domains: z.array(z.object({
+      datasetCount: z.number(),
+      existing: z.boolean(),
+      name: z.string(),
+      description: z.string(),
+      origin: z.enum(['user', 'ai', 'schema']),
+      status: z.enum(['accepted', 'suggested', 'edited']),
+    })),
+    unassignedCount: z.number(),
+    datasets: z.array(z.object({
+      name: z.string(),
+      label: z.string().nullable(),
+      schema: z.string().nullable(),
+      description: z.string(),
+      domain: z.string().nullable(),
+      reason: z.string().nullable(),
+      currentDomain: z.string().nullable(),
+    })),
+    assignments: z.array(z.object({
+      dataset: z.string(),
+      domain: z.string().nullable(),
+      reason: z.string().nullable(),
+    })),
+    report: RunDomainsReportSchema,
+    usage: z.object({
+      promptTokens: z.number(),
+      completionTokens: z.number(),
+    }),
+  }),
+);
+
+export const ContextUserSchema = component(
+  'ContextUser',
+  z.object({
+    id: z.string(),
+    name: z.string().nullable(),
+  }).describe('A user as the context response shows them.'),
+);
+
+export const ContextPartSchema = component(
+  'ContextPart',
+  z.object({
+    id: z.string(),
+    addedBy: ContextUserSchema.nullable(),
+    addedAt: dateTime(),
+    kind: z.enum(['text', 'file']),
+    title: z.string().describe('The file name, or empty.'),
+    text: z.string(),
+  }).describe('One part of a context as the response shows it.'),
+);
+
+export const GenerationContextUpdatedSchema = component(
+  'GenerationContextUpdated',
+  z.object({
+    semanticModelId: z.string(),
+    context: z.string().nullable().describe('The joined text of the parts, as the AI reads it.'),
+    parts: z.array(ContextPartSchema),
+    length: z.number(),
+    createdBy: ContextUserSchema.nullable(),
+    updatedBy: ContextUserSchema.nullable(),
+    updatedAt: dateTime().nullable(),
+    modelVersion: z.number(),
+    changed: z.boolean(),
+  }),
+);
+
+export const LocatedProblemSchema = component(
+  'LocatedProblem',
+  z.object({
+    source: z.enum(['knecta', 'ossie', 'parse']).describe("`ossie`: the Ossie JSON Schema of the document's version; `knecta`: Knecta's structural and reference checks; `parse`: the text did not parse."),
+    severity: z.enum(['error', 'warning']),
+    pointer: z.string().describe("JSON Pointer (RFC 6901) into the document; '' for the root or when unknown."),
+    message: z.string(),
+    code: z.string().optional().describe('Machine-readable reason, where there is one.'),
+    rule: z.string().optional().describe('The rule of a dataset query that refused it (the code `analyzeDatasetQuery` gives); never the query.'),
+    element: z.object({
+      kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+      key: z.string(),
+    }).nullable().optional().describe('The element the pointer falls in, so a screen can jump to it.'),
+    document: z.enum(['result', 'imported']).optional().describe('Merge only: whether the pointer is into the imported document or the merged result.'),
+    line: z.number().optional().describe('1-based line and column, for a parse error of YAML or JSON text.'),
+    column: z.number().optional(),
+  }).describe('One located problem. Messages name elements and keys, never document text.'),
+);
+
+export const KindDiffSchema = component(
+  'KindDiff',
+  z.object({
+    added: z.array(z.string()),
+    changed: z.array(z.string()),
+    removed: z.array(z.string()),
+  }),
+);
+
+export const ElementDiffSchema = component(
+  'ElementDiff',
+  z.object({
+    dataset: KindDiffSchema,
+    field: KindDiffSchema,
+    relationship: KindDiffSchema,
+    metric: KindDiffSchema,
+  }),
+);
+
+export const SourceCheckSchema = component(
+  'SourceCheck',
+  z.object({
+    status: z.enum(['inconclusive', 'checked', 'skipped']).describe('`checked`: every source was looked up; `inconclusive`: some could not be; `skipped`: no lookup ran.'),
+    checked: z.number(),
+    missing: z.array(z.object({
+      dataset: z.string(),
+      source: z.string(),
+      pointer: z.string(),
+      sourceKind: z.literal('query').optional(),
+    })).describe("For a query dataset (`sourceKind: 'query'`) `source` is a table its query reads, never the query."),
+    unchecked: z.array(z.object({
+      dataset: z.string(),
+      source: z.string(),
+      pointer: z.string(),
+      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read']),
+      sourceKind: z.literal('query').optional(),
+    })),
+    reason: z.enum(['no_datasets', 'discovery_unavailable']).optional(),
+  }).describe("Whether every dataset `source` names a table or view on the model's connection."),
+);
+
+export const LossyMappingSchema = component(
+  'LossyMapping',
+  z.object({
+    code: z.enum(['dialect_dropped', 'ansi_sql_dialect_dropped', 'vendor_extension_dropped', 'label_dropped', 'datatype_opaque', 'metric_datatype_dropped', 'extension_value_kept', 'dataset_metric_dropped', 'metric_agg_dropped', 'hidden_dropped', 'group_labels_dropped', 'desired_direction_dropped', 'default_time_granularity_dropped', 'is_time_made_explicit']),
+    detail: z.string().optional().describe('The name of a dialect, vendor, type or property; never a value or an expression.'),
+    pointer: z.string().describe('JSON Pointer into the 0.3 document.'),
+    element: z.object({
+      kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+      key: z.string(),
+    }).nullable().describe('Null for the model itself.'),
+  }).describe('Something of a 0.3 document that Knecta cannot carry, so that it is left out.'),
+);
+
+export const ModelImportResultSchema = component(
+  'ModelImportResult',
+  z.object({
+    dryRun: z.boolean(),
+    mode: z.enum(['replace', 'merge']),
+    valid: z.boolean().describe('True when the document passed the Ossie schema and the structural checks. A dry run answers false with problems; an applied import never does (422).'),
+    problems: z.array(LocatedProblemSchema).describe('Errors that block the import (dry run only; an applied import answers 422).'),
+    warnings: z.array(LocatedProblemSchema).describe('Non-blocking: structural warnings and sources missing on the connection.'),
+    fixedIssues: z.array(z.string()),
+    diff: ElementDiffSchema.nullable(),
+    counts: z.object({
+      dataset: z.object({
+        added: z.number(),
+        changed: z.number(),
+        removed: z.number(),
+      }),
+      field: z.object({
+        added: z.number(),
+        changed: z.number(),
+        removed: z.number(),
+      }),
+      relationship: z.object({
+        added: z.number(),
+        changed: z.number(),
+        removed: z.number(),
+      }),
+      metric: z.object({
+        added: z.number(),
+        changed: z.number(),
+        removed: z.number(),
+      }),
+      total: z.object({
+        added: z.number(),
+        changed: z.number(),
+        removed: z.number(),
+      }),
+    }).nullable(),
+    modelChanged: z.boolean(),
+    documentChanged: z.boolean(),
+    sources: SourceCheckSchema,
+    sourceMapping: z.array(z.object({
+      dataset: z.string(),
+      sourceKey: z.string(),
+    })).optional().describe('Dry run only: the source of the model each dataset of the document goes to.'),
+    normalization: OssieNormalizationSchema,
+    specVersion: z.string().describe('The Ossie version of the document as given: `0.1.1` or `0.3.0.dev0`.'),
+    lossy: z.array(LossyMappingSchema).describe('What of a 0.3 document is left out, with pointers into it; empty for 0.1.1.'),
+    modelVersion: z.number().describe('The model version before (dry run) or after (applied) the import.'),
+    elements: z.object({
+      created: z.number(),
+      removed: z.number(),
+      renamed: z.number(),
+      reinstated: z.number(),
+      reset: z.number(),
+    }).optional().describe('Applied only: what the element reconcile did.'),
+  }),
+);
+
+export const ModelValidateResultSchema = component(
+  'ModelValidateResult',
+  z.object({
+    stored: z.boolean().describe('True when the stored model was checked and its spec columns updated.'),
+    modelVersion: z.number(),
+    validatedAt: z.string(),
+    ossie: z.object({
+      specVersion: z.string(),
+      valid: z.boolean(),
+      problems: z.array(LocatedProblemSchema),
+      truncated: z.boolean(),
+    }).describe("The schema of the document's own version."),
+    lossy: z.array(LossyMappingSchema).describe('What an import of a 0.3 document would leave out; empty for 0.1.1.'),
+    knecta: z.object({
+      valid: z.boolean(),
+      problems: z.array(LocatedProblemSchema),
+      warnings: z.array(LocatedProblemSchema),
+      fixedIssues: z.array(z.string()),
+      sources: SourceCheckSchema,
+    }).describe('For a 0.3 document, the checks of the 0.1.1 shape it is read as.'),
+  }),
+);
+
+export const AuthoredElementSchema = component(
+  'AuthoredElement',
+  z.object({
+    id: z.string(),
+    kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+    key: z.string(),
+    name: z.string(),
+    dataset: z.string().nullable(),
+    summary: z.record(z.unknown()),
+    origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
+    reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
+    checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+    reasonCode: z.string().nullable(),
+    evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    inModel: z.boolean(),
+    editedByUser: z.boolean(),
+    decidedByUserId: z.string().nullable(),
+    decidedAt: dateTime().nullable(),
+    runId: z.string().nullable(),
+    updatedAt: dateTime(),
+    fragment: z.record(z.unknown()),
+  }).describe('An element row with its fragment.'),
+);
+
+export const CreatedElementSchema = component(
+  'CreatedElement',
+  z.object({
+    modelVersion: z.number(),
+    element: AuthoredElementSchema,
+    fields: z.array(AuthoredElementSchema).optional().describe('Only for a dataset.'),
+    relationships: z.array(AuthoredElementSchema).optional(),
+  }),
+);
+
+export const QueryDatasetCheckSchema = component(
+  'QueryDatasetCheck',
+  z.object({
+    status: z.enum(['failed', 'passed', 'inconclusive']),
+    reasonCode: z.string().nullable(),
+    evidence: z.record(z.unknown()).describe('Names, types, counts, codes and positions: never a value or the query.'),
+  }).describe('The result of the check of a dataset, in the shape the element check gives every kind.'),
+);
+
+export const CreatedQueryDatasetSchema = component(
+  'CreatedQueryDataset',
+  z.object({
+    fragment: z.record(z.unknown()),
+    warnings: z.array(z.object({
+      code: z.string(),
+      message: z.string(),
+    })).describe('The check of the new dataset that did not pass: the dataset is stored all the same.'),
+    check: QueryDatasetCheckSchema,
+    modelVersion: z.number(),
+    element: AuthoredElementSchema,
+    fields: z.array(AuthoredElementSchema).optional().describe('Only for a dataset.'),
+    relationships: z.array(AuthoredElementSchema).optional(),
+  }).describe('A dataset made from a query: what `POST elements` answers, with the fragment and warnings as `from-table` gives them.'),
+);
+
+export const ElementProblemSchema = component(
+  'ElementProblem',
+  z.object({
+    pointer: z.string().describe("JSON Pointer (RFC 6901); '' is the fragment (or the document) itself."),
+    message: z.string(),
+    code: z.enum(['query', 'schema', 'structural']).optional().describe("`structural` for Knecta's own rules, `schema` for the Ossie schema, `query` for the rules of a dataset query."),
+  }),
+);
+
+export const CandidateWarningSchema = component(
+  'CandidateWarning',
+  z.object({
+    code: z.enum(['plain_aggregate', 'rows_without_match']),
+    message: z.string(),
+    count: z.number().optional(),
+  }),
+);
+
+export const CandidateCheckSchema = component(
+  'CandidateCheck',
+  z.object({
+    status: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
+    reasonCode: z.string().nullable(),
+    evidence: z.record(z.unknown()).describe('Names, types, counts and codes: never a value.'),
+  }),
+);
+
+export const ElementCheckResultSchema = component(
+  'ElementCheckResult',
+  z.object({
+    valid: z.boolean(),
+    problems: z.array(ElementProblemSchema),
+    documentProblems: z.array(ElementProblemSchema),
+    warnings: z.array(CandidateWarningSchema),
+    check: CandidateCheckSchema.nullable(),
+  }),
+);
+
+export const ReplaceDependentSchema = component(
+  'ReplaceDependent',
+  z.object({
+    kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
+    key: z.string(),
+    change: z.enum(['none', 'rewritten', 'check_reset']).describe('`rewritten`: its check stays. `check_reset`: back to `not_checked`, rewritten or not. `none`: left as it is.'),
+    needsEdit: z.boolean().describe('The formula may name what changed and was left as it is; a person has to look at it.'),
+  }),
+);
+
+export const ReplacedElementSchema = component(
+  'ReplacedElement',
+  z.object({
+    modelVersion: z.number().describe('The current version on a dry run, the new one otherwise.'),
+    element: AuthoredElementSchema,
+    dependents: z.array(ReplaceDependentSchema),
+  }),
+);
+
+export const DatasetColumnsSchema = component(
+  'DatasetColumns',
+  z.object({
+    modelVersion: z.number(),
+    dataset: z.string(),
+    sourceKind: z.enum(['query', 'table']).describe("`query`: the columns are those of the result of the dataset's query."),
+    columns: z.array(z.object({
+      name: z.string(),
+      dataType: z.string(),
+    })).describe('Names and types: never a value.'),
+    cached: z.boolean().describe('A query dataset only: the columns were read earlier for this model version.'),
+  }),
+);
+
+export const RemapElementRefSchema = component(
+  'RemapElementRef',
+  z.object({
+    elementId: z.string().nullable(),
+    key: z.string(),
+  }).describe('A dependent element of the model. `elementId` is null when it has no review row yet.'),
+);
+
+export const FieldRemapResultSchema = component(
+  'FieldRemapResult',
+  z.object({
+    modelVersion: z.number().describe('The current version on a dry run, the new one after an apply.'),
+    field: z.object({
+      elementId: z.string(),
+      key: z.string(),
+      dataset: z.string(),
+      name: z.string(),
+    }),
+    from: z.string(),
+    to: z.string(),
+    typeFrom: z.string().nullable().describe('The stored type; null when the field had none.'),
+    typeTo: z.string(),
+    typeChange: z.enum(['unknown', 'compatible']).describe('`unknown`: the two types could not be compared, or the new one has another meaning.'),
+    dependents: z.object({
+      relationships: z.array(RemapElementRefSchema),
+      metrics: z.array(z.object({
+        elementId: z.string().nullable(),
+        key: z.string(),
+        rewritten: z.boolean(),
+        needsEdit: z.boolean(),
+      })).describe('`rewritten`: its formula names the new column. `needsEdit`: it may name the old one and was left as it is.'),
+      fields: z.array(z.object({
+        elementId: z.string().nullable(),
+        key: z.string(),
+        needsEdit: z.literal(true),
+      })).describe('Computed fields that use this one (or the field itself, when another dialect of it computes something). Never rewritten.'),
+      concepts: z.array(z.object({
+        id: z.string(),
+        ontologyId: z.string(),
+        name: z.string(),
+      })).describe('Empty for a caller without `ontologies:read`; the count is always given.'),
+      conceptCount: z.number(),
+      verifiedQueries: z.array(z.object({
+        id: z.string(),
+        ontologyId: z.string(),
+        question: z.string(),
+        unread: z.literal(true).optional(),
+      })).describe('Their SQL is not changed. Empty for a caller without `ontologies:read`; the count is always given.'),
+      verifiedQueryCount: z.number(),
+    }),
+  }),
+);
+
+export const ModelDomainsSchema = component(
+  'ModelDomains',
+  z.object({
+    modelVersion: z.number(),
+    domains: z.array(z.object({
+      name: z.string(),
+      description: z.string(),
+      origin: z.enum(['user', 'ai', 'schema']),
+      status: z.enum(['accepted', 'suggested', 'edited']),
+      datasetCount: z.number(),
+    })),
+    unassignedCount: z.number(),
+    datasets: z.array(z.object({
+      name: z.string(),
+      label: z.string().nullable(),
+      schema: z.string().nullable(),
+      description: z.string(),
+      domain: z.string().nullable(),
+      reason: z.string().nullable(),
+    })),
+  }),
+);
+
+export const ContextMeasureSchema = component(
+  'ContextMeasure',
+  z.object({
+    characters: z.number(),
+    tokensEstimate: z.number().describe('An estimate: Knecta ships no tokenizer.'),
+    estimateMethod: z.literal('characters_per_4'),
+    modelWindowTokens: z.number().nullable().describe('Smallest known window among the models that read the context; null when none is known.'),
+    share: z.number().nullable().describe('Part of that window the context takes (over 1 when it does not fit).'),
+    fitsOneCall: z.boolean().nullable().describe('Null when it cannot be said: a model whose window is not known.'),
+    perRunCalls: z.number().nullable(),
+    perRunTokensEstimate: z.number().nullable(),
+  }),
+);
+
+export const GenerationContextSchema = component(
+  'GenerationContext',
+  z.object({
+    semanticModelId: z.string(),
+    context: z.string().nullable().describe('The joined text of the parts, as the AI reads it.'),
+    parts: z.array(ContextPartSchema),
+    length: z.number(),
+    createdBy: ContextUserSchema.nullable(),
+    updatedBy: ContextUserSchema.nullable(),
+    updatedAt: dateTime().nullable(),
+    modelVersion: z.number(),
+  }).describe('`GET`/`PUT /api/semantic-models/:id/context`.'),
+);
+
+export const SuggestionConflictSchema = component(
+  'SuggestionConflict',
+  z.object({
+    kind: z.enum(['dataset', 'field', 'metric']),
+    name: z.string().describe('Element key: `orders`, `orders.order_date` or `return_rate`.'),
+    matchedOn: z.enum(['name', 'label', 'synonym']).describe('What of that element the suggestion equals.'),
+  }).describe('Another element of the model that already uses a suggested synonym as its name, label or synonym. The web shows such a suggestion disabled.'),
+);
+
+export const TextSuggestionSchema = component(
+  'TextSuggestion',
+  z.object({
+    text: z.string(),
+    kind: z.enum(['grounded', 'creative']),
+    reason: z.string(),
+    conflict: SuggestionConflictSchema.optional(),
+  }),
+);
+
+export const TextSuggestionsSchema = component(
+  'TextSuggestions',
+  z.object({
+    suggestions: z.array(TextSuggestionSchema),
+    contextUsed: z.enum(['model', 'override', 'none']),
+    traceId: z.string().nullable().describe('The `llm_traces` row of the call.'),
+  }).describe('`POST /api/semantic-models/:id/elements/:elementId/suggestions`'),
+);
+
+export const BulkSynonymItemSchema = component(
+  'BulkSynonymItem',
+  z.object({
+    elementId: z.string(),
+    dataset: z.string(),
+    field: z.string(),
+    suggestions: z.array(TextSuggestionSchema),
+  }).describe('One field of `POST /api/semantic-models/:id/suggestions/synonyms`.'),
+);
+
+export const BulkSynonymSkippedSchema = component(
+  'BulkSynonymSkipped',
+  z.object({
+    elementId: z.string().optional(),
+    dataset: z.string(),
+    field: z.string().optional(),
+    reason: z.enum(['not_found', 'llm_error', 'invalid_response', 'not_a_field', 'not_in_model', 'dataset_not_found']),
+  }),
+);
+
+export const BulkSynonymsSchema = component(
+  'BulkSynonyms',
+  z.object({
+    items: z.array(BulkSynonymItemSchema),
+    skipped: z.array(BulkSynonymSkippedSchema),
+    contextUsed: z.enum(['model', 'override', 'none']),
+    traceIds: z.array(z.string().nullable()).describe('One `llm_traces` row per batch (null when it could not be stored).'),
+    truncated: z.boolean().describe('More fields matched than `MAX_BULK_SYNONYM_TARGETS`; the rest were left out.'),
+    batches: z.number().describe('Batches run (one model call each) and fields in the request.'),
+    fieldCount: z.number(),
+  }).describe('`POST /api/semantic-models/:id/suggestions/synonyms`.'),
+);
+
+export const ElementDraftSchema = component(
+  'ElementDraft',
+  z.object({
+    fragment: z.record(z.unknown()).describe('An Ossie 0.1.1 fragment, ready for the form.'),
+    reason: z.string(),
+  }),
+);
+
+export const DroppedDraftSchema = component(
+  'DroppedDraft',
+  z.object({
+    what: z.string().describe('An element, field or column name; never a formula or a value.'),
+    reason: z.string().describe('One of `DROP_REASONS`.'),
+  }).describe('Something the answer held (or the request asked for) that is not in a draft.'),
+);
+
+export const ElementDraftsSchema = component(
+  'ElementDrafts',
+  z.object({
+    drafts: z.array(ElementDraftSchema),
+    dropped: z.array(DroppedDraftSchema),
+    contextUsed: z.enum(['model', 'override', 'none']),
+    traceId: z.string().nullable().describe('The `llm_traces` row of the call (of the first call for a wide dataset).'),
+  }),
+);
+
+export const AvailableTablesSchema = component(
+  'AvailableTables',
+  z.object({
+    schemas: z.array(z.object({
+      name: z.string(),
+      inModel: z.boolean(),
+    })),
+    schema: z.string().nullable().describe('The schema listed; null when the database has none this login may see.'),
+    items: z.array(z.object({
+      schema: z.string(),
+      table: z.string(),
+      type: z.enum(['TABLE', 'VIEW']),
+      rowCountEstimate: z.number().optional(),
+    })),
+    total: z.number(),
+    database: z.string().describe('The database that was read (empty when the connection has none to name), and whether the source fixes it. A query over several sources names a table `<source>.<schema>.<table>`, with the database in front of the schema when the source does not fix one.'),
+    databaseFixed: z.boolean(),
+  }),
+);
+
+export const OSIAIContextSchema = component(
+  'OSIAIContext',
+  z.object({ instructions: z.string().optional(), synonyms: z.array(z.string()).optional(), examples: z.array(z.string()).optional(), sample_data: z.array(z.unknown()).optional() }).passthrough().describe('AI context can be a simple string or structured object'),
+);
+
+export const OSIDialectExpressionSchema = component(
+  'OSIDialectExpression',
+  z.object({
+    dialect: z.enum(['ANSI_SQL', 'SNOWFLAKE', 'MDX', 'TABLEAU', 'DATABRICKS', 'MAQL']),
+    expression: z.string(),
+  }).describe('A dialect-specific expression'),
+);
+
+export const OSIExpressionSchema = component(
+  'OSIExpression',
+  z.object({
+    dialects: z.array(OSIDialectExpressionSchema),
+  }).describe('Expression with multi-dialect support'),
+);
+
+export const OSIDimensionSchema = component(
+  'OSIDimension',
+  z.object({
+    is_time: z.boolean(),
+  }).describe('Dimension metadata for a field'),
+);
+
+export const OSICustomExtensionSchema = component(
+  'OSICustomExtension',
+  z.object({
+    vendor_name: z.string(),
+    data: z.string(),
+  }).describe('Custom extension for vendor-specific metadata'),
+);
+
+export const OSIFieldSchema = component(
+  'OSIField',
+  z.object({
+    name: z.string(),
+    expression: OSIExpressionSchema,
+    dimension: OSIDimensionSchema.optional(),
+    label: z.string().optional(),
+    description: z.string().optional(),
+    ai_context: z.union([z.string(), OSIAIContextSchema]).optional(),
+    custom_extensions: z.array(OSICustomExtensionSchema).optional(),
+  }).describe('A field within a dataset (column)'),
+);
+
+export const OSIDatasetSchema = component(
+  'OSIDataset',
+  z.object({
+    name: z.string(),
+    source: z.string(),
+    label: z.string().optional().describe('Not an Ossie 0.1.1 key: the generator still produces it, and `prepareOssieDocument` moves it into the Knecta extension before a write. Read it with `datasetLabel()`.'),
+    primary_key: z.array(z.string()).optional(),
+    unique_keys: z.array(z.array(z.string())).optional(),
+    description: z.string().optional(),
+    ai_context: z.union([z.string(), OSIAIContextSchema]).optional(),
+    fields: z.array(OSIFieldSchema).optional(),
+    custom_extensions: z.array(OSICustomExtensionSchema).optional(),
+  }).describe('A dataset (table or view)'),
+);
+
+export const OSIRelationshipSchema = component(
+  'OSIRelationship',
+  z.object({
+    name: z.string(),
+    from: z.string(),
+    to: z.string(),
+    from_columns: z.array(z.string()),
+    to_columns: z.array(z.string()),
+    ai_context: z.union([z.string(), OSIAIContextSchema]).optional(),
+    custom_extensions: z.array(OSICustomExtensionSchema).optional(),
+  }).describe('A relationship between datasets (foreign key or inferred)'),
+);
+
+export const DatasetFromTableSchema = component(
+  'DatasetFromTable',
+  z.object({
+    fragment: OSIDatasetSchema,
+    warnings: z.array(z.object({
+      code: z.enum(['table_comment_unreadable', 'unique_keys_unreadable', 'foreign_keys_unreadable']),
+      message: z.string(),
+    })),
+    relationships: z.array(z.object({
+      fragment: OSIRelationshipSchema,
+      source: z.literal('foreign_key'),
+    })),
+  }),
+);
+
+export const DatasetQueryTestCheckSchema = component(
+  'DatasetQueryTestCheck',
+  z.object({
+    name: z.enum(['runs', 'read_only', 'tables_exist', 'column_names']),
+    outcome: z.enum(['failed', 'passed', 'inconclusive', 'not_run']),
+    code: z.string().optional().describe('Why, when the outcome is not `passed` or `not_run`. A code, never text of the database.'),
+  }),
+);
+
+export const DatasetQueryTestProblemSchema = component(
+  'DatasetQueryTestProblem',
+  z.object({
+    code: z.string().describe("A code of `checkDatasetQuery`, or one of the test's own (`TEST_PROBLEM_CODES`)."),
+    line: z.number().optional().describe('Position in the query text, both from 1.'),
+    column: z.number().optional(),
+    table: z.string().optional().describe('The table reference as the query names it.'),
+    columnName: z.string().optional().describe('A result column, or a column the query names.'),
+    suggestion: z.string().optional().describe('The nearest name of the catalog. A name, never a value.'),
+    engineCode: z.string().optional().describe("The engine's own error code (SQLSTATE or number) of a `query_failed`."),
+  }),
+);
+
+export const DatasetQueryTestColumnSchema = component(
+  'DatasetQueryTestColumn',
+  z.object({
+    name: z.string(),
+    dataType: z.string(),
+    fromTable: z.string().optional().describe('`database.schema.table`, only when the engine traces the column to one table the query reads.'),
+    hidden: z.literal(true).optional().describe('The name matches a deny pattern: every value of the column is `"[hidden]"`.'),
+  }),
+);
+
+export const DatasetQueryReadSchema = component(
+  'DatasetQueryRead',
+  z.object({
+    sourceKey: z.string().nullable().describe('Null only when no sources were given to resolve it.'),
+    database: z.string().nullable(),
+    schema: z.string(),
+    table: z.string(),
+  }).describe('A table a query reads.'),
+);
+
+export const DatasetQueryTestInputSchema = component(
+  'DatasetQueryTestInput',
+  z.object({
+    sourceKey: z.string(),
+    table: z.string().describe('`schema.table`, with the database in front where the source covers several.'),
+    rows: z.number(),
+    durationMs: z.number(),
+  }).describe('One table a query over several sources read.'),
+);
+
+export const DatasetQueryTestSchema = component(
+  'DatasetQueryTest',
+  z.object({
+    status: z.enum(['failed', 'passed', 'inconclusive', 'blocked']),
+    checks: z.array(DatasetQueryTestCheckSchema),
+    problems: z.array(DatasetQueryTestProblemSchema),
+    columns: z.array(DatasetQueryTestColumnSchema),
+    reads: z.array(DatasetQueryReadSchema),
+    rows: z.array(z.array(z.unknown())),
+    rowCount: z.number().nullable(),
+    rowCountReason: z.enum(['timeout', 'unavailable']).nullable(),
+    truncated: z.boolean(),
+    durationMs: z.number(),
+    readOnlyLogin: z.union([z.boolean(), z.literal('unknown')]).describe('Whether the login can only read the tables of the query; `unknown` where the engine cannot tell or nothing connected.'),
+    readOnlySession: z.enum(['not_checked', 'in_place', 'not_offered']).describe("The state of the engine's read-only session, as it is: never \"in place\" where the database offers none."),
+    inputs: z.array(DatasetQueryTestInputSchema).optional().describe('Only for a query over several sources: what was read of each table on its own connection (counts and timings, never a value), and the time spent joining in DuckDB.'),
+    joinMs: z.number().optional(),
+    inputRowCap: z.number().optional().describe('Only for a query over several sources: the most rows one table may have (`dataAgent.research.intermediateRowCap`); over it nothing runs.'),
+  }),
+);
+
+export const QueryDraftProblemSchema = component(
+  'QueryDraftProblem',
+  z.object({
+    table: z.string().optional().describe('`unknown_table`: the reference as the query names it (a name, never a value).'),
+    reason: z.enum(['source_missing', 'source_not_chosen', 'not_a_table', 'table_as_column', 'not_read_for_certain', 'system_catalog']).optional().describe('`unknown_table`: why the reference names no table of the model (always for a query over several sources).'),
+    line: z.number().describe('Position in the query text, both from 1. `1, 1` when the problem has no place of its own.'),
+    column: z.number(),
+    suggestion: z.string().optional().describe('`unknown_table`: the qualified name of a table of the model with that name.'),
+    code: z.string().describe('not_a_select, multiple_statements, writes_data, locks_rows, not_parsed, query_too_long, unknown_table or write_requested'),
+  }),
+);
+
+export const DatasetQueryDraftSchema = component(
+  'DatasetQueryDraft',
+  z.object({
+    sql: z.string().nullable().describe('Null when no acceptable query was produced.'),
+    explanation: z.string(),
+    reads: z.array(DatasetQueryReadSchema).describe('The tables the draft reads; empty without a draft.'),
+    changed: z.array(z.object({
+      line: z.number(),
+    })).describe('Lines of `sql` that differ from `currentSql`; empty without one.'),
+    problems: z.array(QueryDraftProblemSchema),
+    traceId: z.string().nullable(),
+  }),
+);

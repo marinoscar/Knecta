@@ -11,6 +11,8 @@ import {
 } from './dto/graph-search.dto';
 import { GraphSlicesService } from './graph-slices.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { GraphDatasetDetailSchema, GraphOverviewSchema, GraphSearchPageSchema } from './ontologies.responses';
 
 /** Small reads of the physical graph (OB.8, #698). */
 @ApiTag('ONTOLOGY_GRAPH')
@@ -26,11 +28,7 @@ export class GraphSlicesController {
       'Datasets with their field counts, relationships and metrics, ordered by name, without fields, YAML or descriptions. from, to and a metric\'s datasets are indices into datasets; a metric\'s datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics: truncated says that something is left out, and totals always hold the real counts.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({
-    status: 200,
-    description:
-      '{ ontologyId, datasets: [{ name, label, fieldCount }], relationships: [{ name, from, to }], metrics: [{ name, label, datasets }], totals: { datasets, fields, relationships, metrics }, truncated }',
-  })
+  @ApiData(GraphOverviewSchema, { description: '{ ontologyId, datasets: [{ name, label, fieldCount }], relationships: [{ name, from, to }], metrics: [{ name, label, datasets }], totals: { datasets, fields, relationships, metrics }, truncated }' })
   @ApiResponse({ status: 400, description: 'Ontology graph is not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
@@ -47,10 +45,7 @@ export class GraphSlicesController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String, description: 'Dataset name, URL-encoded' })
-  @ApiResponse({
-    status: 200,
-    description: '{ dataset, fields, relationships, related, metrics, metricEdges, truncated }',
-  })
+  @ApiData(GraphDatasetDetailSchema, { description: '{ dataset, fields, relationships, related, metrics, metricEdges, truncated }' })
   @ApiResponse({ status: 400, description: 'Ontology graph is not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or DATASET_NOT_FOUND' })
@@ -73,11 +68,7 @@ export class GraphSlicesController {
     type: Number,
     description: `1 to ${GRAPH_SEARCH_MAX_LIMIT}, default ${GRAPH_SEARCH_DEFAULT_LIMIT}`,
   })
-  @ApiResponse({
-    status: 200,
-    description:
-      "{ items: [{ type: 'dataset' | 'metric' | 'field', name, label, dataset, datasets? }], truncated }; dataset is the dataset itself or the dataset of the field, null for a metric, which has datasets",
-  })
+  @ApiData(GraphSearchPageSchema, { description: "{ items: [{ type: 'dataset' | 'metric' | 'field', name, label, dataset, datasets? }], truncated }; dataset is the dataset itself or the dataset of the field, null for a metric, which has datasets" })
   @ApiResponse({ status: 400, description: 'q or limit invalid, or ontology graph is not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })

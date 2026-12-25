@@ -490,7 +490,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 
 `limit` is 1-200 (default 50).
 
-**Response**: `200 OK` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
+**Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
 
 ---
 
@@ -603,7 +603,7 @@ Mark a pending or running run `cancelled` (400 for an ended run). This changes t
 
 **Permission required**: `data_imports:write`
 
-**Response**: `200 OK`
+**Response**: `201 Created` with the run (two fields shown)
 
 ```json
 {

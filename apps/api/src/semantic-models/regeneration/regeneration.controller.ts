@@ -10,6 +10,8 @@ import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { SchemaDriftSchema, SemanticModelRunSchema } from '../semantic-models.responses';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
 @ApiTag('MODEL_RUNS')
@@ -41,7 +43,7 @@ export class SemanticModelRegenerationController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
-  @ApiResponse({ status: 201, description: 'The pending run (with `plan`: the scope)' })
+  @ApiData(SemanticModelRunSchema, { status: 201, description: 'The pending run (with `plan`: the scope)' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE, UNKNOWN_SOURCE or NOT_FAILED_TABLES (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
@@ -84,7 +86,7 @@ export class SemanticModelRegenerationController {
       'A query never adds a `newTables` entry. 20 per user per minute (429).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The drift report' })
+  @ApiData(SchemaDriftSchema, { description: 'The drift report' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds): 20 per user per minute' })
