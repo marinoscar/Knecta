@@ -11,6 +11,8 @@ import {
   PasswordSignInSwitchService,
 } from './password-sign-in-switch.service';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData } from '../openapi/response-schema';
+import { PasswordSignInSwitchResultSchema } from './auth-status.responses';
 
 export const passwordSignInSwitchSchema = z.object({ enabled: z.boolean() }).strict();
 
@@ -37,23 +39,7 @@ export class PasswordSignInController {
   @ApiBody({
     schema: { type: 'object', required: ['enabled'], properties: { enabled: { type: 'boolean' } } },
   })
-  @ApiResponse({
-    status: 200,
-    description: 'The setting, the effective state and whether it is forced on',
-    schema: {
-      type: 'object',
-      properties: {
-        data: {
-          type: 'object',
-          properties: {
-            enabled: { type: 'boolean' },
-            effective: { type: 'boolean' },
-            forced: { type: 'boolean' },
-          },
-        },
-      },
-    },
-  })
+  @ApiBareData(PasswordSignInSwitchResultSchema, { description: 'The setting, the effective state and whether it is forced on' })
   @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED, SUPER_ADMIN_REQUIRED or missing permission' })
   @ApiResponse({ status: 409, description: 'NO_OTHER_SIGN_IN_METHOD or WOULD_LOCK_OUT_SUPER_ADMIN' })
   async switchPasswordSignIn(

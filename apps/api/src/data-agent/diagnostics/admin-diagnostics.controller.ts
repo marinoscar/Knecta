@@ -1,6 +1,6 @@
 import { Readable } from 'stream';
 import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -29,6 +29,9 @@ import {
   AdminMessageDiagnosticsQueryDto,
 } from './dto/admin-diagnostics-query.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData, ApiDownload } from '../../openapi/response-schema';
+import { DiagnosticBundleComponent, DiagnosticsSummaryPageSchema } from './diagnostics.responses';
+
 
 /** Exports of many answers per user per minute. */
 export const ADMIN_DIAGNOSTICS_EXPORT_RATE_LIMIT = 10;
@@ -92,7 +95,7 @@ export class AdminDiagnosticsController {
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }' })
+  @ApiData(DiagnosticsSummaryPageSchema, { description: '{ items, total, page, pageSize, totalPages }' })
   @ApiResponse({ status: 400, description: 'A filter or page value is not valid' })
   @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or diagnostics are switched off' })
@@ -119,16 +122,12 @@ export class AdminDiagnosticsController {
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'format', required: false, enum: ADMIN_DIAGNOSTICS_EXPORT_FORMATS })
   @ApiQuery({ name: 'level', required: false, enum: DIAGNOSTIC_BUNDLE_LEVELS })
-  @ApiProduces('application/x-ndjson', 'text/markdown')
-  @ApiResponse({
-    status: 200,
-    description: 'The file',
+  @ApiDownload({ 'application/x-ndjson': null, 'text/markdown': null }, { description: 'The file',
     headers: {
       'X-Diagnostics-Truncated': { description: 'true when more answers match than the file holds', schema: { type: 'string' } },
       'X-Diagnostics-Count': { description: 'Answers selected for the file', schema: { type: 'integer' } },
       'X-Diagnostics-Total': { description: 'Answers that match the filters', schema: { type: 'integer' } },
-    },
-  })
+    } })
   @ApiResponse({ status: 400, description: 'A filter, format or level is not valid' })
   @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or diagnostics are switched off' })
@@ -164,8 +163,7 @@ export class AdminDiagnosticsController {
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiQuery({ name: 'format', required: false, enum: MESSAGE_DIAGNOSTICS_FORMATS })
   @ApiQuery({ name: 'level', required: false, enum: DIAGNOSTIC_BUNDLE_LEVELS })
-  @ApiProduces('application/json', 'text/markdown')
-  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiDownload({ 'application/json': DiagnosticBundleComponent, 'text/markdown': null }, { description: 'The file' })
   @ApiResponse({ status: 400, description: 'Unknown format or level' })
   @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })
   @ApiResponse({ status: 404, description: 'Ontology or message not found, or diagnostics are switched off' })

@@ -7,6 +7,8 @@ import { PutDomainsDto, SuggestDomainsDto, suggestDomainsSchema } from '../dto/d
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { SemanticModelDomainsService } from './semantic-model-domains.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { DomainSuggestionsSchema, ModelDomainsSchema } from '../semantic-models.responses';
 
 /**
  * SMQ.19 (#482): the business domains of a semantic model. A domain groups
@@ -27,7 +29,7 @@ export class SemanticModelDomainsController {
       'first sentence. Requires `semantic_models:read`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The domains and the model version' })
+  @ApiData(ModelDomainsSchema, { description: 'The domains and the model version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.get(id);
@@ -51,7 +53,7 @@ export class SemanticModelDomainsController {
     required: true,
     description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
   })
-  @ApiResponse({ status: 200, description: 'The domains after the change, with the new model version' })
+  @ApiData(ModelDomainsSchema, { description: 'The domains after the change, with the new model version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE or MODEL_EMPTY' })
   @ApiResponse({ status: 422, description: 'DOMAINS_INVALID with `problems` ([{ pointer, message }]), or OSSIE_SCHEMA_INVALID' })
@@ -78,7 +80,7 @@ export class SemanticModelDomainsController {
       'or the model has fewer than two datasets. Requires `semantic_models:generate`; audited `semantic_model.domains_suggested` (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'The suggestion' })
+  @ApiData(DomainSuggestionsSchema, { description: 'The suggestion' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED or MODEL_EMPTY' })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })

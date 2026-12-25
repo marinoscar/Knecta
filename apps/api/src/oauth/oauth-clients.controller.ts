@@ -12,12 +12,12 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBody,
   ApiNotFoundResponse,
   ApiOperation,
   ApiParam,
   ApiQuery,
-  ApiResponse,
 } from '@nestjs/swagger';
 import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -30,6 +30,8 @@ import {
   UpdateOAuthClientDto,
 } from './dto/oauth-client.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { CreatedOAuthClientSchema, OAuthClientSchema, RotatedClientSecretSchema } from './oauth.responses';
 
 type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
 
@@ -51,7 +53,7 @@ export class OAuthClientsController {
   })
   @ApiQuery({ name: 'source', required: false, enum: ['admin', 'dynamic', 'metadata_document'] })
   @ApiQuery({ name: 'includeDisabled', required: false, type: Boolean })
-  @ApiResponse({ status: 200, description: 'Clients' })
+  @ApiData(OAuthClientSchema.array(), { description: 'Clients' })
   async list(@Query() query: ListOAuthClientsQueryDto) {
     return this.clients.list({ source: query.source, includeDisabled: query.includeDisabled });
   }
@@ -66,7 +68,7 @@ export class OAuthClientsController {
       'clientId is kn_ + 24 base62 characters.',
   })
   @ApiBody({ type: CreateOAuthClientDto })
-  @ApiResponse({ status: 201, description: '{ client, clientSecret? }' })
+  @ApiData(CreatedOAuthClientSchema, { status: 201, description: '{ client, clientSecret? }' })
   async create(@Body() body: CreateOAuthClientDto, @Req() req: AuthedRequest) {
     return this.clients.create(body, req.user.id);
   }
@@ -81,6 +83,7 @@ export class OAuthClientsController {
   @ApiParam({ name: 'id', description: 'OAuth client row id (uuid)' })
   @ApiBody({ type: UpdateOAuthClientDto })
   @ApiNotFoundResponse({ description: 'Unknown client' })
+  @ApiData(OAuthClientSchema, { description: 'The updated client' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateOAuthClientDto,
@@ -97,8 +100,9 @@ export class OAuthClientsController {
     description: 'The old secret stops working at once. The new one is returned once.',
   })
   @ApiParam({ name: 'id', description: 'OAuth client row id (uuid)' })
-  @ApiResponse({ status: 200, description: '{ clientSecret }' })
+  @ApiData(RotatedClientSecretSchema, { description: '{ clientSecret }' })
   @ApiNotFoundResponse({ description: 'Unknown client' })
+  @ApiBadRequestResponse({ description: 'The client has no secret to rotate' })
   async rotateSecret(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthedRequest) {
     return this.clients.rotateSecret(id, req.user.id);
   }
