@@ -10,6 +10,7 @@ import { QueryDatasets } from '../../../semantic-models/sources/dataset-statemen
 import { withQueryDatasets } from '../../../semantic-models/sources/dataset-statement-discovery';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ResearchBudget, tagSubQuestionEvents } from './budget';
+import { createResearchInvestigateNode } from './investigate.node';
 import { CALL_A_TOOL, INVESTIGATION_RULES } from './prompts/investigate.prompt';
 import { runSubQuestion } from './sub-run';
 import { NO_REASONING_CAVEAT, PIPELINE_FALLBACK_CAVEAT, runSubQuestionWithTools, type ToolModelState } from './tool-sub-run';
@@ -56,7 +57,7 @@ const UNDECLARED = 'SELECT s.supplier_name, COUNT(*) AS shipments FROM public.sh
 const PROBE = 'SELECT COUNT(*) AS n FROM public.suppliers';
 
 type Call = { name: string; args: Record<string, unknown> };
-type Turn = Call[] | Error | ((messages: BaseMessage[]) => Promise<unknown>);
+type Turn = Call[] | Error | ((messages: BaseMessage[], options?: { signal?: AbortSignal }) => Promise<unknown>);
 const retrieve = (query = 'supplier of a shipment'): Call => ({ name: 'retrieve', args: { query } });
 const probe = (sql = PROBE): Call => ({ name: 'probe_sql', args: { sql, purpose: 'Look at the suppliers' } });
 const submit = (sql = GOOD, over: Record<string, unknown> = {}): Call => ({ name: 'submit', args: { sql, measures: ['shipments'], assumptions: [], ...over } });
@@ -85,11 +86,11 @@ function setup(
       bindTools: (tools: { name: string }[]) => {
         bound.push(tools);
         return {
-          invoke: async (messages: BaseMessage[]) => {
+          invoke: async (messages: BaseMessage[], options?: { signal?: AbortSignal }) => {
             prompts.push([...messages]);
             const turn = queue.shift() ?? [];
             if (turn instanceof Error) throw turn;
-            if (typeof turn === 'function') return turn(messages);
+            if (typeof turn === 'function') return turn(messages, options);
             n += 1;
             return new AIMessage({ content: '', tool_calls: turn.map((c, i) => ({ ...c, id: `c${n}_${i}`, type: 'tool_call' as const })), usage_metadata: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } });
           },
@@ -112,18 +113,20 @@ function setup(
   const budget = new ResearchBudget(limits, { signal: over.signal });
   const grounding = { buildContextPackForSubQuestion: jest.fn().mockResolvedValue(over.found ?? pack(['shipments', 'suppliers'])) };
   const queryDatasets = new QueryDatasets(MODEL, [{ key: 'main', connectionId: CONN, databaseName: 'shop', dbType: 'postgresql' } as never]);
+  const graph = () =>
+    ({
+      llm: {}, structuredLlm: {}, ontologyId: 'ont', connectionId: CONN, databaseName: 'shop', databaseType: 'postgresql', emit, tracer,
+      discoveryService: withQueryDatasets(service as never, queryDatasets, {}),
+      joinPathResolver: { resolve: jest.fn().mockResolvedValue({ status: 'ok', tree: { datasets: [], bridgeDatasets: [], edges: [EDGE] } }) },
+      toolModels: {
+        research_investigate: { model: over.noTools ? {} : model(turns), withoutReasoning: over.withoutReasoning ? model(over.withoutReasoning) : null },
+      },
+      ...(over.guards ? { guards: over.guards } : {}),
+      ...(over.sourceChanges ? { sourceChanges: over.sourceChanges } : {}),
+    }) as never;
   const run = () =>
     runSubQuestionWithTools(over.subQuestion ?? SQ, { located: { subQuestionId: 'sq2' } as never, pack: over.start ?? pack(['shipments']) }, {
-      graph: {
-        llm: {}, structuredLlm: {}, ontologyId: 'ont', connectionId: CONN, databaseName: 'shop', databaseType: 'postgresql', emit, tracer,
-        discoveryService: withQueryDatasets(service as never, queryDatasets, {}),
-        joinPathResolver: { resolve: jest.fn().mockResolvedValue({ status: 'ok', tree: { datasets: [], bridgeDatasets: [], edges: [EDGE] } }) },
-        toolModels: {
-          research_investigate: { model: over.noTools ? {} : model(turns), withoutReasoning: over.withoutReasoning ? model(over.withoutReasoning) : null },
-        },
-        ...(over.guards ? { guards: over.guards } : {}),
-        ...(over.sourceChanges ? { sourceChanges: over.sourceChanges } : {}),
-      } as never,
+      graph: graph(),
       budget,
       rowCap: 5000,
       signal: budget.deadlineSignal(),
@@ -135,7 +138,7 @@ function setup(
     });
   const activity = () => events.filter((a: any) => a.type === 'activity' && ['retrieve_done', 'probe_done', 'submit_checked'].includes(a.kind)).map((a: any) => ({ sq: a.subQuestionId, kind: a.kind, ...a.detail }));
   const toolTexts = () => prompts[prompts.length - 1].filter((m) => m._getType() === 'tool').map((m) => String(m.content));
-  return { run, service, prompts, bound, events, tracer, budget, grounding, activity, toolTexts };
+  return { run, graph, service, prompts, bound, events, tracer, budget, grounding, activity, toolTexts };
 }
 
 const logs: string[] = [];
@@ -284,6 +287,69 @@ describe('runSubQuestionWithTools (#859)', () => {
     expect(r.error).toBeNull();
     expect(r.executedQueries.map((q) => q.kind)).toEqual(['exploration']);
     expect(r.resultData).toEqual({});
+  });
+
+  describe('the deadline of the run, with a model call that hangs', () => {
+    afterEach(() => void jest.useRealTimers());
+
+    /** A turn that never answers; keeps the signal the loop gave the call. */
+    function hanging() {
+      const seen: { signal?: AbortSignal; aborted: boolean } = { aborted: false };
+      const turn: Turn = (_messages, options) => {
+        seen.signal = options?.signal;
+        options?.signal?.addEventListener('abort', () => (seen.aborted = true), { once: true });
+        return new Promise(() => undefined);
+      };
+      return { seen, turn };
+    }
+
+    it('aborts the call, ends the loop and records no model timeout', async () => {
+      jest.useFakeTimers();
+      const hang = hanging();
+      const t = setup([[probe()], hang.turn, [submit()]], { limits: { maxDurationSeconds: 3 } });
+      const running = t.run();
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(hang.seen.signal).toBeDefined();
+      expect(hang.seen.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(2000);
+      const r = await running;
+
+      expect(hang.seen.aborted).toBe(true);
+      expect(r.stoppedBy?.cap).toBe('maxDurationSeconds');
+      expect(r.error).toBeNull();
+      expect(r.timedOut).toBeFalsy();
+      expect(t.tracer.timeoutFailure()).toBeNull();
+      expect(JSON.stringify(t.events)).not.toContain('llm_timeout');
+      expect(t.prompts).toHaveLength(2);
+      expect(r.investigation).toMatchObject({ probes: 1, submits: 0 });
+      expect(r.executedQueries.map((q) => q.kind)).toEqual(['exploration']);
+      expect(r.resultData).toEqual({});
+    });
+
+    it('leaves the sub-question abandoned with the duration cap', async () => {
+      jest.useFakeTimers();
+      const hang = hanging();
+      const t = setup([hang.turn], { limits: { maxDurationSeconds: 3 } });
+      const node = createResearchInvestigateNode({
+        graph: t.graph(),
+        budget: t.budget,
+        grounding: t.grounding as never,
+        locate: async () =>
+          ({
+            located: { subQuestionId: SQ.id, concepts: [], mappings: [{ concept: 'c', dataset: 'shipments', fields: [] }], datasets: ['shipments'], metrics: [], joinStatus: 'resolved', warnings: [] },
+            pack: pack(['shipments']),
+          }) as never,
+      });
+      const brief = { interpretation: 'i', concepts: [], population: null, timeScope: null, subQuestions: [{ ...SQ, dependsOn: [] }], noData: [], assumptions: [], dropped: { concepts: 0, subQuestions: 0 }, toolCalls: 0 };
+      const running = node({ brief: brief as never, chatId: 'c1', messageId: 'm1', userId: 'u1', userPreferences: [], ontologyDatasetNames: [] });
+      await jest.advanceTimersByTimeAsync(4000);
+      const out = await running;
+
+      expect(hang.seen.aborted).toBe(true);
+      expect(out.research.findingsRaw[0]).toMatchObject({ outcome: 'abandoned', reason: 'maxDurationSeconds', investigation: { mode: 'tools', submits: 0 } });
+      expect(out.research.stoppedBy?.cap).toBe('maxDurationSeconds');
+      expect(JSON.stringify(t.events)).not.toContain('llm_timeout');
+    });
   });
 
   it('stops at a cap of the run', async () => {

@@ -269,6 +269,17 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     });
   });
 
+  it('stores metadata.periodCoverage of a research answer, and omits it when the run has none (#855)', async () => {
+    const periodCoverage = { overlap: 'partial', filters: [{ dataset: 'orders', column: 'ordered_on', requested: { from: '2026-04-01', to: '2026-06-30' }, covered: { min: '2026-01-01', max: '2026-05-31' } }] };
+    invoke.mockResolvedValueOnce(runResult({ periodCoverage }));
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].periodCoverage).toEqual(periodCoverage);
+
+    invoke.mockResolvedValueOnce(runResult());
+    await run('deep_research');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('periodCoverage');
+  });
+
   it('stores how each sub-question was investigated, by counts and codes (#859)', async () => {
     const investigation = { mode: 'tools', toolCalls: 4, retrieves: 1, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }] };
     const pipeline = { mode: 'pipeline', toolCalls: 0, retrieves: 0, probes: 0, submits: 0, rejected: [], fallback: 'pipeline' };
