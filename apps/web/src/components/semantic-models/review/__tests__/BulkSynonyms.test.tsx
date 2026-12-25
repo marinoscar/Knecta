@@ -15,6 +15,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import { aiBudget, serveBudget } from '../../../../__tests__/helpers/aiBudget';
 import { DatasetsReviewTab } from '../DatasetsReviewTab';
 import { BulkSynonymsDialog } from '../BulkSynonymsDialog';
 import { synonymCoverage } from '../synonymCoverage';
@@ -639,5 +640,39 @@ describe('Bulk synonyms (SMS.4)', () => {
       expect(await screen.findByText(/This does not stop the suggestions/)).toBeInTheDocument();
       expect(screen.getByText('2 of 3 fields')).toBeInTheDocument();
     });
+  });
+});
+
+describe('Bulk synonyms at the daily AI budget (#998)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    serve();
+  });
+  const STOPPED = { status: 'failed', errorCode: 'TOKEN_BUDGET_EXCEEDED' } as const;
+  const stopCard = () => screen.findByRole('region', { name: 'Synonym suggestions' });
+
+  it('says "Stopped" and why, with the retry off while the budget is used up', async () => {
+    serveBudget(aiBudget());
+    latestJob = endedJob(STOPPED, null);
+    render(<DialogWithJob open modelId={MODEL} modelVersion={VERSION} document={makeDocument()} fieldCount={3} onClose={vi.fn()} onSaved={vi.fn()} onReload={vi.fn()} />);
+    const card = await stopCard();
+    expect(within(card).getByRole('status')).toHaveTextContent(
+      "Stopped. It stopped because you reached today's AI budget. You can retry at 12:00 AM UTC. Nothing was changed.",
+    );
+    const retry = within(card).getByRole('button', { name: 'Retry' });
+    await waitFor(() => expect(retry).toBeDisabled());
+    expect(retry).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+  });
+
+  it('keeps the suggestions of the answered fields, and asks again once the budget is open', async () => {
+    const user = userEvent.setup();
+    serveBudget(aiBudget({ state: 'ok', used: 0 }));
+    latestJob = endedJob(STOPPED, answer());
+    renderDialog();
+    const card = await stopCard();
+    expect(screen.getByText('booking date')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Ask again' })).toHaveLength(1);
+    await user.click(within(card).getByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(suggestCalls).toHaveLength(1));
   });
 });

@@ -22,9 +22,10 @@ import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPa
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
+import { BudgetRetryButton } from '../components/ai-usage/BudgetRetryButton';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
-import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
+import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText, stoppedAtBudget } from '../components/ontologies/build/buildText';
 import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
 import { DELETION_TEXT, STOPPED_DELETION_POLL_MS, deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
@@ -475,9 +476,9 @@ export default function OntologyDetailPage() {
   const buildActions = stopped ? (
     <>
       {canWrite && (
-        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
+        <BudgetRetryButton budgetStop={stoppedAtBudget(build)} startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
           Try again
-        </Button>
+        </BudgetRetryButton>
       )}
       {canDelete && (
         <Button variant="outlined" color="error" startIcon={<DeleteIcon />} disabled={deleting || rebuilding} onClick={() => void askToDelete(ontology)}>
@@ -488,9 +489,9 @@ export default function OntologyDetailPage() {
   ) : ontology.status === 'ready' && build?.status === 'partial' ? (
     <>
       {canWrite && retryStep !== null && (
-        <Button variant="contained" startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
+        <BudgetRetryButton budgetStop={stoppedAtBudget(build)} startIcon={<RebuildIcon />} disabled={rebuilding} onClick={() => void startBuild('retry')}>
           {`Retry from step ${retryStep}`}
-        </Button>
+        </BudgetRetryButton>
       )}
       <Button variant="outlined" onClick={openGraph}>
         Open the graph
