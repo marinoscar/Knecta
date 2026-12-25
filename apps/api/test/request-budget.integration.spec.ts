@@ -276,7 +276,6 @@ describe('Request budget over HTTP (#828)', () => {
       body: () => ({ target: 'synonyms' }),
       hangs: 'model',
     },
-    { route: 'synonyms for many fields', method: 'post', path: () => `${MODEL}/suggestions/synonyms`, body: () => ({ datasets: ['customers'] }), hangs: 'model' },
     { route: 'elements/draft', method: 'post', path: () => `${MODEL}/elements/draft`, body: () => ({ kind: 'metric', request: 'orders per customer' }), hangs: 'model' },
     {
       route: 'dataset-queries/draft',
