@@ -8,6 +8,8 @@ import { DraftRequestDto } from '../dto/drafts.dto';
 import { DRAFTS_RATE_LIMIT, MAX_DRAFT_REQUEST_LENGTH, MAX_RELATIONSHIP_CANDIDATES } from './draft-types';
 import { DraftsService } from './drafts.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { ElementDraftsSchema } from '../semantic-models.responses';
 
 /**
  * SMA.4 (#622): AI drafts for the semantic model editors. `elements/draft` is
@@ -40,7 +42,7 @@ export class DraftsController {
       `kind and counts only. ${LARGE_BODY_DESCRIPTION}`,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: '{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model|override|none, traceId }' })
+  @ApiData(ElementDraftsSchema, { description: '{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model|override|none, traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body, or ELEMENT_KIND_MISMATCH when elementId is an element of another kind' })
   @ApiResponse({ status: 404, description: 'Model or element not found, or DATASET_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, MODEL_EMPTY, or ELEMENT_NOT_IN_MODEL (a rejected element without a fragment)' })

@@ -1,0 +1,216 @@
+import { z } from 'zod';
+import { component, dateTime } from '../openapi/response-schema';
+import { OntologyDeletionSchema } from './deletion/deletion.responses';
+
+export const OntologyBuildStepSchema = component(
+  'OntologyBuildStep',
+  z.object({
+    key: z.enum(['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts']),
+    state: z.enum(['failed', 'running', 'skipped', 'waiting', 'done']),
+    done: z.number(),
+    total: z.number().describe('Nodes for load_graph, texts for embed_graph and embed_concepts, concepts for the other two'),
+    errorCode: z.enum(['timeout', 'graph_out_of_memory', 'graph_unavailable', 'embedding_failed', 'invalid_model', 'interrupted', 'internal', 'no_embedding_provider', 'no_datasets']).nullable().describe('Why the step failed or was skipped; null otherwise.'),
+  }),
+);
+
+export const OntologyRebuildReportSchema = component(
+  'OntologyRebuildReport',
+  z.object({
+    verifiedQueries: z.object({
+      checked: z.number(),
+      disabled: z.array(z.string()),
+      notChecked: z.array(z.string()).optional(),
+    }).optional().describe('Active verified queries run again, the ids of those that no longer ran and were disabled, and of those not checked, which stay active: their SQL does not tell which of several connections they use (absent when none).'),
+    concepts: z.object({
+      checked: z.number(),
+      gaps: z.array(z.string()),
+    }).optional().describe('Business concepts checked, and the names of those mapped to a table or field the semantic model lacks.'),
+  }).describe('Result of a rebuild: counts, ids and concept names only, never a question, SQL or an error message. A part that did not run is absent.'),
+);
+
+export const OntologyBuildSchema = component(
+  'OntologyBuild',
+  z.object({
+    kind: z.enum(['create', 'rebuild', 'retry']),
+    status: z.enum(['failed', 'completed', 'partial', 'running']).describe('partial: the ontology is ready and usable, but a step after load_graph failed'),
+    percent: z.number().describe('Whole number that never goes down within a build; 100 only when completed'),
+    stepIndex: z.number().describe('1-based.'),
+    stepCount: z.number(),
+    startedAt: dateTime(),
+    finishedAt: dateTime().nullable(),
+    steps: z.array(OntologyBuildStepSchema),
+    report: OntologyRebuildReportSchema.nullable().describe('Result of a rebuild, written when it ends; a retry keeps it. Null for a creation and while a rebuild runs'),
+  }).describe('`build` in the ontology responses.'),
+);
+
+export const OntologySchema = component(
+  'Ontology',
+  z.object({
+    nodeCount: z.number(),
+    relationshipCount: z.number(),
+    errorMessage: z.string().nullable(),
+    build: OntologyBuildSchema.nullable().describe('Progress and outcome of the latest build; null for an ontology built before builds were recorded'),
+    deletion: OntologyDeletionSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
+    createdByUserId: z.string().nullable(),
+    createdAt: dateTime(),
+    updatedAt: dateTime(),
+    benchmarkSuiteKey: z.string().nullable().optional().describe('Benchmark suite that owns the ontology'),
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    semanticModelId: z.string(),
+    semanticModel: z.object({
+      name: z.string(),
+      status: z.enum(['draft', 'generating', 'ready', 'failed']),
+    }).nullable(),
+    status: z.enum(['ready', 'failed', 'creating', 'deleting']),
+    dataAgentEnabled: z.boolean(),
+  }),
+);
+
+export const OntologyPageSchema = component(
+  'OntologyPage',
+  z.object({
+    items: z.array(OntologySchema),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    totalPages: z.number(),
+  }),
+);
+
+export const GraphNodeSchema = component(
+  'GraphNode',
+  z.object({
+    id: z.string(),
+    label: z.enum(['Dataset', 'Field', 'Metric']),
+    name: z.string(),
+    properties: z.record(z.unknown()),
+  }),
+);
+
+export const GraphEdgeSchema = component(
+  'GraphEdge',
+  z.object({
+    id: z.string(),
+    source: z.string(),
+    target: z.string(),
+    type: z.string(),
+    properties: z.record(z.unknown()),
+  }),
+);
+
+export const OntologyGraphSchema = component(
+  'OntologyGraph',
+  z.object({
+    nodes: z.array(GraphNodeSchema),
+    edges: z.array(GraphEdgeSchema),
+  }),
+);
+
+export const OntologyRdfSchema = component(
+  'OntologyRdf',
+  z.object({
+    rdf: z.string(),
+    name: z.string(),
+  }),
+);
+
+export const GraphSearchItemSchema = component(
+  'GraphSearchItem',
+  z.object({
+    type: z.enum(['dataset', 'field', 'metric']),
+    name: z.string(),
+    label: z.string(),
+    dataset: z.string().nullable().describe('The dataset itself, the dataset of a field, or null for a metric.'),
+    datasets: z.array(z.string()).optional().describe('Metrics only: the datasets the metric uses.'),
+  }),
+);
+
+export const GraphSearchPageSchema = component(
+  'GraphSearchPage',
+  z.object({
+    items: z.array(GraphSearchItemSchema),
+    truncated: z.boolean(),
+  }),
+);
+
+export const StarterQuestionSchema = component(
+  'StarterQuestion',
+  z.object({
+    text: z.string(),
+    source: z.enum(['verified_query', 'template']),
+  }),
+);
+
+export const ValueIndexStatusSchema = component(
+  'ValueIndexStatus',
+  z.object({
+    ontologyId: z.string(),
+    enabled: z.boolean(),
+    state: z.enum(['running', 'idle']),
+    progress: z.object({
+      fieldsDone: z.number(),
+      fieldsTotal: z.number(),
+      startedAt: z.string(),
+    }).nullable().describe('Progress of the running build.'),
+    lastRefreshedAt: z.string().nullable(),
+    fieldsIndexed: z.number(),
+    fieldsSkipped: z.number(),
+    valuesStored: z.number(),
+    fields: z.array(z.object({
+      dataset: z.string(),
+      field: z.string(),
+      indexed: z.boolean(),
+      distinctCount: z.number().nullable(),
+      reasonSkipped: z.string().nullable(),
+      refreshedAt: z.string(),
+      hasRange: z.boolean().describe('True when the earliest and latest date of a time field are stored; never the dates.'),
+      rangeRefreshedAt: z.string().nullable(),
+    })).describe("The last build's outcome per field."),
+  }).describe("`GET /api/ontologies/:id/values`: the index's state, never its values."),
+);
+
+export const GraphOverviewSchema = component(
+  'GraphOverview',
+  z.object({
+    ontologyId: z.string(),
+    datasets: z.array(z.object({
+      name: z.string(),
+      label: z.string(),
+      fieldCount: z.number(),
+      sourceKey: z.string().optional(),
+    })).describe('`sourceKey`: the source of the model the dataset is in; absent when unknown or until a rebuild.'),
+    relationships: z.array(z.object({
+      name: z.string(),
+      from: z.number(),
+      to: z.number(),
+      crossSource: z.literal(true).optional(),
+    })).describe('`from` and `to` are indices into `datasets`.'),
+    metrics: z.array(z.object({
+      name: z.string(),
+      label: z.string(),
+      datasets: z.array(z.number()),
+    })).describe("`datasets` are indices into the overview's `datasets`, in model order."),
+    totals: z.object({
+      datasets: z.number(),
+      fields: z.number(),
+      relationships: z.number(),
+      metrics: z.number(),
+    }),
+    truncated: z.boolean(),
+  }),
+);
+
+export const GraphDatasetDetailSchema = component(
+  'GraphDatasetDetail',
+  z.object({
+    dataset: GraphNodeSchema,
+    fields: z.array(GraphNodeSchema),
+    relationships: z.array(GraphEdgeSchema).describe('RELATES_TO edges in both directions.'),
+    related: z.array(GraphNodeSchema).describe('The datasets at the other end of `relationships`, without their `yaml`.'),
+    metrics: z.array(GraphNodeSchema),
+    metricEdges: z.array(GraphEdgeSchema),
+    truncated: z.boolean(),
+  }),
+);

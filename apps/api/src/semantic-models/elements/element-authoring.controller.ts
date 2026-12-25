@@ -11,6 +11,8 @@ import { ElementAuthoringService } from './element-authoring.service';
 import { ElementCheckService } from './element-check.service';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { CreatedElementSchema, CreatedQueryDatasetSchema, ElementCheckResultSchema, ReplacedElementSchema } from '../semantic-models.responses';
 
 const namesConnection = (body: { datasetSource?: SourceChoice }) => !!body.datasetSource && 'connectionId' in body.datasetSource;
 
@@ -47,7 +49,7 @@ export class ElementAuthoringController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 201, description: '{ modelVersion, element, fields, relationships }; the lists only for a dataset' })
+  @ApiData(CreatedElementSchema, { status: 201, description: '{ modelVersion, element, fields, relationships }; the lists only for a dataset' })
   @ApiResponse({ status: 400, description: 'Invalid body, METRIC_SCOPE_NOT_SUPPORTED or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
   @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a new connection that does not exist' })
@@ -85,7 +87,7 @@ export class ElementAuthoringController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 201, description: '{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }' })
+  @ApiData(CreatedQueryDatasetSchema, { status: 201, description: '{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, or no `semantic_models:write`' })
   @ApiResponse({ status: 404, description: 'Model not found' })
@@ -131,7 +133,7 @@ export class ElementAuthoringController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; 409 MODEL_VERSION_STALE when it is no longer current.' })
-  @ApiResponse({ status: 200, description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
+  @ApiData(ElementCheckResultSchema, { description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
   @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a new connection that does not exist' })
@@ -167,7 +169,7 @@ export class ElementAuthoringController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
-  @ApiResponse({ status: 200, description: '{ modelVersion, element, dependents: [{ kind, key, change, needsEdit }] }' })
+  @ApiData(ReplacedElementSchema, { description: '{ modelVersion, element, dependents: [{ kind, key, change, needsEdit }] }' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, or no `semantic_models:write`' })
