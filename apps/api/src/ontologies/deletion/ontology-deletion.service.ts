@@ -197,7 +197,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
   async deleteAndWait(ontologyId: string, userId: string): Promise<void> {
     let claim: DeletionClaim | null = null;
     try {
-      claim = await this.store.claim(ontologyId, userId);
+      claim = await this.store.claim(ontologyId, userId, null);
     } catch (error) {
       if (!isOntologyDeleting(error)) throw error;
     }

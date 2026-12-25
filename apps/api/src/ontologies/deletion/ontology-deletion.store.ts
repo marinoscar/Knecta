@@ -40,8 +40,8 @@ export class OntologyDeletionStore {
     private readonly builds: OntologyBuildService,
   ) {}
 
-  /** Starts a deletion. 404, 409 `ONTOLOGY_BUILDING` while a build runs, 409 `ONTOLOGY_DELETING` when there is a deletion already. */
-  async claim(ontologyId: string, userId: string): Promise<DeletionClaim> {
+  /** Starts a deletion. 404, 409 `ONTOLOGY_BUILDING` while a build runs, 409 `ONTOLOGY_DELETING` when there is a deletion already. `startedBy` null: part of another job, so in nobody's list of jobs (#830). */
+  async claim(ontologyId: string, userId: string, startedBy: string | null = userId): Promise<DeletionClaim> {
     const claim: DeletionClaim = { ontologyId, token: randomUUID(), steps: initialDeletionSteps(), userId };
     await this.builds.claimDeletion(ontologyId, async (tx) => {
       const now = new Date();
@@ -52,7 +52,7 @@ export class OntologyDeletionStore {
           steps: asJson(claim.steps),
           claimToken: claim.token,
           heartbeatAt: now,
-          startedByUserId: userId,
+          startedByUserId: startedBy,
           startedAt: now,
         },
       });

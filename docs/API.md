@@ -5217,9 +5217,18 @@ The background jobs the caller started: those that run, and those that ended in 
 | `doctor_check_up` | Check-up a person started | `ontologies:read` | `ontology` |
 | `semantic_model_run` | Generation or regeneration of a semantic model | `semantic_models:read` | `semantic_model` |
 | `synonym_suggestions` | Synonym suggestions for many fields | `semantic_models:read` | `semantic_model` |
+| `semantic_model_deletion` | Deletion of a semantic model, while it runs or after it stopped | `semantic_models:read` | `semantic_model` |
+| `data_import_run` | Run of a data import | `data_imports:read` | `data_import` |
+| `benchmark_suite` | Install, data reload, restore or uninstall of a built-in suite | `benchmarks:read` | `benchmark_suite` |
+| `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
+| `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
+| `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
-- A finished deletion is not listed: its row went with the ontology.
+- For a suite, `subject.id` is its key and `name` its title.
+- A finished deletion is not listed: its row went with the ontology or the semantic model. The same holds for a finished uninstall of a suite.
+- Work on a suite is one job. The generation run, ontology build and deletions it does on the way are listed for nobody, and those rows name no starter: `startedBy` is `null` in the build and the deletion, `createdByUserId` in the run. Their audit entries name the person.
+- A benchmark is not listed: it is not a background job of this kind, and its page has its own progress.
 - An administrator sees only their own jobs. Scheduled and triggered check-ups, and the value refresh after a build, are listed for nobody. Answers of the Data Agent are not listed.
 - Never returned: a question, SQL, a value, a description, a suggestion or the name of a table.
 

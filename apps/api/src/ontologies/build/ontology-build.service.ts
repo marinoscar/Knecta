@@ -192,7 +192,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /** Claims an ontology for a rebuild. 404 when it is gone, 409 `ONTOLOGY_BUILDING` while a build of it runs. */
-  async claimRebuild(ontologyId: string, userId: string): Promise<BuildClaim> {
+  async claimRebuild(ontologyId: string, userId: string | null): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'rebuild', userId);
     const startedByUser = await this.whileIdle(ontologyId, 'Ontology graph is already being built', (tx) =>
       this.startFull(tx, snapshot),
@@ -209,7 +209,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
    * and a restart cut a later one short: its row never got the counts and the
    * model hash of that graph, so nothing says which model it was built from.
    */
-  async claimRetry(ontologyId: string, userId: string): Promise<BuildClaim> {
+  async claimRetry(ontologyId: string, userId: string | null): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'retry', userId);
     const claim = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
       // `running` here is a build whose last write was lost (see `isRunning`).

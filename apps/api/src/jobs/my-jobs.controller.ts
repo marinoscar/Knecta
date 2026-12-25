@@ -20,7 +20,7 @@ export class MyJobsController {
     description:
       'The jobs the caller started that run now, and those that ended in the last 24 hours. A job type is listed only while the caller ' +
       'may read what it works on. An administrator sees their own jobs too, not those of others, and nobody sees scheduled or triggered ' +
-      'check-ups. Answers of the Data Agent are not listed, and an ontology deletion that finished is gone with its ontology. A type ' +
+      'check-ups. Answers of the Data Agent are not listed, and a deletion that finished is gone with what it deleted. A type ' +
       'that cannot be read is named in `unavailable`; the request still answers 200. Never returns a question, SQL, a value or a description.',
   })
   @ApiData(MyJobsSchema, { description: 'Your jobs' })

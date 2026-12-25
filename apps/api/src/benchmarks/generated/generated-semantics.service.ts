@@ -134,6 +134,7 @@ export class GeneratedSemanticsService {
       noun: 'generated semantic models',
       slot: 'generated',
       kinds: ['generate', 'remove_generated'],
+      title: (key) => registry.getManifest(key).title,
       interrupted: (tx, { installId }) => this.endUnfinished(tx, installId, GENERATED_INTERRUPTED),
       afterSweep: () => this.endWithoutJob(),
     });
@@ -473,7 +474,7 @@ export class GeneratedSemanticsService {
         userId,
         // The suite install made this connection; nobody tests it by hand. The variant
         // being replaced has the same name until the new one is ready.
-        { trustedConnections: true, allowTakenName: true },
+        { trustedConnections: true, allowTakenName: true, partOfJob: true },
       );
       const runEnded = new AbortController();
       const following = this.followRun(run.id, userId, job, runEnded.signal);

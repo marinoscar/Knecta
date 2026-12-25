@@ -4,12 +4,15 @@ import { DataImportRunStatus, DataImportStatus, Prisma, type DataImportRun } fro
 import { randomUUID } from 'crypto';
 import { JobRecorder, rowHooks, type JobState } from '../common/jobs/job-recorder';
 import { JobRunner } from '../common/jobs/job-runner';
+import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery, type MyJobsReader } from '../common/jobs/my-jobs';
+import { PERMISSIONS } from '../common/constants/roles.constants';
 import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
 import type { DataImportStreamEvent } from './data-imports.types';
-import { asStored, IMPORT_STEPS, type ImportStep } from './import-run-view';
+import { asStored, IMPORT_STEPS, progressOf, type ImportStep } from './import-run-view';
 
 type Where = Prisma.DataImportRunWhereInput;
 
@@ -117,6 +120,38 @@ export class LiveImportRunsService extends LiveRows<Where> {
 
   publish(runId: string, event?: DataImportStreamEvent): void {
     this.listeners.get(runId)?.forEach((listener) => listener(event));
+  }
+
+  // ─── A person's own runs (#830) ───────────────────────────────────────────
+
+  protected get mine(): MyJobsReader {
+    return { type: 'data_import_run', permission: PERMISSIONS.DATA_IMPORTS_READ, listMine: (query) => this.runsOf(query) };
+  }
+
+  private async runsOf({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.dataImportRun.findMany({
+      where: { createdByUserId: userId, OR: [{ status: { in: LIVE_IMPORT_RUN } }, { completedAt: { gte: since } }] },
+      orderBy: { completedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        status: true,
+        currentPhase: true,
+        progress: true,
+        createdAt: true,
+        startedAt: true,
+        completedAt: true,
+        updatedAt: true,
+        createdByUser: JOB_STARTER_SELECT,
+        import: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((run) => ({
+      id: run.id,
+      subject: { kind: 'data_import', id: run.import.id, name: run.import.name },
+      progress: progressOf(run),
+      href: `/data-imports/${run.import.id}`,
+    }));
   }
 
   // ─── Runs nobody works on (#819) ──────────────────────────────────────────

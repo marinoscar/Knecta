@@ -217,7 +217,8 @@ export class OntologiesService {
    * `createInBackground`. Rejects when the claim of the build is lost.
    */
   async create(dto: CreateOntologyDto, userId: string) {
-    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
+    // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
+    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId, null);
     return this.whileHeld(recorder, ontology.id, () => this.build(ontology, model, sources, userId, recorder));
   }
 
@@ -313,13 +314,13 @@ export class OntologiesService {
   }
 
   /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
-  private async createRecord(dto: CreateOntologyDto, userId: string) {
+  private async createRecord(dto: CreateOntologyDto, userId: string, startedBy: string | null = userId) {
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
         new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
       );
     const { model, sources } = await readModel();
-    const build = this.builds?.creation(userId);
+    const build = this.builds?.creation(startedBy);
 
     const ontology = await this.prisma.$transaction(async (tx) => {
       // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
@@ -688,7 +689,8 @@ export class OntologiesService {
    * failed before that step, gets the one a creation seeds (#696).
    */
   async rebuild(id: string, userId: string) {
-    const job = await this.claimBuild(id, userId, 'rebuild');
+    // As in `create`: the person started the job this is part of
+    const job = await this.claimBuild(id, userId, 'rebuild', null);
     return this.mapOntology(await this.whileHeld(job.recorder, id, () => this.runFullBuild(job)));
   }
 
@@ -716,18 +718,18 @@ export class OntologiesService {
   }
 
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when the claim is refused. */
-  private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildJob> {
+  private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry', startedBy: string | null = userId): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
     assertNotDeleting(ontology);
     const { model, sources } = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );
-    const claim = await this.claim(id, userId, kind);
+    const claim = await this.claim(id, startedBy, kind);
     return { ...claim, ontology, model, sources, userId };
   }
 
-  private async claim(id: string, userId: string, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
+  private async claim(id: string, userId: string | null, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
     if (this.builds) return kind === 'rebuild' ? this.builds.claimRebuild(id, userId) : this.builds.claimRetry(id, userId);
     // Without the build table the status of the ontology alone decides.
     const { count } = await this.prisma.ontology.updateMany({

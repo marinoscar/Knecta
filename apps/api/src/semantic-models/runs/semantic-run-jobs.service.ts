@@ -46,6 +46,8 @@ export interface NewRun {
   auditMeta: Prisma.InputJsonObject;
   /** Not for a caller inside Knecta that asks for one run after the other on purpose. */
   allowSecond?: boolean;
+  /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. */
+  partOfJob?: boolean;
 }
 
 /** What the work leaves for whoever waits for it. */
@@ -127,7 +129,7 @@ export class SemanticRunJobs {
    * live already: of the same model, or, for a new model, of the same person
    * and name. So a request whose answer was lost can be sent again.
    */
-  async start({ userId, data, severalConnections, auditMeta, allowSecond }: NewRun) {
+  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
@@ -142,7 +144,7 @@ export class SemanticRunJobs {
           startedAt: now,
           heartbeatAt: now,
           claimToken,
-          createdByUserId: userId,
+          createdByUserId: partOfJob ? null : userId,
         },
         include: { createdByUser: JOB_STARTER_SELECT },
       });

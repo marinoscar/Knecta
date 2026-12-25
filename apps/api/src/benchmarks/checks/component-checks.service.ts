@@ -34,8 +34,10 @@ import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
-import { interruptSteps, JOB_STARTER_SELECT, JobSteps, type CommonJobCode, type JobStatus, type JobStep } from '../../common/jobs/job-steps';
+import { interruptSteps, JOB_STARTER_SELECT, JobSteps, type CommonJobCode, type JobProgressView, type JobStatus, type JobStep } from '../../common/jobs/job-steps';
 import { ago, CLAIM_STALE_MS, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/job-timing';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -48,6 +50,7 @@ import { extractReferenceTables, tableKey } from '../grading/retrieval';
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
 import { readModelSources } from '../../semantic-models/sources/source-rows';
+import { suiteSubject } from '../suites/suite-jobs';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { LoadedSuite } from '../suites/suite.types';
@@ -107,6 +110,27 @@ const toRow = ({ status, steps, finishedAt, errorCode }: CheckJobState) => ({
   heartbeatAt: new Date(),
 });
 
+type StarterOfRun = Prisma.BenchmarkCheckRunGetPayload<{ include: typeof STARTER }>['startedByUser'];
+type ProgressColumns = Pick<BenchmarkCheckRun, 'status' | 'steps' | 'errorCode' | 'startedAt' | 'completedAt' | 'updatedAt'> & { startedByUser?: StarterOfRun };
+
+/** Null for a run recorded before steps were. */
+const checksProgress = (row: ProgressColumns): JobProgressView | null =>
+  row.steps
+    ? CHECK_STEPS.view(
+        {
+          kind: 'component_checks',
+          status: row.status as JobStatus,
+          steps: row.steps,
+          errorCode: row.errorCode,
+          startedAt: row.startedAt,
+          finishedAt: row.completedAt,
+          updatedAt: row.updatedAt ?? row.startedAt,
+          startedByUser: row.startedByUser,
+        },
+        { retry: true },
+      )
+    : null;
+
 /** Why no check of a run can run: the suite or its ontology is not usable. */
 interface Blocker {
   reason: string;
@@ -149,7 +173,33 @@ export class ComponentChecksService {
       swept: (ended) => {
         if (ended.length > 0) this.logger.warn(`Ended ${ended.length} interrupted component-check run(s) (${ended.map(({ id }) => id).join(', ')})`);
       },
+      mine: { permission: PERMISSIONS.BENCHMARKS_READ, listMine: (query) => this.mine(query) },
     });
+  }
+
+  /** The check runs a person started that run, or ended since (#830). Never their results. */
+  private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
+    const rows = await this.prisma.benchmarkCheckRun.findMany({
+      where: { startedByUserId: userId, OR: [{ status: 'running' }, { completedAt: { gte: since } }] },
+      orderBy: { completedAt: LIVE_FIRST },
+      take,
+      select: {
+        id: true,
+        suiteKey: true,
+        status: true,
+        steps: true,
+        errorCode: true,
+        startedAt: true,
+        completedAt: true,
+        updatedAt: true,
+        ...STARTER,
+      },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      ...suiteSubject(row.suiteKey, (key) => this.registry.getManifest(key).title),
+      progress: checksProgress(row),
+    }));
   }
 
   /** Resolves when the suite's running check run (if any) ends. For tests and shutdown. */
@@ -686,7 +736,7 @@ export class ComponentChecksService {
     });
   }
 
-  private view(row: BenchmarkCheckRun & { startedByUser?: Prisma.BenchmarkCheckRunGetPayload<{ include: typeof STARTER }>['startedByUser'] }) {
+  private view(row: BenchmarkCheckRun & { startedByUser?: StarterOfRun }) {
     const parsed = row.results ? benchmarkCheckRunResultsSchema.safeParse(row.results) : null;
     return {
       id: row.id,
@@ -698,21 +748,7 @@ export class ComponentChecksService {
       startedAt: row.startedAt,
       completedAt: row.completedAt,
       /** One step per check (#829); null for a run recorded before steps were. */
-      progress: row.steps
-        ? CHECK_STEPS.view(
-            {
-              kind: 'component_checks',
-              status: row.status as JobStatus,
-              steps: row.steps,
-              errorCode: row.errorCode,
-              startedAt: row.startedAt,
-              finishedAt: row.completedAt,
-              updatedAt: row.updatedAt ?? row.startedAt,
-              startedByUser: row.startedByUser,
-            },
-            { retry: true },
-          )
-        : null,
+      progress: checksProgress(row),
       results: parsed?.success ? parsed.data : null,
     };
   }
