@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)) and the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -166,6 +166,8 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
 - `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
+- 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
+- Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
 
 **Also**
 
@@ -180,13 +182,16 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 | `dataAgent.feedback.enabled` (new, default true) | Off: no feedback buttons in chats, and saving a rating answers 403 `FEEDBACK_DISABLED` | It keeps stored ratings. They stay visible to reviewers and in Answers, and a person can still remove their own |
 | `dataAgent.diagnostics.retentionDays` (existing, default 90; 0 keeps everything; else 7-3650) | Deletes the detailed technical record of older answers, as today, and becomes the **history window** | It never deletes a chat, message, rating or review |
 
-The history window applies to the list, the summary, one answer, both spreadsheet downloads and Insights:
+### History window
 
-- A `from` earlier than the cutoff is moved to the cutoff. The list says so with `historyFrom`.
-- One answer older than the cutoff is 404 `ANSWER_OUTSIDE_HISTORY`.
-- An answer whose review is marked to keep (`keep_traces`) is exempt everywhere: it keeps its technical record and stays in the list, the summary, the downloads and Insights, however old it is.
+The window goes back `dataAgent.diagnostics.retentionDays` days from now (`0`: no window). It applies to the list, the summary, one answer, both spreadsheet downloads and Insights. It hides answers and deletes nothing.
 
-The `/diagnostics` routes do not apply the window.
+- An answer whose review is marked to keep (`keep_traces`) is exempt: it keeps its technical record and stays visible however old it is, when it is inside the period asked for.
+- The list's `historyFrom` is the cutoff when it cuts the period asked for (no `from`, or an earlier one), else null. The summary and the downloads leave out the same answers.
+- One answer older than the cutoff is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers.
+- Insights moves `period.from` to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`); kept answers in the period asked for still count. Ratings per week lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, it asks for the last 30 days.
+
+The `/diagnostics`, answer-feedback and answer-reviews routes have no window, so the review queue can list an answer that Answers no longer opens.
 
 ## The spreadsheet
 
