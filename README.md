@@ -91,6 +91,15 @@ In short: a router reads the grounded context and, for a simple question, writes
   <sub>Diagnostics: every answer, ready to filter and export.</sub>
 </p>
 
+**Planned: Answers.** Diagnostics becomes Answers: read what people asked, check the answer, save the good ones as verified queries, and see quality, speed and token use. It is designed in epic [#971](https://github.com/marinoscar/knecta/issues/971) and is not built yet; see [docs/specs/ANSWERS.md](docs/specs/ANSWERS.md).
+
+<p align="center">
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/mocks/answers/01-answers-list-dark.png" alt="Design mock of the planned Answers list, with each answer's question, outcome, rating, verified state, model, tokens and duration" width="49%"></a>
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/mocks/answers/05-insights-dark.png" alt="Design mock of the planned Insights tab, with the helpful rate, ratings per week, reasons and quality by dataset and model" width="49%"></a>
+  <br>
+  <sub>Design mocks with invented data, not product screenshots.</sub>
+</p>
+
 ## Deep research
 
 <p align="center">
@@ -322,7 +331,7 @@ cd apps/web && npm test
 
 **Specs** (`docs/specs/`)
 
-- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md)
+- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers (planned)](docs/specs/ANSWERS.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
