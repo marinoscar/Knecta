@@ -37,6 +37,12 @@ async function setup() {
   return { user, dialog, onImported, onClose };
 }
 
+/** The dialog reads the file asynchronously: the pick is done only once it shows the name (and enables Check). */
+async function pick(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, name: string, text: string) {
+  await user.upload(within(dialog).getByLabelText('Ontology file'), file(name, text));
+  expect(await within(dialog).findByText(name)).toBeInTheDocument();
+}
+
 describe('ImportBusinessDialog', () => {
   it('shows the dry run (added, changed, removed) before anything is written', async () => {
     const { user, dialog, onImported } = await setup();
@@ -44,8 +50,7 @@ describe('ImportBusinessDialog', () => {
     expect(importButton).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: 'Check' })).toBeDisabled();
 
-    await user.upload(within(dialog).getByLabelText('Ontology file'), file('upstream.ontology.yaml', 'name: Upstream\nconcepts: []\n'));
-    expect(within(dialog).getByText('upstream.ontology.yaml')).toBeInTheDocument();
+    await pick(user, dialog, 'upstream.ontology.yaml', 'name: Upstream\nconcepts: []\n');
     await user.click(within(dialog).getByRole('radio', { name: /Replace/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Check' }));
 
@@ -67,7 +72,7 @@ describe('ImportBusinessDialog', () => {
   it('keeps Import disabled when the dry run has errors, and lists them', async () => {
     dryRunProblems = [{ severity: 'error', code: 'unknown_reference', message: '"Feild" is not a concept.', path: '/concepts/0', document: 'ontology', concept: 'Well' }];
     const { user, dialog } = await setup();
-    await user.upload(within(dialog).getByLabelText('Ontology file'), file('o.yaml', 'name: X\n'));
+    await pick(user, dialog, 'o.yaml', 'name: X\n');
     await user.click(within(dialog).getByRole('button', { name: 'Check' }));
     expect(await within(dialog).findByText('The import has errors: fix the file and check again.')).toBeInTheDocument();
     expect(within(dialog).getByText('"Feild" is not a concept.')).toBeInTheDocument();
@@ -76,7 +81,7 @@ describe('ImportBusinessDialog', () => {
 
   it('a new file or mode needs a new check', async () => {
     const { user, dialog } = await setup();
-    await user.upload(within(dialog).getByLabelText('Ontology file'), file('o.yaml', 'name: X\n'));
+    await pick(user, dialog, 'o.yaml', 'name: X\n');
     await user.click(within(dialog).getByRole('button', { name: 'Check' }));
     await within(dialog).findByTestId('import-preview');
     expect(within(dialog).getByRole('button', { name: 'Import' })).toBeEnabled();
