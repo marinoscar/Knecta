@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { component, dateTime, pageOf } from '../../openapi/response-schema';
 import { DataAgentMessageSchema } from '../data-agent.responses';
-import { DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES } from '../diagnostics/outcome';
+import { DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES, type DiagnosticOutcome } from '../diagnostics/outcome';
 import { DIAGNOSTIC_SIGNAL_CODES } from '../diagnostics/types';
 import {
   ANSWER_FEEDBACK_RATINGS,
@@ -61,6 +61,60 @@ export const AnswersSummarySchema = component(
     openReviews: z.number(),
     cannotAnswer: z.number(),
     toVerify: z.number().describe('What the list returns for `outcome=answer&rating=up&verified=no`.'),
+  }).describe('Counts of answers, not of ratings: an answer with any `down` counts as not right.'),
+);
+
+export const AnswersInsightsSchema = component(
+  'AnswersInsights',
+  z.object({
+    period: z.object({ from: dateTime(), to: dateTime() }).describe('The period that was counted: `from` inclusive, `to` exclusive.'),
+    truncated: z.boolean().describe('The period has more answers than are read, and the figures cover the newest.'),
+    totals: z.object({
+      answers: z.number(),
+      rated: z.number(),
+      helpful: z.number(),
+      notRight: z.number(),
+      openReviews: z.number(),
+      toVerify: z.number().describe('Helpful answers not verified yet.'),
+      verifiedQueries: z.number().describe('Active verified queries of the ontology, whatever the period.'),
+      medianDurationMs: z.number().nullable(),
+      tokensPerAnswer: z.number().nullable().describe('The average of the answers that recorded tokens.'),
+      tokensTotal: z.number(),
+    }),
+    outcomes: z.object(
+      Object.fromEntries(DIAGNOSTIC_OUTCOMES.map((o) => [o, z.number()])) as Record<DiagnosticOutcome, z.ZodNumber>,
+    ),
+    weekly: z.array(z.object({
+      weekStart: z.string().describe('The Monday of the ISO week (UTC), as YYYY-MM-DD.'),
+      helpful: z.number(),
+      notRight: z.number(),
+    })).describe('Oldest first, by the time of the answer; a week with no rated answer has zeros.'),
+    reasons: z.array(z.object({
+      reason: z.enum(ANSWER_FEEDBACK_REASONS),
+      count: z.number(),
+    })).describe('Every reason, most first.'),
+    datasets: z.array(z.object({
+      dataset: z.string(),
+      answers: z.number(),
+      rated: z.number(),
+      helpful: z.number(),
+      verifiedQueries: z.number().nullable().describe('Active verified queries that read it; null when the semantic model does not have the dataset.'),
+    })).describe('An answer counts under each dataset it read, so the rows can add up to more than the total.'),
+    models: z.array(z.object({
+      provider: z.string().nullable(),
+      model: z.string().nullable(),
+      answers: z.number(),
+      rated: z.number(),
+      helpful: z.number(),
+      medianDurationMs: z.number().nullable(),
+      tokensPerAnswer: z.number().nullable(),
+    })).describe('By provider and default model; the answers that recorded no model are one row with nulls.'),
+    cannotAnswer: z.array(z.object({
+      topic: z.string().describe('The name of a missing concept, or a reason code.'),
+      kind: z.enum(['concept', 'reason']),
+      questions: z.number(),
+      people: z.number().describe('Distinct owners of the chats.'),
+    })),
   }).describe('Counts of answers, not of ratings: an answer with any `down` counts as not right.'),
 );
 

@@ -635,8 +635,8 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
-      # The Answers list, summary and download (#973, #974): their SQL, the filters and one
-      # answer. `migrate deploy` creates the database.
+      # The Answers list, summary, download (#973, #974) and Insights (#978): their SQL,
+      # the filters and one answer. `migrate deploy` creates the database.
       - name: Run the Answers spec
         run: |
           npx prisma migrate deploy

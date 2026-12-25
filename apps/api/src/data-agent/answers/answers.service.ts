@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { withoutJobColumns } from '../../common/jobs/job-columns';
 import { totalPagesOf } from '../../common/utils/paging';
 import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
+import { datasetsOf } from '../../semantic-models/suggestions/suggestion-input';
 import { questionsOfAnswers } from '../answer-question';
 import { auditFilters } from '../diagnostics/admin-diagnostics.service';
 import { diagnosticsCountSql, diagnosticsIdsSql } from '../diagnostics/admin-diagnostics.sql';
@@ -21,11 +22,13 @@ import {
   type AnswerExportRow,
 } from './answers-export';
 import {
+  answersInsightsSql,
   answersListSql,
   answersScopeSql,
   answersSummarySql,
   type AnswerRow,
   type AnswersCountRow,
+  type InsightsSqlRow,
 } from './answers.sql';
 import {
   canSaveVerified,
@@ -37,7 +40,21 @@ import {
   type AnswerSummaryPage,
   type FeedbackFacts,
 } from './answers.types';
-import type { AnswersExportQuery, AnswersFilters, AnswersListQuery, AnswersSummaryQuery } from './dto/answers-query.dto';
+import {
+  INSIGHTS_DEFAULT_DAYS,
+  type AnswersExportQuery,
+  type AnswersFilters,
+  type AnswersInsightsQuery,
+  type AnswersListQuery,
+  type AnswersSummaryQuery,
+} from './dto/answers-query.dto';
+import {
+  buildInsights,
+  countVerifiedQueriesByDataset,
+  INSIGHTS_MAX_ANSWERS,
+  type AnswerInsights,
+  type InsightsRating,
+} from './insights';
 
 /** A spreadsheet of answers and the figures of its headers. */
 export interface AnswersExport {
@@ -55,13 +72,19 @@ export interface AnswersExport {
 /** The newest change first, so the first `down` is the newest one. */
 const FEEDBACK_NEWEST_FIRST = [{ updatedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.DataAgentAnswerFeedbackOrderByWithRelationInput[];
 
+/** The period of Insights: `to` is now unless given, `from` 30 days before it. A `from` in the future gives an empty period. */
+function insightsPeriod({ from, to }: AnswersInsightsQuery): { from: Date; to: Date } {
+  const end = to ?? new Date(Math.max(Date.now(), from?.getTime() ?? 0));
+  return { from: from ?? new Date(end.getTime() - INSIGHTS_DEFAULT_DAYS * 24 * 60 * 60 * 1000), to: end };
+}
+
 /**
- * Answers (ANS.2, #973; docs/specs/ANSWERS.md): what people asked on an
+ * Answers (ANS.2, #973; Insights: ANS.7, #978; docs/specs/ANSWERS.md): what people asked on an
  * ontology and how it was answered, for an administrator, and one answer
  * whole, also for a reviewer.
  *
- * The routes check `data_agent:diagnostics` for the list and the summary;
- * `getAnswer` decides for itself. Benchmark trial chats and answers still
+ * The routes check `data_agent:diagnostics` for the list, the summary and
+ * Insights; `getAnswer` decides for itself. Benchmark trial chats and answers still
  * being written are never listed, counted or returned. It writes nothing but
  * its audit rows. Not reachable through MCP.
  *
@@ -127,6 +150,42 @@ export class AnswersService {
       cannotAnswer: Number(counts?.cannotAnswer ?? 0),
       toVerify: Number(counts?.toVerify ?? 0),
     };
+  }
+
+  /**
+   * The figures of the Insights tab for a period, by default the last 30
+   * days. Counts and names of datasets, models and concepts only; not audited.
+   */
+  async insights(ontologyId: string, query: AnswersInsightsQuery): Promise<AnswerInsights> {
+    await this.assertOntology(ontologyId);
+    const started = Date.now();
+    const period = insightsPeriod(query);
+    const [rows, ratings, activeQueries, datasets] = await Promise.all([
+      // One more than the limit tells whether the period was cut
+      this.prisma.$queryRaw<InsightsSqlRow[]>(
+        answersInsightsSql(answersScopeSql({ ontologyId, filters: period }), INSIGHTS_MAX_ANSWERS + 1),
+      ),
+      this.ratingsOf(ontologyId),
+      this.verifiedQueries.activeQueries(ontologyId),
+      this.modelDatasets(ontologyId),
+    ]);
+    const saved = new Set(activeQueries.map((q) => q.sourceMessageId));
+    const truncated = rows.length > INSIGHTS_MAX_ANSWERS;
+    const answers = (truncated ? rows.slice(0, INSIGHTS_MAX_ANSWERS) : rows).map(({ messageId, usedVerifiedQuery, ...row }) => ({
+      ...row,
+      verified: usedVerifiedQuery || saved.has(messageId),
+      ratings: ratings.get(messageId) ?? [],
+    }));
+    const insights = buildInsights(answers, {
+      period,
+      truncated,
+      verifiedQueries: activeQueries.length,
+      verifiedQueriesByDataset: datasets && countVerifiedQueriesByDataset(activeQueries, datasets),
+    });
+    this.logger.log(
+      `Answers insights: ontology=${ontologyId} answers=${answers.length} truncated=${truncated} ms=${Date.now() - started}`,
+    );
+    return insights;
   }
 
   /**
@@ -306,6 +365,33 @@ export class AnswersService {
     const out = new Map<string, FeedbackFacts[]>();
     for (const { messageId, ...facts } of rows ?? []) out.set(messageId, [...(out.get(messageId) ?? []), facts]);
     return out;
+  }
+
+  /** Every rating on an ontology by answer, newest first, without the comment. */
+  private async ratingsOf(ontologyId: string): Promise<Map<string, InsightsRating[]>> {
+    const rows = await this.prisma.dataAgentAnswerFeedback.findMany({
+      where: { ontologyId },
+      select: { messageId: true, rating: true, reason: true, reviewStatus: true, updatedAt: true },
+      orderBy: FEEDBACK_NEWEST_FIRST,
+    });
+    const out = new Map<string, InsightsRating[]>();
+    for (const { messageId, ...rating } of rows ?? []) {
+      const known = out.get(messageId);
+      if (known) known.push(rating);
+      else out.set(messageId, [rating]);
+    }
+    return out;
+  }
+
+  /** The datasets of the ontology's semantic model; null when its document holds none that can be read. */
+  private async modelDatasets(ontologyId: string): Promise<Array<{ name: string; source: string }> | null> {
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: ontologyId },
+      select: { semanticModel: { select: { model: true } } },
+    });
+    const datasets = datasetsOf(ontology?.semanticModel?.model);
+    if (datasets.length === 0) return null;
+    return datasets.map((d) => ({ name: d.name, source: typeof d.source === 'string' ? d.source : '' }));
   }
 
   private async namesOf(userIds: string[]): Promise<Map<string, string | null>> {
