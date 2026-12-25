@@ -152,6 +152,23 @@ describe('Real responses match the API reference', () => {
       expect((await matches('get', '/api/data-agent/chats', 200)).data.items[0].lastAnswer).not.toBeNull();
     });
 
+    it('list, with an answer its owner stopped', async () => {
+      db.dataChat.findMany.mockResolvedValue([{ ...chat(), messages: [{ status: 'cancelled', metadata: {} }] }]);
+      db.dataChat.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/data-agent/chats', 200)).data.items[0].lastAnswer.status).toBe('stopped');
+    });
+
+    it('stop an answer, and one that has ended', async () => {
+      const path = '/api/data-agent/chats/{chatId}/messages/{messageId}/stop';
+      const params = { chatId: ID, messageId: OTHER };
+      db.dataChat.findFirst.mockResolvedValue({ ...chat(), messages: [] });
+      db.auditEvent.create.mockResolvedValue({});
+      db.dataChatMessage.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+      expect((await matches('post', path, 202, { params })).data).toEqual({ status: 'stopping' });
+      db.dataChatMessage.updateMany.mockResolvedValue({ count: 0 });
+      await matches('post', path, 409, { params });
+    });
+
     it('get, with feedback on one of two answers', async () => {
       db.dataChat.findFirst.mockResolvedValue({
         ...chat(),

@@ -23,7 +23,7 @@ import { SystemSettingsService } from '../settings/system-settings/system-settin
 import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
-import { AnswerNowResultSchema } from './data-agent.responses';
+import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
 
 /**
  * Agent Stream Controller
@@ -209,7 +209,7 @@ export class AgentStreamController {
   })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 202, description: '{ status: "stopping" }' })
+  @ApiData(StopAnswerResultSchema, { status: 202, description: '{ status: "stopping" }' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   @ApiResponse({ status: 409, description: 'ANSWER_NOT_RUNNING: the answer has ended, or is not an answer of this chat' })
   async stopAnswer(
