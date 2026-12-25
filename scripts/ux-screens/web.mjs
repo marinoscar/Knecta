@@ -1896,12 +1896,6 @@ const users = [
   fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { dailyTokenCap: 2_000_000, lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
-/** One person's budget today, with a cap of their own or none (#995). */
-const tokenBudget = (limit, used) => ({
-  limit, source: limit === null ? 'none' : 'user', used, remaining: limit === null ? null : Math.max(0, limit - used),
-  resetsAt: new Date(new Date(now).setUTCHours(24, 0, 0, 0)).toISOString(), warnAtPercent: 80,
-  state: limit === null ? 'none' : used >= limit ? 'reached' : used >= limit * 0.8 ? 'warning' : 'ok',
-});
 // #477: password sign-in is switched in Administration by the first administrator.
 const AUTH_STATUS = {
   methods: {
@@ -2804,7 +2798,6 @@ function respond(method, path) {
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
-    [/^\/ai-usage\/users\/([^/]+)\/budget$/, (m) => tokenBudget(users.find((u) => u.id === m[1])?.dailyTokenCap ?? null, 1_640_000)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
@@ -3687,7 +3680,7 @@ const SHOTS = [
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
