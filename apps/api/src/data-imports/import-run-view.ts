@@ -1,5 +1,6 @@
 import { DataImportRunStatus, DataImportStatus, type DataImport, type DataImportRun, type Prisma } from '@prisma/client';
 import { interruptSteps, JobSteps, type JobProgressView, type JobStarter, type JobStatus, type JobStep } from '../common/jobs/job-steps';
+import { withoutJobColumns } from '../common/jobs/job-columns';
 import { LEFT_BEHIND_MESSAGE } from '../common/jobs/live-rows';
 import type { DataImportStreamEvent, ImportRunError, ImportRunErrorCode, OutputTable } from './data-imports.types';
 
@@ -109,8 +110,8 @@ function progressOf(run: RunWithStarter): ImportRunProgress {
 }
 
 /** A run as the API shows it: without the columns of its worker (#819), and with the progress of its job. */
-export function publicRun({ claimToken: _claimToken, heartbeatAt: _heartbeatAt, createdByUser, ...run }: RunWithStarter) {
-  return { ...run, progress: progressOf({ ...run, createdByUser, claimToken: null, heartbeatAt: null }) };
+export function publicRun({ createdByUser, ...run }: RunWithStarter) {
+  return { ...withoutJobColumns(run), progress: progressOf({ ...run, createdByUser }) };
 }
 export type PublicImportRun = ReturnType<typeof publicRun>;
 

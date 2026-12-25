@@ -1,15 +1,27 @@
 import { z } from 'zod';
+import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, openObject } from '../openapi/response-schema';
+
+export const DataImportProgressSchema = component(
+  'DataImportProgress',
+  JobProgressSchema.extend({
+    rowsDone: z.number().describe('Rows converted so far, of all tables'),
+    phase: z.enum(['parsing', 'converting', 'uploading', 'connecting']).nullable().describe('Deprecated: use `steps`'),
+    tablesDone: z.number().describe('Deprecated: use `steps`'),
+    tablesTotal: z.number().describe('Deprecated: use `steps`'),
+    code: z.string().optional().describe('Deprecated: use `errorCode`'),
+  }).describe('The progress of an import run: a job with the steps `parsing`, `converting`, `uploading` and `connecting`.'),
+);
 
 export const DataImportRunSchema = component(
   'DataImportRun',
   z.object({
     id: z.string(),
-    status: z.enum(['pending', 'failed', 'completed', 'cancelled', 'parsing', 'converting', 'uploading', 'connecting']),
+    status: z.enum(['pending', 'failed', 'completed', 'cancelled', 'parsing', 'converting', 'uploading', 'connecting']).describe('While it runs, the step it is in'),
     createdAt: dateTime(),
     updatedAt: dateTime(),
     createdByUserId: z.string().nullable(),
-    progress: openObject('Last recorded progress: `phase`, `tablesDone`, `tablesTotal`, `rowsDone`, and on a failed run `code` (`import_failed`, `no_table_converted`, `cancelled`, `interrupted`, `abandoned`). Runs of older versions have other keys.').nullable(),
+    progress: DataImportProgressSchema,
     errorMessage: z.string().nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
@@ -69,13 +81,10 @@ export const DataImportSchema = component('DataImport', z.object({
   createdByUserId: z.string().nullable(), connectionId: z.string().nullable(), createdAt: dateTime(), updatedAt: dateTime(),
 }));
 
-export const DataImportListItemSchema = component('DataImportListItem', DataImportSchema.extend({
+export const DataImportDetailSchema = component('DataImportDetail', DataImportSchema.extend({
   _count: z.object({ runs: z.number() }),
   connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created.').nullable() }).nullable(),
-}));
-
-export const DataImportDetailSchema = component('DataImportDetail', DataImportListItemSchema.extend({
   liveRun: DataImportRunSchema.nullable().describe('The pending or active run of the import, or null.'),
 }));
 
-export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportListItemSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));
+export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportDetailSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));

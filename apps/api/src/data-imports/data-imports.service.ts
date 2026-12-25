@@ -487,7 +487,7 @@ export class DataImportsService {
     ]);
 
     return {
-      items: items.map(withoutJobColumns),
+      items: items.map(publicRun),
       total,
       page,
       pageSize,

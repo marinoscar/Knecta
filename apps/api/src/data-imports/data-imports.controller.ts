@@ -26,7 +26,6 @@ import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
-import { DataImportRunResponseDto } from './dto/import-run-response.dto';
 import { DataImportsService } from './data-imports.service';
 import {
   UpdateImportDto,
@@ -98,8 +97,11 @@ export class DataImportsController {
 
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
-  @ApiOperation({ summary: 'Create an import run' })
-  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created' })
+  @ApiOperation({
+    summary: 'Create an import run',
+    description: 'Starts the import in the background and answers at once; no other request is needed. Follow it with GET runs/{runId}.',
+  })
+  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created and started' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   @ApiResponse({ status: 409, description: 'IMPORT_RUN_IN_PROGRESS: a run of this import is live; its id is in details.runId' })
@@ -214,7 +216,7 @@ export class DataImportsController {
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found' })
-  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed; FILE_READER_STOPPED' })
+  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,
@@ -251,7 +253,7 @@ export class DataImportsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List the runs of a data import' })
+  @ApiOperation({ summary: 'List the runs of a data import', description: 'Newest first, each as GET runs/{runId} returns it.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
