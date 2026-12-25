@@ -73,9 +73,9 @@ A request whose path, query or body fails schema validation answers 400 `BAD_REQ
 ```
 
 - `details.fields` holds at most 20 problems; `details.truncated: true` says there are more. `message` names the first three, then `and N more`.
-- `path` is the field in the request, an array position as a number; it is empty when the problem is the whole body. `code` is the kind of problem (`invalid_type`, `too_small`, `invalid_enum_value`, `unrecognized_keys`, `custom`, ...).
+- `path` is the field in the request, an array position as a number; it is empty when the problem is the whole body. `code` is the kind of problem (`invalid_type`, `too_small`, `invalid_enum_value`, `unrecognized_keys`, `invalid_uuid`, `custom`, ...).
 - The value received is never repeated in `details` or `message`. Neither is written to a log: the log line says `Validation failed` only.
-- An id in the path that is not a UUID answers 400 `BAD_REQUEST` with `Validation failed (uuid is expected)` and no `details`.
+- An id in the path that is not a UUID is named too: `Validation failed: id: uuid is expected`, with the code `invalid_uuid`.
 - A route with its own code for an invalid body (such as `VALIDATION_ERROR` or `INVALID_BENCHMARK`) has its own `details`.
 
 `POST /oauth/token`, `/oauth/revoke` and `/oauth/register` answer errors as `{ "error", "error_description" }`, as the OAuth standards ask. So does the 400 of [`POST /auth/device/token`](#post-authdevicetoken), unless the body does not validate. The MCP endpoint answers in the JSON-RPC format.
