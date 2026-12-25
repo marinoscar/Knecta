@@ -20,7 +20,7 @@ import { ADMIN_SECTIONS } from '../../config/adminSections';
 import { useBenchmarksOverview } from '../../hooks/useBenchmarksOverview';
 import { usePermissions } from '../../hooks/usePermissions';
 import { installBenchmarkSuite, startBenchmarkChecks } from '../../services/benchmarks';
-import { EmptyState, ErrorBanner, ListSkeleton, type PageAction } from '../../ui';
+import { CATCHES_UP, ConnectionNotice, EmptyState, ErrorBanner, ListSkeleton, type PageAction } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 export const BENCHMARKS_PATH = '/admin/settings/benchmarks';
@@ -41,7 +41,7 @@ export default function BenchmarksPage() {
   const { hasPermission } = usePermissions();
   const canRun = hasPermission('benchmarks:run');
   const canInstall = canRun && hasPermission('ontologies:write');
-  const { suites, ontologySuites, benchmarks, checks, checksSuite, live, reload, setChecks } = useBenchmarksOverview();
+  const { suites, ontologySuites, benchmarks, checks, checksSuite, live, failing, reload, setChecks } = useBenchmarksOverview();
   const { succeed, fail, feedback } = useSaveFeedback();
   const [installing, setInstalling] = useState<string | null>(null);
   const [startingChecks, setStartingChecks] = useState(false);
@@ -100,6 +100,7 @@ export default function BenchmarksPage() {
         </Typography>
       }
     >
+      {failing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
       <Stack spacing={{ xs: 2, sm: 3 }}>
         <Section title="Component checks">
           {!suitesLoaded && suites.error ? (

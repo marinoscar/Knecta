@@ -5,11 +5,13 @@
  * reattach. Cancel asks first; the API stops the run and saves no model.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import { useAuth } from '../../../contexts/AuthContext';
 import { mergeProgress, type RunProgressState, type RunWithStarter } from '../../../services/semanticModelRunProgress';
 import { getRun, isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
-import { StatusChip } from '../../../ui';
+import { hasErrorStatus } from '../../../services/errorCodes';
+import { usePolling } from '../../../hooks/usePolling';
+import { CATCHES_UP, ConnectionNotice, ErrorBanner, StatusChip } from '../../../ui';
 import { CancelRunButton } from './CancelRunButton';
 import { RunOverview, type RunContext } from './RunOverview';
 import { sourcesOfRun, tablesOfRun, type ConnectionNameOf } from './runSources';
@@ -39,7 +41,9 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
   const { user } = useAuth();
   const [run, setRun] = useState(initial);
   const [progress, setProgress] = useState<RunProgressState>(() => mergeProgress(null, initial.progress));
-  const [pollError, setPollError] = useState<string | null>(null);
+  /** The run is over, or was deleted: nothing is left to follow. */
+  const [over, setOver] = useState<'ended' | 'gone' | null>(null);
+  /** Also true once the view is left. */
   const ended = useRef(false);
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
@@ -48,30 +52,32 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
   const finish = (r: RunWithReport) => {
     if (ended.current) return;
     ended.current = true;
+    setOver('ended');
     onEndedRef.current(r);
   };
 
   useEffect(() => {
-    let live = true;
-    const tick = async () => {
-      try {
-        const next = await getRun(initial.id);
-        if (!live) return;
-        setRun(next);
-        setProgress((p) => mergeProgress(p, next.progress));
-        setPollError(null);
-        if (!isRunLive(next.status)) finish(next);
-      } catch (err) {
-        if (live) setPollError(err instanceof Error ? err.message : 'The run could not be read');
-      }
-    };
-    const timer = setInterval(() => void tick(), RUN_POLL_MS);
+    ended.current = false;
     return () => {
-      live = false;
-      clearInterval(timer);
+      ended.current = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial.id]);
+  }, []);
+
+  const poll = async () => {
+    let next: RunWithReport;
+    try {
+      next = await getRun(initial.id);
+    } catch (err) {
+      if (!hasErrorStatus(err, 404)) throw err;
+      if (!ended.current) setOver('gone');
+      return;
+    }
+    if (ended.current) return;
+    setRun(next);
+    setProgress((p) => mergeProgress(p, next.progress));
+    if (!isRunLive(next.status)) finish(next);
+  };
+  const { failing } = usePolling(poll, { active: over === null, intervalMs: RUN_POLL_MS });
 
   const handleCancel = async () => {
     const cancelled = await cancel(run.id);
@@ -95,11 +101,8 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
         </Box>
         <StatusChip status={run.status} />
       </Box>
-      {pollError && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          {`The progress could not be refreshed: ${pollError}. Trying again.`}
-        </Alert>
-      )}
+      {failing && <ConnectionNotice>This does not stop the run. {CATCHES_UP}</ConnectionNotice>}
+      <ErrorBanner error={over === 'gone' ? 'This run was deleted while it was open here.' : null} />
       <RunOverview
         name={run.name || 'Generation run'}
         sources={sourcesOfRun(run)}

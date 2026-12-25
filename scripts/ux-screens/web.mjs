@@ -1156,6 +1156,22 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+/** The first read answers and the next ones fail, until the page says so; the count starts again for the next picture. */
+let lostBuildReads = 0;
+const BUILD_CONNECTION_LOST = {
+  respond: buildRespond('o-b1'),
+  mock: (method, p) => {
+    if (method !== 'GET' || !/\/ontologies\/o-b1$/.test(p)) return undefined;
+    lostBuildReads += 1;
+    return lostBuildReads === 1 ? undefined : { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
+  },
+  // Three failed polls: after 3, 6 and 12 seconds.
+  action: async (p) => {
+    await p.getByText('Connection lost.').waitFor({ timeout: 45000 });
+    lostBuildReads = 0;
+    await p.waitForTimeout(500);
+  },
+};
 // Deleting an ontology (#750, #751): the content of docs/ux/mocks/ontology-delete. `states` as for a build.
 const DELETION_STEPS = ['take_out_of_use', 'delete_graph', 'delete_glossary', 'delete_chats', 'delete_rest'];
 const ontologyDeletion = (over, states) => ({
@@ -2957,6 +2973,7 @@ const SHOTS = [
   // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
   { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
   { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
+  { name: 'ontology-build-connection-lost', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...BUILD_CONNECTION_LOST },
   { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
   { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
   { name: 'ontology-build-retrying', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3', { build: BUILDS.retrying }) },

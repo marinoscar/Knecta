@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { ONTOLOGY_BUILD_POLL_MS, useOntologyBuildPolling } from '../../hooks/useOntologyBuildPolling';
+import { POLL_MS, usePolling } from '../../hooks/usePolling';
 
 const advance = (ms: number) =>
   act(async () => {
@@ -8,11 +8,11 @@ const advance = (ms: number) =>
   });
 
 const renderPolling = (refresh: () => void | Promise<void>, active = true) =>
-  renderHook((props: { active: boolean }) => useOntologyBuildPolling(props.active, refresh), {
+  renderHook((props: { active: boolean }) => usePolling(refresh, props), {
     initialProps: { active },
   });
 
-describe('useOntologyBuildPolling', () => {
+describe('usePolling', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -22,20 +22,20 @@ describe('useOntologyBuildPolling', () => {
   });
 
   it('polls every 3 seconds by default', () => {
-    expect(ONTOLOGY_BUILD_POLL_MS).toBe(3000);
+    expect(POLL_MS).toBe(3000);
   });
 
   it('calls refresh once per interval while active', async () => {
     const refresh = vi.fn().mockResolvedValue(undefined);
     renderPolling(refresh);
 
-    await advance(ONTOLOGY_BUILD_POLL_MS - 1);
+    await advance(POLL_MS - 1);
     expect(refresh).not.toHaveBeenCalled();
     await advance(1);
     expect(refresh).toHaveBeenCalledTimes(1);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
     expect(refresh).toHaveBeenCalledTimes(2);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
     expect(refresh).toHaveBeenCalledTimes(3);
   });
 
@@ -44,32 +44,32 @@ describe('useOntologyBuildPolling', () => {
     renderPolling(refresh, false);
 
     expect(vi.getTimerCount()).toBe(0);
-    await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+    await advance(POLL_MS * 3);
     expect(refresh).not.toHaveBeenCalled();
   });
 
   it('stops when active turns false', async () => {
     const refresh = vi.fn().mockResolvedValue(undefined);
     const { rerender } = renderPolling(refresh);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
     expect(refresh).toHaveBeenCalledTimes(1);
 
     rerender({ active: false });
 
     expect(vi.getTimerCount()).toBe(0);
-    await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+    await advance(POLL_MS * 3);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('stops on unmount', async () => {
     const refresh = vi.fn().mockResolvedValue(undefined);
     const { unmount } = renderPolling(refresh);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
 
     unmount();
 
     expect(vi.getTimerCount()).toBe(0);
-    await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+    await advance(POLL_MS * 3);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
@@ -83,13 +83,13 @@ describe('useOntologyBuildPolling', () => {
     );
     renderPolling(refresh);
 
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
     expect(refresh).toHaveBeenCalledTimes(1);
-    await advance(ONTOLOGY_BUILD_POLL_MS * 5);
+    await advance(POLL_MS * 5);
     expect(refresh).toHaveBeenCalledTimes(1);
 
     await act(async () => settle());
-    await advance(ONTOLOGY_BUILD_POLL_MS - 1);
+    await advance(POLL_MS - 1);
     expect(refresh).toHaveBeenCalledTimes(1);
     await advance(1);
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -104,7 +104,7 @@ describe('useOntologyBuildPolling', () => {
         }),
     );
     const { unmount } = renderPolling(refresh);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
 
     unmount();
     await act(async () => settle());
@@ -112,12 +112,14 @@ describe('useOntologyBuildPolling', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps polling after a refresh rejects', async () => {
+  it('keeps polling after a refresh rejects, after twice the wait', async () => {
     const refresh = vi.fn().mockRejectedValue(new Error('network down'));
     renderPolling(refresh);
 
-    await advance(ONTOLOGY_BUILD_POLL_MS);
-    await advance(ONTOLOGY_BUILD_POLL_MS);
+    await advance(POLL_MS);
+    await advance(POLL_MS * 2 - 1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await advance(1);
 
     expect(refresh).toHaveBeenCalledTimes(2);
   });

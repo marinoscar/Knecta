@@ -9,7 +9,8 @@ import { mockViewportWidth } from '../utils/viewport';
 import OntologiesPage from '../../pages/OntologiesPage';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
 import { deletionPreview, ontologyDeletion, stoppedDeletion } from '../helpers/ontologyDeletion';
-import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS } from '../../hooks/useOntologyBuildPolling';
+import { STOPPED_DELETION_POLL_MS } from '../../components/ontologies/deletion/deletionText';
+import { POLL_MS } from '../../hooks/usePolling';
 
 // Mock usePermissions to control permissions
 vi.mock('../../hooks/usePermissions', () => ({
@@ -547,7 +548,7 @@ describe('OntologiesPage', () => {
       expect(await screen.findByText('Creating')).toBeInTheDocument();
       expect(calls).toBe(1);
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       await waitFor(() => expect(calls).toBe(2));
 
       // While the refresh is in flight the row stays, with no skeleton or progress bar.
@@ -560,7 +561,7 @@ describe('OntologiesPage', () => {
       expect(screen.queryByText('Creating')).not.toBeInTheDocument();
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      await advance(POLL_MS * 3);
       expect(calls).toBe(2);
     });
 
@@ -576,7 +577,7 @@ describe('OntologiesPage', () => {
       render(<OntologiesPage />);
       expect(await screen.findByText('Ready')).toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      await advance(POLL_MS * 3);
       expect(calls).toBe(1);
     });
 
@@ -661,7 +662,7 @@ describe('OntologiesPage', () => {
       expect(await screen.findByText(chip)).toBeInTheDocument();
       expect(screen.getByText(line)).toBeInTheDocument();
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      await advance(POLL_MS * 2);
       expect(calls).toBe(1);
     });
 
@@ -687,15 +688,15 @@ describe('OntologiesPage', () => {
       expect(screen.getByText('Step 5 of 5 · Make concepts searchable')).toBeInTheDocument();
       expect(screen.getByText('2,140')).toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       await waitFor(() => expect(calls).toBe(2));
       expect(screen.getByText('84%')).toBeInTheDocument();
       expect(screen.queryByText('down')).not.toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS * 2); // the wait doubles after a failure
       expect(await screen.findByText('Ready')).toBeInTheDocument();
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      await advance(POLL_MS * 3);
       expect(calls).toBe(3);
     });
   });
@@ -718,7 +719,7 @@ describe('OntologiesPage', () => {
     const deleting = row({ status: 'deleting', deletion: ontologyDeletion({ stepIndex: 3, percent: 71 }) });
     const other = row({ id: 'onto-e', name: 'Ventas' });
     const list = (...items: object[]) => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } });
-    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS); });
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
     const gone = () => HttpResponse.json({ message: 'Not found' }, { status: 404 });
     const DONE = '“Upstream operations” was deleted. Its semantic model is still there.';
 

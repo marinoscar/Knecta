@@ -3,7 +3,8 @@ import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testi
 import { StrictMode } from 'react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
-import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS } from '../../hooks/useOntologyBuildPolling';
+import { STOPPED_DELETION_POLL_MS } from '../../components/ontologies/deletion/deletionText';
+import { POLL_MS } from '../../hooks/usePolling';
 import { ConfirmProvider } from '../../ui';
 import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
 import { ontologyDeletion, stoppedDeletion } from '../../__tests__/helpers/ontologyDeletion';
@@ -660,7 +661,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('tab', { name: 'Graph' })).not.toBeInTheDocument();
       expect(getOntologyGraph).not.toHaveBeenCalled();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
 
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
       expect(screen.queryByText(building)).not.toBeInTheDocument();
@@ -671,7 +672,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(getOntologyGraphOverview).toHaveBeenCalledWith('test-ontology-id');
       expect(getOntologyGraph).not.toHaveBeenCalled();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      await advance(POLL_MS * 3);
       expect(getOntology).toHaveBeenCalledTimes(2);
     });
 
@@ -684,14 +685,14 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(await screen.findByText(building)).toBeInTheDocument();
       expect(screen.queryByText('Graph creation failed')).not.toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
 
       expect(await screen.findByText('Graph creation failed')).toBeInTheDocument();
       expect(screen.getByText('Failed')).toBeInTheDocument();
       expect(screen.queryByText(building)).not.toBeInTheDocument();
       expect(getOntologyGraph).not.toHaveBeenCalled();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      await advance(POLL_MS * 3);
       expect(getOntology).toHaveBeenCalledTimes(2);
     });
 
@@ -704,11 +705,11 @@ describe('OntologyDetailPage - RDF Export', () => {
       renderPage();
       await screen.findByText(building);
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       expect(screen.getByText(building)).toBeInTheDocument();
       expect(screen.queryByText('Network error')).not.toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS * 2); // the wait doubles after a failure
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
     });
 
@@ -729,7 +730,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByText(/^Nodes:/)).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
       expect(card()).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
@@ -750,7 +751,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       // The stored message can hold the database's words; the card has its own.
       expect(screen.queryByText('Graph creation failed')).not.toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      await advance(POLL_MS * 2);
       expect(getOntology).toHaveBeenCalledTimes(1);
     });
 
@@ -788,18 +789,18 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
       expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       expect(await screen.findByText('7,000 of 10,500')).toBeInTheDocument();
-      await advance(ONTOLOGY_BUILD_POLL_MS); // fails
+      await advance(POLL_MS); // fails
       expect(screen.getByText('7,000 of 10,500')).toBeInTheDocument();
       expect(screen.queryByText('Network error')).not.toBeInTheDocument();
       expect(getOntologyGraphOverview).toHaveBeenCalledTimes(1);
       expect(getOntologyGraph).toHaveBeenCalledTimes(1);
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS * 2); // the wait doubles after a failure
       await waitFor(() => expect(card()).not.toBeInTheDocument());
       expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
-      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      await advance(POLL_MS * 2);
       expect(getOntology).toHaveBeenCalledTimes(4);
       // Once more, after the end; never on a poll.
       expect(getOntologyGraphOverview).toHaveBeenCalledTimes(2);
@@ -815,7 +816,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       await screen.findByRole('heading', { name: 'Building the ontology' });
       expect(getOntologyGraphOverview).not.toHaveBeenCalled();
 
-      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await advance(POLL_MS);
       expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
       expect(getOntologyGraphOverview).toHaveBeenCalledTimes(1);
       expect(getOntologyGraph).toHaveBeenCalledTimes(1);
@@ -874,7 +875,7 @@ describe('OntologyDetailPage - RDF Export', () => {
         fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
         await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' });
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+          await vi.advanceTimersByTimeAsync(POLL_MS);
         });
 
         expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
@@ -902,7 +903,7 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     const poll = () =>
       act(async () => {
-        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+        await vi.advanceTimersByTimeAsync(POLL_MS);
       });
     const open = async (ontology: Ontology, url = '/') => {
       vi.mocked(getOntology).mockResolvedValue(ontology);
@@ -1173,7 +1174,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     const deleting: Ontology = { ...mockReadyOntology, status: 'deleting', build: ontologyBuild({ status: 'completed' }), deletion: ontologyDeletion() };
     const stopped: Ontology = { ...deleting, deletion: stoppedDeletion() };
     const notFound = () => Object.assign(new Error('Not found'), { status: 404 });
-    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS); });
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
     const open = (strict = false) => {
       const page = (
         <MemoryRouter>

@@ -1,9 +1,9 @@
 import { Button } from '@mui/material';
+import { type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
 import type { OntologyDeletion } from '../../../types';
-import { useBreakpoint } from '../../../ui';
-import { StepProgressCard } from '../StepProgressCard';
+import { StepProgressCard, useBreakpoint } from '../../../ui';
 import { DELETION_TEXT, currentDeletionStep, deletionErrorText, deletionStepDetail, deletionStepOf, deletionStepStateText, deletionStepTitle } from './deletionText';
 
 export interface OntologyDeletionCardProps {
@@ -13,10 +13,13 @@ export interface OntologyDeletionCardProps {
   /** The request to continue is on its way. */
   continuing: boolean;
   onContinue: () => void;
+  /** The page cannot reach Knecta: the notice, and when it last could. */
+  notice?: ReactNode;
+  lastUpdateAt?: number | null;
 }
 
 /** How far the deletion of an ontology is, or why it stopped and how to continue it (#751). */
-export function OntologyDeletionCard({ deletion, canDelete, continuing, onContinue }: OntologyDeletionCardProps) {
+export function OntologyDeletionCard({ deletion, canDelete, continuing, onContinue, notice, lastUpdateAt }: OntologyDeletionCardProps) {
   const { isPhone } = useBreakpoint();
   const stopped = deletion.status === 'stopped';
   const footer = stopped ? (canDelete ? DELETION_TEXT.stoppedFooter : DELETION_TEXT.askSomeone) : isPhone ? DELETION_TEXT.phoneFooter : DELETION_TEXT.footer;
@@ -24,6 +27,8 @@ export function OntologyDeletionCard({ deletion, canDelete, continuing, onContin
   return (
     <StepProgressCard
       label="Ontology deletion"
+      notice={notice}
+      lastUpdateAt={lastUpdateAt}
       title={stopped ? DELETION_TEXT.stoppedTitle : DELETION_TEXT.title}
       status={stopped ? deletionErrorText(deletion.errorCode) : deletionStepOf(deletion)}
       statusDetail={stopped ? null : currentDeletionStep(deletion)}

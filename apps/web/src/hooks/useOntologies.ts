@@ -24,8 +24,8 @@ interface UseOntologiesResult {
   error: string | null;
   /**
    * Loads a page of the list. With `silent`, the rows stay on screen: no
-   * loading state, and a failure keeps the list and the error as they are
-   * (the refresh used while an ontology is being built).
+   * loading state, and a failure keeps the list and the error as they are and
+   * rejects (the poll while an ontology is being built or deleted).
    */
   fetchOntologies: (params?: OntologyListParams, options?: { silent?: boolean }) => Promise<void>;
   createOntology: (data: CreateOntologyPayload) => Promise<Ontology>;
@@ -68,7 +68,8 @@ export function useOntologies(): UseOntologiesResult {
         setTotalPages(response.totalPages);
         if (silent) setError(null);
       } catch (err) {
-        if (silent || seq !== requestSeq.current) return;
+        if (seq !== requestSeq.current) return;
+        if (silent) throw err;
         const message =
           err instanceof Error ? err.message : 'Failed to fetch ontologies';
         setError(message);

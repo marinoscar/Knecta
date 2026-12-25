@@ -14,8 +14,8 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import type { Ontology, SemanticModel } from '../../../types';
 import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
-import { StatusChip } from '../../../ui';
-import { OntologyBuildStatus } from '../../ontologies/build/OntologyBuildStatus';
+import { JobStatusCompact, StatusChip } from '../../../ui';
+import { ontologyJobStatus } from '../../ontologies/ontologyJobStatus';
 import { isBuildRunning, listLine, rebuildLabel } from '../../ontologies/build/buildText';
 import { isOntologyDeleting } from '../../ontologies/deletion/deletionText';
 import { formatDay } from '../format';
@@ -197,7 +197,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
           <>
             {ontology && showBuild && (
               <Box role="group" aria-label={deleting ? 'Ontology deletion' : 'Ontology build'}>
-                <OntologyBuildStatus ontology={ontology} fullWidth />
+                <JobStatusCompact {...ontologyJobStatus(ontology)} fullWidth />
               </Box>
             )}
             {!deleting && build && showBuild && !isBuildRunning(build) && <Line>Open the ontology to see why and try again.</Line>}

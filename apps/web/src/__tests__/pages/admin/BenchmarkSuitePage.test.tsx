@@ -52,7 +52,7 @@ import {
 import { ApiError, getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
 import { failedBuild, ontologyBuild, partialBuild } from '../../helpers/ontologyBuild';
 import { ontologyDeletion } from '../../helpers/ontologyDeletion';
-import { ONTOLOGY_BUILD_POLL_MS } from '../../../hooks/useOntologyBuildPolling';
+import { POLL_MS } from '../../../hooks/usePolling';
 import type { Ontology } from '../../../types';
 import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
@@ -416,7 +416,7 @@ describe('BenchmarkSuitePage', () => {
 
     const poll = () =>
       act(async () => {
-        await vi.advanceTimersByTimeAsync(ONTOLOGY_BUILD_POLL_MS);
+        await vi.advanceTimersByTimeAsync(POLL_MS);
       });
     const layer = () => screen.getByRole('region', { name: 'Ontology layer' });
     const open = async () => {
@@ -453,6 +453,7 @@ describe('BenchmarkSuitePage', () => {
       const suiteReads = vi.mocked(getBenchmarkSuite).mock.calls.length;
       vi.mocked(getOntology).mockRejectedValueOnce(new Error('Network error'));
       await poll();
+      await poll(); // the wait doubles after a failure
       await poll();
       expect(getOntology).toHaveBeenCalledTimes(2);
       expect(getBenchmarkSuite).toHaveBeenCalledTimes(suiteReads);

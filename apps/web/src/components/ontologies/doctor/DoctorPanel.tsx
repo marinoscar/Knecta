@@ -21,7 +21,7 @@ import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import { useModelSources } from '../../../hooks/useModelSources';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
-import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import { RemapFieldDialog } from '../../semantic-models/RemapFieldDialog';
 import { DoctorAcknowledgedGroup } from './DoctorAcknowledgedGroup';
 import { DoctorExportButton } from './DoctorExportButton';
@@ -223,6 +223,9 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         </Alert>
       )}
       {/* A finding of a past check-up: running, cancelling and failures belong to the latest diagnosis. */}
+      {live && !pastRunId && doctor.failing && (
+        <ConnectionNotice sx={{ mb: 0 }}>This does not stop the check-up. {CATCHES_UP}</ConnectionNotice>
+      )}
       {live && !pastRunId && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
       {!live && !pastRunId && overview.previousFailure && (
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>

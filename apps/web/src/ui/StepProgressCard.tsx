@@ -1,5 +1,4 @@
-// The card of a background job with named steps, shared by an ontology's build
-// (#695) and its deletion (#751): title, "Step 2 of 5", percentage and bar,
+// The card of every background job with named steps (epic #812, D4): title, "Step 2 of 5", percentage and bar,
 // the steps with their icons, and a foot. The words come from the caller.
 import AutorenewIcon from '@mui/icons-material/Autorenew';
 import CheckIcon from '@mui/icons-material/Check';
@@ -11,14 +10,13 @@ import { alpha } from '@mui/material/styles';
 import { visuallyHidden } from '@mui/utils';
 import { type ElementType, type ReactNode } from 'react';
 
-import { DISPLAY_FONT } from '../../theme/brand';
-
-export type StepState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped';
+import { DISPLAY_FONT } from '../theme/brand';
+import type { JobStepState } from '../types/jobProgress';
 
 export interface ProgressStep {
   key: string;
   title: string;
-  state: StepState;
+  state: JobStepState;
   /** The state in words, with its count: "6,400 of 10,500", "Done". */
   stateText: string;
   /** A second line under the title. */
@@ -30,6 +28,10 @@ export interface ProgressStep {
 export interface StepProgressCardProps {
   /** The card's accessible name. */
   label: string;
+  /** Above the title: `ConnectionNotice` while the page cannot reach Knecta. */
+  notice?: ReactNode;
+  /** When what the card shows was read; told in place of `statusExtra` while the notice shows. */
+  lastUpdateAt?: number | string | null;
   title: string;
   /** Read out when it changes: the step, or the outcome. Counts and time do not belong here. */
   status: string;
@@ -39,8 +41,8 @@ export interface StepProgressCardProps {
   statusExtra?: ReactNode;
   /** The outcome: it colours the border, a failed step and the bar. */
   tone?: 'error' | 'warning' | null;
-  /** 0 to 100 as the API reported it; null shows no percentage and no bar. */
-  percent: number | null;
+  /** 0 to 100 as the API reported it; null: it runs and its percentage is not known; left out: no bar (it ended). */
+  percent?: number | null;
   percentLabel: string;
   steps: ProgressStep[];
   stepsLabel: string;
@@ -51,8 +53,9 @@ export interface StepProgressCardProps {
   children?: ReactNode;
 }
 
-export function StepProgressCard({ label, title, status, statusDetail, statusExtra, tone = null, percent, percentLabel, steps, stepsLabel, footer, actions, children }: StepProgressCardProps) {
+export function StepProgressCard({ label, notice, lastUpdateAt, title, status, statusDetail, statusExtra, tone = null, percent, percentLabel, steps, stepsLabel, footer, actions, children }: StepProgressCardProps) {
   const barColor = tone ?? 'primary';
+  const lastUpdate = notice ? clockText(lastUpdateAt) : null;
   return (
     <Card
       variant="outlined"
@@ -60,6 +63,7 @@ export function StepProgressCard({ label, title, status, statusDetail, statusExt
       aria-label={label}
       sx={{ flex: 'none', mb: 2, p: { xs: 2.5, sm: 3.5 }, ...(tone && { borderColor: (theme) => alpha(theme.palette[tone].main, 0.5) }) }}
     >
+      {notice}
       <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-end', justifyContent: 'space-between' }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography component="h2" sx={{ fontSize: { xs: 20, sm: 22 }, fontWeight: 600, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
@@ -75,10 +79,10 @@ export function StepProgressCard({ label, title, status, statusDetail, statusExt
                 </Box>
               )}
             </span>
-            {statusExtra}
+            {lastUpdate ? ` · last update at ${lastUpdate}` : statusExtra}
           </Typography>
         </Box>
-        {percent !== null && (
+        {typeof percent === 'number' && (
           <Typography
             component="span"
             color={tone ? `${tone}.main` : 'primary'}
@@ -89,7 +93,15 @@ export function StepProgressCard({ label, title, status, statusDetail, statusExt
         )}
       </Stack>
 
-      {percent !== null && <LinearProgress variant="determinate" color={barColor} value={percent} aria-label={percentLabel} sx={{ mt: 2.5, height: 10, borderRadius: 5 }} />}
+      {percent !== undefined && (
+        <LinearProgress
+          variant={percent === null ? 'indeterminate' : 'determinate'}
+          color={barColor}
+          value={percent ?? undefined}
+          aria-label={percentLabel}
+          sx={{ mt: 2.5, height: 10, borderRadius: 5 }}
+        />
+      )}
 
       <Box component="ol" aria-label={stepsLabel} sx={{ listStyle: 'none', m: 0, mt: 2.5, p: 0 }}>
         {steps.map((step, i) => (
@@ -111,6 +123,13 @@ export function StepProgressCard({ label, title, status, statusDetail, statusExt
       )}
     </Card>
   );
+}
+
+/** "10:48:12" on the person's own clock; null for no time. */
+function clockText(at: number | string | null | undefined): string | null {
+  if (at === null || at === undefined) return null;
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 function StepRow({ step, failedTone, last }: { step: ProgressStep; failedTone: 'error' | 'warning'; last: boolean }) {
@@ -158,9 +177,9 @@ function StepRow({ step, failedTone, last }: { step: ProgressStep; failedTone: '
   );
 }
 
-const STEP_ICON: Partial<Record<StepState, ElementType>> = { done: CheckIcon, running: AutorenewIcon, skipped: RemoveIcon };
+const STEP_ICON: Partial<Record<JobStepState, ElementType>> = { done: CheckIcon, running: AutorenewIcon, skipped: RemoveIcon };
 
-function StepIcon({ state, failedTone }: { state: StepState; failedTone: 'error' | 'warning' }) {
+function StepIcon({ state, failedTone }: { state: JobStepState; failedTone: 'error' | 'warning' }) {
   const Icon = state === 'failed' ? (failedTone === 'error' ? ErrorOutlineIcon : WarningAmberIcon) : STEP_ICON[state];
   const tone = state === 'done' ? 'success' : state === 'running' ? 'primary' : state === 'failed' ? failedTone : null;
   return (
