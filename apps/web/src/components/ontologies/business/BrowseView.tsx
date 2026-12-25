@@ -440,10 +440,10 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
                 onRowClick={(r) => onOpenConcept(r.name)}
                 selection={selecting ? { selected, onToggle: toggle, onToggleAll: togglePage } : undefined}
                 footer={
-                  (page.totalPages ?? Math.ceil(page.total / page.pageSize)) > 1 ? (
+                  page.totalPages > 1 ? (
                     <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}>
                       <Pagination
-                        count={page.totalPages ?? Math.ceil(page.total / page.pageSize)}
+                        count={page.totalPages}
                         page={page.page}
                         onChange={(_e, p) => onChange({ page: p })}
                         siblingCount={isPhone ? 0 : 1}

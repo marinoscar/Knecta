@@ -232,6 +232,7 @@ export interface DoctorFindingPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
   counts: DoctorCounts;
   /** Of the concepts of this page's `items` only; each count covers every page. */
   groups: DoctorFindingGroup[];
@@ -248,6 +249,7 @@ export interface DoctorRunPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
 }
 
 export interface DoctorFindingQuery {

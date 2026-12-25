@@ -92,8 +92,7 @@ function useAllConcepts(ontologyId: string, q: string) {
         setRows([...all]);
         setTotal(res.total);
         if (page === 1) setLayer(res);
-        const pages = res.totalPages ?? Math.ceil(res.total / res.pageSize);
-        if (page >= pages || res.items.length === 0 || all.length >= GLOSSARY_MAX) break;
+        if (page >= res.totalPages || res.items.length === 0 || all.length >= GLOSSARY_MAX) break;
         page += 1;
       }
     })()

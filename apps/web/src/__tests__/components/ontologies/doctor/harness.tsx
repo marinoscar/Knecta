@@ -47,7 +47,7 @@ export function serveDoctor(): DoctorApi {
       api.runReads.push(q);
       const page = Number(q.get('page'));
       const pageSize = Number(q.get('pageSize'));
-      return HttpResponse.json({ data: { items: api.runs.slice((page - 1) * pageSize, page * pageSize), total: api.runs.length, page, pageSize } });
+      return HttpResponse.json({ data: { items: api.runs.slice((page - 1) * pageSize, page * pageSize), total: api.runs.length, page, pageSize, totalPages: Math.ceil(api.runs.length / pageSize) } });
     }),
     http.get(`${base}/runs/:runId`, ({ params }) => {
       const found = api.runs.find((r) => r.id === params.runId);
@@ -63,7 +63,7 @@ export function serveDoctor(): DoctorApi {
         (f) => !f.causedBy && (!severity.length || severity.includes(f.severity)) && (acknowledged === null || String(!!f.acknowledged) === acknowledged),
       );
       const page = Number(q.get('page'));
-      return HttpResponse.json({ data: { items: listed.slice((page - 1) * 50, page * 50), total: listed.length, page, pageSize: 50, counts: countsOf(all), groups: [] } });
+      return HttpResponse.json({ data: { items: listed.slice((page - 1) * 50, page * 50), total: listed.length, page, pageSize: 50, totalPages: Math.ceil(listed.length / 50), counts: countsOf(all), groups: [] } });
     }),
     http.get(`${base}/runs/:runId/findings/:findingId`, ({ params }) => {
       const found = api.findings[String(params.runId)]?.find((f) => f.id === params.findingId);
