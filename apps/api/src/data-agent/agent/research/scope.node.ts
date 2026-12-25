@@ -14,7 +14,6 @@ import {
 import type { BusinessSlicesService } from '../../../ontologies/business/business-slices.service';
 import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
 import { deriveStatus, type MappingStatus } from '../../../ontologies/business/mapping-status';
-import { ResearchBudgetStopError } from './budget';
 import type { EmitFn } from '../graph';
 import type { CannotAnswerArtifact, CannotAnswerConcept } from '../types';
 import type { ToolCallingModel } from '../../../llm/llm.service';
