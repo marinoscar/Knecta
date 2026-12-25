@@ -440,6 +440,16 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'no_result',
   'not_run',
   'no_brief',
+  // Investigation tools: why a call was refused or failed (`research/tools/`, #858)
+  'too_generic',
+  'not_read_only',
+  'not_a_dataset',
+  'cross_connection',
+  'join_not_declared',
+  'join_not_checked',
+  'dry_run_failed',
+  'execution_failed',
+  'limit_reached',
   // Join plan status, probe outcomes, stages
   'ok',
   'ambiguous',

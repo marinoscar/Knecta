@@ -208,7 +208,7 @@ Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `
 
 ```ts
 const budget = new ResearchBudget(limits, { startedAt, signal, priceOverrides? });  // one per run, before scope
-// limits: { maxSubQuestions, maxQueries, maxLlmCalls, maxConceptToolCalls, maxDurationSeconds, maxParallel, budgetUsd, intermediateRowCap }
+// limits: { maxSubQuestions, maxQueries, maxLlmCalls, maxConceptToolCalls, maxDurationSeconds, maxParallel, budgetUsd, intermediateRowCap, investigation }
 
 createResearchInvestigateNode({
   graph,          // DataAgentGraphDeps of the run: phase models, services, ontology, connection, guards, emit, tracer
@@ -692,7 +692,7 @@ interface MessageResearchMetadata {
   report: ResearchReport;
   reflections: Array<{ afterSubQuestionIds: string[]; decision: 'continue' | 'add' | 'drop' | 'stop'; reason: string }>;
   scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };  // the concept tools could not run (#848)
-  limits: { maxSubQuestions: number; maxQueries: number; maxLlmCalls: number; maxConceptToolCalls: number; maxDurationSeconds: number; budgetUsd: number; intermediateRowCap: number };  // the values this run used
+  limits: { maxSubQuestions: number; maxQueries: number; maxLlmCalls: number; maxConceptToolCalls: number; maxDurationSeconds: number; budgetUsd: number; intermediateRowCap: number; investigation?: { mode: 'pipeline' | 'tools'; maxToolCallsPerSubQuestion: number; maxProbesPerSubQuestion: number; probeRowCap: number } };  // the values this run used
 }
 ```
 
@@ -829,7 +829,7 @@ The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_tim
 
 Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaults in `apps/api/src/common/schemas/settings.schema.ts`; also documented in [SETTINGS.md](SETTINGS.md)). The `research` block is added by #341. A value outside its range is refused by the schema (400).
 
-Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): a field per cap, each refused in the form outside its range, saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
+Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): a field per cap, each refused in the form outside its range, and a group "Investigation" with the switch "Let the agent search again and probe (experimental)" and its three limits (#858), saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
 
 | Key | Type | Default | Range | Meaning |
 |---|---|---|---|---|
@@ -841,6 +841,10 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.research.maxParallel` | integer | 3 | 1 to 8 | Independent sub-questions run at once |
 | `dataAgent.research.budgetUsd` | number | 2 | 0.05 to 100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts`. A model with no known price makes `costKnown` false and the cap cannot trip on it (stated in the report totals) |
 | `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`). With several connections it also bounds each input of a combine, in Standard mode too ("Several connections (#649)") |
+| `dataAgent.research.investigation.mode` | `pipeline` or `tools` | `pipeline` | | How a sub-question is investigated: in one pass, or with the agent searching again and probing (section 11). No run reads it yet (#859) |
+| `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | integer | 24 | 4 to 60 | Tool calls of one sub-question together (section 11) |
+| `dataAgent.research.investigation.maxProbesPerSubQuestion` | integer | 10 | 0 to 30 | `probe_sql` calls of one sub-question |
+| `dataAgent.research.investigation.probeRowCap` | integer | 100 | 10 to 500 | Rows one probe returns |
 | `dataAgent.guards.metricConformance.enabled` | boolean | `true` | | Detection only: no model call, no change to the SQL. An `adapted` metric adds the caveat "<metric> was not applied as defined" and the outcome is recorded at `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass |
 | `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
@@ -949,7 +953,7 @@ interface ExecutedQuery {
   stepId: number | null;
   subQuestionId: string | null;
   findingId: string | null;
-  kind: 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+  kind: 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine' | 'exploration';
   origin: 'model' | 'compiled' | 'repaired' | 'code';   // 'compiled' is reserved for the deferred compiler
   engine: 'warehouse' | 'duckdb';
   dialect: string;
@@ -970,9 +974,10 @@ Rules:
 - The entry is streamed on `tool_end` of `query_database` (which gains `queryId`) so the panel fills live. `Evidence.queries[].queryId` and the report link to the entry. They keep no second copy of the SQL beyond what `Evidence.queries[].sql` already holds.
 - A DuckDB combine statement reads temporary `finding_<id>` tables and cannot run on the user's database as it is. `standaloneSql` is built in code when every dependency ran on the same warehouse and the combine statement uses only that dialect's syntax (checked by a dry run, no execution): the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement. When that is not possible `standaloneSql` is absent, `runnableOnSource` is false and the panel says the step ran on combined results and cannot run on the database as one statement.
 - The panel's Copy button copies `standaloneSql` when present, else `sql`.
-- In a research message, queries are grouped by finding; `probe`, `corroboration` and `reconcile` are collapsed under "Supporting queries".
+- In a research message, queries are grouped by finding; `probe`, `corroboration`, `reconcile` and `exploration` are collapsed under "Supporting queries".
 - The share view keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so a combine can still be copied), and drops ids and timings (section 9).
 - Implemented in #353 (`apps/api/src/data-agent/agent/executed-queries/`: `ExecutedQueryRecorder`, the `onExecuted` hook of `runValidatedQuery`, and `attachStandaloneSql` with `warehouseDryRun`, which the combine stage of #345 calls). Details, including how the empty-result repair relabels statements, are in [DATA_AGENT.md](DATA_AGENT.md), section 11, "Executed queries".
+- `exploration` is a statement of the investigation loop that looked at the data and is not part of the answer (section 11, #858). It supports no finding and no evidence. Nothing writes it before #859.
 - `executedQueries` is never logged. It is message metadata and follows its access rules (chat owner; share link).
 
 ---
@@ -1043,7 +1048,7 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ## 11. Investigation loop (epic #844)
 
-**Status.** Design (2026-12-25, DA6.13, #857). Not built. DA6.14 (#858) builds the `retrieve` and `probe_sql` tools and the settings, DA6.15 (#859) adds `submit` and the loop, DA6.16 (#860) the web view. It records the owner's decision of 2026-12-25 (option C of [the field test record](../research/data-agent-field-test-2026-12.md), section 8): a sub-question whose first grounding misses must be able to search again. Each of those issues updates this section with what it built.
+**Status.** Partly built. Design of 2026-12-25 (DA6.13, #857). DA6.14 (#858) built the `retrieve` and `probe_sql` tools, the settings and the executed-query kind ("Tools as built" below); nothing calls the tools yet, so a run behaves as before in both modes. DA6.15 (#859) adds `submit` and the loop, DA6.16 (#860) the web view. It records the owner's decision of 2026-12-25 (option C of [the field test record](../research/data-agent-field-test-2026-12.md), section 8): a sub-question whose first grounding misses must be able to search again. Each of those issues updates this section with what it built.
 
 The rule it changes (`AGENTS.md`, "Data Agent rules"): "no LLM call navigates the physical ontology" holds in Standard mode. In Deep research mode only, the investigation of a sub-question may retrieve again and probe, through the three tools below. Code does the retrieval and applies every guard. A join is still only a declared relationship that the resolver returned. No column, join or metric is made up, warehouse access stays read-only, and a business relationship never becomes a join.
 
@@ -1101,6 +1106,27 @@ A probe that reached the warehouse is in `metadata.executedQueries` with the new
 | Returns | `{ accepted: true }`, and the loop ends; or `{ accepted: false, code, names }`, and the loop goes on |
 
 No tool takes a URL, a path, a connection or an ontology id: code fixes the ontology and the connection. A query dataset's query text is never in a tool result (`apps/api/test/architecture/dataset-query-data-agent.spec.ts`).
+
+#### Tools as built (#858)
+
+`createInvestigationTools(options)` returns `retrieve` and `probe_sql` for one sub-question. Nothing calls it yet.
+
+| File in `research/tools/` | Holds |
+|---|---|
+| `investigation-tools.ts` | The tools, their inputs, `ToolCallRecord` |
+| `investigation-budget.ts` | `createInvestigationBudget`: calls and probes of one sub-question. Every call counts, refused ones too |
+| `pack-view.ts` | `createWorkingPack`, `mergePacks`, `renderRetrieval` (pure) |
+| `statement-checks.ts` | `checkStatement` (checks 1 to 3 of "Checks at submit", sends nothing) and `runStatement` (dry run and execution), for `submit` too |
+| `probe-result.ts` | Hidden columns, column types and the size of a probe result (pure) |
+
+- **Working pack.** A dataset is in use once a checked statement reads it. When every held dataset is in use, the last new one does not fit. Metrics, values and relationships of a dropped dataset go with it. Two searches of one turn run one after the other.
+- **What `retrieve` returns.** Also the new concepts with their definitions, and the matched fields of datasets the model already has, so a field that grounding had trimmed can be found again; a newly shown field is not `nothingNew`. A field whose expression is not its name shows the expression. `need` only decides what is cut last at 8,000 characters. A failed search returns `error` and nothing of its message.
+- **Checks before sending.** The service wrapped by `withQueryDatasets` answers `statementGuardOf(service)` with the rules it applies itself, so a statement is checked without being sent, and again when it is sent. A service without them refuses every statement. With `dataAgent.guards.datasetsOnly` off the check is recorded `off`.
+- **Joins.** A statement over two or more datasets passes only when its joins were read from it, each is a declared relationship of the working pack, and together they connect all of its datasets. A subquery over another dataset, a `UNION` of two datasets, or a dataset the model was not shown is `join_not_checked`; a comma or cross join is `join_not_declared`.
+- **Errors.** For a model without query datasets the tool reduces the database error itself, so the message of the database is never shown, nor kept in the executed query. A database that cannot be reached at the dry run is `dry_run_failed` with a sentence that says so.
+- **Hidden columns.** The derivation of the dataset query test, with the columns behind the model's sensitive fields added (field name, label, expression, and those a query dataset derives). When a statement names columns by their place (`t(a, b)`, a `*` in a set operation, `$2`) or uses a whole row of a subquery, every column is hidden while it reads a dataset with such a field.
+- **Column types.** The declared type of the field of the same name, else what the values are, else null: the drivers return names only.
+- **Time.** A call ends with `limit_reached` when the run has no time left, its budget has stopped, or the `signal` passed in aborts. The tool stops waiting; the database ends the statement at its own time limit.
 
 ### What the model sees
 

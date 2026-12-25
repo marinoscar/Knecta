@@ -96,7 +96,7 @@ export class ExecutedQueryRecorder {
   }
 }
 
-const KINDS: ReadonlySet<string> = new Set(['answer', 'reconcile', 'probe', 'corroboration', 'combine']);
+const KINDS: ReadonlySet<string> = new Set(['answer', 'reconcile', 'probe', 'corroboration', 'combine', 'exploration']);
 const ORIGINS: ReadonlySet<string> = new Set(['model', 'compiled', 'repaired', 'code']);
 
 /**

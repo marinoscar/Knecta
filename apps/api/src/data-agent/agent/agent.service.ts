@@ -79,6 +79,7 @@ export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
     maxParallel: settings.maxParallel,
     budgetUsd: settings.budgetUsd,
     intermediateRowCap: settings.intermediateRowCap,
+    investigation: { ...settings.investigation },
   };
 }
 

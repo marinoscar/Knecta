@@ -620,13 +620,29 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 }
 
 /**
+ * The investigation of a sub-question (epic #844, #858;
+ * docs/specs/DATA_AGENT_RESEARCH.md section 11). `mode`: `pipeline` answers it
+ * in one pass, `tools` lets the agent search again and probe. The limits are
+ * per sub-question: tool calls together, `probe_sql` calls, rows of one probe.
+ */
+export const investigationSettingsSchema = z.object({
+  mode: z.enum(['pipeline', 'tools']).default('pipeline'),
+  maxToolCallsPerSubQuestion: z.number().int().min(4).max(60).default(24),
+  maxProbesPerSubQuestion: z.number().int().min(0).max(30).default(10),
+  probeRowCap: z.number().int().min(10).max(500).default(100),
+});
+
+export type InvestigationSettings = z.infer<typeof investigationSettingsSchema>;
+
+/**
  * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
  * Always available, not a setting (#540): a leftover `enabled` key in stored
  * settings or a request is ignored and dropped on the next write. The caps are
  * read once at the start of a run and bound it:
  * sub-questions, warehouse and DuckDB statements, model calls, concept tool
  * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
- * and the rows of an intermediate result.
+ * and the rows of an intermediate result. `investigation`: how a sub-question
+ * is investigated.
  */
 export const researchSettingsSchema = z.object({
   maxSubQuestions: z.number().int().min(1).max(20).default(8),
@@ -637,6 +653,7 @@ export const researchSettingsSchema = z.object({
   maxParallel: z.number().int().min(1).max(8).default(3),
   budgetUsd: z.number().min(0.05).max(100).default(2),
   intermediateRowCap: z.number().int().min(100).max(50000).default(10000),
+  investigation: investigationSettingsSchema.default({}),
 });
 
 export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
@@ -644,8 +661,13 @@ export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
 /** Every research setting at its default. */
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchema.parse({});
 
-/** Partial form of the research block: each key optional, ranges still enforced. */
-export const researchSettingsPatchSchema = researchSettingsSchema.partial();
+/**
+ * Partial form of the research block: each key optional, ranges still enforced.
+ * `investigation` too, so a patch of one of its keys keeps the others.
+ */
+export const researchSettingsPatchSchema = researchSettingsSchema.partial().extend({
+  investigation: investigationSettingsSchema.partial().optional(),
+});
 
 /**
  * Live activity (DA5.1, #471; docs/specs/DATA_AGENT.md "Activity"): `activity`

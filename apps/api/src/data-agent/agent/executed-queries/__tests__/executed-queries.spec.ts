@@ -217,10 +217,12 @@ describe('executed queries: share view and older messages (DA4.20)', () => {
       { id: 'q1', stepId: 1, subQuestionId: null, findingId: null, kind: 'answer', origin: 'repaired', engine: 'warehouse', dialect: 'postgresql', sql: SQL, runnableOnSource: true, rowCount: 3, truncated: false, durationMs: 9, executedAt: 'x', error: 'e' },
       { id: 'q2', kind: 'combine', origin: 'model', sql: 'SELECT * FROM finding_a', runnableOnSource: false, standaloneSql: 'WITH finding_a AS (SELECT 1) SELECT * FROM finding_a', rowCount: 1 },
       { id: 'q3', kind: 'nonsense', origin: 'model', sql: 'x' },
+      { id: 'q4', kind: 'exploration', origin: 'model', sql: 'SELECT 1', rowCount: 1, subQuestionId: 'sq1' },
     ]);
     expect(shared).toEqual([
       { sql: SQL, kind: 'answer', origin: 'repaired', rowCount: 3, runnableOnSource: true },
       { sql: 'SELECT * FROM finding_a', kind: 'combine', origin: 'model', rowCount: 1, runnableOnSource: false, standaloneSql: 'WITH finding_a AS (SELECT 1) SELECT * FROM finding_a' },
+      { sql: 'SELECT 1', kind: 'exploration', origin: 'model', rowCount: 1 },
     ]);
   });
 

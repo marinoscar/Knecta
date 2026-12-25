@@ -56,7 +56,7 @@ const CONCEPT_KINDS: ReadonlySet<string> = new Set(['measure', 'entity', 'attrib
 const MAX_PHRASE_LENGTH = 120;
 
 /** Words too common in column names to identify an object on their own. */
-const GENERIC_WORDS = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
+export const GENERIC_WORDS: ReadonlySet<string> = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
 
 /** How a covered concept was covered. */
 export type ConceptCoverageSource = 'mapped' | 'term' | 'lexical_hit' | 'value_match' | 'concept';
