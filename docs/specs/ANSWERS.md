@@ -133,11 +133,11 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 | Not audited (counts only) | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
-| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Planned (ANS.3) |
-| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Planned (ANS.3) |
-| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Planned (ANS.7) |
+| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Built (ANS.3) |
+| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
+| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
-The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`.
+The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
 **List** (`.../answers`)
 
@@ -197,12 +197,20 @@ The `/diagnostics`, answer-feedback and answer-reviews routes have no window, so
 
 One row per answer, newest first. Columns, in order:
 
-`asked_at` (UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model`, `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
+`asked_at` (ISO 8601, UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model`, `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
 
-- The all-ontologies file adds `ontology_id` and `ontology`.
+- The all-ontologies file adds `ontology_id` and `ontology`. It leaves out ontologies that are being deleted.
+- The ontology's download takes the list filters without paging; the all-ontologies download takes `from` and `to` only.
 - At most 10,000 rows. The response headers say the count, the total and whether it was cut.
-- Excel (`.xlsx`) or CSV (UTF-8). A text cell is never read as a formula.
+- A value that was not recorded is an empty cell.
+- Excel (`.xlsx`, the default) or CSV (UTF-8 with a byte order mark, CRLF). A text is never read as a formula: a string cell in Excel, a leading `'` in CSV.
+- An Excel cell holds 32,767 characters; a longer text is cut with a note. The CSV file has it whole.
 - Left out: comments, SQL, answer text, review notes and cost.
+- File names: `answers-ontology-<ontologyId>.<format>` and `answers-all.<format>`.
+- One count of 10 downloads per user per minute for both routes and the diagnostics export of an ontology.
+- No request budget: no warehouse or model is reached.
+
+**Known limits:** building the largest Excel file blocks the API process for about 1 second; 10,000 answers in one single chat are slow to build (about 25 seconds).
 
 ## How Insights counts
 
@@ -216,7 +224,7 @@ One row per answer, newest first. Columns, in order:
 | Ratings per week | ISO weeks, Monday, UTC. A week with no rating shows zeros |
 | Why answers were not right | By the five reason codes, most first |
 | Quality by dataset | By the datasets in the answer's evidence. An answer counts under **each** dataset it read, so rows can add up to more than the total. The lowest helpful rate with at least 5 rated answers is marked "Weakest" |
-| Verified queries per dataset | Open: the value may be empty if the datasets of a verified query cannot be read without sending its SQL anywhere |
+| Verified queries per dataset | Active verified queries whose stored SQL, tokenised on the server and sent nowhere, reads the dataset. Empty when the semantic model lacks the dataset or cannot be read. The total of verified queries ignores the period |
 | By AI model | By provider and default model. Answers without a recorded model form one row |
 | What could not be answered | By missing concept name where recorded, else by reason code. People are distinct chat owners |
 
