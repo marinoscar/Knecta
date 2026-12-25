@@ -67,3 +67,6 @@ nul
 
 # Downloaded benchmark public packs (BM.21, #258): never committed
 apps/api/data/benchmark-packs/
+
+# Results of scripts/field-test.mjs (#861): can hold answers and rows with --keep-answers
+/field-test-results/
