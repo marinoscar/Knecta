@@ -9,8 +9,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 ## Totals
 
 - 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
-- 1282 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). Their new rows say `no` and `added`.
+- 1286 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -659,6 +659,8 @@ A shot still writes them.
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ai-clients` | desktop light, phone light | no | regenerated |
+| `web-admin-answer` | desktop dark, phone dark | no | added |
+| `web-admin-answer-saved` | desktop dark, phone dark | no | added |
 | `web-admin-answers` | phone dark | no | added |
 | `web-admin-answers-download` | desktop dark, phone dark | no | added |
 | `web-admin-answers-empty` | desktop dark, phone dark | no | added |

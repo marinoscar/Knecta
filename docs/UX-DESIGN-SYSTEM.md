@@ -986,6 +986,8 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
 | `/admin/settings/answers` | `AnswersPage` | `RequireSettingsCard` | What people asked about one ontology and how each answer went (§9.7k); ontology, tab, period, filters and page live in the address |
+| `/admin/settings/answers/:ontologyId/:messageId` | `AnswerPage` | `RequireSettingsCard` (Answers card) | One answer (§9.7l) |
+| `/ontologies/:id/answers/:messageId` | `OntologyAnswerPage` | none on the route; the page needs `ontologies:write` | The same page from the ontology's Review tab (§9.7l); not an admin page |
 | `/admin/settings/diagnostics` | redirect | | Old address: goes to `/admin/settings/answers` and keeps the query string |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
@@ -1610,6 +1612,7 @@ The choice has two parts, top to bottom:
 |---|---|---|
 | **Download diagnostics** button in the header of the Insights panel, for the answer shown | Chat owner | JSON, Markdown |
 | **Download chat diagnostics** in the chat header's More menu (opens the menu at the More button) | Chat owner | JSON Lines, Markdown |
+| **Download diagnostics** on the page of one answer (§9.7l) | `data_agent:diagnostics` | JSON, Markdown |
 | **Download** on Administration > Answers, Diagnostics group (§9.7k) | `data_agent:diagnostics` | JSON Lines, Markdown |
 
 - The chat entry points appear only when `GET /api/data-agent/features` reports `diagnostics.enabled`, and never on a benchmark trial chat or the public share page. The Insights button is also absent while an answer is being written.
@@ -1866,7 +1869,7 @@ Contract:
 - **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `rating=up` and `verified=no`; pressed again it clears them. The period stays.
 - **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. **Clear filters** appears with two or more.
 - **List:** a `ResponsiveList`: Question (at most three lines, with "asked by · time" and a Follow-up chip), Outcome, Rating (reason and "review asked" under "Not right"), Verified (a dash unless the outcome is an answer), Model ("+N" with a tooltip, or "Not recorded"), Tokens, Duration. Below `md` it is cards: the question in full, then the chips, then model, tokens and duration. 25, 50 or 100 rows per page. **No cost in money anywhere.**
-- **Open:** the link to one answer is hidden (`ANSWER_PAGE_ENABLED` in `components/answers/paths.ts`) until that page is built (ANS.6, #977).
+- **Open** on each row opens that answer (§9.7l). "Opening an answer is recorded in the audit log."
 - **Download** (`AnswersDownloadMenu.tsx`): **Answers** (Excel, CSV; the current filters) and **Diagnostics** (JSONL, Markdown, with the level choice of §9.5b; at most the newest 500 answers). The Verified and Model filters do not apply to the diagnostics files, and the menu says so. The menu says how many answers a file holds; a cut file shows an info `Alert` ("Exported the newest 500 of 1,234 answers.").
 - **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
 - **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
@@ -1875,6 +1878,21 @@ Contract:
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
+
+### 9.7l One answer (admin drill-down and ontology page)
+
+One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answers/:ontologyId/:messageId` (back "Answers", to the list as it was) and `/ontologies/:id/answers/:messageId` (back "Review"). Behaviour, states and permissions: `docs/specs/ANSWERS.md`, "One answer".
+
+- **Frame:** `PageContainer wide` → `PageHeader` (`h5`, the question as the title, the facts as `children`).
+- **Two columns from `md`,** one below: Answer, Query and Conversation; then Feedback, Verified query (accent border), Run and More. Each is an outlined `section` with an overline `h2`.
+- **A record, not a chat:** `ChatMessage readOnly` keeps only the message and `ontologyId`: no frame, no actions, no inputs. Reuse it wherever a message is shown to someone who is not in the chat.
+- **Warnings** before saving a verified query are outlined warning `Alert`s. They never disable the button.
+- **States:** two `CardSkeleton` while loading; `EmptyState` with no retry for 403, 404 and `ANSWER_OUTSIDE_HISTORY`; `ErrorBanner` with retry for other failures.
+- **Phone:** the columns stack; buttons and links are at least 44 px.
+- Shots (dark, desktop and phone): `admin-answer`, `admin-answer-saved`.
+
+![One answer in Administration with its result, query, conversation, feedback, run facts and the card to save it as a verified query, dark](ux/screenshots/web-admin-answer-desktop-dark.png)
+*One answer before it is verified (sample data).*
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2487,6 +2505,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&rating=up&verified=no` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
 | `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
+| `admin-answer` | `/admin/settings/answers/o-1/am-1` (tall) | desktop, phone | dark |
+| `admin-answer-saved` | `/admin/settings/answers/o-1/am-1-saved` (tall) | desktop, phone | dark |
 | `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |

@@ -15,6 +15,9 @@ export const ANSWER_IN_PROGRESS = 'ANSWER_IN_PROGRESS';
 /** 409 on Stop for an answer that nothing writes (#817). */
 export const ANSWER_NOT_RUNNING = 'ANSWER_NOT_RUNNING';
 
+/** 404 on an answer older than the history that administrators can see (ANS.4, #975). */
+export const ANSWER_OUTSIDE_HISTORY = 'ANSWER_OUTSIDE_HISTORY';
+
 /** 409 on Stop for a generation run that has ended (#821). */
 export const RUN_ENDED = 'RUN_ENDED';
 

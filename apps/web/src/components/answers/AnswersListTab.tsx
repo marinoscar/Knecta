@@ -19,7 +19,7 @@ import { AnswersDownloadMenu } from './AnswersDownloadMenu';
 import { AnswersTiles } from './AnswersTiles';
 import { FilterButton, TOUCH_BUTTON } from './FilterButton';
 import { durationText, personName, RATING_LABELS, timeText, tokensText } from './format';
-import { ANSWER_PAGE_ENABLED, answerPath, type AnswerLinkState } from './paths';
+import { answerPath, type AnswerLinkState } from './paths';
 import type { AnswersTabProps } from './tabs';
 import { filtersFromParams, LIST_FILTER_KEYS, useAnswersAddress, type ListFilterKey } from './useAnswersAddress';
 import { useUserNames } from './useUserNames';
@@ -160,10 +160,8 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
     { key: 'model', header: 'Model', render: (row) => <Box sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere', width: 'max-content', maxWidth: 180 }}><ModelName row={row} /></Box> },
     { key: 'tokens', header: 'Tokens', align: 'right', render: (row) => tokensText(row.tokens?.total) },
     { key: 'duration', header: 'Duration', align: 'right', render: (row) => durationText(row.durationMs) },
+    { key: 'open', header: <Box component="span" sx={VISUALLY_HIDDEN}>Open</Box>, align: 'right', render: openLink },
   ];
-  if (ANSWER_PAGE_ENABLED) {
-    columns.push({ key: 'open', header: <Box component="span" sx={VISUALLY_HIDDEN}>Open</Box>, align: 'right', render: openLink });
-  }
 
   const renderCard = (row: AnswerSummary) => (
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
@@ -177,7 +175,7 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
         {row.model ? <ModelName row={row} /> : 'Model not recorded'} · {row.tokens ? `${tokensText(row.tokens.total)} tokens` : 'tokens not recorded'} ·{' '}
         {row.durationMs !== null ? durationText(row.durationMs) : 'duration not recorded'}
       </Typography>
-      {ANSWER_PAGE_ENABLED && <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>{openLink(row)}</Box>}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>{openLink(row)}</Box>
     </Paper>
   );
 
@@ -275,11 +273,9 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
               />
             }
           />
-          {ANSWER_PAGE_ENABLED && (
-            <Typography variant="body2" color="text.secondary" sx={{ textAlign: { md: 'right' }, mt: 1 }}>
-              Opening an answer is recorded in the audit log.
-            </Typography>
-          )}
+          <Typography variant="body2" color="text.secondary" sx={{ textAlign: { md: 'right' }, mt: 1 }}>
+            Opening an answer is recorded in the audit log.
+          </Typography>
         </Box>
       ) : null}
       {feedback}
