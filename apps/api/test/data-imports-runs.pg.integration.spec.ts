@@ -387,6 +387,107 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: prefix(last) });
   });
 
+  it('deletes only its own files when a run fails after it stored some', async () => {
+    const { id: importId } = await newImport();
+    await ended(await newRun(importId));
+    const before = await importRow(importId);
+    const filesOfFirst = filesOf(importId);
+    const upload = storage.upload.getMockImplementation()!;
+    storage.upload.mockImplementation(async (key: string, body: NodeJS.ReadableStream) => {
+      if (tableUploads.length === 2 && key.includes('/tables/')) throw new Error('storage is full');
+      await upload(key, body);
+    });
+    tableUploads = [];
+    try {
+      const second = await newRun(importId);
+      await ended(second);
+
+      expect(await runRow(second)).toMatchObject({ status: 'failed', errorMessage: 'storage is full' });
+      expect(tableUploads).toHaveLength(2);
+      await until(() => filesOf(importId).length === filesOfFirst.length);
+      expect(filesOf(importId)).toEqual(filesOfFirst);
+      expect(await importRow(importId)).toMatchObject({ status: 'failed', outputTables: before.outputTables, connectionId: before.connectionId });
+    } finally {
+      storage.upload.mockImplementation(upload);
+    }
+  });
+
+  it('moves a result of the shared folder of older runs to the folder of the new one', async () => {
+    const { id: importId } = await newImport(['Ventas']);
+    await ended(await newRun(importId));
+    const { connectionId, outputTables } = await importRow(importId);
+    const shared = `data-imports/${importId}/tables`;
+    const oldKey = `${shared}/ventas.parquet`;
+    const tables = (outputTables as Array<Record<string, unknown>>).map((table) => ({ ...table, s3Key: oldKey }));
+    await prisma.dataImport.update({ where: { id: importId }, data: { outputTables: tables as object[] } });
+    const options = (await connectionOf(importId)).options as object;
+    await prisma.dataConnection.update({ where: { id: connectionId! }, data: { options: { ...options, pathPrefix: shared } } });
+    files.clear();
+    files.add(oldKey);
+
+    const next = await newRun(importId);
+    await ended(next);
+
+    await until(() => !files.has(oldKey));
+    expect(filesOf(importId)).toEqual([`${shared}/${next}/ventas.parquet`]);
+    expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: `${shared}/${next}` });
+  });
+
+  it('deletes what a run left behind when the next one replaces it', async () => {
+    const { id: importId } = await newImport(['Ventas']);
+    // Its process stopped before it could delete its own files
+    const { id: dead } = await prisma.dataImportRun.create({ data: { importId, status: 'failed', createdByUserId: userId } });
+    files.add(`data-imports/${importId}/tables/${dead}/ventas.parquet`);
+
+    const next = await newRun(importId);
+    await ended(next);
+
+    await until(() => !filesOf(importId).some((key) => key.includes(dead)));
+    expect(filesOf(importId)).toEqual([`data-imports/${importId}/tables/${next}/ventas.parquet`]);
+  });
+
+  it('ends partial, with the tables that could be converted, when one could not', async () => {
+    const { id: importId } = await newImport(['Ventas', 'Costos']);
+    const column = (sourceName: string) => ({ sourceName, outputName: 'dato', outputType: 'VARCHAR', include: true });
+    const sheets = [
+      { sheetName: 'Ventas', hasHeader: true },
+      // Two columns of one name: this table cannot be made
+      { sheetName: 'Costos', hasHeader: true, columns: [column('id'), column('nombre')] },
+    ];
+    await prisma.dataImport.update({ where: { id: importId }, data: { config: { sheets } } });
+    const runId = await newRun(importId);
+    await ended(runId);
+
+    const { data } = (await call('GET', `/data-imports/runs/${runId}`)).body;
+    expect(data).toMatchObject({ status: 'completed', progress: { status: 'partial', errorCode: null, canRetry: true, rowsDone: 2 } });
+    expect(data.progress.steps[1]).toEqual({ key: 'converting', state: 'failed', done: 1, total: 2, errorCode: 'tables_failed' });
+    expect((await importRow(importId)).status).toBe('partial');
+    expect(filesOf(importId)).toEqual([`data-imports/${importId}/tables/${runId}/ventas.parquet`]);
+  });
+
+  // ─── Several watchers ─────────────────────────────────────────────────────
+
+  it('tells every watcher how a cancelled run ended, and whoever attaches later only that', async () => {
+    const { id: importId } = await newImport();
+    const hold = holdAt('uploading');
+    const runId = await newRun(importId);
+    await hold.reached();
+    const watchers = [stream(runId), stream(runId), stream(runId)];
+    await until(() => watchers.every((watcher) => watcher.events().length > 0));
+
+    await call('POST', `/data-imports/runs/${runId}/cancel`);
+    await Promise.all(watchers.map((watcher) => watcher.done));
+    hold.open();
+
+    const late = stream(runId);
+    await late.done;
+    for (const watcher of [...watchers, late]) {
+      expect(watcher.events().at(-1)).toMatchObject({ type: 'run_error', data: { code: 'cancelled' } });
+      expect(watcher.events().filter((event) => event.type === 'run_error')).toHaveLength(1);
+    }
+    expect(late.events()).toHaveLength(1);
+  });
+
   // ─── Cancel ───────────────────────────────────────────────────────────────
 
   it.each([

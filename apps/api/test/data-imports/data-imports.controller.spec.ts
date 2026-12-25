@@ -21,6 +21,7 @@ import {
   createMockViewerUser,
   authHeader,
 } from '../helpers/auth-mock.helper';
+import { ImportFileReader, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
 
 // ---------------------------------------------------------------------------
 // Factories
@@ -402,6 +403,28 @@ describe('Data Imports — Controller Integration', () => {
         .expect(400); // 400 not 403 — auth guard passed, business logic rejected
 
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe('POST /data-imports/:id/preview — a file the reader cannot read', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+      ['file_too_complex', 'FILE_TOO_COMPLEX'],
+      ['file_reader_stopped', 'FILE_READER_STOPPED'],
+    ] as const)('answers 422 %s as %s', async (code, expected) => {
+      const contributor = await createMockContributorUser(context);
+      const excelImport = createMockExcelImport();
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
+      jest.spyOn(ImportFileReader.prototype, 'previewRange').mockRejectedValue(new ImportFileReadError(code));
+
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/data-imports/${excelImport.id}/preview`)
+        .set(authHeader(contributor.accessToken))
+        .send({ sheetName: 'Sheet1' })
+        .expect(422);
+
+      expect(response.body).toMatchObject({ code: expected, message: expect.any(String) });
     });
   });
 
