@@ -32,7 +32,7 @@ Open **New semantic model**. The first step, **Choose tables**, has three screen
 
 - **Select all** takes every table of a schema, or every match of a search, on every page.
 - To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
-- **Or find a table by name in every source**, under the cards, searches all sources at once. It reads each connection's default database (every database when none is saved).
+- **Or find a table by name in every source**, under the cards, searches up to 20 sources at once. It reads each connection's default database (every database when none is saved).
 - The bar at the bottom shows the number of tables and sources and **Next**. Tap the number to review the selection, remove tables, and see **Columns to profile** and **Estimated time**. On a desktop the selection is a panel on the right.
 - A connection that is not there yet: the last card, **New connection**, opens the New connection page. **Save and choose tables** brings you back with your selection kept.
 
