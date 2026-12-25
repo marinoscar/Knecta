@@ -229,6 +229,17 @@ describe('research report node (DA4.14)', () => {
     expect(out.report.writer).not.toBe('model');
   });
 
+  it('its own limit ends the stage: the rows are shown, and it is no model time-out (#847)', async () => {
+    const model = new StubChatModel({ replies: {}, hang: true });
+    const own = new DataAgentTracer('msg-1', 'openai', 'stub', 0, emit as any, undefined, { enabled: true });
+    const out = await createResearchReportNode({ llm: model, emit, tracer: own, limitMs: 40 })(input());
+    expect(model.aborted).toBe(1);
+    expect(out.report.writer).toBe('rows');
+    expect(out.report.answer).toContain('segment = Corporate, revenue = 1500000');
+    expect(out.caveats).toContain('The report text could not be written, so the results are shown as rows.');
+    expect(own.timeoutFailure()).toBeNull();
+  });
+
   it('never sends a raw slot id in a streamed chunk', async () => {
     // One character at a time: every slot id is split over many deltas
     const llm = { stream: jest.fn(async () => streamOf(GOOD, 1)), invoke: jest.fn() };

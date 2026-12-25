@@ -3,6 +3,7 @@ import { costOfCall, type PriceOverride } from '../../../llm/pricing';
 import type { EmitFn } from '../graph';
 import type { CollectedTrace } from '../types';
 import type { DataAgentTracer, TraceCallOptions } from '../utils/data-agent-tracer';
+import { orAborted } from '../../../semantic-models/catalog/catalog-listing';
 import type { ResearchBudgetSnapshot, ResearchCap, ResearchLimits, ResearchStop } from './types';
 
 /**
@@ -17,6 +18,11 @@ import type { ResearchBudgetSnapshot, ResearchCap, ResearchLimits, ResearchStop 
  * (`wrapTracer`), so a cap reached inside a sub-run refuses the next
  * statement or call: the node that made it fails as on any error and the
  * sub-run ends with what it has.
+ *
+ * Time and "Answer now" also stop what is in flight (DA6.3, #847):
+ * `deadlineSignal()` aborts when the run's signal does or when
+ * `maxDurationSeconds` is reached, and both wrappers pass it on. The other
+ * caps are counts: they refuse the next statement or call only.
  *
  * The first stop is latched: once a cap is reached (or the signal aborts),
  * every later check returns the same stop and the loop emits
@@ -67,6 +73,8 @@ const CAP_WORDS: Record<Exclude<ResearchCap, 'user'>, string> = {
   budgetUsd: 'USD of spend',
 };
 
+const USER_STOP: ResearchStop = { cap: 'user', limit: null, used: null, message: 'Stopped at your request.' };
+
 export class ResearchBudget {
   subQuestions = 0;
   queries = 0;
@@ -76,6 +84,8 @@ export class ResearchBudget {
   /** False once a call had no price: `costUsd` is then a lower bound and cannot trip `budgetUsd` for that call. */
   costKnown = true;
   private stop: ResearchStop | null = null;
+  private readonly deadline = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly startedAt: number;
   private readonly now: () => number;
 
@@ -85,6 +95,41 @@ export class ResearchBudget {
   ) {
     this.now = options.now ?? Date.now;
     this.startedAt = options.startedAt ?? this.now();
+    if (options.signal?.aborted) {
+      this.onUserAbort();
+      return;
+    }
+    options.signal?.addEventListener('abort', this.onUserAbort, { once: true });
+    this.timer = setTimeout(() => {
+      // The timer can fire a millisecond before the clock says so: the time is up either way
+      const { maxDurationSeconds } = this.limits;
+      this.end(capStop('maxDurationSeconds', maxDurationSeconds, Math.max(maxDurationSeconds, Math.round(this.elapsedSeconds()))));
+    }, this.remainingMs());
+    this.timer.unref?.();
+  }
+
+  /**
+   * Aborts when "Answer now" is pressed or `maxDurationSeconds` is reached,
+   * whichever comes first (#847). Its reason is a `ResearchBudgetStopError`
+   * with the latched stop.
+   */
+  deadlineSignal(): AbortSignal {
+    return this.deadline.signal;
+  }
+
+  /** Ends the timer of `maxDurationSeconds` and lets go of the run's signal. Called when the run ends. */
+  dispose(): void {
+    clearTimeout(this.timer);
+    this.options.signal?.removeEventListener('abort', this.onUserAbort);
+  }
+
+  private readonly onUserAbort = () => this.end(USER_STOP);
+
+  /** Latches `stop`, unless a cap was reached before, and stops what is in flight. */
+  private end(stop: ResearchStop): void {
+    this.stop ??= stop;
+    this.dispose();
+    this.deadline.abort(new ResearchBudgetStopError(this.stop));
   }
 
   /** The stop reached so far, or null. */
@@ -110,7 +155,7 @@ export class ResearchBudget {
     const l = this.limits;
     let stop: ResearchStop | null = null;
     if (this.options.signal?.aborted) {
-      stop = { cap: 'user', limit: null, used: null, message: 'Stopped at your request.' };
+      stop = USER_STOP;
     } else if (this.elapsedSeconds() >= l.maxDurationSeconds) {
       stop = capStop('maxDurationSeconds', l.maxDurationSeconds, Math.round(this.elapsedSeconds()));
     } else if (this.costUsd >= l.budgetUsd) {
@@ -190,26 +235,33 @@ export class ResearchBudget {
    * `executeQuery` (a statement: the full query, an empty-result probe, a
    * reconcile query) asks the budget first and is counted. Dry runs
    * (`validateQuery`) are part of their statement and are not counted.
+   *
+   * #847: a statement gets no more time than the run has left, and the run
+   * does not wait for one in flight once the deadline signal aborts (no
+   * driver takes a signal: the statement ends on its own limit).
    */
   wrapDiscovery<T extends { executeQuery: (...args: any[]) => Promise<any>; validateQuery: (...args: any[]) => Promise<any> }>(
     discovery: T,
     counter?: BudgetCounter,
   ): T {
     const budget = this;
+    const signal = this.deadline.signal;
+    // A little past the end of the run, so that its time is up when the limit of the statement fires
+    const limits = () => ({ timeoutMs: Math.ceil(budget.remainingMs()) + 5, signal });
     return new Proxy(discovery, {
       get(target, prop, receiver) {
         if (prop === 'executeQuery') {
-          return async (...args: any[]) => {
+          return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string) => {
             budget.require('query');
             budget.recordQuery(counter);
-            return target.executeQuery(...args);
+            return orAborted(target.executeQuery(connectionId, sql, maxRows, databaseName, limits()), signal);
           };
         }
         if (prop === 'validateQuery') {
-          return async (...args: any[]) => {
+          return async (connectionId: string, sql: string, databaseName?: string) => {
             // A dry run after a stop would only lead to a statement the budget refuses
             budget.require('query');
-            return target.validateQuery(...args);
+            return orAborted(target.validateQuery(connectionId, sql, databaseName, limits()), signal);
           };
         }
         const value = Reflect.get(target, prop, receiver);
@@ -221,7 +273,8 @@ export class ResearchBudget {
   /**
    * The tracer of a sub-run or a research stage: each model call asks the
    * budget first and is counted with its spend. Traces still go to the run's
-   * tracer (one trace list per message).
+   * tracer (one trace list per message). The deadline signal ends a call in
+   * flight, its retries included, with the latched stop (#847).
    */
   wrapTracer(tracer: DataAgentTracer, counter?: BudgetCounter): DataAgentTracer {
     const budget = this;
@@ -238,6 +291,7 @@ export class ResearchBudget {
       let failed: CollectedTrace | undefined;
       const extraAttempt = (opts?: TraceCallOptions): TraceCallOptions => ({
         ...(opts ?? {}),
+        signal: opts?.signal ? AbortSignal.any([opts.signal, budget.deadline.signal]) : budget.deadline.signal,
         beforeExtraAttempt: () => {
           opts?.beforeExtraAttempt?.();
           budget.recordLlmCall(null, counter);

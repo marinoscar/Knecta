@@ -137,7 +137,7 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 1. Read the layer once (`loadLayer`, with the semantic model) and the summary slice (domains with counts).
 2. Starting concepts: one `BusinessSearchService.search` on the question, or on the original question when the message replies to a clarification (`searchText`, #850) (cut to 200 characters from its start; types `concept`, limit 10). Each hit that exists in the layer goes in the prompt with display name, type, domain, status and definition (cut to 600 characters), wrapped as data.
-3. Tool loop, only when `maxConceptToolCalls` > 0 and the model supports tools: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` aborts. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
+3. Tool loop, only when `maxConceptToolCalls` > 0 and the model supports tools: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` (the budget's deadline signal, #847) aborts; a model call in flight is then aborted too, through the wrapped tracer, and scope returns a brief with the question as its one sub-question, which does not run, and a caveat that the run stopped before a plan was written. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
 4. One structured call writes the brief (purpose `research_brief`, one retry `research_brief_retry`). Its prompt holds the starting concepts and the text of every tool result with outcome `ok`, not the loop's messages, so it works with every provider.
 5. Code checks the brief (`finalizeBrief`, pure): drops concepts, `noData` names and sub-questions that name a concept neither the starting search nor a tool returned (`brief.dropped`); a concept a tool only named inside a relationship sentence is not "returned" (only the record's `concepts` count); sets `displayName`, `status`, `definition` (1,200 characters) and `source` (`semantic_model` for a seeded concept, else `business_model`) from the layer; puts every `none` concept in `noData` and removes `none` concepts from sub-questions (a sub-question left with only `none` concepts is removed; it is listed through `noData`); adds to `concepts` a returned concept a sub-question names but the model did not list; renumbers sub-question ids `sq1`… and keeps only `dependsOn` on earlier kept sub-questions; cuts to `maxSubQuestions` with a caveat; refuses when no measure or entity concept has data (`no_data_yet` when every one is a known concept with status `none`, else `no_matching_data` naming the missing ones; with no measure or entity at all it refuses only when no concept has data); synthesizes one sub-question from the question when none is left.
 
@@ -275,6 +275,15 @@ interface ResearchFindingRaw {
 
 **Budget.** `ResearchBudget.check(kind)` latches the first stop: `user` when the signal aborted, then `maxDurationSeconds` (elapsed from `startedAt`), `budgetUsd` (spend of priced calls), then by kind: a sub-question is refused at `maxSubQuestions`, and also at `maxQueries` or `maxLlmCalls` (it needs at least one of each); a statement at `maxQueries`; a model call at `maxLlmCalls`. `wrapDiscovery` checks and counts each `executeQuery` (the full query, every empty-result probe query, the reconcile query; a dry run is part of its statement and not counted, but is refused after a stop). `wrapTracer` checks each `trace` / `traceStream` call and counts it with its spend (`costOfCall`); a model with no price makes `costKnown` false and adds nothing, so it cannot trip `budgetUsd`. A refused statement or call throws `ResearchBudgetStopError` inside the node, which fails as on any error, so the sub-run ends with what it has. Corroboration (#346) uses the same object but not its latched stop: it checks `queries < maxQueries` and counts with `recordQuery()` (see "Corroborate as built"). For scope (#342), #348 passes `budget.wrapTracer(tracer)` as the scope tracer, or counts its traces with `budget.recordTraces`. `snapshot()` is the `budget` payload of `sub_question_complete` (`costUsd` null while every call was unpriced; `budgetUsd` is the configured spend cap, #472).
 
+**In flight (#847).** `budget.deadlineSignal()` aborts when the run's signal does ("Answer now") or when `maxDurationSeconds` is reached, whichever comes first; that stop is latched and is the signal's reason. `budget.dispose()`, which the graph calls in a `finally`, ends the timer. Everything in scope and investigate listens to it:
+
+- A model call: the wrapped tracer passes it on, so the request is aborted, a wait between two attempts included. The call ends with `ResearchBudgetStopError`. It is not retried and is not an `llm_timeout`; the tokens of attempts that ended are still recorded.
+- A sub-run: `runSubQuestion` runs its graph with the signal. The sub-question ends `abandoned` with the cap as its reason, never `failed`. When it already had rows and only its checks were left, it keeps them with a caveat, and corroboration makes the finding `inconclusive`. Locate is ended the same way.
+- A statement: `wrapDiscovery` gives it no more time than the run has left, and the run stops waiting for it at the signal. No driver takes an abort signal, so a statement stopped by "Answer now" ends in the warehouse on its own limit ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md), "Agent queries").
+- A statement in DuckDB (the combine, a query dataset over several connections): it ends with its session.
+
+The other caps are counts. They refuse the next statement or call and stop nothing in flight.
+
 **Events.** Inside a sub-run every event the nodes send carries `subQuestionId` (the sub-run wraps `emit`); `llm_call_start` / `llm_call_end` carry it when the run's tracer was built with `tagSubQuestionEvents(emit)` (an `AsyncLocalStorage` holds the current sub-question). The `finding` event is sent by #346 once a `Finding` exists; this stage does not send it.
 
 **Logs.** Sub-question ids, outcomes, counts, caps and timings; never the question, a sub-question's text, SQL or a value.
@@ -370,6 +379,7 @@ createResearchReportNode({
   llm,            // the explainer phase model: resolveGraphModels(deps).explainer
   emit,
   tracer,         // the run's tracer, NOT budget-wrapped: the report is reserved outside the caps (section 7)
+  limitMs,        // longest time of the stage's model calls together (#847): min(120 s, dataAgent.llm.callMaxSeconds), 120 s when that is 0
   budget?,        // the run's ResearchBudget: the report's calls are recorded after they end, for the totals; never refused
   webSearchTool?, // the chat's web search tool or null: only the outside-context call binds it
 }) => (input: {
@@ -471,7 +481,7 @@ The graph sends the stages' events; `executeAgent` sends `message_start`, `disco
 
 **A clarification reply.** The reply is a new message; the client chooses its mode (#349 sends `deep_research` again). The run works on the original question plus the reply, resolved in code before the run ([DATA_AGENT.md](DATA_AGENT.md) section 10, "The question of a reply"; #850): `question` is that text for scope, the sub-questions code writes and the report, `searchText` is the original question alone and finds the starting concepts, and `clarificationReply` is what the user said. When there is a reply, the scope and brief prompts say "The user answered a clarification: ..." under "Conversation so far" and add the rule "Scope the original question; the reply only settles the reading." The turn summary keeps the original question. The run's clarification round counts the clarifications of the current chain, as in Standard mode.
 
-**"Answer now".** `ResearchRunRegistry` (a module provider) holds one `AbortController` per running research message, keyed by message id with its chat and owner; `executeResearch` registers before the graph runs and unregisters when it ends, whatever the outcome. `POST .../messages/:messageId/answer-now` checks the chat owner (404), then `answerNow`: `stopping` (aborted now, 202), `already_stopping` (202), `not_running` (409 `RESEARCH_NOT_RUNNING`: a Standard message, a finished one, or one running on another instance). The budget sees the signal at its next check, the loop emits `research_stopped` with `cap: 'user'`, corroboration and the report run on what exists. Audited `data_agent.answer_now` with ids and the outcome only.
+**"Answer now".** `ResearchRunRegistry` (a module provider) holds one `AbortController` per running research message, keyed by message id with its chat and owner; `executeResearch` registers before the graph runs and unregisters when it ends, whatever the outcome. `POST .../messages/:messageId/answer-now` checks the chat owner (404), then `answerNow`: `stopping` (aborted now, 202), `already_stopping` (202), `not_running` (409 `RESEARCH_NOT_RUNNING`: a Standard message, a finished one, or one running on another instance). The budget's deadline signal aborts at once and stops the model call in flight (#847), the loop emits `research_stopped` with `cap: 'user'`, corroboration and the report run on what exists. Audited `data_agent.answer_now` with ids and the outcome only.
 
 **API, MCP and benchmarks.**
 
@@ -826,7 +836,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.research.maxQueries` | integer | 20 | 1 to 100 | Warehouse and DuckDB statements per run, probes, reconcile and corroboration queries included |
 | `dataAgent.research.maxLlmCalls` | integer | 40 | 5 to 200 | Model calls per run, all phases |
 | `dataAgent.research.maxConceptToolCalls` | integer | 15 | 0 to 50 | Concept tool calls in the scope stage (0 means scope uses only the starting concepts) |
-| `dataAgent.research.maxDurationSeconds` | integer | 300 | 30 to 1800 | Wall time. Reaching it ends the run with a partial report |
+| `dataAgent.research.maxDurationSeconds` | integer | 300 | 30 to 1800 | Wall time of scope and investigate, from the start of the answer. Reaching it stops the model calls and statements in flight (#847) and ends the run with a partial report. Corroboration and the report come after it (section 7) |
 | `dataAgent.research.maxParallel` | integer | 3 | 1 to 8 | Independent sub-questions run at once |
 | `dataAgent.research.budgetUsd` | number | 2 | 0.05 to 100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts`. A model with no known price makes `costKnown` false and the cap cannot trip on it (stated in the report totals) |
 | `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`). With several connections it also bounds each input of a combine, in Standard mode too ("Several connections (#649)") |
@@ -840,7 +850,7 @@ Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and 
 
 Notes:
 
-- The caps are checked by one budget object (`research/budget.ts`) before each sub-run and each model call. Corroboration queries count against `maxQueries`.
+- The caps are checked by one budget object (`research/budget.ts`) before each sub-run and each model call. `maxDurationSeconds` and "Answer now" also stop what is in flight (#847). Corroboration queries count against `maxQueries`.
 - `maxSubQuestions` also bounds what reflection may add. `maxParallel` does not change the totals, only the order.
 - A research run has no limit on the number of tool-call turns of scope beyond `maxConceptToolCalls` and 6 model turns; those model turns count against `maxLlmCalls`.
 - Settings changed during a run do not affect it: the values are read once at the start and recorded at `metadata.research.limits`.
@@ -869,13 +879,15 @@ A run ends in exactly one of these ways.
 | End | Trigger | `stoppedBy` | Event |
 |---|---|---|---|
 | Enough evidence | Reflect returns `stop`, or every planned sub-question is done | `null` (reflect `stop` is recorded in `reflections`; the report does not call it a cap) | none |
-| A cap | The budget object reports `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxDurationSeconds` or `budgetUsd` before the next sub-run or model call. A sub-run already in flight finishes its current statement and is then abandoned if it has no result | the cap's name | `research_stopped` with `cap` |
+| A cap | The budget object reports `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxDurationSeconds` or `budgetUsd` before the next sub-run or model call. `maxDurationSeconds` stops the model call and the statement in flight (#847); the other caps let them finish. A sub-run is then abandoned if it has no result | the cap's name | `research_stopped` with `cap` |
 | Concept tool cap | `maxConceptToolCalls` reached in scope (or its 6 model turns). This does not end the run: scope writes the brief with what it has | `null` | none; recorded as a caveat in the scope result's `caveats` ("Concept exploration was cut at the cap (maxConceptToolCalls = N)."), which the report lists |
-| Answer now | The user presses the button | `user` | `research_stopped` with `cap: 'user'` |
+| Answer now | The user presses the button. The model call and the statement in flight are stopped, as at `maxDurationSeconds` (#847) | `user` | `research_stopped` with `cap: 'user'` |
 | A refusal | Scope finds no concept with data (`cannotAnswer` with `no_data_yet` or `no_matching_data`), or every finding is `not_answerable` | `refused` | none; `cannotAnswer` metadata as today |
 | A clarification | The brief has `alternatives` (section 10) | not set | `clarification_requested`; the run ends and the user's reply starts a new run |
 
 After a cap or "Answer now" the run does not skip checks it can still afford. Order: stop starting sub-runs, abandon unfinished ones, run corroboration only for findings that have a result and only while `maxQueries` has room (the rest are `inconclusive` with reason `budget`), then write the report. Wall time and spend that are already over their cap do not block the report call: the report is always written (one model call, reserved outside the `maxLlmCalls` and `budgetUsd` counts and bounded to one attempt).
+
+The report has a time limit of its own, for all its model calls together (#847): the smaller of 120 seconds and `dataAgent.llm.callMaxSeconds` (120 seconds when that is 0). Past it the results are shown as rows, with a caveat. So the time in the report's budget line can be more than `maxDurationSeconds`: by the time of the corroboration statements, which keep their own limits, and of the report.
 
 ### What a partial report must contain
 
