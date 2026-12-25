@@ -126,6 +126,7 @@ const REASON_WORDS: Record<string, string> = {
   no_data_yet: 'the business model defines it, but no data is mapped to it yet',
   no_matching_data: 'the ontology has nothing that matches it',
   source_changed: 'a data element it needs changed in the source or no longer works',
+  read_only: 'it asks to change data, and data can only be read',
   no_join_path: 'no declared relationship connects the data it needs',
   several_connections: 'it needs data of several connections, and their results cannot be joined with certainty',
   connections_not_related: 'it needs data of several connections, and no relationship connects them',
