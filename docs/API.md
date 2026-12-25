@@ -125,15 +125,23 @@ A route can have its own default and maximum, given in its section.
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Google
-- `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect.
+- `error` (string) - Sent by Google instead of `code` when the sign-in did not go ahead
+- `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below).
 
-**Response:** HTTP 302 redirect to frontend with access token in query parameter
-- Sets HttpOnly refresh token cookie
-- Redirects to `/auth/callback?accessToken=<token>`
+**Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
-**Error Cases:**
-- Email not in allowlist → Redirects to `/auth/error?error=not_authorized`
-- OAuth failure → Redirects to `/auth/error?error=oauth_failed`
+**Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
+
+| `error` | When |
+|---|---|
+| `sign_in_cancelled` | Google answered `access_denied`: the person cancelled or declined |
+| `sign_in_expired` | The state cookie is missing, expired, already used, or not the one of this callback |
+| `authentication_failed` | Anything else: another error from Google, the code exchange failed, no email in the profile |
+
+These codes are fixed: text from Google or the query is never copied into the address or the log. Google's `error` is read before the `state`: an answer with an error is reported by that error, whatever its `state`. A refusal after that, when the account is looked up (email not on the allowlist, account disabled), has a sentence in `error` instead of a code.
+
+**404** while Google sign-in is not configured.
 
 ---
 
@@ -149,15 +157,23 @@ A route can have its own default and maximum, given in its section.
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Microsoft
-- `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect. The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
+- `error` (string) - Sent by Microsoft instead of `code` when the sign-in did not go ahead
+- `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused (`sign_in_expired` below). The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
 
-**Response:** HTTP 302 redirect to frontend with access token in query parameter
-- Sets HttpOnly refresh token cookie
-- Redirects to `/auth/callback?accessToken=<token>`
+**Response:** HTTP 302 to `<APP_URL>/auth/callback`, signed in or refused
+- Signed in: `#token=<accessToken>&expiresIn=<seconds>` in the fragment, no query, and sets the HttpOnly refresh token cookie. A browser never sends a fragment to a server, so the token reaches no access log.
 
-**Error Cases:**
-- Email not in allowlist → Redirects to `/auth/error?error=not_authorized`
-- OAuth failure → Redirects to `/auth/error?error=oauth_failed`
+**Refused (302 to `<APP_URL>/auth/callback?error=<code>`, no session, no refresh cookie):**
+
+| `error` | When |
+|---|---|
+| `sign_in_cancelled` | Microsoft answered `access_denied`: the person cancelled or declined |
+| `sign_in_expired` | The state cookie is missing, expired, already used, or not the one of this callback |
+| `authentication_failed` | Anything else: another error from Microsoft, the code exchange failed, the ID token or the email was not accepted |
+
+These codes are fixed: text from Microsoft or the query is never copied into the address or the log. Here the `state` is checked first: an answer with an error but without the right `state` is `sign_in_expired`. A refusal after that, when the account is looked up (email not on the allowlist, account disabled), has a sentence in `error` instead of a code.
+
+**404** while Microsoft sign-in is not configured.
 
 ---
 
@@ -679,7 +695,7 @@ Authorization: Bearer <token>
 | `role` | enum | No | Role to assign: `admin`, `contributor`, `viewer` (default: `viewer`) |
 | `displayName` | string | No | Display name for the user |
 
-**Response:** HTTP 302 redirect to `/auth/callback?token=<accessToken>&expiresIn=900`
+**Response:** HTTP 302 redirect to `/auth/callback#token=<accessToken>&expiresIn=900` (in the fragment, as single sign-on does)
 - Sets HttpOnly refresh token cookie (same as OAuth flow)
 - Creates user if not exists, assigns specified role
 

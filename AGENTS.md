@@ -408,9 +408,9 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ### Authentication
 - `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }` (`password.enabled` is the effective state of the password switch); the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
-- `GET /api/auth/google/callback` - OAuth callback
+- `GET /api/auth/google/callback` - OAuth callback (302 to `/auth/callback`; a refused sign-in carries a fixed `error`: `sign_in_cancelled`, `sign_in_expired`, `authentication_failed`; `docs/SECURITY-ARCHITECTURE.md`, "Single sign-on callbacks")
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
-- `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `GET /api/auth/microsoft/callback` - Microsoft OAuth callback (the same)
 - `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
@@ -866,6 +866,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 - **The password switch is a setting only the super administrator changes.** `auth.password.enabled` (default off) is written only by `PUT /api/admin/auth/password-sign-in` (web session, super administrator: the active Admin whose email equals `INITIAL_ADMIN_EMAIL`) and by the first-administrator bootstrap; `PUT`/`PATCH /api/system-settings` refuse a different value with 400 `USE_SIGN_IN_METHOD_ROUTE`. Keep the lock-out safeguards: without single sign-on it is forced on and cannot be turned off, and it cannot be turned off while the super administrator has no single sign-on identity.
 - **Google and Microsoft remain environment variables** because they need secrets.
 - **A single sign-on callback is refused without the state cookie** of the browser that started it (`auth/strategies/`). Microsoft with `common`, `organizations` or `consumers` accepts only a verified email (`email` with `xms_edov`).
+- **An access token never goes in a query or a log.** A sign-in hands it to the web page in the URL fragment (`auth/sign-in-redirect.ts`).
 - **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
 - **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
 - Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.

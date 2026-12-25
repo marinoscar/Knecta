@@ -201,9 +201,11 @@ describe('Microsoft OAuth Integration', () => {
 
       // If the controller ran and produced a success redirect, verify token params
       const redirectUrl = new URL(location);
-      if (redirectUrl.searchParams.has('token')) {
-        expect(redirectUrl.searchParams.get('token')).toBeTruthy();
-        expect(Number(redirectUrl.searchParams.get('expiresIn'))).toBeGreaterThan(0);
+      const fragment = new URLSearchParams(redirectUrl.hash.slice(1));
+      expect(redirectUrl.searchParams.has('token')).toBe(false);
+      if (fragment.has('token')) {
+        expect(fragment.get('token')).toBeTruthy();
+        expect(Number(fragment.get('expiresIn'))).toBeGreaterThan(0);
       }
     });
 

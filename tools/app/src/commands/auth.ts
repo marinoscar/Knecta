@@ -181,15 +181,18 @@ async function authTestLogin(email: string, options: { role?: string }): Promise
   }
 
   // Extract token from redirect Location header
-  // Location: /auth/callback?token=<accessToken>&expiresIn=<seconds>
+  // Location: /auth/callback#token=<accessToken>&expiresIn=<seconds>
+  // An older API sends the same values in the query.
   const location = response.headers.get('location');
   if (!location) {
     throw new Error('No redirect location in response');
   }
 
   const url = new URL(location, getAppUrl());
-  const accessToken = url.searchParams.get('token');
-  const expiresIn = parseInt(url.searchParams.get('expiresIn') || '900', 10);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const params = fragment.has('token') ? fragment : url.searchParams;
+  const accessToken = params.get('token');
+  const expiresIn = parseInt(params.get('expiresIn') || '900', 10);
 
   if (!accessToken) {
     throw new Error('No access token in redirect URL');
