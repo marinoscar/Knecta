@@ -316,7 +316,7 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
 
   /** Nothing new starts since the claim; this ends what was running. */
   private async takeOutOfUse(ontologyId: string): Promise<void> {
-    this.valueIndex?.stop(ontologyId);
+    await this.valueIndex?.stop(ontologyId);
     // The Doctor cancels its live check-up
     await announceDeletion(this.events, ontologyId);
     await this.projection.whenIdle(ontologyId);

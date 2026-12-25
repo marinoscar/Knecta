@@ -1,54 +1,55 @@
 /** SMQ.2 (#310): a run that fails outside the graph still gets a report. */
-import { SemanticModelsService } from './semantic-models.service';
+import { Logger } from '@nestjs/common';
+import { startedRun } from './runs/__tests__/helpers/run-store';
 
-function setup(stored: Record<string, unknown>) {
-  const prisma = {
-    semanticModelRun: {
-      findUnique: jest.fn().mockResolvedValue(stored),
-      update: jest.fn(async ({ data }: any) => ({ ...stored, ...data })),
-    },
-  };
-  return { service: new SemanticModelsService(prisma as any), prisma };
-}
+describe('the report of a run that ends outside the graph', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
 
-describe('SemanticModelsService.updateRunStatus report', () => {
-  it('writes a minimal failed report when the run has none', async () => {
-    const { service, prisma } = setup({ id: 'r', selectedTables: ['a', 'b'], report: null });
-    const run = await service.updateRunStatus('r', 'failed', 'provider unavailable');
-    const data = prisma.semanticModelRun.update.mock.calls[0][0].data;
-    expect(data.report).toMatchObject({
-      version: 1,
-      outcome: 'failed',
-      datasets: { selected: 2, generated: 0, failed: [] },
-      validation: { fatal: ['provider unavailable'] },
-      review: { ran: false, skippedReason: 'run_failed' },
+  it('is a minimal failed report when the run has none', async () => {
+    const { row, done } = await startedRun(async () => Promise.reject(new Error('provider unavailable')));
+    await done;
+    expect(row).toMatchObject({
+      status: 'failed',
+      errorMessage: 'provider unavailable',
+      report: {
+        version: 1,
+        outcome: 'failed',
+        datasets: { selected: 2, generated: 0, failed: [] },
+        validation: { fatal: ['provider unavailable'] },
+        review: { ran: false, skippedReason: 'run_failed' },
+      },
     });
-    expect(run.report).toEqual(data.report);
   });
 
-  it('keeps a report the graph already wrote', async () => {
-    const { service, prisma } = setup({ id: 'r', selectedTables: [], report: { version: 1, outcome: 'failed' } });
-    await service.updateRunStatus('r', 'failed', 'x');
-    expect(prisma.semanticModelRun.update.mock.calls[0][0].data.report).toBeUndefined();
+  it('is the one the graph already wrote', async () => {
+    const report = { version: 1, outcome: 'failed' };
+    const { row, done } = await startedRun(async ({ row }) => {
+      row.report = report;
+      throw new Error('x');
+    });
+    await done;
+    expect(row).toMatchObject({ status: 'failed', report });
   });
 
-  it('writes no report for other statuses', async () => {
-    const { service, prisma } = setup({ id: 'r', selectedTables: [], report: null });
-    await service.updateRunStatus('r', 'executing');
-    expect(prisma.semanticModelRun.update.mock.calls[0][0].data.report).toBeUndefined();
+  it('is not there while the run works', async () => {
+    let finish = () => {};
+    const { row, done } = await startedRun(() => new Promise<void>((resolve) => (finish = resolve)));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(row).toMatchObject({ status: 'executing', report: null });
+    finish();
+    await done;
   });
 
   it('leaves a cancelled run cancelled when the aborted graph reports a failure (SMQ.14)', async () => {
-    const { service, prisma } = setup({ id: 'r', status: 'cancelled', selectedTables: [], report: null });
-    const run = await service.updateRunStatus('r', 'failed', 'Aborted');
-    expect(prisma.semanticModelRun.update).not.toHaveBeenCalled();
-    expect(run.status).toBe('cancelled');
-  });
-
-  it('getRunStatus reads the status, null for an unknown run (SMQ.14)', async () => {
-    const { service, prisma } = setup({ id: 'r', status: 'executing' });
-    expect(await service.getRunStatus('r')).toBe('executing');
-    prisma.semanticModelRun.findUnique.mockResolvedValueOnce(null);
-    expect(await service.getRunStatus('x')).toBeNull();
+    const { row, done, service } = await startedRun(
+      ({ signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('Aborted')))),
+    );
+    await service.cancelRun('run-1', 'u1');
+    await done;
+    expect(row).toMatchObject({ status: 'cancelled', report: null });
+    expect(row.errorMessage ?? null).toBeNull();
   });
 });

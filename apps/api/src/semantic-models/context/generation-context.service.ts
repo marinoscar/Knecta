@@ -3,7 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
-import { BULK_TRANSACTION_OPTIONS } from '../elements/element-batch';
+import { runBulkTransaction } from '../elements/element-batch';
 import { ContextPartContent, joinContextParts, readableParts, sameParts, textAsParts } from './context-parts';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
@@ -155,7 +155,7 @@ export class GenerationContextService {
         addedAt: stored ? stored.addedAt : now,
       };
     });
-    await this.prisma.$transaction(async (tx) => {
+    await runBulkTransaction(this.prisma, async (tx) => {
       await lockModelUnlessDeleting(tx, row.id);
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },
@@ -190,7 +190,7 @@ export class GenerationContextService {
           } as Prisma.InputJsonValue,
         },
       });
-    }, BULK_TRANSACTION_OPTIONS);
+    });
     this.logger.log(
       `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${rows.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );

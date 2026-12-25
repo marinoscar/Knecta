@@ -521,8 +521,58 @@ const SM463_SUGGESTIONS = {
   skipped: [{ elementId: 'fs-1', dataset: 'stores', field: 'region_id', reason: 'llm_error' }],
   contextUsed: 'model', traceIds: ['t-1', 't-2', null], truncated: false, batches: 3, fieldCount: 7,
 };
-const smBulkSynonyms = (method, path) =>
-  method === 'POST' && /\/api\/semantic-models\/[^/]+\/suggestions\/synonyms$/.test(path.split('?')[0]) ? SM463_SUGGESTIONS : undefined;
+// #827: the suggestions are a background job. `states` per step: [state, done, total].
+const smSynonymJob = (over, states, result = null, mode = 'grounded') => ({
+  jobId: 'sj-1', mode, result,
+  progress: {
+    kind: 'suggest_synonyms', status: 'running', percent: 48, stepIndex: 2, stepCount: 3, startedAt: ago(0.7), finishedAt: null, updatedAt: ago(0.05),
+    startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: true, canRetry: false, ...over,
+    steps: ['read_fields', 'ask_model', 'check_suggestions'].map((key, i) => { const [state = 'waiting', done = null, total = null] = states[i] ?? []; return { key, state, done, total, errorCode: null }; }),
+  },
+});
+const SM827_RUNNING = smSynonymJob({}, [['done'], ['running', 80, 168]]);
+const smSynonymsDone = (mode) => smSynonymJob({ status: 'completed', percent: 100, stepIndex: 3, finishedAt: ago(0.1), canCancel: false }, [['done'], ['done', 7, 7], ['done', 7, 7]], SM463_SUGGESTIONS, mode);
+const SM827_STOPPED = smSynonymJob({ status: 'cancelled', percent: 60, finishedAt: ago(3), canCancel: false }, [['done'], ['waiting', 7, 19]], { ...SM463_SUGGESTIONS, fieldCount: 19 });
+/** The model with the customers fields that the suggestions name: a field that is not in the model is left out. */
+const smSynonymModel = () => {
+  const model = smModel(models[0]);
+  const customers = [smField('segment_code', 'Segment', 'varchar', 'Market segment of the customer.'), smField('country_code', 'Country', 'varchar', 'Country of the customer.')];
+  const [definition] = model.model.semantic_model;
+  return { ...model, model: { ...model.model, semantic_model: [{ ...definition, datasets: definition.datasets.map((d) => (d.name === 'customers' ? { ...d, fields: customers } : d)) }] } };
+};
+/** `latest`: the job that is there when the page opens; without it, asking starts one that has ended by the first read. */
+const smBulkSynonyms = (latest) => {
+  let asked = 0;
+  return (method, path) => {
+    const p = path.split('?')[0];
+    if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) {
+      asked = 0;
+      return smSynonymModel();
+    }
+    if (method === 'POST' && /\/suggestions\/synonyms$/.test(p)) {
+      asked += 1;
+      return { jobId: 'sj-1', progress: SM827_RUNNING.progress };
+    }
+    if (method !== 'GET' || !/\/suggestions\/synonyms\/(latest|sj-1)$/.test(p)) return undefined;
+    // The second request of the shot is the Creative one
+    return latest ?? (p.endsWith('/latest') ? undefined : smSynonymsDone(asked > 1 ? 'creative' : 'grounded'));
+  };
+};
+/** The page opens on a job; the dialog is opened from its banner. */
+const smSynonymShot = (name, latest, open) => ({
+  name, path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(latest),
+  ...(open && { action: async (p) => { await p.getByRole('button', { name: open }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(900); } }),
+});
+/** The polls of the running job fail: the notice shows after three, 3, 6 and 12 seconds apart. */
+const SM827_CONNECTION_LOST = {
+  ...smSynonymShot('semantic-model-bulk-synonyms-connection-lost', SM827_RUNNING),
+  mock: (method, p) => (method === 'GET' && /\/suggestions\/synonyms\/sj-1$/.test(p) ? { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } } : undefined),
+  action: async (p) => {
+    await p.getByRole('button', { name: 'See progress' }).click();
+    await p.getByRole('dialog').getByText('Connection lost.').waitFor({ timeout: 45000 });
+    await p.waitForTimeout(500);
+  },
+};
 // SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
 const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
 const SM16_STATUS_PROPOSAL = {
@@ -1156,6 +1206,18 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+// #825: a refresh of the value index of o-1, running or failed. Counts and codes only, as the API returns.
+const valueRefresh = (over, state, done) => ({
+  kind: 'value_refresh', status: 'running', percent: 15, stepIndex: 1, stepCount: 1, startedAt: ago(1), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: false, canRetry: false, ...over,
+  steps: [{ key: 'index_fields', state, done, total: 20, errorCode: over.errorCode ?? null }],
+});
+const VALUE_REFRESHES = {
+  running: valueRefresh({}, 'running', 3),
+  failed: valueRefresh({ status: 'failed', percent: 45, finishedAt: ago(1), errorCode: 'interrupted', canRetry: true }, 'failed', 9),
+};
+const valuesRespond = (refresh) => (method, path) => (method === 'GET' && /\/ontologies\/o-1\/values$/.test(path.split('?')[0])
+  ? { ontologyId: 'o-1', enabled: true, state: refresh.status === 'running' ? 'running' : 'idle', progress: null, refresh, lastRefreshedAt: ago(60 * 5), fieldsIndexed: 18, fieldsSkipped: 24, valuesStored: 642, fields: [] }
+  : undefined);
 /** The first read answers and the next ones fail, until the page says so; the count starts again for the next picture. */
 let lostBuildReads = 0;
 const BUILD_CONNECTION_LOST = {
@@ -2975,7 +3037,13 @@ const SHOTS = [
   { name: 'semantic-model-reopen', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Reopen' }).last().scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
   { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
-  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms, action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(), action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  // #827: the job behind it, running (mock 07 of docs/ux/mocks/long-running-work/), cut off, stopped half way, and what the banner says
+  smSynonymShot('semantic-model-bulk-synonyms-running', SM827_RUNNING, 'See progress'),
+  SM827_CONNECTION_LOST,
+  smSynonymShot('semantic-model-bulk-synonyms-stopped', SM827_STOPPED, 'Review suggestions'),
+  smSynonymShot('semantic-model-synonyms-banner-running', SM827_RUNNING),
+  smSynonymShot('semantic-model-synonyms-banner-waiting', smSynonymsDone('grounded')),
   // SMS.3 (#462): Suggest synonyms and a description on a field, the Context modal (read, and edit for this request),
   // and the regenerate dialog with its context line, then an override for the run.
   {
@@ -3072,6 +3140,9 @@ const SHOTS = [
   { name: 'ontology-build-failed-old', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: buildRespond('o-b5', { build: null, errorMessage: 'Creation was interrupted by an API restart. Try the build again.' }) },
   { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.noSearch }) },
   { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
+  // #825: the refresh of the value index in the page's header.
+  { name: 'ontology-values-running', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.running) },
+  { name: 'ontology-values-failed', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.failed) },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -3290,11 +3361,15 @@ const SHOTS = [
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
-  { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.running },
+  { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.running },
   // OD.10 (#578): the full examination under way, and the question before it starts.
-  { name: 'ontology-doctor-running-full', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.runningFull },
+  { name: 'ontology-doctor-running-full', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.runningFull },
+  // #824: the question before a check-up is stopped, the header of another tab while one runs, and the step one failed at.
+  { name: 'ontology-doctor-stop-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.runningFull, action: async (p) => { await p.getByRole('button', { name: 'Stop the check-up' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-running-header', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.runningFull },
+  { name: 'ontology-doctor-run-failed', path: '/ontologies/o-1?section=doctor&run=dr-failed', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-full-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Full examination' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
-  { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.failed },
+  { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.failed },
   // OD.11 (#579, mock 3): the check-ups kept, one of them opened, and acknowledged findings.
   { name: 'ontology-doctor-history', path: '/ontologies/o-1?section=doctor&view=history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-past-run', path: '/ontologies/o-1?section=doctor&run=dr-past', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
@@ -3469,6 +3544,8 @@ try {
           }
           // A shot can answer some requests itself (e.g. a different home summary).
           let body = shot.respond?.(req.method(), path);
+          // Nobody asked for bulk synonyms (#827)
+          if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).

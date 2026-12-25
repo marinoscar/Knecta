@@ -12,6 +12,7 @@ import { ElementProposal, extractElements, definitionOf } from './element-docume
 import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
+import { commitWithinBudget } from '../../common/request-budget';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
@@ -105,7 +106,8 @@ export class RelationshipRecheckService {
       }
     }
 
-    const newVersion = await this.prisma.$transaction(async (tx) => {
+    // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
+    const newVersion = await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
       await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: expectedVersion },
@@ -122,7 +124,7 @@ export class RelationshipRecheckService {
         },
       });
       return expectedVersion + 1;
-    });
+    }));
     announceModelChange(this.events, semanticModelId, userId);
 
     await this.prisma.auditEvent.create({

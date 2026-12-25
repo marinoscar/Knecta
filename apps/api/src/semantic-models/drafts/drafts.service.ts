@@ -438,11 +438,11 @@ export class DraftsService {
   /** The chat model of the kind's phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
   private async phaseModel(kind: DraftKind, mode: DraftMode): Promise<ChatModel> {
     try {
-      const { provider, agentConfig } = await this.agentService.resolveAgentConfig();
+      const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE_OF[kind], {
         temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
       });
-      return { llm: await this.llmService.getChatModel(provider, config), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, ...(client ? [client] : [])), provider, info };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE_OF[kind]} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

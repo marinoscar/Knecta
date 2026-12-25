@@ -6,6 +6,7 @@
  * never `passed` or silently unchecked. (The recheck and the check of an
  * element prove it on sampled keys, `proveBetween`.)
  */
+import { NO_PROGRESS } from '../../run-progress';
 import { setDatasetQuery } from '../../../sources/dataset-source';
 import { dataset, field, twoSourceDatasets } from '../../../sources/__tests__/two-sources.fixture';
 import type { ProposedRelationship } from '../../relationships/relationship-proposals';
@@ -39,7 +40,7 @@ const proposal = (name: string, from: string, to: string): ProposedRelationship 
 async function run(proposals: ProposedRelationship[]) {
   const runner = { runRelationshipProof: jest.fn(async () => { throw new Error('no statement is expected'); }) };
   const events: any[] = [];
-  const node = createProveRelationshipsNode(runner as any, { updateRunProgress: jest.fn(async () => undefined) } as any, 'run-1', (e) => events.push(e), { enabled: true });
+  const node = createProveRelationshipsNode(runner as any, NO_PROGRESS, 'run-1', (e) => events.push(e), { enabled: true });
   const out = await node({
     datasets: [...twoSourceDatasets(), across()],
     relationshipProposals: proposals,

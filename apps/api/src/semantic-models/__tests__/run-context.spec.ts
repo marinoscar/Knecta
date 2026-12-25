@@ -3,6 +3,7 @@
  * run, and nothing of the text in the audit row or the log.
  */
 import { Logger } from '@nestjs/common';
+import { storedRuns } from '../runs/__tests__/helpers/stored-runs';
 import { SemanticModelsService } from '../semantic-models.service';
 
 const CONNECTION = '5a1b2c3d-0000-4000-8000-000000000001';
@@ -18,7 +19,7 @@ function setup() {
     auditEvent: { create: audit },
   };
   return {
-    service: new SemanticModelsService(prisma as any),
+    service: new SemanticModelsService(prisma as any, undefined, undefined, undefined, storedRuns(prisma)),
     stored: () => create.mock.calls[0][0].data,
     audited: () => audit.mock.calls[0][0].data,
   };

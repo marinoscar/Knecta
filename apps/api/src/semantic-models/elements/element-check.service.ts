@@ -25,6 +25,7 @@ import { metricSource } from './metric-source';
 import { documentDatasets, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
+import { statementTimeoutSeconds } from '../../common/request-budget';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
@@ -375,7 +376,7 @@ export class ElementCheckService {
   private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
     const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
     const { dryRun } = settings.metrics;
-    const engineOptions = { statementTimeoutMs: settings.queryDatasets.testTimeoutSeconds * 1000 };
+    const engineOptions = { statementTimeoutMs: statementTimeoutSeconds(settings.queryDatasets.testTimeoutSeconds) * 1000 };
     const { dataset, name } = splitChildKey('metric', metric.key);
     const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources, engineOptions);
     const outcome = await checkMetric(

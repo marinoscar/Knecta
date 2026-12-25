@@ -31,7 +31,7 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
     auditEvent: { create: jest.fn() },
   };
   const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn() };
-  const semanticModels = { createRun: jest.fn() };
+  const semanticModels = { startRun: jest.fn() };
   const agent = { describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
   const systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {}, benchmarks: { prices: [] } }) };
   const service = new GeneratedSemanticsService(
@@ -80,13 +80,13 @@ describe('GeneratedSemanticsService', () => {
   it('creates its run trusting the connection the suite install made (#638), under the name of the variant it replaces (#643)', async () => {
     const { service, semanticModels, suites } = make(readyRow());
     Object.assign(suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
-    semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
+    semanticModels.startRun.mockRejectedValue(new Error('stop after the run request'));
 
     await expect(
       service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id),
     ).rejects.toThrow('stop after the run request');
 
-    expect(semanticModels.createRun).toHaveBeenCalledWith(
+    expect(semanticModels.startRun).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
       admin.id,
       { trustedConnections: true, allowTakenName: true },
@@ -97,7 +97,7 @@ describe('GeneratedSemanticsService', () => {
     const { service, semanticModels, prisma } = make(readyRow());
     const res = await service.generate(KEY, admin);
     expect(res).toMatchObject({ reused: true, status: 'ready', stale: false });
-    expect(semanticModels.createRun).not.toHaveBeenCalled();
+    expect(semanticModels.startRun).not.toHaveBeenCalled();
     expect(prisma.benchmarkSuiteInstall.updateMany).not.toHaveBeenCalled();
   });
 

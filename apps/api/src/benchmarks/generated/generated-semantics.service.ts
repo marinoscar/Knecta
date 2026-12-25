@@ -38,7 +38,6 @@ import { AgentService } from '../../semantic-models/agent/agent.service';
 import { OntologiesService } from '../../ontologies/ontologies.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { RunUsageCounter } from '../../semantic-models/utils/run-usage';
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -379,7 +378,7 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
 
     try {
       // 1. The semantic-model agent, as the product runs it, on the read-only login
-      const run = await this.semanticModels.createRun(
+      const { run, done: ended } = await this.semanticModels.startRun(
         {
           connectionId,
           databaseName,
@@ -393,34 +392,12 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
         { trustedConnections: true, allowTakenName: true },
       );
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
-      if (!(await this.semanticModels.claimRun(run.id))) throw new Error(`Semantic model run ${run.id} was already claimed`);
-      const usage = new RunUsageCounter();
-      let agentWarning: string | null = null;
-      try {
-        const { graph, initialState } = await this.agent.createAgentGraph(
-          run.selection,
-          userId,
-          run.id,
-          this.semanticModels,
-          () => undefined,
-          undefined,
-          title,
-          undefined,
-        );
-        const final: any = await graph.invoke(initialState as any, { callbacks: [usage] });
-        agentWarning = typeof final?.error === 'string' ? final.error.slice(0, 500) : null;
-      } catch (error) {
-        await this.semanticModels.updateRunStatus(run.id, 'failed', errorText(error).slice(0, 2000)).catch(() => undefined);
-        throw new Error(`The semantic-model agent failed: ${errorText(error)}`);
-      } finally {
-        await this.semanticModels
-          .recordRunUsage(run.id, { ...usage.totals(), llmProvider: settings.provider, llmModel: settings.model })
-          .catch((e) => this.logger.warn(`Could not record the usage of run ${run.id}: ${errorText(e)}`));
-        this.semanticModels.releaseRun(run.id);
-      }
+      const result = await ended;
       const done = await this.semanticModels.getRun(run.id);
       // SMQ.2: a model with a fatal structural issue fails the run and is not saved
       if (done.status === 'failed') throw new Error(`The semantic-model agent failed: ${done.errorMessage ?? 'run failed'}`);
+      if (!result) throw new Error('The semantic-model agent was stopped');
+      const { usage, error: agentWarning } = result;
       semanticModelId = done.semanticModelId ?? null;
       if (!semanticModelId) throw new Error('The semantic-model agent produced no model');
       const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });

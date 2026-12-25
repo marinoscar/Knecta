@@ -14,7 +14,7 @@ const SRC = join(__dirname, '..', '..', 'src');
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sourceFiles(path);
+    if (statSync(path).isDirectory()) return name === '__tests__' ? [] : sourceFiles(path);
     return path.endsWith('.ts') && !path.endsWith('.spec.ts') ? [path] : [];
   });
 
@@ -39,10 +39,13 @@ const LOCKING: Record<string, { outside?: string[] }> = {
   'semantic-models/elements/semantic-model-elements.service.ts': {},
   'semantic-models/interchange/semantic-model-interchange.service.ts': {},
   'semantic-models/regeneration/persist-regeneration.ts': {},
-  'semantic-models/regeneration/regeneration.service.ts': {},
+  'semantic-models/runs/semantic-run-jobs.service.ts': {
+    // The state of a live run: a model with one is not deleted
+    outside: ['semanticModelRun.updateMany(', 'semanticModelRun.updateMany('],
+  },
   'semantic-models/semantic-models.service.ts': {
-    // A run without a model, the state of a run, and the removal of an ended one
-    outside: ['semanticModelRun.create(', 'semanticModelRun.update(', 'semanticModelRun.update(', 'semanticModelRun.delete('],
+    // The removal of an ended run
+    outside: ['semanticModelRun.delete('],
   },
   'semantic-models/utils/backfill-extensions.ts': {},
 };
@@ -52,7 +55,6 @@ const EXCEPTIONS: Record<string, string> = {
   'connections/connection-removal.ts': 'deletes ended runs only',
   'semantic-models/agent/nodes/persist-model.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',
-  'semantic-models/runs/live-semantic-runs.service.ts': 'changes the state of a live run, and a model with one is not deleted',
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion',
   // Helpers that take the client of their caller's transaction
@@ -93,7 +95,7 @@ describe('deletion of a semantic model (architecture)', () => {
     expect(found.length).toBeGreaterThan(0);
     expect(found.length).toBe([...text.matchAll(/\$transaction\(|\brunBulkTransaction\(/g)].length);
     for (const { body } of found) {
-      expect(firstOf(body)).toMatch(/^await (lockModelUnlessDeleting\(tx, |holdModelUnlessDeleting\(tx, |this\.(elements\.)?storeDocument\(tx, )/);
+      expect(firstOf(body)).toMatch(/^(?:if \(data\.semanticModelId\) )?await (lockModelUnlessDeleting\(tx, |holdModelUnlessDeleting\(tx, |this\.(elements\.)?storeDocument\(tx, )/);
     }
   });
 

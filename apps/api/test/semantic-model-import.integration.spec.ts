@@ -172,7 +172,11 @@ describe('Semantic model import, validate and export (Integration)', () => {
         .send({ document: toYaml(doc), mode: 'replace' })
         .expect(503);
       expect(res.body.code).toBe('BULK_TIMEOUT');
-      expect(context.prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), BULK_TRANSACTION_OPTIONS);
+      // #828: the limits of a bulk transaction, shortened so that this answer still passes the proxy (65 s)
+      const limits = context.prismaMock.$transaction.mock.calls.at(-1)![1] as { maxWait: number; timeout: number };
+      expect(limits.maxWait).toBeLessThanOrEqual(BULK_TRANSACTION_OPTIONS.maxWait);
+      expect(limits.timeout).toBeGreaterThan(40_000);
+      expect(limits.maxWait + limits.timeout).toBeLessThan(65_000);
       expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ action: 'semantic_model.imported' }) }),
       );

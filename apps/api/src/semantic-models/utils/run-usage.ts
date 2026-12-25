@@ -77,9 +77,15 @@ export class RunUsageCounter extends BaseCallbackHandler {
   name = 'RunUsageCounter';
   readonly calls: CallTokens[] = [];
 
+  /** `onCall`: the totals after each call. */
+  constructor(private readonly onCall?: (totals: RunUsageTotals) => void) {
+    super();
+  }
+
   async handleLLMEnd(output: any): Promise<void> {
     const usage = usageOfLlmOutput(output);
     this.calls.push({ ...usage, cachedTokens: cachedTokensOfLlmOutput(output), at: new Date() });
+    this.onCall?.(this.totals());
   }
 
   totals(): RunUsageTotals {

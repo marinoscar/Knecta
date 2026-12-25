@@ -10,7 +10,6 @@ import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { fallbackModelName, promptConnectionOfDataset, severalSources } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
-import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIDataset, OSIRelationship } from '../osi/types';
 import { knectaValue } from '../osi/knecta-extensions';
 import { ProposeMetricsOutputSchema, sanitiseProposedMetrics } from '../metrics/propose-metrics-output';
@@ -131,7 +130,6 @@ export async function invokeProposeMetrics(
 
 export function createProposeMetricsNode(
   llm: BaseChatModel,
-  semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
   settings: ProposeMetricsSettings,
@@ -230,19 +228,6 @@ export function createProposeMetricsNode(
       proposed: merged.length,
       ...counts,
     };
-
-    await semanticModelsService
-      .updateRunProgress(runId, {
-        currentStep: 'propose_metrics',
-        currentStepLabel: 'Proposing Metrics',
-        completedTables: state.datasets.length,
-        totalTables: state.selectedTables.length,
-        failedTables: state.failedTables,
-        percentComplete: 89,
-        tokensUsed,
-        steps: [],
-      })
-      .catch(() => {});
 
     logger.log(
       `Run ${runId}: metrics answer ${answer}${failure ? ` (${failure})` : ''}: ${merged.length} proposed, ${counts.dropped} dropped, ${counts.truncated} over the limit, ${calls} call(s)`,

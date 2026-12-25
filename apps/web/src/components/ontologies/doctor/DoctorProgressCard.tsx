@@ -1,43 +1,101 @@
-import { Box, Button, Card, LinearProgress, Typography } from '@mui/material';
-import type { DoctorLiveRun } from '../../../services/ontologyDoctor';
-import { progressText, stageText } from './findingText';
+import { Button } from '@mui/material';
+import { type ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+
+import type { DoctorLiveRun, DoctorRunSummary } from '../../../services/ontologyDoctor';
+import type { JobProgressView } from '../../../types/jobProgress';
+import { StepProgressCard, useBreakpoint, type ProgressStep } from '../../../ui';
+import { Elapsed } from '../build/OntologyBuildCard';
+import {
+  RUNNING_FOOTER,
+  RUNNING_TITLE,
+  currentStepTitle,
+  endedText,
+  endedTitle,
+  liveStatusText,
+  starterText,
+  stepDetail,
+  stepStateText,
+  stepTitle,
+} from './doctorProgressText';
+
+/** The steps as the card shows them. `wide`: there is room for what each does. */
+const cardSteps = (view: JobProgressView | null, wide: boolean): ProgressStep[] =>
+  (view?.steps ?? []).map((step) => ({
+    key: step.key,
+    title: stepTitle(step.key),
+    state: step.state,
+    stateText: view ? stepStateText(step, view) : '',
+    detail: wide ? stepDetail(step.key) : null,
+    percent: (step.state === 'running' || step.state === 'failed') && step.total ? ((step.done ?? 0) / step.total) * 100 : null,
+  }));
 
 export interface DoctorProgressCardProps {
   live: DoctorLiveRun;
-  /** `ontologies:write`: the run can be cancelled. */
-  canCancel: boolean;
-  cancelling: boolean;
-  onCancel: () => void;
+  /** `ontologies:write`: the run can be stopped. */
+  canStop: boolean;
+  stopping: boolean;
+  onStop: () => void;
+  /** The page cannot reach Knecta: the notice, and when it last could. */
+  notice?: ReactNode;
+  lastUpdateAt?: number | null;
 }
 
-/** The check-up that is running: its stage and how far it is. */
-export function DoctorProgressCard({ live, canCancel, cancelling, onCancel }: DoctorProgressCardProps) {
-  const p = live.progress;
-  const known = !!p && p.total > 0;
+/** The check-up that is running: its steps and how far it is. Without steps (a run started before they were recorded), only its state. */
+export function DoctorProgressCard({ live, canStop, stopping, onStop, notice, lastUpdateAt }: DoctorProgressCardProps) {
+  const { isPhone } = useBreakpoint();
+  const { progress, status } = live;
+  const running = status === 'running';
+  const starter = starterText(live);
+  const since = progress?.startedAt ?? live.startedAt;
   return (
-    <Card variant="outlined" component="section" aria-label="Check-up in progress" sx={{ p: { xs: 2, sm: 3 } }}>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-        <Box role="status" sx={{ minWidth: 0 }}>
-          <Typography variant="h6" component="h2">
-            {live.tier === 'full' ? 'The full examination is running' : 'The check-up is running'}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {stageText(p?.stage)}
-            {known ? ` · ${progressText(p)}` : ''}
-          </Typography>
-        </Box>
-        {canCancel && (
-          <Button variant="outlined" onClick={onCancel} disabled={cancelling} sx={{ minHeight: 44 }}>
-            Cancel
+    <StepProgressCard
+      label="Check-up in progress"
+      notice={notice}
+      lastUpdateAt={lastUpdateAt}
+      title={RUNNING_TITLE[live.tier]}
+      status={liveStatusText(live)}
+      statusDetail={running && progress ? currentStepTitle(progress) : null}
+      statusExtra={
+        <>
+          {starter && ` · ${starter}`}
+          {running && since && <Elapsed since={since} />}
+        </>
+      }
+      percent={progress ? progress.percent : null}
+      percentLabel="Progress of the check-up"
+      steps={cardSteps(progress, !isPhone)}
+      stepsLabel="Steps of the check-up"
+      footer={RUNNING_FOOTER}
+      actions={
+        canStop && (progress?.canCancel ?? true) ? (
+          <Button variant="outlined" onClick={onStop} disabled={stopping}>
+            Stop the check-up
           </Button>
-        )}
-      </Box>
-      <LinearProgress
-        aria-label="Progress of the check-up"
-        variant={known ? 'determinate' : 'indeterminate'}
-        value={known ? Math.min(100, (p.done / p.total) * 100) : undefined}
-        sx={{ mt: 2, borderRadius: 1 }}
-      />
-    </Card>
+        ) : undefined
+      }
+    />
+  );
+}
+
+/** A check-up that failed or was cancelled: the step it stopped at, and why. */
+export function DoctorEndedCard({ run, progress, back }: { run: DoctorRunSummary; progress: JobProgressView; back: { to: string; label: string } }) {
+  const { isPhone } = useBreakpoint();
+  return (
+    <StepProgressCard
+      label="Check-up that did not finish"
+      title={endedTitle(run, progress)}
+      status={endedText(run)}
+      tone={run.status === 'failed' ? 'error' : null}
+      percentLabel="Progress of the check-up"
+      steps={cardSteps(progress, !isPhone)}
+      stepsLabel="Steps of the check-up"
+      footer={run.status === 'failed' ? 'It has no diagnosis. Nothing was changed.' : null}
+      actions={
+        <Button variant="outlined" component={RouterLink} to={back.to}>
+          {back.label}
+        </Button>
+      }
+    />
   );
 }

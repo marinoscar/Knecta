@@ -7,10 +7,13 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { createRegenerationRunSchema } from '../../dto/create-regeneration-run.dto';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { AgentService } from '../../agent/agent.service';
-import { runGeneration, stubDiscovery, stubLlm, service as progress } from '../../agent/__tests__/helpers/generation-stubs';
+import { runGeneration, stubDiscovery, stubLlm } from '../../agent/__tests__/helpers/generation-stubs';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { statedSourceKey } from '../../sources/dataset-source';
 import { selectionOfRun } from '../../sources/run-selection';
+import { loadRegenerationContext } from '../load-context';
+import { NO_PROGRESS } from '../../agent/run-progress';
+import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../regeneration.service';
 import { SemanticModelRegenerationController } from '../regeneration.controller';
 
@@ -68,15 +71,14 @@ function servicesFor(prisma: any) {
     getRun: async (id: string) => prisma.runs.find((r: any) => r.id === id),
   });
   const context = { saveFromRun: jest.fn() };
-  const regeneration = new SemanticModelRegenerationService(prisma, {} as any, semanticModels, context as any);
+  const regeneration = new SemanticModelRegenerationService(prisma, {} as any, semanticModels, context as any, storedRuns(prisma));
   return { regeneration, semanticModels };
 }
 
 const body = (input: Record<string, unknown>) => createRegenerationRunSchema.parse(input);
 
-/** What the stream route does with a pending run. `meanwhile` happens while the run works. */
+/** What the job of a run does. `meanwhile` happens while the run works. */
 async function execute(prisma: any, run: any, meanwhile?: () => void) {
-  const { regeneration } = servicesFor(prisma);
   const llm = stubLlm({});
   const agent = new AgentService(
     stubDiscovery() as any,
@@ -85,12 +87,12 @@ async function execute(prisma: any, run: any, meanwhile?: () => void) {
     { getSettings: async () => ({}) } as any,
     { getSpecText: async () => '' } as any,
   );
-  const context = await regeneration.loadContext(run);
+  const context = await loadRegenerationContext(prisma, run);
   const { graph, initialState } = await agent.createAgentGraph(
     selectionOfRun(run),
     'user-1',
     run.id,
-    progress as any,
+    NO_PROGRESS,
     () => undefined,
     undefined,
     run.name,

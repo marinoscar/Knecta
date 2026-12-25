@@ -33,7 +33,7 @@ import {
 } from './element-document';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { syncElements } from './element-sync';
-import { chunked, groupByData, runBulkTransaction } from './element-batch';
+import { bulkTimeout, chunked, groupByData, isTransactionTimeout, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
@@ -209,6 +209,9 @@ interface RowChange {
  * a rejected element leaves the document and keeps its fragment in
  * `proposal`, so accepting it puts it back where it was.
  */
+/** Ends well before the proxy gives up: any reader of the elements may be the first (#828). */
+const FIRST_ROWS_TX_OPTIONS = { maxWait: 10_000, timeout: 40_000 };
+
 @Injectable()
 export class SemanticModelElementsService {
   private readonly logger = new Logger(SemanticModelElementsService.name);
@@ -240,13 +243,17 @@ export class SemanticModelElementsService {
       where: { semanticModelId, status: 'completed' },
       select: { id: true },
     });
-    const { counts } = await runBulkTransaction(this.prisma, async (tx) => {
-      await lockModelUnlessDeleting(tx, semanticModelId);
-      return syncElements(tx, semanticModelId, null, model.model, {
-        origin: run ? 'generated' : 'imported',
-        runId: run?.id ?? null,
+    const { counts } = await this.prisma
+      .$transaction(async (tx) => {
+        await lockModelUnlessDeleting(tx, semanticModelId);
+        return syncElements(tx, semanticModelId, null, model.model, {
+          origin: run ? 'generated' : 'imported',
+          runId: run?.id ?? null,
+        });
+      }, FIRST_ROWS_TX_OPTIONS)
+      .catch((error: unknown) => {
+        throw isTransactionTimeout(error) ? bulkTimeout() : error;
       });
-    });
     this.logger.log(`Model ${semanticModelId}: ${counts.created} element rows created from the document`);
     return model;
   }

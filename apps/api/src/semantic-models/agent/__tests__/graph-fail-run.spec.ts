@@ -10,6 +10,7 @@
  * the profile summary and describe counters; a deny-pattern column's values
  * reach no prompt and no value reaches the logs.
  */
+import { NO_PROGRESS } from '../run-progress';
 import { oneSource } from './helpers/generation-stubs';
 import { ConsoleLogger, Logger, LoggerService } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -236,17 +237,16 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
   const llm = new StubChatModel(responder(opts));
   const discovery = fakeDiscovery();
   const prisma = fakePrisma();
-  const semanticModelsService = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
   const tables = ['public.customers', 'public.orders'];
   const graph = buildAgentGraph(
-    llm as any, discovery as any, prisma as any, semanticModelsService as any,
+    llm as any, discovery as any, prisma as any, NO_PROGRESS,
     'run-1', () => undefined,
     opts.proveRelationships === undefined ? {} : { proveRelationships: opts.proveRelationships },
   );
   const final: any = await graph.invoke({
     ...oneSource(tables, { database: 'mydb' }), userId: 'user-1', runId: 'run-1', modelName: 'Shop', instructions: null, osiSpecText: '',
   } as any);
-  return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
+  return { final, prisma, llm, discovery, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }
 
 const PHASES = [

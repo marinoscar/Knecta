@@ -44,6 +44,7 @@ export interface StepProgressCardProps {
   /** 0 to 100 as the API reported it; null: it runs and its percentage is not known; left out: no bar (it ended). */
   percent?: number | null;
   percentLabel: string;
+  /** Empty when they are not known: no list. */
   steps: ProgressStep[];
   stepsLabel: string;
   footer?: ReactNode;
@@ -103,11 +104,13 @@ export function StepProgressCard({ label, notice, lastUpdateAt, title, status, s
         />
       )}
 
-      <Box component="ol" aria-label={stepsLabel} sx={{ listStyle: 'none', m: 0, mt: 2.5, p: 0 }}>
-        {steps.map((step, i) => (
-          <StepRow key={step.key} step={step} failedTone={tone ?? 'warning'} last={i === steps.length - 1} />
-        ))}
-      </Box>
+      {steps.length > 0 && (
+        <Box component="ol" aria-label={stepsLabel} sx={{ listStyle: 'none', m: 0, mt: 2.5, p: 0 }}>
+          {steps.map((step, i) => (
+            <StepRow key={step.key} step={step} failedTone={tone ?? 'warning'} last={i === steps.length - 1} />
+          ))}
+        </Box>
+      )}
 
       {children}
 

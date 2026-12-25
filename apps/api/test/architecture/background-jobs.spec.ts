@@ -21,15 +21,15 @@ const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
   'benchmarks/public-packs/public-pack.service.ts': { starts: 1, issue: 829 },
   'benchmarks/runner/benchmarks.service.ts': { starts: 1, issue: 829 },
   'benchmarks/suites/suite-install.service.ts': { starts: 1, issue: 829 },
-  'ontologies/doctor/doctor-run.service.ts': { starts: 1, issue: 824 },
-  'ontologies/ontologies.service.ts': { starts: 2, issue: 825 },
-  'ontologies/value-index/value-index.service.ts': { starts: 1, issue: 825 },
 };
 
 /** Promises nobody waits for that are no job: at most this many in a file. */
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
+  'common/request-budget.ts': { atMost: 1, why: 'the race of a request against its budget: the request waits' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },
   'connections/catalog-cache/catalog-listing-cache.service.ts': { atMost: 1, why: 'a listing that requests wait for' },
+  'connections/drivers/postgresql.driver.ts': { atMost: 1, why: 'closes a login that failed' },
+  'connections/drivers/snowflake.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },
   'data-agent/agent/agent.service.ts': { atMost: 7, why: 'the traces of an answer that ended' },
   'data-agent/agent/utils/data-agent-tracer.ts': { atMost: 1, why: 'a model call that its caller waits for' },
@@ -41,7 +41,6 @@ const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'mcp/mcp-auth.guard.ts': { atMost: 1, why: 'the last use of a grant' },
   'mcp/mcp-tools.service.ts': { atMost: 1, why: 'a progress notice to the client' },
   'pat/pat.service.ts': { atMost: 1, why: 'the last use of a token' },
-  'semantic-models/agent-stream.controller.ts': { atMost: 2, why: 'progress and the look for a cancel, of a run that its request waits for' },
   'semantic-models/agent/utils/concurrency.ts': { atMost: 1, why: 'a limiter: its caller waits' },
   'storage/providers/s3/s3-storage.provider.ts': { atMost: 1, why: 'checks the bucket at start-up' },
 };

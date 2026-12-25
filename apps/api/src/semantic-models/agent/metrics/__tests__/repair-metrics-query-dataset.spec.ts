@@ -5,6 +5,7 @@
  * metric's own formula, never the message. A metric over tables alone keeps
  * its message.
  */
+import { NO_PROGRESS } from '../../run-progress';
 import { Logger } from '@nestjs/common';
 import { oneSource } from '../../__tests__/helpers/generation-stubs';
 import { createCheckMetricsNode } from '../../nodes/check-metrics';
@@ -57,8 +58,7 @@ async function check(proposedMetrics: any[], failure: (sql: string) => { error: 
     failedTables: [],
     tokensUsed: { prompt: 1, completion: 1, total: 2 },
   };
-  const service: any = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
-  const node = createCheckMetricsNode(discovery, service, 'run', { dryRunEnabled: true }, { llm, emitProgress: jest.fn() });
+  const node = createCheckMetricsNode(discovery, NO_PROGRESS, 'run', { dryRunEnabled: true }, { llm, emitProgress: jest.fn() });
   return { out: (await node(state)) as any, prompts, sent };
 }
 

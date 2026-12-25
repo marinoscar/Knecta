@@ -10,7 +10,7 @@ import { DRIFT_RATE_LIMIT, SemanticModelRegenerationService } from '../regenerat
 const ID = '8f5c2d0e-0000-4000-8000-000000000001';
 
 function setup() {
-  const service = new SemanticModelRegenerationService({} as never, {} as never, {} as never, {} as never);
+  const service = new SemanticModelRegenerationService({} as never, {} as never, {} as never, {} as never, {} as never);
   const drift = jest.spyOn(service, 'drift').mockResolvedValue({ ok: true } as never);
   const controller = new SemanticModelRegenerationController(service);
   const call = (userId: string) => controller.drift(ID, { id: userId } as never);

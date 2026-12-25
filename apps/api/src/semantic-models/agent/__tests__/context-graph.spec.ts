@@ -5,9 +5,10 @@
  * Anthropic prompt cache is marked and warmed by one table. Stubbed model and
  * warehouse: no network.
  */
+import { NO_PROGRESS } from '../run-progress';
 import { Logger } from '@nestjs/common';
 import { buildAgentGraph, DEFAULT_GENERATION_SETTINGS, GenerationSettings } from '../graph';
-import { service, stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
+import { stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
 import { CONTEXT_HEADING, contextBlock } from '../../context/context-block';
 import { CONTEXT_EXCEEDS_MODEL_WINDOW, ContextExceedsModelWindowError } from '../../context/context-window';
 import type { PhaseWindows } from '../context-check';
@@ -114,7 +115,7 @@ async function generate(opts: Options = {}) {
   // The plain-text fallback of the relationships step fails the same way
   if (opts.fail) llm.invoke.mockImplementation(async () => Promise.reject(opts.fail!.error));
   const graph = buildAgentGraph(
-    llm, discovery, prisma as any, service as any, 'run-1', jest.fn(), { ...DEFAULT_GENERATION_SETTINGS, ...opts.settings },
+    llm, discovery, prisma as any, NO_PROGRESS, 'run-1', jest.fn(), { ...DEFAULT_GENERATION_SETTINGS, ...opts.settings },
   );
   let error: unknown;
   let final: any;

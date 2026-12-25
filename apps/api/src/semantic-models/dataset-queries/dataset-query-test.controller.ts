@@ -8,6 +8,7 @@ import { DatasetQueryTestService } from './dataset-query-test.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DatasetQueryTestSchema } from '../semantic-models.responses';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** QDS.3 (#669): test the query of a dataset, read-only, and return its columns and first rows. */
 @ApiTag('DATASET_QUERIES')
@@ -16,6 +17,7 @@ export class DatasetQueryTestController {
   constructor(private readonly service: DatasetQueryTestService) {}
 
   @Post('dataset-queries/test')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({

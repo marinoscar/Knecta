@@ -43,10 +43,12 @@ export interface DoctorLayer {
   notes?: string[];
 }
 
+/** The steps of a run. `stepIndex` is the running step, counted from 1. */
 export interface DoctorProgress {
-  stage: string;
-  done: number;
-  total: number;
+  status: string;
+  stepIndex: number;
+  stepCount: number;
+  steps: Array<{ key: string; state: string; done: number | null; total: number | null }>;
 }
 
 export interface DoctorRunSummary {
@@ -122,7 +124,7 @@ const DEFAULT_INTERVAL_MS = 5_000;
 const DEFAULT_WAIT_MS = 3 * 60 * 60 * 1000;
 /** Time limit of one poll, so that a connection that hangs does not stop the wait. */
 const POLL_TIMEOUT_MS = 30_000;
-/** Within one stage, progress is printed at most this often. */
+/** Within one step, progress is printed at most this often. */
 const PROGRESS_EVERY_MS = 60_000;
 const MAX_PAGE_SIZE = 100;
 
@@ -290,23 +292,29 @@ export function countsText(counts: DoctorCounts): string {
   ].join(separator);
 }
 
-/** The stages of a run, in the words of the web app (`findingText.ts`). */
-const STAGES: Record<string, string> = {
-  loading: 'Reading the ontology',
-  catalog: 'Reading the tables and columns of the source',
-  warehouse: 'Examining the source warehouse',
-  semantic_model: 'Examining the semantic model',
-  business_ontology: 'Examining the business ontology',
-  verified_queries: 'Examining the verified queries',
-  proving_relationships: 'Proving the relationships on the warehouse',
-  dry_running_metrics: 'Testing the metrics on the warehouse',
-  dry_running_verified_queries: 'Testing the verified queries on the warehouse',
-  saving: 'Saving the diagnosis',
+/** The steps of a run, in the words of the web app. */
+const STEPS: Record<string, string> = {
+  loading: 'Read the ontology',
+  catalog: 'Read the tables and columns',
+  warehouse: 'Check the warehouse',
+  semantic_model: 'Check the semantic model',
+  business_ontology: 'Check the business ontology',
+  verified_queries: 'Check the verified queries',
+  proving_relationships: 'Prove relationships',
+  dry_running_metrics: 'Dry-run metrics',
+  dry_running_verified_queries: 'Dry-run verified queries',
+  saving: 'Save the diagnosis',
 };
 
+/** The step a run is at. Undefined while it waits, and for an API that does not send steps. */
+const currentStep = (progress: DoctorProgress | null | undefined) =>
+  progress && progress.status !== 'queued' ? progress.steps?.[progress.stepIndex - 1] : undefined;
+
+/** "Step 3 of 6 · Prove relationships · 86 of 200". */
 function progressText(progress: DoctorProgress | null | undefined): string {
-  if (!progress) return '';
-  return `${STAGES[progress.stage] ?? words(progress.stage)}${progress.total > 0 ? ` ${progress.done}/${progress.total}` : ''}`;
+  const step = currentStep(progress);
+  if (!progress || !step) return '';
+  return output.stepText({ index: progress.stepIndex, count: progress.stepCount, title: STEPS[step.key] ?? words(step.key), done: step.done, total: step.total });
 }
 
 const FAILURE_REASONS: Record<string, string> = {
@@ -433,16 +441,17 @@ export async function waitForRun(ontologyId: string, runId: string, options: Wai
   }
 }
 
-/** Prints a line when the stage changes or first has a count, and then at most once a minute within the stage. */
+/** Prints a line when the step changes or first has a count, and then at most once a minute within the step. */
 function progressPrinter(): (run: DoctorRunDetail) => void {
-  let stage = '';
+  let step = '';
   let line = '';
   let printedAt = 0;
   return (run) => {
-    const nextStage = `${run.status} ${run.progress?.stage ?? ''} ${(run.progress?.total ?? 0) > 0}`;
-    const nextLine = [words(run.status), progressText(run.progress)].filter(Boolean).join(` ${GLYPHS.dot} `);
-    if (nextLine === line || (nextStage === stage && Date.now() - printedAt < PROGRESS_EVERY_MS)) return;
-    stage = nextStage;
+    const at = currentStep(run.progress);
+    const nextStep = `${run.status} ${at?.key ?? ''} ${!!at?.total}`;
+    const nextLine = progressText(run.progress) || words(run.status);
+    if (nextLine === line || (nextStep === step && Date.now() - printedAt < PROGRESS_EVERY_MS)) return;
+    step = nextStep;
     line = nextLine;
     printedAt = Date.now();
     output.dim(nextLine);
@@ -710,7 +719,7 @@ export function printStatus(overview: DoctorOverview): void {
   output.blank();
   output.keyValue('Next', overview.nextRunAt ? when(overview.nextRunAt) : 'not scheduled');
   if (live) {
-    const details = [words(live.status), progressText(live.progress), live.startedAt ? `since ${when(live.startedAt)}` : ''];
+    const details = [progressText(live.progress) || words(live.status), live.startedAt ? `since ${when(live.startedAt)}` : ''];
     output.keyValue('Now', `${tierText(live.tier)} ${live.runId} ${GLYPHS.dot} ${details.filter(Boolean).join(` ${GLYPHS.dot} `)}`);
   }
   if (previousFailure) {

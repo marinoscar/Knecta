@@ -8,7 +8,7 @@ import { Prisma } from '@prisma/client';
  * model (SMC.7) and its sources (#638) are tables too, joined by `select` or
  * `include`; a model created without sources gets one for its connection.
  * Supports the where
- * operators the service uses: equality, in, not, startsWith, contains
+ * operators the service uses: equality, in, not, lt, startsWith, contains
  * (insensitive), AND, OR and a JSON path equals.
  */
 type Row = Record<string, any>;
@@ -17,6 +17,7 @@ function matchValue(value: any, cond: any): boolean {
   if (cond === null || typeof cond !== 'object' || cond instanceof Date) return value === cond;
   if ('in' in cond) return cond.in.includes(value);
   if ('not' in cond) return value !== cond.not;
+  if ('lt' in cond) return value instanceof Date && value < cond.lt;
   if ('startsWith' in cond) return typeof value === 'string' && value.startsWith(cond.startsWith);
   if ('contains' in cond) {
     return typeof value === 'string' && (cond.mode === 'insensitive'
@@ -150,6 +151,7 @@ export function createFakePrisma() {
   const audits: Row[] = [];
   const sources: Row[] = [];
   const contextParts: Row[] = [];
+  const suggestionJobs: Row[] = [];
   const modelTable = table(models, () => ({ modelVersion: 1 }));
   const sourceTable = table(sources, () => ({ databaseName: null, connection: { name: 'Shop', dbType: 'postgresql' } }));
   /** The `contextParts` and `sources` relations of a selected model, in position order. */
@@ -184,6 +186,7 @@ export function createFakePrisma() {
     audits,
     sources,
     contextParts,
+    suggestionJobs,
     semanticModel: { ...modelTable, create: createModel, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
       contextParts,
@@ -209,15 +212,16 @@ export function createFakePrisma() {
     ),
     semanticModelSource: sourceTable,
     semanticModelRun: table(runs, () => ({})),
+    semanticModelSuggestionJob: table(suggestionJobs, () => ({ startedAt: new Date(), finishedAt: null, cancelRequestedAt: null })),
     auditEvent: table(audits, () => ({})),
     /** The one raw query of these services: the lock of a model, which reads its status (#826). */
     $queryRaw: async (_sql: unknown, id: string) => models.filter((m) => m.id === id).map((m) => ({ status: m.status ?? 'ready' })),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
-      const snapshot = [models, elements, runs, audits, contextParts, sources].map((t) => t.map((r) => ({ ...r })));
+      const snapshot = [models, elements, runs, audits, contextParts, sources, suggestionJobs].map((t) => t.map((r) => ({ ...r })));
       try {
         return await fn(fake);
       } catch (e) {
-        [models, elements, runs, audits, contextParts, sources].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        [models, elements, runs, audits, contextParts, sources, suggestionJobs].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
         throw e;
       }
     },

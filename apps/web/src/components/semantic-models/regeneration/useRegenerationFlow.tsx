@@ -1,6 +1,6 @@
 /**
  * One regeneration flow for the model page (SMQ.16): `start(target)` opens
- * the confirm dialog; confirming creates the run (`POST
+ * the confirm dialog; confirming starts the run (`POST
  * /semantic-models/:id/runs` with `If-Match`) and opens the run view; closing
  * the run view after the run ended reloads the model, and closing it before
  * shows the run's status on the page until it ends (#816). Every entry point (Datasets tab, failed
@@ -8,7 +8,7 @@
  */
 import { useCallback, useState, type ReactNode } from 'react';
 import type { SemanticModelSource } from '../../../types';
-import { createRegenerationRun, type OutstandingFailedTable, type RegenerationRequest } from '../../../services/semanticModelRegeneration';
+import { createRegenerationRun, runInProgressOf, type OutstandingFailedTable, type RegenerationRequest } from '../../../services/semanticModelRegeneration';
 import { RegenerateDialog, regenerationTitle, type RegenerationTarget } from './RegenerateDialog';
 import type { RunEnd } from '../runs/useFollowRun';
 import { RegenerationRunDialog } from './RegenerationRunDialog';
@@ -43,10 +43,19 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
 
   const confirm = useCallback(
     async (request: RegenerationRequest) => {
-      const created = await createRegenerationRun(modelId, request, modelVersion);
-      const title = target ? regenerationTitle(target, sources, failedTables) : 'Regenerating';
+      let title = target ? regenerationTitle(target, sources, failedTables) : 'Regenerating';
+      const id = await createRegenerationRun(modelId, request, modelVersion).then(
+        (created) => created.id,
+        (err: unknown) => {
+          // Another run of the model works, perhaps this one whose answer was lost: follow it
+          const live = runInProgressOf(err);
+          if (!live) throw err;
+          title = 'A regeneration that was already running';
+          return live;
+        },
+      );
       setTarget(null);
-      setRun({ id: created.id, title });
+      setRun({ id, title });
       setHidden(false);
     },
     [modelId, modelVersion, target, sources, failedTables],
