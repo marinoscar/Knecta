@@ -53,7 +53,7 @@ export interface SqlQueriesView {
   total: number;
   /** Standard message: the queries in run order (answer and combine). */
   main: SqlQueryEntry[];
-  /** Standard message: reconcile, probe and corroboration queries. */
+  /** Standard message: reconcile, probe, corroboration and exploration queries. */
   supporting: SqlQueryEntry[];
   /** Research message: the queries grouped by finding. */
   groups: SqlQueryGroup[];
@@ -74,7 +74,7 @@ export interface SqlQueryLabelContext {
   evidence?: ReceiptEvidence | null;
 }
 
-export const SUPPORTING_KINDS: ReadonlySet<ExecutedQueryKind> = new Set(['probe', 'corroboration', 'reconcile']);
+export const SUPPORTING_KINDS: ReadonlySet<ExecutedQueryKind> = new Set(['probe', 'corroboration', 'reconcile', 'exploration']);
 
 export const KIND_LABELS: Record<ExecutedQueryKind, string> = {
   answer: 'Answer',
@@ -82,6 +82,7 @@ export const KIND_LABELS: Record<ExecutedQueryKind, string> = {
   probe: 'Probe',
   corroboration: 'Corroboration',
   combine: 'Combine',
+  exploration: 'Exploration',
 };
 
 /** The origin chip; a model-written statement gets none. */
@@ -147,6 +148,8 @@ export function needsCombineNote(entry: Pick<SqlQueryEntry, 'runnableOnSource' |
 }
 
 function labelOf(q: ExecutedQuery, index: number, ctx: SqlQueryLabelContext): string {
+  // A probe says what it looked at (#860); a statement sent back has no purpose
+  if (q.kind === 'exploration') return (typeof q.purpose === 'string' && q.purpose.trim()) || 'Exploration query';
   if (q.subQuestionId) {
     const sq = ctx.subQuestions?.find((s) => s.id === q.subQuestionId);
     if (sq?.text) return sq.text;
