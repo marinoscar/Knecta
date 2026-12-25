@@ -5,7 +5,7 @@
 // the contract of that issue: every path, query name, header name and response
 // shape of them is in this file, so a change there is a change here only.
 //
-// The downloads are attachments, not the `{ data }` envelope: `download` reads
+// The downloads are attachments, not the `{ data }` envelope: `downloadAttachment` reads
 // the raw response with the web token (refreshed once on a 401).
 import { api } from './api';
 import { errorFromResponse, fetchWithSession, readBody } from './http';
@@ -14,7 +14,6 @@ import type {
   DiagnosticsFilters,
   DiagnosticsFormat,
   DiagnosticsLevel,
-  DiagnosticsListResponse,
 } from '../types/diagnostics';
 
 const enc = encodeURIComponent;
@@ -25,12 +24,13 @@ export const DIAGNOSTICS_PERMISSION = 'data_agent:diagnostics';
 /** The most answers one export holds (#518). */
 export const DIAGNOSTICS_EXPORT_MAX = 500;
 
-const TRUNCATED_HEADER = 'X-Diagnostics-Truncated';
-const COUNT_HEADER = 'X-Diagnostics-Count';
-const TOTAL_HEADER = 'X-Diagnostics-Total';
-
-/** The most rows one page of the list holds (#518). */
-export const DIAGNOSTICS_PAGE_SIZE_MAX = 100;
+/** What differs between the diagnostics downloads and those of Answers (`services/answers.ts`). */
+export interface DownloadOptions {
+  /** The start of the `-Truncated`, `-Count` and `-Total` header names. */
+  headerPrefix?: string;
+  /** What a 404 says. */
+  notFound?: string;
+}
 
 /**
  * A 429 of a diagnostics download, with the seconds of its `Retry-After`.
@@ -66,13 +66,17 @@ function retryAfterOf(value: string | null): number | null {
  * One attachment. `api.getRaw` cannot be used: it reads a failed response's
  * body and drops its headers, and the 429 message needs `Retry-After`.
  */
-async function download(endpoint: string, fallbackName: string): Promise<DiagnosticsFile> {
+export async function downloadAttachment(
+  endpoint: string,
+  fallbackName: string,
+  { headerPrefix = 'X-Diagnostics', notFound = 'Diagnostics are not available here.' }: DownloadOptions = {},
+): Promise<DiagnosticsFile> {
   const response = await fetchWithSession(api, endpoint, { method: 'GET' });
   if (response.status === 429) throw new DiagnosticsRateLimitError(retryAfterOf(response.headers.get('Retry-After')));
   if (!response.ok) {
     const error = await errorFromResponse(response, 'Download failed');
     // 404: the switch is off, or the answer or chat is unknown, not the caller's or a benchmark trial's.
-    if (response.status === 404) error.message = 'Diagnostics are not available here.';
+    if (response.status === 404) error.message = notFound;
     throw error;
   }
   const numberOf = (name: string) => {
@@ -82,13 +86,13 @@ async function download(endpoint: string, fallbackName: string): Promise<Diagnos
   return {
     blob: await readBody(() => response.blob()),
     filename: filenameOf(response.headers.get('Content-Disposition'), fallbackName),
-    truncated: response.headers.get(TRUNCATED_HEADER) === 'true',
-    count: numberOf(COUNT_HEADER),
-    total: numberOf(TOTAL_HEADER),
+    truncated: response.headers.get(`${headerPrefix}-Truncated`) === 'true',
+    count: numberOf(`${headerPrefix}-Count`),
+    total: numberOf(`${headerPrefix}-Total`),
   };
 }
 
-function filterParams(filters: DiagnosticsFilters): URLSearchParams {
+export function filterParams(filters: DiagnosticsFilters): URLSearchParams {
   const params = new URLSearchParams();
   // The API takes instants with a time zone: `from` included, `to` excluded.
   // A day picked in the browser is the whole local day, so `to` is the start of the next one.
@@ -120,7 +124,7 @@ export function downloadMessageDiagnostics(
   format: Exclude<DiagnosticsFormat, 'jsonl'>,
   level: DiagnosticsLevel,
 ): Promise<DiagnosticsFile> {
-  return download(
+  return downloadAttachment(
     `/data-agent/chats/${enc(chatId)}/messages/${enc(messageId)}/diagnostics?format=${format}&level=${level}`,
     `diagnostics-${messageId}-${level}.${format}`,
   );
@@ -128,22 +132,10 @@ export function downloadMessageDiagnostics(
 
 /** The diagnostics of every finished answer of a chat (`data_agent:read`, chat owner). */
 export function downloadChatDiagnostics(chatId: string, format: DiagnosticsFormat, level: DiagnosticsLevel): Promise<DiagnosticsFile> {
-  return download(`/data-agent/chats/${enc(chatId)}/diagnostics?format=${format}&level=${level}`, `diagnostics-chat-${chatId}-${level}.${format}`);
+  return downloadAttachment(`/data-agent/chats/${enc(chatId)}/diagnostics?format=${format}&level=${level}`, `diagnostics-chat-${chatId}-${level}.${format}`);
 }
 
 // ─── The administrator (DIAG.4, #518) ────────────────────────────────────────
-
-/** Answers of an ontology, newest first (`data_agent:diagnostics`). Never a question. */
-export function getOntologyDiagnostics(
-  ontologyId: string,
-  query: DiagnosticsFilters & { page?: number; pageSize?: number } = {},
-): Promise<DiagnosticsListResponse> {
-  const params = filterParams(query);
-  if (query.page) params.set('page', String(query.page));
-  if (query.pageSize) params.set('pageSize', String(Math.min(query.pageSize, DIAGNOSTICS_PAGE_SIZE_MAX)));
-  const qs = params.toString();
-  return api.get<DiagnosticsListResponse>(`/ontologies/${enc(ontologyId)}/diagnostics${qs ? `?${qs}` : ''}`);
-}
 
 /** The bundle of one answer of an ontology (`data_agent:diagnostics`). */
 export function downloadOntologyMessageDiagnostics(
@@ -152,7 +144,7 @@ export function downloadOntologyMessageDiagnostics(
   format: Exclude<DiagnosticsFormat, 'jsonl'>,
   level: DiagnosticsLevel,
 ): Promise<DiagnosticsFile> {
-  return download(
+  return downloadAttachment(
     `/ontologies/${enc(ontologyId)}/diagnostics/${enc(messageId)}?format=${format}&level=${level}`,
     `diagnostics-${messageId}-${level}.${format}`,
   );
@@ -168,5 +160,5 @@ export function exportOntologyDiagnostics(
   const params = filterParams(filters);
   params.set('format', format);
   params.set('level', level);
-  return download(`/ontologies/${enc(ontologyId)}/diagnostics/export?${params}`, `diagnostics-ontology-${ontologyId}-${level}.${format}`);
+  return downloadAttachment(`/ontologies/${enc(ontologyId)}/diagnostics/export?${params}`, `diagnostics-ontology-${ontologyId}-${level}.${format}`);
 }

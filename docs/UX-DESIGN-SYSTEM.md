@@ -1869,7 +1869,7 @@ Contract:
 - **Settings** are not here: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
 - Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-agents-diagnostics`.
 
-![The Diagnostics list for one ontology with filters, outcomes, signal chips and download icons, dark](ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
 
 ### 9.8 Do / Don't (all patterns)

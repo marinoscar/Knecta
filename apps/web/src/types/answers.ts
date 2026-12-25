@@ -1,0 +1,83 @@
+// The answers people got from the Data Agent, as an administrator sees them
+// (epic #971, docs/specs/ANSWERS.md). Mirrors
+// apps/api/src/data-agent/answers/answers.types.ts.
+import type { AnswerFeedbackReason } from './index';
+import type { DiagnosticsFile, DiagnosticsFilters, DiagnosticsMode, DiagnosticsOutcome, DiagnosticsRating } from './diagnostics';
+
+/** `saved`: an active verified query was saved from this answer. `matched`: the answer used one. */
+export type AnswerVerified = 'saved' | 'matched';
+
+export interface AnswerTokens {
+  prompt: number;
+  completion: number;
+  total: number;
+}
+
+/** One answer of the list. A null number, model or provider was not recorded: it is never 0. */
+export interface AnswerSummary {
+  messageId: string;
+  chatId: string;
+  userId: string;
+  /** The display name of who asked; null when the API does not know it. */
+  userName?: string | null;
+  createdAt: string;
+  /** Null when the chat has no user message before the answer. */
+  question: string | null;
+  /** The question is not the first one of its chat. */
+  followUp: boolean;
+  mode: DiagnosticsMode;
+  outcome: DiagnosticsOutcome;
+  /** The message's status (`complete`, `failed`, ...). */
+  status: string;
+  tier: string | null;
+  durationMs: number | null;
+  llmCalls: number | null;
+  tokens: AnswerTokens | null;
+  provider: string | null;
+  /** The main model of the answer. */
+  model: string | null;
+  /** Every distinct model the answer used, sorted. */
+  models: string[];
+  rating: DiagnosticsRating | null;
+  /** The reason of the newest "Not right". */
+  reason: AnswerFeedbackReason | null;
+  reviewRequested: boolean;
+  reviewOpen: boolean;
+  verified: AnswerVerified | null;
+  verifiedQueryId: string | null;
+  /** Signal codes; a code this build does not know is shown as it is. */
+  signals: string[];
+}
+
+export interface AnswersListResponse {
+  items: AnswerSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  /** Set when the history cuts the period: the first moment the list reaches back to (ANS.4). */
+  historyFrom?: string | null;
+}
+
+/** Counts of an ontology's answers in a period. */
+export interface AnswersSummary {
+  answers: number;
+  rated: number;
+  helpful: number;
+  notRight: number;
+  openReviews: number;
+  cannotAnswer: number;
+  /** Helpful answers without a verified query. */
+  toVerify: number;
+}
+
+/** The filters of the list and of its spreadsheet. Dates are local days, `YYYY-MM-DD`, both included. */
+export interface AnswersFilters extends DiagnosticsFilters {
+  verified?: 'yes' | 'no';
+  model?: string;
+}
+
+export type AnswersExportFormat = 'xlsx' | 'csv';
+
+/** A downloaded spreadsheet; the counts come from its `X-Answers-*` headers. */
+export type AnswersFile = DiagnosticsFile;

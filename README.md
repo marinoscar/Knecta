@@ -86,7 +86,7 @@ Why an ontology:
 In short: a router reads the grounded context and, for a simple question, writes the single query (2 model calls in total). Analytical questions go through a planner, SQL builder, executor and verifier. An explainer streams the answer with its caveats and lineage. The full pipeline is in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
 
 <p align="center">
-  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-admin-diagnostics-desktop-dark.png" alt="Administrator Diagnostics page listing answers with mode, outcome, duration, rating and signals, with export" width="70%"></a>
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-admin-answers-desktop-dark.png" alt="Administrator Answers page listing questions with outcome, rating, verified state, model, tokens and duration, with filters and a Download menu" width="70%"></a>
   <br>
   <sub>Diagnostics: every answer, ready to filter and export.</sub>
 </p>

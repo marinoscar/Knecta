@@ -10,7 +10,8 @@ import { FORMAT_LABELS } from './signals';
 /** The one-line warning of the "Full" level. */
 export const FULL_LEVEL_WARNING = 'A full file can hold data values. Share it only with people who may see the data.';
 
-const LEVELS: Array<{ level: DiagnosticsLevel; label: string; hint: string }> = [
+/** What a diagnostics file can hold. */
+export const LEVELS: Array<{ level: DiagnosticsLevel; label: string; hint: string }> = [
   { level: 'shareable', label: 'Safe to share', hint: 'Data values removed' },
   { level: 'full', label: 'Full', hint: 'The stored record, unchanged' },
 ];

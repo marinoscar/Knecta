@@ -1701,7 +1701,7 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 
 ### Web
 
-![The Administration Diagnostics page with an ontology selector, filters, an export button and a table of answers with their signals](../ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+![The Administration Answers page with an ontology and a period selector, four figures, filters, a Download button and a table of answers](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
 *Administration, Diagnostics. Sample data.*
 
