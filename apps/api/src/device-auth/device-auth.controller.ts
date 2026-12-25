@@ -14,12 +14,12 @@ import {
   ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
   ApiQuery,
 } from '@nestjs/swagger';
 import { DeviceAuthService } from './device-auth.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ApiSignedIn } from '../openapi/api-credentials';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 
@@ -113,7 +113,7 @@ export class DeviceAuthController {
    */
   @Get('activate')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Get device activation info',
     description:
@@ -154,7 +154,7 @@ export class DeviceAuthController {
   @Post('authorize')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Authorize or deny device',
     description:
@@ -192,7 +192,7 @@ export class DeviceAuthController {
    */
   @Get('sessions')
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'List device sessions',
     description:
@@ -241,7 +241,7 @@ export class DeviceAuthController {
   @Delete('sessions/:id')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth('JWT-auth')
+  @ApiSignedIn()
   @ApiOperation({
     summary: 'Revoke device session',
     description:

@@ -80,7 +80,7 @@ export class UsersController {
   @ApiBody({ type: CreateUserDto })
   @ApiResponse({ status: 201, description: 'The new user as a users-list row' })
   @ApiResponse({ status: 400, description: 'PASSWORD_POLICY or INVALID_ROLE' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions, or a personal access token' })
+  @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used; or insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Password sign-in is off' })
   @ApiResponse({ status: 409, description: 'USER_EXISTS' })
   async createUser(@Body() dto: CreateUserDto, @CurrentUser('id') adminUserId: string) {
@@ -100,7 +100,7 @@ export class UsersController {
   @ApiBody({ type: InviteUserDto })
   @ApiResponse({ status: 201, description: "{ id: 'invite:<allowlistId>', email, role, status: 'invited' }" })
   @ApiResponse({ status: 400, description: 'INVALID_ROLE' })
-  @ApiResponse({ status: 403, description: 'Insufficient permissions, or a personal access token' })
+  @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used; or insufficient permissions' })
   @ApiResponse({ status: 404, description: 'No single sign-on provider is configured' })
   @ApiResponse({ status: 409, description: 'USER_EXISTS' })
   async inviteUser(@Body() dto: InviteUserDto, @CurrentUser('id') adminUserId: string) {

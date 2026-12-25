@@ -31,6 +31,7 @@ import { OAuthService } from './oauth.service';
 import { OAuthGrantsService } from './oauth-grants.service';
 import { OAuthError } from './oauth-errors';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { ApiWebSession } from '../openapi/api-credentials';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { ConsentDecisionDto } from './dto/consent-decision.dto';
 import { REVOKE_BODY, TOKEN_BODY } from './oauth-openapi';
@@ -115,6 +116,7 @@ export class OAuthController {
   }
 
   @Post('requests/:id/decision')
+  @ApiWebSession()
   @Auth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

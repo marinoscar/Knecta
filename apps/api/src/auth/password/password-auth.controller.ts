@@ -1,9 +1,10 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { Public } from '../decorators/public.decorator';
 import { AllowDuringPasswordChange } from '../decorators/password-change.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
+import { ApiWebSession } from '../../openapi/api-credentials';
 import { RequestUser } from '../interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { COOKIE_OPTIONS, REFRESH_TOKEN_COOKIE, assertWebSession } from '../auth.controller';
@@ -69,7 +70,7 @@ export class PasswordAuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(PasswordEnabledGuard, JwtAuthGuard)
   @AllowDuringPasswordChange()
-  @ApiBearerAuth()
+  @ApiWebSession()
   @ApiOperation({
     summary: 'Change or set your own password',
     description:
