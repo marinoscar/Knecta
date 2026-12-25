@@ -57,7 +57,7 @@ export class TimeFlagFixService {
     const settings = await this.profileSettings();
     const ids = opts.modelId
       ? [opts.modelId]
-      : (await this.prisma.semanticModel.findMany({ select: { id: true }, orderBy: { createdAt: 'asc' } })).map((m) => m.id);
+      : (await this.prisma.semanticModel.findMany({ where: { status: { not: 'deleting' } }, select: { id: true }, orderBy: { createdAt: 'asc' } })).map((m) => m.id);
     const result: TimeFlagFixResult = { scanned: ids.length, models: [], failed: [] };
     for (const modelId of ids) {
       try {

@@ -131,6 +131,55 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID } });
     });
 
+    it('one that is being deleted: list, get, update, delete and continue', async () => {
+      const params = { id: ID };
+      const deletion = (values = {}) =>
+        heldRow('SemanticModelDeletion', {
+          semanticModelId: ID,
+          status: 'running',
+          steps: [
+            { key: 'take_out_of_use', state: 'done', done: null, total: null, errorCode: null },
+            { key: 'delete_review', state: 'running', done: 3, total: 12, errorCode: null },
+            { key: 'delete_runs', state: 'waiting', done: null, total: null, errorCode: null },
+            { key: 'delete_model', state: 'waiting', done: null, total: null, errorCode: null },
+          ],
+          errorCode: null,
+          startedByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const stopped = deletion({ status: 'stopped', errorCode: 'database_error', stoppedAt: new Date() });
+      const deleting = (row = deletion()) => ({ ...model(), status: 'deleting', deletion: row });
+      db.semanticModel.findMany.mockResolvedValue([deleting(), deleting(stopped)]);
+      db.semanticModel.count.mockResolvedValue(2);
+      const { items } = (await matches('get', '/api/semantic-models', 200)).data;
+      expect(items.map((item: any) => [item.deletion.status, item.deletion.canRetry])).toEqual([['running', false], ['stopped', true]]);
+
+      db.semanticModel.findUnique.mockResolvedValue(deleting());
+      const { data } = await matches('get', '/api/semantic-models/{id}', 200, { params });
+      expect(data.deletion).toMatchObject({ kind: 'semantic_model_deletion', stepIndex: 2, startedBy: { name: 'Lucía Herrera' } });
+      await matches('patch', '/api/semantic-models/{id}', 409, { params, body: { name: 'New' } });
+      await matches('delete', '/api/semantic-models/{id}', 409, { params });
+
+      // The answer of an update reads the model again
+      db.semanticModel.findUnique.mockResolvedValue(model());
+      db.semanticModel.update.mockResolvedValue({ ...model(), deletion: null });
+      await matches('patch', '/api/semantic-models/{id}', 200, { params, body: { name: 'New' } });
+
+      // The background work finds that it no longer holds the deletion
+      db.semanticModelDeletion.updateMany.mockResolvedValue({ count: 0 });
+      db.semanticModel.findUnique.mockResolvedValueOnce(model()).mockResolvedValue(deleting());
+      db.ontology.findMany.mockResolvedValue([]);
+      db.semanticModelRun.findFirst.mockResolvedValue(null);
+      expect((await matches('delete', '/api/semantic-models/{id}', 202, { params })).data.status).toBe('deleting');
+
+      db.semanticModelDeletion.findUnique.mockResolvedValue(stopped);
+      await matches('post', '/api/semantic-models/{id}/deletion/continue', 409, { params });
+      db.semanticModelDeletion.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+      await matches('post', '/api/semantic-models/{id}/deletion/continue', 202, { params });
+      db.semanticModelDeletion.findUnique.mockResolvedValue(null);
+      await matches('post', '/api/semantic-models/{id}/deletion/continue', 404, { params });
+    });
+
     it('runs of a model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(model());
       db.semanticModelSource.findMany.mockResolvedValue([source()]);

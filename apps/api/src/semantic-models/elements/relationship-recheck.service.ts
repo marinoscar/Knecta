@@ -13,6 +13,7 @@ import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
 import { commitWithinBudget } from '../../common/request-budget';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 
@@ -59,9 +60,10 @@ export class RelationshipRecheckService {
     }
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
     if (row.kind !== 'relationship') {
@@ -106,6 +108,7 @@ export class RelationshipRecheckService {
 
     // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
     const newVersion = await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: expectedVersion },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },

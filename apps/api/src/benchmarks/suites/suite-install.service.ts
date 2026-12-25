@@ -38,7 +38,10 @@ import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
 import { addModelSources, clearModelSources, modelSourcesOf, newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
-import { assertSemanticModelNotInUse, removeSemanticModel } from '../../semantic-models/semantic-model-removal';
+import { lockModelUnlessDeleting } from '../../semantic-models/deletion/model-deletion-guard';
+import { SemanticModelDeletionService } from '../../semantic-models/deletion/semantic-model-deletion.service';
+import { BULK_TRANSACTION_OPTIONS } from '../../semantic-models/elements/element-batch';
+import { assertNoLiveRun, assertSemanticModelNotInUse } from '../../semantic-models/semantic-model-removal';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
@@ -100,6 +103,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   private readonly jobs = new Map<string, Promise<void>>();
   /** Poll interval of the value index wait (tests shorten it). */
   pollMs = 500;
+  private readonly modelDeletions: SemanticModelDeletionService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -112,7 +116,10 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     private readonly embeddings: EmbeddingService,
     private readonly moduleRef: ModuleRef,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
-  ) {}
+    @Optional() modelDeletions?: SemanticModelDeletionService,
+  ) {
+    this.modelDeletions = modelDeletions ?? new SemanticModelDeletionService(prisma);
+  }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -362,7 +369,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       await this.ontologies.deleteAndWait(row.ontologyId, user.id);
     }
     if (row.semanticModelId) {
-      await removeSemanticModel(this.prisma, row.semanticModelId);
+      await this.modelDeletions.removeSemanticModelAndWait(row.semanticModelId, user.id);
     }
     if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
       await this.connections.delete(row.connectionId, user.id);
@@ -511,19 +518,22 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     // Stored as a conforming Ossie document (SMQ.4); the hash and the
     // factory comparison do not see the normalization.
     const checked = this.checkGold(manifest.key, gold);
-    const previous = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
-    await this.prisma.semanticModel.update({
-      where: { id: semanticModelId },
-      data: {
-        model: checked.document as any,
-        status: 'ready',
-        description: gold.semantic_model[0].description,
-        ...stats,
-        ...ossieSpecColumns(checked),
-      },
-    });
-    // SMQ.5: element rows follow the stored document
-    await syncElements(this.prisma, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
+    await this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
+      const previous = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
+      await tx.semanticModel.update({
+        where: { id: semanticModelId },
+        data: {
+          model: checked.document as any,
+          status: 'ready',
+          description: gold.semantic_model[0].description,
+          ...stats,
+          ...ossieSpecColumns(checked),
+        },
+      });
+      // SMQ.5: element rows follow the stored document
+      await syncElements(tx, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
+    }, BULK_TRANSACTION_OPTIONS);
 
     // Data from the pack, grants again (the tables are new)
     const dataFingerprint = await this.reloadParts(suite, row);
@@ -697,6 +707,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       const existing = await this.prisma.semanticModel.findUnique({ where: { id: row.semanticModelId }, select: { id: true, model: true } });
       if (existing) {
         await this.prisma.$transaction(async (tx) => {
+          await lockModelUnlessDeleting(tx, existing.id);
           await tx.semanticModel.update({ where: { id: existing.id }, data });
           if (keyed.length > 0) {
             await clearModelSources(tx, existing.id);
@@ -704,8 +715,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
           } else {
             await setFirstSource(tx, existing.id, { connectionId, databaseName });
           }
-        });
-        await syncElements(this.prisma, existing.id, existing.model, checked.document, { origin: 'imported' });
+          await syncElements(tx, existing.id, existing.model, checked.document, { origin: 'imported' });
+        }, BULK_TRANSACTION_OPTIONS);
         return existing.id;
       }
     }
@@ -879,13 +890,19 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       await this.ontologies.deleteAndWait(ontologyId, userId);
     }
     if (semanticModelId) {
-      await removeSemanticModel(this.prisma, semanticModelId);
+      await this.modelDeletions.removeSemanticModelAndWait(semanticModelId, userId);
     }
   }
 
-  /** 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on a model of the suite (#746): checked before anything is removed. */
+  /**
+   * 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on a model
+   * of the suite (#746), and `RUN_IN_PROGRESS` while a run of it is live (#826):
+   * checked before anything is removed.
+   */
   private async assertOnlyOwnOntology(semanticModelId: string | null, ontologyId: string | null): Promise<void> {
-    if (semanticModelId) await assertSemanticModelNotInUse(this.prisma, semanticModelId, ontologyId ? [ontologyId] : []);
+    if (!semanticModelId) return;
+    await assertSemanticModelNotInUse(this.prisma, semanticModelId, ontologyId ? [ontologyId] : []);
+    await assertNoLiveRun(this.prisma, semanticModelId);
   }
 
   /** 409 while the generated variant is being generated: the data and connection must stay. */

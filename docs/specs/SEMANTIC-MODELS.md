@@ -164,6 +164,7 @@ enum SemanticModelStatus {
   generating
   ready
   failed
+  deleting
 }
 
 model SemanticModel {
@@ -1026,19 +1027,39 @@ PATCH /api/semantic-models/:id
 
 ```http
 DELETE /api/semantic-models/:id
+POST   /api/semantic-models/:id/deletion/continue
 ```
 
 **Permission:** `semantic_models:delete`
 
-**Response (204):** No content (success)
+A model is deleted in the background (`semantic-models/deletion/`, #826). The request sets the status to `deleting`, records the deletion in `semantic_model_deletions` and answers **202** with the model and its `deletion`. The list and detail carry `deletion` (null unless `deleting`); `GET /:id` answers 404 once the model is gone. It cannot be cancelled or undone.
 
-**Response (404):** Model not found
+**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details.ontologies: [{ id, name }]`; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
 
-**Response (409):** code `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`. Nothing is deleted. The check and the delete hold the lock of the model's row, and `ontologies.semantic_model_id` is `ON DELETE RESTRICT` (#746). Delete the ontologies first (the web lists them as links).
+**Steps**, in order. Each deletes what is there now, in batches, one transaction per batch, so it can run again safely.
 
-**Side Effects:**
-- Its runs stay, without a model (`SetNull`); its review state and generation context go with it
-- Creates audit event
+| Step | Deletes |
+|---|---|
+| `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
+| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
+| `delete_model` | Context parts, then the model row, with its sources, its synonym suggestion jobs and the deletion record |
+
+Unlike before, **the runs of a model and their traces are deleted with it**.
+
+**Locks.** Every write of a model, its elements, context or runs, and the creation of an ontology on it, first locks the model's row and refuses a `deleting` model (`deletion/model-deletion-guard.ts`), and the request takes the same row before its checks, so a write either commits first and is deleted, or is refused.
+
+**Synonym suggestions that are being made** (#827) do not refuse a deletion. The request asks their jobs to stop: each ends as `cancelled` before its next model call, or simply goes with the model when that is gone first. No new job starts on a `deleting` model.
+
+**Other writers** answer 409 `SEMANTIC_MODEL_DELETING`: update, import, validating the stored model, context, elements and their checks, domains, suggestions, drafts, dataset query test and draft, regeneration, and `POST /api/ontologies` on the model. Reads still answer, and the model's name is free for a new model. The `backfill-extensions` and `fix-time-flags` maintenance runs skip it, and Home does not count it. Its connections stay in use until it is gone.
+
+**Stopped and continue.** A step that fails for a passing reason is tried 3 times (waits of 2 s and 8 s). After that, or on another failure, the deletion is `stopped` (`errorCode` `database_error` or `internal`) and the model stays `deleting`. `POST .../deletion/continue` (202, the model with its `deletion`) goes on at the first step that is not done; 404 without a deletion, 409 `DELETION_RUNNING` while it runs.
+
+**Take-over.** A deletion whose API process ended is resumed by any API process: at once after a clean shutdown, else after 2 minutes without a heartbeat, checked at start-up and every 30 seconds. A stopped one waits for a person.
+
+**Benchmark suites** delete their own models through the same service and wait for the end (`removeSemanticModelAndWait`); 503 `SEMANTIC_MODEL_DELETION_STOPPED` when it stops.
+
+**Audit:** `semantic_model.deletion_started`, `_stopped` (step and code), `_continued` (step) and `semantic_model.deleted` (name and counts per step).
 
 ---
 
@@ -2995,7 +3016,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **Cancel:** the job ends as `cancelled`; answered batches stay in `result`, and the fields of the others are in neither list. 409 `SUGGESTIONS_NOT_RUNNING` once ended.
 - **Restart:** a job whose process stopped is ended as `failed` with `interrupted` (`cancelled` when a cancel was waiting), with its answered batches. It is not resumed: asking again would spend the tokens again.
 - **Failures:** `suggestions_failed` (every batch failed), `llm_timeout` (every batch took too long), `context_exceeds_model_window` (the provider refused the prompt), `internal`, `interrupted`.
-- **Kept 24 hours** after it ends: an hourly task (`synonym-job-retention`) then deletes the job and its suggestions. Deleting the model or the user deletes their jobs.
+- **Kept 24 hours** after it ends: an hourly task (`synonym-job-retention`) then deletes the job and its suggestions. Deleting the model or the user deletes their jobs; the deletion of a model asks a running one to stop first.
 - **Errors of the job routes:** 404 `SUGGESTIONS_NOT_FOUND` for no such job, or one that is not the caller's to read.
 
 **Suggesting** (`SuggestionsService.runBulk`):
@@ -3146,7 +3167,7 @@ File: `apps/web/src/pages/SemanticModelsPage.tsx`
 - Models columns: Name (with description), Connection, Database, Status, Tables, Fields, Updated, Actions
 - Search by name or description, and a status filter
 - Pagination
-- Action buttons: View, Export YAML (ready models), Delete (needs `semantic_models:delete`)
+- Action buttons: View, Export YAML (ready models), Delete (needs `semantic_models:delete`; see [Deleting a semantic model in the web](#deleting-a-semantic-model-in-the-web-826))
 - "New semantic model" button (permission-aware)
 
 **State Management:**
@@ -3159,7 +3180,7 @@ const {
   isLoading,
   error,
   fetchModels,
-  deleteModel,
+  replaceModel,
   exportYaml,
 } = useSemanticModels(); // also totalPages
 ```
@@ -3295,7 +3316,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version, and under them a **Source:** or **Sources:** line with each connection's name and type. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version, and under them a **Source:** or **Sources:** line with each connection's name and type. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). While the model is being deleted the page shows only its [deletion card](#deleting-a-semantic-model-in-the-web-826). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
@@ -3435,6 +3456,16 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
 
+#### Deleting a semantic model in the web (#826)
+
+`useDeleteSemanticModel` (`apps/web/src/hooks/`) holds the confirmation, the request (`deleteSemanticModel`) and the refusals for both the list and the model's page; the words are in `components/semantic-models/deletion/deletionText.ts`.
+
+- **Start.** **Delete** (`semantic_models:delete`) asks first. The API answers with the model in `deleting`, which the screen shows at once.
+- **Refused.** `SEMANTIC_MODEL_IN_USE` opens a dialog that names the ontologies (links with `ontologies:read`). A live run, a deletion that runs already and a model that is gone each have their own message, and the screen reads the API again.
+- **List.** The status column shows the step and the percentage, or that the deletion stopped; the only action of the row is **See progress**. The list is refreshed silently every 3 seconds, every 15 when all that is left is a stopped deletion. A row that is missing afterwards is asked for by its id (`useFinishedDeletions`): only a 404 counts as deleted and gives the message.
+- **Model's page.** Only `SemanticModelDeletionCard`: the four steps, who started it and when, and `ConnectionNotice` while Knecta cannot be reached. The page can be left. When the model is gone, the page goes back to the list, which says that it was deleted.
+- **Stopped.** The card gives the reason in words. **Continue deleting** needs `semantic_models:delete`; others are told to ask someone who has it. If someone else continued it first, the page says so and follows it.
+
 ### Web: suggestions, context, bulk synonyms and Accept all (SMS.3, SMS.4, #466)
 
 How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides/SEMANTIC-MODEL-REVIEW.md). Design mocks: [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md). Components are in `apps/web/src/components/semantic-models/` (`suggestions/`, `context/`, `review/`); API calls in `services/semanticModelSuggestions.ts`, `semanticModelBulkSynonyms.ts` and `semanticModelElements.ts`.
@@ -3475,12 +3506,12 @@ const [error, setError] = useState<string | null>(null);
 
 **Methods:**
 ```typescript
-fetchModels({ page?, pageSize?, search?, status?, connectionId?, sortBy?, sortOrder? })
-deleteModel(id: string)
+fetchModels({ page?, pageSize?, search?, status?, connectionId?, sortBy?, sortOrder? }, { silent? })
+replaceModel(updated: SemanticModel)
 exportYaml(id: string) → string
 ```
 
-`deleteModel` refreshes the list. Runs are read and cancelled through `services/semanticModelRuns.ts` and `services/api.ts`, not through this hook.
+`fetchModels` with `silent` keeps the rows on screen and rejects when it fails; the list uses it to follow a deletion. `replaceModel` puts a model the API returned in place in the list. A model is deleted through `useDeleteSemanticModel`, not through this hook. Runs are read and cancelled through `services/semanticModelRuns.ts` and `services/api.ts`, not through this hook.
 
 ---
 
@@ -4079,9 +4110,9 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 **DELETE /api/semantic-models/:id**
 - ✅ 401 if not authenticated
 - ✅ 403 for viewer
-- ✅ 204 on success
+- ✅ 202 with the model in `deleting`
 - ✅ 404 for non-existent
-- ✅ Cascades to runs (sets semanticModelId to null)
+- ✅ The deletion removes the model's runs and their traces
 
 **GET /api/semantic-models/:id/yaml**
 - ✅ 401 if not authenticated
@@ -4286,7 +4317,7 @@ File: `apps/web/src/__tests__/pages/SemanticModelsPage.test.tsx`
 - ✅ Opens detail page on View click
 - ✅ Downloads YAML on Export click
 - ✅ Shows confirmation dialog on Delete click
-- ✅ Calls deleteModel API on confirm
+- ✅ Calls `deleteSemanticModel` on confirm
 
 **Error Handling**
 - ✅ Displays error message when fetch fails

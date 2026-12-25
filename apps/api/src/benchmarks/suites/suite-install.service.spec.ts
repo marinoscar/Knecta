@@ -114,6 +114,7 @@ describe('SuiteInstallService', () => {
           findMany: jest.fn(async ({ where }: any) => (where.semanticModelId === modelInUse ? [other] : [])),
         },
         semanticModel: { delete: jest.fn() },
+        semanticModelRun: { findFirst: jest.fn().mockResolvedValue(null) },
         $transaction: jest.fn(),
       };
       const connections = { assertNotInUse: jest.fn(), delete: jest.fn() };
@@ -182,7 +183,9 @@ describe('SuiteInstallService', () => {
       connectionId: 'c',
     };
     const update = jest.fn().mockResolvedValue(row);
-    const prisma = {
+    const prisma: any = {
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn((work: any) => work(prisma)),
       benchmarkSuiteInstall: {
         findUnique: jest.fn().mockResolvedValue(row),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -260,12 +263,12 @@ describe('SuiteInstallService', () => {
           create: jest.fn(async ({ data }: any) => (sources.push(...data.sources.create), { id: 'model' })),
           findUnique: jest.fn(async () => ({ id: 'model', model: {}, modelVersion: version })),
           update: jest.fn(),
-          delete: jest.fn(async () => void calls.push('delete model')),
         },
         semanticModelSource,
         semanticModelElement: { findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
         ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })), findMany: jest.fn(async () => []) },
-        $executeRaw: jest.fn(),
+        semanticModelRun: { findFirst: jest.fn(async () => null) },
+        $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
         $transaction: jest.fn(async (fn: any) => fn(prisma)),
       };
       const recheck = {
@@ -293,7 +296,7 @@ describe('SuiteInstallService', () => {
       const ontologies = { rebuild: jest.fn(async () => ({ status: 'ready' })), deleteAndWait: jest.fn() };
       const service = new SuiteInstallService(prisma, { get: jest.fn() } as any, new SuiteRegistry(), connectionsService as any, ontologies as any, {} as any, {} as any, { getProvider: () => ({}) } as any, {
         get: () => recheck,
-      } as any);
+      } as any, undefined, { removeSemanticModelAndWait: async () => void calls.push('delete model') } as any);
       const internals = service as any;
       jest.spyOn(internals, 'database').mockImplementation((...args: unknown[]) => {
         const name = (args[0] as string | undefined) ?? suiteDatabaseName('bench', args[1] as any);

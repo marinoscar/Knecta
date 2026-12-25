@@ -4,28 +4,14 @@
  * verified queries, value index rows, Doctor history and chats: it deletes, and
  * creates or changes nothing (test/architecture/ontology-deletion.spec.ts).
  */
+import { countRows, DELETE_BATCH_ROWS, deleteRows, type DeleteHooks, type RowTable } from '../../common/jobs/row-batches';
 import type { PrismaService } from '../../prisma/prisma.service';
 
-/** Rows per transaction. */
-export const DELETE_BATCH_ROWS = 1000;
 /** Traces hold whole prompts, messages whole answers: fewer per transaction. */
 export const TRACE_BATCH_ROWS = 200;
 export const MESSAGE_BATCH_ROWS = 200;
 /** Chats per transaction. */
 export const CHAT_BATCH = 10;
-
-/** What the caller does around a batch. */
-export interface DeleteHooks {
-  /** Before every batch; throws when the deletion is no longer this worker's. */
-  beforeBatch: () => Promise<void>;
-  onProgress: (deleted: number) => void;
-}
-
-interface RowTable {
-  count(prisma: PrismaService, ontologyId: string): Promise<number>;
-  ids(prisma: PrismaService, ontologyId: string): Promise<{ id: string }[]>;
-  remove(prisma: PrismaService, id: { in: string[] }): Promise<{ count: number }>;
-}
 
 const page = (ontologyId: string) => ({ where: { ontologyId }, select: { id: true }, take: DELETE_BATCH_ROWS }) as const;
 
@@ -77,30 +63,13 @@ const REST: readonly RowTable[] = [
   },
 ];
 
-const sumOf = async (tables: readonly RowTable[], prisma: PrismaService, ontologyId: string): Promise<number> => {
-  let sum = 0;
-  for (const table of tables) sum += await table.count(prisma, ontologyId);
-  return sum;
-};
-
-async function removeAll(tables: readonly RowTable[], prisma: PrismaService, ontologyId: string, hooks: DeleteHooks): Promise<void> {
-  for (const table of tables) {
-    for (;;) {
-      await hooks.beforeBatch();
-      const rows = await table.ids(prisma, ontologyId);
-      if (rows.length === 0) break;
-      hooks.onProgress((await table.remove(prisma, { in: rows.map((r) => r.id) })).count);
-    }
-  }
-}
-
-export const countGlossaryRows = (prisma: PrismaService, ontologyId: string) => sumOf(GLOSSARY, prisma, ontologyId);
+export const countGlossaryRows = (prisma: PrismaService, ontologyId: string) => countRows(GLOSSARY, prisma, ontologyId);
 export const countChats = (prisma: PrismaService, ontologyId: string) => prisma.dataChat.count({ where: { ontologyId } });
-export const countRestRows = (prisma: PrismaService, ontologyId: string) => sumOf(REST, prisma, ontologyId);
+export const countRestRows = (prisma: PrismaService, ontologyId: string) => countRows(REST, prisma, ontologyId);
 
 export const deleteGlossaryRows = (prisma: PrismaService, ontologyId: string, hooks: DeleteHooks) =>
-  removeAll(GLOSSARY, prisma, ontologyId, hooks);
-export const deleteRestRows = (prisma: PrismaService, ontologyId: string, hooks: DeleteHooks) => removeAll(REST, prisma, ontologyId, hooks);
+  deleteRows(GLOSSARY, prisma, ontologyId, hooks);
+export const deleteRestRows = (prisma: PrismaService, ontologyId: string, hooks: DeleteHooks) => deleteRows(REST, prisma, ontologyId, hooks);
 
 /**
  * Every chat, benchmark trial chats included, a few per transaction. The

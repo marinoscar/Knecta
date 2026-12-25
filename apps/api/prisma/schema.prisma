@@ -80,6 +80,7 @@ model User {
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
+  startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
   startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
 
   @@map("users")
@@ -504,6 +505,7 @@ enum SemanticModelStatus {
   generating
   ready
   failed
+  deleting
 }
 
 enum SemanticContextPartKind {
@@ -679,6 +681,7 @@ model SemanticModel {
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   contextParts  SemanticModelContextPart[]
+  deletion      SemanticModelDeletion?
   suggestionJobs SemanticModelSuggestionJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
@@ -690,6 +693,34 @@ model SemanticModel {
   @@index([generationContextCreatedById])
   @@index([generationContextUpdatedById])
   @@map("semantic_models")
+}
+
+enum SemanticModelDeletionStatus {
+  running
+  stopped
+}
+
+// #826: the deletion of a model in progress; the row goes with the model
+model SemanticModelDeletion {
+  semanticModelId String                      @id @map("semantic_model_id") @db.Uuid
+  status          SemanticModelDeletionStatus @default(running)
+  // Four entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json                        @db.JsonB
+  attempt         Int                         @default(1)
+  // Code of the failure that stopped it
+  errorCode       String?                     @map("error_code") @db.VarChar(40)
+  heartbeatAt     DateTime                    @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the deletion; a takeover is a conditional update
+  claimToken      String?                     @map("claim_token") @db.Uuid
+  startedByUserId String?                     @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime                    @default(now()) @map("started_at") @db.Timestamptz
+  stoppedAt       DateTime?                   @map("stopped_at") @db.Timestamptz
+  updatedAt       DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  startedByUser User?         @relation("UserSemanticModelDeletions", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("semantic_model_deletions")
 }
 
 // SMC.7: the generation context of a model as ordered parts, with no length limit.
