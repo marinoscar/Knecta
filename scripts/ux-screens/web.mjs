@@ -882,7 +882,8 @@ const SM_LIVE_RUN = smRun('r-live', 3, {
 });
 const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
 // #641: the catalog of the wizard's table step (docs/ux/mocks/semantic-model-connections/01-choose-tables.png):
-// five connections, their databases and schemas, and the tables of a few of them.
+// six connections, their databases and schemas, and the tables of a few of them. One (#896) has a saved
+// database and its login reads more, for the Databases screen.
 const catConnection = (id, name, dbType, databaseName, extra = {}) => ({ id, name, dbType, kind: dbType === 's3' ? 'files' : 'warehouse', databaseName, capabilities: { discovery: true }, lastTestedAt: ago(42), ...extra });
 const CAT_CONNECTIONS = [
   catConnection('w-1', 'Ventas Warehouse', 'snowflake', null),
@@ -890,12 +891,18 @@ const CAT_CONNECTIONS = [
   catConnection('w-3', 'Lago de datos', 's3', 'ventas-raw'),
   catConnection('w-4', 'Finanzas', 'sqlserver', null),
   catConnection('w-5', 'Lakehouse', 'databricks', null, { capabilities: { discovery: false } }),
+  catConnection('w-6', 'Servidor Central', 'postgresql', 'produccion'),
 ];
 const CAT_TREE = {
   'w-1': { ANALYTICS: { FINANCE: 61, MARKETING: 313, SALES: 38 }, RAW: { LANDING: 655 } },
   'w-2': { crm: { public: 88 }, erp: { audit: 52, public: 143 }, reporting: { public: 41 } },
   'w-3': { 'ventas-raw': { _root: 4, pedidos: 9 } },
   'w-4': { gl: { dbo: 197 } },
+  'w-6': {
+    ...Object.fromEntries(['analitica', 'catalogo', 'clientes', 'compras', 'facturacion', 'inventario', 'logistica', 'mantenimiento', 'nomina', 'produccion', 'reportes', 'seguridad'].map((name) => [name, { public: 12 }])),
+    produccion: { public: 2 },
+    ventas: { comercial: 9, finanzas: 12, public: 3 },
+  },
 };
 const catTable = (connectionId, database, schema, name, type, rowCountEstimate, columnCount, comment) => ({
   connectionId, connectionName: CAT_CONNECTIONS.find((c) => c.id === connectionId).name, dbType: CAT_CONNECTIONS.find((c) => c.id === connectionId).dbType,
@@ -909,6 +916,13 @@ const CAT_TABLES = [
   catTable('w-2', 'erp', 'public', 'order_status_history', 'table', 2_140_880, 7),
   catTable('w-2', 'erp', 'public', 'purchase_orders', 'table', 312_440, 31, 'Orders placed with suppliers'),
   catTable('w-3', 'ventas-raw', 'pedidos', 'orders_2025', 'files', null, 22),
+  ...[['clientes', 9_420, 14, 'Una fila por cliente'], ['clientes_contactos', 15_310, 7], ['devoluciones', 2_204, 9], ['pedidos', 184_220, 16, 'Pedidos confirmados de tiendas y web'],
+    ['pedidos_detalle', 702_118, 8, 'Productos y cantidades de cada pedido'], ['productos', 3_420, 21], ['promociones', 310, 11], ['vendedores', 86, 6]]
+    .map(([name, rows, cols, comment]) => catTable('w-6', 'ventas', 'comercial', name, 'table', rows, cols, comment)),
+  catTable('w-6', 'ventas', 'comercial', 'v_resumen_pedidos', 'view', null, 12, 'Pedidos con cliente, vendedor y total'),
+  catTable('w-6', 'ventas', 'finanzas', 'facturas_pedido', 'table', 180_455, 13),
+  catTable('w-6', 'ventas', 'public', 'pedidos_historico', 'table', 1_930_004, 15),
+  catTable('w-6', 'produccion', 'public', 'ordenes_produccion', 'table', 48_210, 19),
   ...['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES'].map((name, i) => catTable('w-1', 'ANALYTICS', 'SALES', name, 'table', [92_410, 12, 3_420, 310, 9, 214][i], [28, 6, 21, 11, 5, 14][i])),
 ];
 const CAT_COLUMNS = [['ORDER_ID', 'NUMBER(38,0)', 'Order number', true], ['CUSTOMER_ID', 'NUMBER(38,0)', 'Customer who placed the order'], ['STORE_ID', 'NUMBER(38,0)', null], ['ORDERED_AT', 'TIMESTAMP_NTZ', 'When the order was confirmed'], ['STATUS', 'VARCHAR(20)', 'Confirmed, shipped, delivered or cancelled'], ['TOTAL_AMOUNT', 'NUMBER(14,2)', 'Total with tax, in US dollars']]
@@ -916,14 +930,23 @@ const CAT_COLUMNS = [['ORDER_ID', 'NUMBER(38,0)', 'Order number', true], ['CUSTO
 function catalogTables(q) {
   const ids = q.getAll('connectionIds');
   const word = (q.get('q') ?? '').toLowerCase();
-  const items = CAT_TABLES.filter((t) => ids.includes(t.connectionId) && t.name.toLowerCase().includes(word) && ['database', 'schema', 'type'].every((k) => !q.get(k) || t[k] === q.get(k)));
+  const saved = (id) => CAT_CONNECTIONS.find((c) => c.id === id).databaseName;
+  const items = CAT_TABLES.filter((t) => ids.includes(t.connectionId) && t.name.toLowerCase().includes(word) && ['database', 'schema', 'type'].every((k) => !q.get(k) || t[k] === q.get(k))
+    && (q.get('database') || !saved(t.connectionId) || t.database === saved(t.connectionId)))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return { items, total: items.length, page: 1, pageSize: 50, partial: [] };
 }
 function catalogTree(id, q) {
   const tree = CAT_TREE[id] ?? {};
   const database = q.get('database');
-  return database ? { database, schemas: Object.entries(tree[database] ?? {}).map(([name, tableCount]) => ({ name, tableCount })) } : { databases: Object.keys(tree).map((name) => ({ name })) };
+  if (database) return { database, schemas: Object.entries(tree[database] ?? {}).map(([name, tableCount]) => ({ name, tableCount })) };
+  const saved = CAT_CONNECTIONS.find((c) => c.id === id)?.databaseName;
+  return { databases: Object.keys(tree).sort().map((name) => (name === saved ? { name, default: true } : { name })), listing: { status: 'complete' } };
 }
+/** The columns of a table: those of the Spanish tables of Servidor Central, else the sales orders'. */
+const CAT_COLUMNS_ES = [['id', 'bigint', 'Numero del pedido', true], ['cliente_id', 'bigint', 'Cliente que hizo el pedido'], ['vendedor_id', 'integer', null], ['fecha', 'timestamp', 'Cuando se confirmo el pedido'], ['estado', 'varchar(20)', 'Confirmado, enviado, entregado o anulado'], ['total', 'numeric(14,2)', 'Total con impuestos, en dolares']]
+  .map(([name, nativeType, comment, isPrimaryKey = false], i) => ({ name, dataType: nativeType, nativeType, isNullable: i > 1, isPrimaryKey, ...(comment ? { comment } : {}) }));
+const catalogColumns = (q) => (q.get('connectionId') === 'w-6' ? CAT_COLUMNS_ES : CAT_COLUMNS);
 // The run view (AgentLog) of a new run: still going, so Cancel shows.
 const RUN_STREAM_EVENTS = [
   { type: 'run_start' },
@@ -2167,6 +2190,38 @@ async function wizardToTables(p) {
   await p.waitForTimeout(500);
 }
 
+/** #896: tables of Servidor Central, on a database that is not the saved one. */
+const SERVIDOR_TABLES = ['clientes', 'pedidos', 'pedidos_detalle', 'productos'];
+async function wizardServidor(p, tables = SERVIDOR_TABLES) {
+  await wizardPick(p, 'Servidor Central', 'ventas', 'comercial', tables);
+}
+/** #896: two sources chosen, on the tables of the second. */
+async function wizardTwoSources(p) {
+  await wizardPick(p, 'Operaciones', 'erp', 'public', ['purchase_orders', 'order_status_history']);
+  await wizardToSources(p);
+  // Few enough that the desktop panel fits the window with its notice.
+  await wizardServidor(p, ['clientes', 'pedidos']);
+}
+const scrollTop = async (p) => { await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(500); };
+
+/** #896: fills the New connection page and tests it. */
+async function fillNewConnection(p) {
+  await p.getByRole('textbox', { name: /^Connection Name/ }).fill('Sucursales Guanacaste');
+  await p.getByRole('textbox', { name: 'Description' }).fill('Ventas de las sucursales, solo lectura');
+  await p.getByRole('textbox', { name: /^Host/ }).fill('db.ejemplo.test');
+  await p.getByRole('textbox', { name: /^Database Name/ }).fill('sucursales');
+  await p.getByRole('textbox', { name: /^Username/ }).fill('lectura_valeria');
+  await p.getByLabel(/^Password/).fill('solo-un-ejemplo');
+  await p.getByRole('button', { name: 'Test connection' }).click();
+  await p.getByText(/^Connection successful/).waitFor();
+  await p.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
+  await p.waitForTimeout(500);
+}
+const testConnectionOk = (method, path) => (method === 'POST' && /\/connections\/test$/.test(path.split('?')[0]) ? { success: true, message: 'Connection successful', latencyMs: 84 } : undefined);
+/** Step 1's screens are taken at the tablet the owner used (#890), not the 768px one of other shots. */
+const WIZARD_SIZES = { tablet: { width: 900, height: 1180 } };
+const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
+
 /** #643: a text of so many words, as a glossary file would hold. */
 const contextWords = (count) => Array.from({ length: Math.ceil(count / 8) }, (_, i) => `- Termino ${i + 1}: lo que significa en ventas`).join('\n').split(/(?<=\s)/).slice(0, count).join('');
 const CONTEXT_FILES = [
@@ -2451,7 +2506,7 @@ function respond(method, path) {
     [/^\/catalog\/connections$/, () => CAT_CONNECTIONS],
     [/^\/catalog\/connections\/([^/]+)\/tree$/, (m) => catalogTree(m[1], q)],
     [/^\/catalog\/tables$/, () => catalogTables(q)],
-    [/^\/catalog\/tables\/columns$/, () => CAT_COLUMNS],
+    [/^\/catalog\/tables\/columns$/, () => catalogColumns(q)],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
@@ -2647,21 +2702,49 @@ const SHOTS = [
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  // #641: the wizard. Choose tables (mock 01) over several connections, the sources and the selection on a phone, the columns of a table, then name and context.
-  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToTables },
-  { name: 'semantic-model-wizard-browse', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await wizardToSources(p); await p.waitForTimeout(400); } },
-  { name: 'semantic-model-wizard-selected', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await wizardReview(p); await p.waitForTimeout(400); } },
-  { name: 'semantic-model-wizard-columns', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('button', { name: 'Show the columns of ORDERS', exact: true }).click(); await p.getByText('ORDERED_AT').waitFor(); await p.waitForTimeout(500); } },
-  // A connection that was never tested answers in part.
-  {
-    name: 'semantic-model-wizard-partial', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000,
-    mock: (method, pathname) => (pathname.endsWith('/catalog/tables') ? { status: 200, json: { data: { ...catalogTables(new URLSearchParams('q=order&connectionIds=w-1')), partial: [{ connectionId: 'w-1', reason: 'timeout' }] } } }
-      : pathname.endsWith('/catalog/connections') ? { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } } : undefined),
-    action: async (p) => {
-      await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', 'SALES', ['ORDERS', 'ORDER_LINES']);
-      await p.waitForTimeout(600);
+  // #896: step 1 of the wizard (epic #890): sources, databases, tables, search, the selection, find, problems, a table's columns.
+  // Viewport captures: a taller window would move the sticky bar from where a person sees it.
+  wizardShot('semantic-model-wizard-sources', {}),
+  wizardShot('semantic-model-wizard-databases', { action: async (p) => { await p.getByRole('button', { name: /^Servidor Central, / }).click(); await p.getByRole('button', { name: /^produccion, default/ }).waitFor(); await scrollTop(p); } }),
+  wizardShot('semantic-model-wizard-tables', { action: async (p) => { await wizardServidor(p); await scrollTop(p); } }),
+  wizardShot('semantic-model-wizard-search', { action: async (p) => { await wizardServidor(p); await p.getByRole('textbox', { name: 'Search tables in this database' }).fill('pedido'); await p.getByText(/^\d+ matches/).waitFor(); await scrollTop(p); } }),
+  // From 1200px the selection is the panel beside the screens; below it, the sheet the bar opens.
+  wizardShot('semantic-model-wizard-selection', { action: async (p, vp) => { await wizardTwoSources(p); await scrollTop(p); if (vp !== 'desktop') { await wizardReview(p); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(600); } } }),
+  wizardShot('semantic-model-wizard-find', { action: async (p) => {
+    const box = p.getByRole('searchbox', { name: 'Or find a table by name in every source' });
+    await box.fill('order');
+    await p.getByRole('list', { name: 'Tables found' }).waitFor();
+    for (const t of [/^Select ORDERS, /, /^Select purchase_orders, /]) await p.getByRole('checkbox', { name: t }).check();
+    await box.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 130));
+    await p.waitForTimeout(500);
+  } }),
+  // A failed test, a type Knecta cannot list (greyed) and a connection that could not be read, each on its card.
+  wizardShot('semantic-model-wizard-problems', {
+    mock: (method, pathname) => {
+      if (pathname.endsWith('/catalog/connections')) return { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } };
+      if (method === 'POST' && pathname.endsWith('/connections/w-1/test')) return { status: 200, json: { data: { success: false, message: 'Incorrect username or password' } } };
+      if (pathname.endsWith('/catalog/connections/w-4/tree')) return { status: 503, json: { statusCode: 503, code: 'CATALOG_UNAVAILABLE', message: 'Catalog unavailable', details: { reason: 'permission_denied' } } };
+      return undefined;
     },
-  },
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Test it: Ventas Warehouse' }).click();
+      await p.getByText(/^The last test failed/).waitFor();
+      await p.getByRole('button', { name: /^Finanzas, / }).click();
+      await p.getByRole('button', { name: 'Try again: Finanzas' }).waitFor();
+      await p.getByRole('heading', { name: 'Where are the tables?' }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 90));
+      await p.waitForTimeout(500);
+    },
+  }),
+  // The tables side: a schema that could not be counted says why.
+  wizardShot('semantic-model-wizard-problems-tables', {
+    respond: (method, path) => (/\/catalog\/connections\/w-6\/tree\?.*database=ventas/.test(path)
+      ? { database: 'ventas', schemas: [{ name: 'comercial', tableCount: 9 }, { name: 'finanzas', tableCount: null, reason: 'permission_denied' }, { name: 'public', tableCount: null, reason: 'timeout' }] } : undefined),
+    action: async (p) => { await p.getByRole('button', { name: /^Servidor Central, / }).click(); await p.getByRole('button', { name: /^ventas/ }).click(); await p.getByRole('checkbox', { name: /^Select clientes,/ }).waitFor(); await p.getByRole('group', { name: 'finanzas' }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().bottom + window.scrollY - window.innerHeight + 260)); await p.waitForTimeout(500); },
+  }),
+  wizardShot('semantic-model-wizard-columns', { action: async (p) => { await wizardServidor(p); await p.getByRole('button', { name: 'Show the columns of pedidos', exact: true }).click(); await p.getByText('vendedor_id').waitFor(); await p.waitForTimeout(500); } }),
+  // #895: the New connection page, opened directly and from the wizard with a selection kept.
+  { name: 'connection-new', path: '/connections/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, tall: true, settle: 1000, respond: testConnectionOk, action: fillNewConnection },
+  wizardShot('connection-new-from-wizard', { tall: true, respond: testConnectionOk, action: async (p) => { await wizardServidor(p); await wizardToSources(p); await p.getByRole('link', { name: 'New connection' }).click(); await fillNewConnection(p); } }),
   // #643: step 2 as it opens, filled in with two files (mock 02), and with a context the model cannot read at once
   { name: 'semantic-model-wizard-context-empty', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToNameStep },
   { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
@@ -3340,7 +3423,7 @@ try {
   for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     for (const vp of shot.viewports) {
       for (const mode of MODES?.length ? MODES : shot.modes) {
-        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
+        const context = await browser.newContext({ viewport: shot.sizes?.[vp] ?? VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
         // Each shot has its own context, so what is seeded here never reaches another shot.
         await context.addInitScript(([m, chatListHidden]) => {
           localStorage.setItem('theme_mode', m);
@@ -3372,6 +3455,7 @@ try {
           if (/\/user-settings/.test(path) && body && typeof body === 'object') body = { ...body, theme: mode };
           await route.fulfill({ status: 200, json: { data: body === undefined ? page([]) : body } });
         });
+        const size = shot.sizes?.[vp] ?? VIEWPORTS[vp];
         const p = await context.newPage();
         await p.goto(BASE + ((vp === 'phone' && shot.phonePath) || shot.path), { waitUntil: 'networkidle' });
         await p.waitForTimeout(shot.settle ?? 800);
@@ -3381,9 +3465,11 @@ try {
           await p.evaluate(() => document.querySelector('[aria-label="Ontology sections"]')?.scrollIntoView({ block: 'start' }));
           await p.waitForTimeout(400);
         }
+        // The pointer rests where the last click was; on step 1's screens its hover would be in the picture.
+        if (shot.sizes) { await p.mouse.move(0, 0); await p.waitForTimeout(300); }
         const file = `web-${shot.name}-${vp}-${mode}.png`;
         // No sideways page scroll below desktop width (docs/UX-DESIGN-SYSTEM.md §1).
-        if (VIEWPORTS[vp].width < DESKTOP.width) {
+        if (size.width < DESKTOP.width) {
           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
           if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
         }
@@ -3412,7 +3498,7 @@ try {
           // fixed bar (the phone's bottom navigation) sits at the bottom, not mid-page.
           const height = await p.evaluate(() => document.documentElement.scrollHeight);
           const cap = shot.maxHeight?.[vp] ?? Infinity;
-          await p.setViewportSize({ width: VIEWPORTS[vp].width, height: Math.min(cap, Math.max(VIEWPORTS[vp].height, height)) });
+          await p.setViewportSize({ width: size.width, height: Math.min(cap, Math.max(size.height, height)) });
           await p.waitForTimeout(400);
         }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
