@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -103,6 +104,12 @@ export class DomainSuggestionService {
    * 409 `LLM_NOT_CONFIGURED` only when (b) is needed and no model can be built.
    */
   async suggest(ontologyId: string, body: SuggestBusinessDomainsBody, userId: string): Promise<DomainSuggestionResult> {
+    return startAiUsage({ userId, feature: 'domain_suggestions', sourceType: 'ontology', sourceId: ontologyId }, () =>
+      this.suggestFor(ontologyId, body, userId),
+    );
+  }
+
+  private async suggestFor(ontologyId: string, body: SuggestBusinessDomainsBody, userId: string): Promise<DomainSuggestionResult> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
     const entities = layer.concepts.filter((c) => c.document.type === 'EntityType').sort((a, b) => byName(a.name, b.name));
     const entityNames = new Set(entities.map((c) => c.name));
