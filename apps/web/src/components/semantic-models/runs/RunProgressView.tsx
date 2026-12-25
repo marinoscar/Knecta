@@ -4,21 +4,19 @@
  * SSE stream: the stream starts the run, so calling it again would not
  * reattach. Cancel asks first; the API stops the run and saves no model.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { useAuth } from '../../../contexts/AuthContext';
 import { mergeProgress, type RunProgressState, type RunWithStarter } from '../../../services/semanticModelRunProgress';
-import { getRun, isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
-import { hasErrorStatus } from '../../../services/errorCodes';
-import { usePolling } from '../../../hooks/usePolling';
+import { isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
 import { CATCHES_UP, ConnectionNotice, ErrorBanner, StatusChip } from '../../../ui';
 import { CancelRunButton } from './CancelRunButton';
 import { RunOverview, type RunContext } from './RunOverview';
 import { sourcesOfRun, tablesOfRun, type ConnectionNameOf } from './runSources';
 import { useCancelRun } from './useCancelRun';
+import { useFollowRun } from './useFollowRun';
 
-/** How often the run is read while it runs. */
-export const RUN_POLL_MS = 3000;
+export { RUN_POLL_MS } from './useFollowRun';
 
 export interface RunProgressViewProps {
   run: RunWithReport;
@@ -39,52 +37,24 @@ function contextOf(run: RunWithReport): RunContext {
 
 export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: RunProgressViewProps) {
   const { user } = useAuth();
-  const [run, setRun] = useState(initial);
   const [progress, setProgress] = useState<RunProgressState>(() => mergeProgress(null, initial.progress));
-  /** The run is over, or was deleted: nothing is left to follow. */
-  const [over, setOver] = useState<'ended' | 'gone' | null>(null);
-  /** Also true once the view is left. */
-  const ended = useRef(false);
-  const onEndedRef = useRef(onEnded);
-  onEndedRef.current = onEnded;
+  const followed = useFollowRun(initial.id, {
+    initial,
+    onRun: (next) => setProgress((p) => mergeProgress(p, next.progress)),
+    onEnded: (end) => {
+      if (!end.run) return;
+      const ended = end.run;
+      setProgress((p) => mergeProgress(p, ended.progress));
+      onEnded(ended);
+    },
+  });
+  const { end, failing } = followed;
+  const run = followed.run ?? initial;
   const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
-
-  const finish = (r: RunWithReport) => {
-    if (ended.current) return;
-    ended.current = true;
-    setOver('ended');
-    onEndedRef.current(r);
-  };
-
-  useEffect(() => {
-    ended.current = false;
-    return () => {
-      ended.current = true;
-    };
-  }, []);
-
-  const poll = async () => {
-    let next: RunWithReport;
-    try {
-      next = await getRun(initial.id);
-    } catch (err) {
-      if (!hasErrorStatus(err, 404)) throw err;
-      if (!ended.current) setOver('gone');
-      return;
-    }
-    if (ended.current) return;
-    setRun(next);
-    setProgress((p) => mergeProgress(p, next.progress));
-    if (!isRunLive(next.status)) finish(next);
-  };
-  const { failing } = usePolling(poll, { active: over === null, intervalMs: RUN_POLL_MS });
 
   const handleCancel = async () => {
     const cancelled = await cancel(run.id);
-    if (cancelled) {
-      setRun(cancelled);
-      finish(cancelled);
-    }
+    if (cancelled) followed.take(cancelled);
   };
 
   const starter = (run as RunWithStarter).createdByUserId;
@@ -102,7 +72,7 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
         <StatusChip status={run.status} />
       </Box>
       {failing && <ConnectionNotice>This does not stop the run. {CATCHES_UP}</ConnectionNotice>}
-      <ErrorBanner error={over === 'gone' ? 'This run was deleted while it was open here.' : null} />
+      <ErrorBanner error={end?.outcome === 'gone' ? end.message : null} />
       <RunOverview
         name={run.name || 'Generation run'}
         sources={sourcesOfRun(run)}
@@ -115,7 +85,7 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
         progress={progress}
         outcome={isRunLive(run.status) ? 'running' : run.status === 'completed' ? 'completed' : 'stopped'}
       >
-        <CancelRunButton show={canCancel} cancelling={cancelling} error={cancelError} onCancel={() => void handleCancel()} />
+        <CancelRunButton show={canCancel && !end} cancelling={cancelling} error={cancelError} onCancel={() => void handleCancel()} />
       </RunOverview>
     </Box>
   );

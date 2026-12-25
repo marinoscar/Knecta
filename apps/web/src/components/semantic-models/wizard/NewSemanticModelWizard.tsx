@@ -1,10 +1,11 @@
 /** "New semantic model" (#641): Choose tables → Name and context → Generate. The page renders it for who may generate. */
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Step, StepLabel, Stepper } from '@mui/material';
 import { ApiError, createSemanticModelRun } from '../../../services/api';
-import { selectionOfRetry, type RetryRun } from '../../../services/semanticModelRuns';
-import { PageHeader, useBreakpoint } from '../../../ui';
+import { getRun, retryRunState, selectionOfRetry, type RetryRun, type RunWithReport } from '../../../services/semanticModelRuns';
+import { CardSkeleton, ErrorBanner, PageHeader, useBreakpoint } from '../../../ui';
+import { runReportPathOf } from '../AgentLog';
 import { createContextDraft, draftOfText } from '../context/contextDraft';
 import { ChooseTablesStep } from './ChooseTablesStep';
 import { GenerateStep } from './GenerateStep';
@@ -20,38 +21,114 @@ const STEPS = [
   { label: 'Generate', subtitle: 'Review your choices and start the generation.' },
 ];
 
+/**
+ * The address holds the run (`?run=<id>`, #816): a reload, or coming back,
+ * shows the same run instead of a form that would start another one.
+ */
 export function NewSemanticModelWizard() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isPhone } = useBreakpoint();
+  const [params, setParams] = useSearchParams();
+  const runId = params.get('run');
+  /** The run in the address that the wizard on screen knows about. */
+  const known = useRef<string | null>(null);
   // SMQ.14: a retried run (Runs list, run page) brings its tables, name, description and context
-  const [retry] = useState<RetryRun | null>(() => (location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null);
+  const retryRun = (location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null;
+  const [shown, setShown] = useState<{ key: number; retry: RetryRun | null; run: RunWithReport | null } | null>(() => (runId ? null : { key: 0, retry: retryRun, run: null }));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const latest = useRef({ navigate, retryRun });
+  latest.current = { navigate, retryRun };
+
+  useEffect(() => {
+    if (runId === known.current) return;
+    setLoadError(null);
+    if (!runId) {
+      known.current = null;
+      setShown((s) => ({ key: (s?.key ?? 0) + 1, retry: latest.current.retryRun, run: null }));
+      return;
+    }
+    let live = true;
+    setShown(null);
+    getRun(runId)
+      .then((run) => {
+        if (!live) return;
+        if (run.status === 'completed' && run.semanticModelId) return latest.current.navigate(runReportPathOf(run.semanticModelId), { replace: true });
+        known.current = runId;
+        setShown({ key: 0, retry: retryRunState(run).retryRun, run });
+      })
+      .catch((err) => live && setLoadError(err instanceof Error ? err.message : 'The run could not be loaded'));
+    return () => {
+      live = false;
+    };
+  }, [runId, reload]);
+
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  const onRun = (id: string | null) => {
+    // Created after the person went to another page: that page keeps its address
+    if (left.current) return;
+    known.current = id;
+    setParams(new URLSearchParams(id ? { run: id } : ''), { replace: true });
+  };
+
+  if (!shown) {
+    return (
+      <>
+        <PageHeader title={NEW_MODEL_TITLE} back={NEW_MODEL_BACK} />
+        {loadError ? <ErrorBanner error={loadError} retryLabel="Try again" onRetry={() => setReload((k) => k + 1)} /> : <CardSkeleton rows={3} />}
+      </>
+    );
+  }
+  return <Wizard key={shown.key} retry={shown.retry} openedRun={shown.run} onRun={onRun} />;
+}
+
+interface WizardProps {
+  retry: RetryRun | null;
+  /** The run the address named when the page opened. */
+  openedRun: RunWithReport | null;
+  /** The run on screen changed: null once it is left for a new one. */
+  onRun: (runId: string | null) => void;
+}
+
+function Wizard({ retry, openedRun, onRun }: WizardProps) {
+  const navigate = useNavigate();
+  const { isPhone } = useBreakpoint();
   const [initial] = useState(() => (retry ? selectionOfRetry(retry) : []));
 
   const picker = useTablePicker(initial);
-  const [step, setStep] = useState(initial.length > 0 ? 1 : 0);
+  const [step, setStep] = useState(openedRun ? 2 : initial.length > 0 ? 1 : 0);
   const [modelName, setModelName] = useState(retry?.name ?? '');
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const [description, setDescription] = useState(retry?.description ?? '');
   // Above the steps, so going on and back changes nothing. The parts of the retried run when it gives them, else its text
   const [draft] = useState(() => (retry?.contextParts?.length ? createContextDraft(retry.contextParts) : draftOfText(retry?.instructions)));
   const [isStarting, setIsStarting] = useState(false);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(openedRun?.id ?? null);
   const [error, setError] = useState<unknown>(null);
 
   // A retried run whose connection is gone, or cannot be read, starts at its tables: that is where it is solved
   const unusable = picker.unusable.length > 0;
   const checked = useRef(initial.length === 0);
   useEffect(() => {
-    if (checked.current || picker.tree.status !== 'ready') return;
+    if (checked.current || runId || picker.tree.status !== 'ready') return;
     checked.current = true;
     if (unusable) setStep(0);
-  }, [picker.tree.status, unusable]);
+  }, [runId, picker.tree.status, unusable]);
 
   const goTo = (next: number) => {
     setError(null);
     setStep(next);
     window.scrollTo?.({ top: 0 });
+  };
+  const showRun = (id: string | null) => {
+    setRunId(id);
+    onRun(id);
   };
   const start = async () => {
     setIsStarting(true);
@@ -65,7 +142,7 @@ export function NewSemanticModelWizard() {
         selection: [...picker.selection.tables.values()].map(({ connectionId, database, schema, table }) => ({ connectionId, database, schema, table })),
         ...(picker.dataImportId ? { dataImportId: picker.dataImportId } : {}),
       });
-      setRunId(run.id);
+      showRun(run.id);
     } catch (err) {
       setError(err);
       if (err instanceof ApiError && err.code === 'SEMANTIC_MODEL_NAME_TAKEN') setRefusedName(modelName.trim());
@@ -115,10 +192,11 @@ export function NewSemanticModelWizard() {
           modelName={modelName}
           context={draft.parts}
           runId={runId}
+          run={openedRun?.id === runId ? openedRun : null}
           isStarting={isStarting}
           error={error}
           onStart={() => void start()}
-          onRetry={() => setRunId(null)}
+          onRetry={() => showRun(null)}
           onExit={exit}
           onBack={() => goTo(1)}
           onChangeTables={() => goTo(0)}

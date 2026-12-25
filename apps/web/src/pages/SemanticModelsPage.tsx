@@ -29,6 +29,7 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
+import { usePolling } from '../hooks/usePolling';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
@@ -39,6 +40,8 @@ import { useConnectionNames } from '../components/semantic-models/runs/useConnec
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelInUseDetails, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
+  CATCHES_UP,
+  ConnectionNotice,
   EmptyState,
   ErrorBanner,
   ListSkeleton,
@@ -132,16 +135,25 @@ export default function SemanticModelsPage() {
     });
   }, [page, pageSize, search, statusFilter, fetchModels]);
 
+  /** Counts the loads: an answer that a newer load overtook is dropped. */
+  const runsLoad = useRef(0);
+  const readRuns = useCallback(async () => {
+    const load = runsLoad.current;
+    const result = await listAllRuns({
+      page: runsPage,
+      pageSize: runsPageSize,
+      status: runsStatusFilter || undefined,
+    });
+    if (load !== runsLoad.current) return;
+    setRuns(result.runs);
+    setRunsTotal(result.total);
+  }, [runsPage, runsPageSize, runsStatusFilter]);
+
   const fetchRunsData = useCallback(async () => {
+    runsLoad.current += 1;
     setRunsLoading(true);
     try {
-      const result = await listAllRuns({
-        page: runsPage,
-        pageSize: runsPageSize,
-        status: runsStatusFilter || undefined,
-      });
-      setRuns(result.runs);
-      setRunsTotal(result.total);
+      await readRuns();
     } catch (err) {
       setSnackbar({
         open: true,
@@ -152,7 +164,10 @@ export default function SemanticModelsPage() {
       setRunsLoading(false);
       setRunsLoaded(true);
     }
-  }, [runsPage, runsPageSize, runsStatusFilter]);
+  }, [readRuns]);
+
+  // Silently, so the rows stay as they are on screen
+  const { failing: runsFailing } = usePolling(readRuns, { active: activeTab === 1 && runs.some((r) => isRunLive(r.status)) });
 
   useEffect(() => {
     if (activeTab === 1) {
@@ -563,6 +578,8 @@ export default function SemanticModelsPage() {
               </Select>
             </FormControl>
           </Stack>
+
+          {runsFailing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
 
           {!runsLoaded && <ListSkeleton rows={5} />}
 
