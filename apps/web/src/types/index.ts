@@ -311,8 +311,13 @@ export interface DataAgentSystemSettings {
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.competingMeasures` (#853): ask which dataset to use when several hold the measure; default off. */
+export interface CompetingMeasuresGuardSettings {
+  enabled: boolean;
 }
 
 /** `metadata.periodCoverage` (#855). Dates are ISO days, both ends included; null is an open or unknown end. */

@@ -12,7 +12,7 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { RouterOutputSchema, RouterOutputWithConceptsSchema } from '../nodes/router.node';
 import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../../common/schemas/settings.schema';
 import type { RequiredConcept, RouterOutput, RouterQuery } from '../types';
-import { routingMetadata } from '../agent.service';
+import { routingMetadata } from '../utils/routing-metadata';
 import { ResearchBudget } from '../research/budget';
 import { runSubQuestion } from '../research/sub-run';
 import { answer, buildPack, grounding, ONTOLOGY_ID, planOf, queriesOf, routerQuery, simple } from './shop-world.fixture';
@@ -428,6 +428,8 @@ describe('Concept coverage guard (DA3.1)', () => {
         tier: 'clarify',
         escalated: false,
         repairs: 0,
+        // #853: the date guard has no plan to look at when the Planner asks
+        ambiguousDate: expect.objectContaining({ checked: false, skippedReason: 'clarify' }),
       });
       expect(llm.prompts.create_plan).not.toContain('Required Concepts');
     });

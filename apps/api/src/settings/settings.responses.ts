@@ -138,6 +138,9 @@ export const SystemSettingsSchema = component(
             enabled: z.boolean(),
           }),
         }),
+        competingMeasures: z.object({
+          enabled: z.boolean(),
+        }),
         ambiguousDate: z.object({
           enabled: z.boolean(),
         }),

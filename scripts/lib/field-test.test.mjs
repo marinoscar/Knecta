@@ -101,7 +101,7 @@ const STANDARD = {
     llmCallCount: 2,
     tokensUsed: { prompt: 30000, completion: 700, total: 30700 },
     executedQueries: [{ kind: 'answer', sql: 'SELECT SECRET' }, { kind: 'probe', sql: 'SELECT SECRET' }],
-    routing: { route: 'simple', tier: 'simple', escalated: false, conceptCoverage: { checked: true, missing: ['SECRET'] }, ambiguousDate: { checked: false, skippedReason: 'not_simple_tier', candidates: [] } },
+    routing: { route: 'simple', tier: 'simple', escalated: false, conceptCoverage: { checked: true, missing: ['SECRET'] }, ambiguousDate: { checked: false, skippedReason: 'clarify', candidates: [] } },
     guards: { metricConformance: { checked: true, verbatim: 1, adapted: ['SECRET'], reason: 'SECRET words here' } },
     stepResults: [{ emptyResultProbe: { outcome: 'genuine_empty' }, sqlResult: { rows: [['SECRET']] } }],
     caveats: ['SECRET caveat'],
@@ -117,7 +117,7 @@ test('a Standard message becomes codes, counts and timings, with no text of it',
   assert.deepEqual(s.guards, {
     metricConformance: { checked: true, verbatim: 1, adapted: 1, reason: 'other' },
     conceptCoverage: { checked: true, missing: 1 },
-    ambiguousDate: { checked: false, skippedReason: 'not_simple_tier', candidates: 0 },
+    ambiguousDate: { checked: false, skippedReason: 'clarify', candidates: 0 },
     emptyResultProbe: { genuine_empty: 1 },
   });
   assert.deepEqual(s.signals[0], { code: 'llm_retry', name: null, phase: 'router', count: 2 });

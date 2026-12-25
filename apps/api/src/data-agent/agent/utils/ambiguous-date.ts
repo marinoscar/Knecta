@@ -4,7 +4,9 @@
  * A time question ("orders per month", "which weekday has the highest
  * sales?") over a dataset with more than one date field (order date and ship
  * date) has more than one answer. The router used to pick one silently. This
- * guard runs in code, on the router's simple-tier query, with no LLM call:
+ * guard runs in code, with no LLM call, on the router's simple-tier query and,
+ * for the analytical tier, on the Planner's plan before any SQL is written
+ * (`utils/plan-date.ts`, #853):
  *
  * 1. Date fields. When the question has a time intent (a time grouping or a
  *    time filter) and the datasets the query measures hold more than one
@@ -47,10 +49,13 @@ import type { RouterQuery } from '../types';
 
 /** Outcome of the guard, stored as `metadata.routing.ambiguousDate`. */
 export interface AmbiguousDateOutcome {
-  /** True when the guard looked at the query (fast path, simple tier, guard on). */
+  /** True when the guard looked at the query or the plan. */
   checked: boolean;
-  /** Why it did not look, when `checked` is false. */
-  skippedReason?: 'not_simple_tier';
+  /**
+   * Why it did not look, when `checked` is false: there is no query to look
+   * at. Messages from before #853 can hold `not_simple_tier`.
+   */
+  skippedReason?: 'conversational' | 'information' | 'clarify';
   /** The question groups or filters by time. */
   timeIntent: boolean;
   /** Candidate date fields of the measured datasets (`dataset.field`); empty when not a time question. */
@@ -61,7 +66,7 @@ export interface AmbiguousDateOutcome {
   resolvedBy: 'question' | 'preference' | 'previous_turn' | null;
   /** The candidates (fields or relationships) that were named. */
   resolvedTo: string[];
-  /** True when the router's answer was replaced by a clarification question. */
+  /** True when the answer was replaced by a clarification question. */
   clarified: boolean;
   /** Ambiguous but the clarification round limit was reached: the query ran on its own choice (stated as a caveat). */
   roundLimitReached?: boolean;
@@ -146,6 +151,20 @@ const TIME_INTENT = [
 /** True when the question groups or filters by time. */
 export function hasTimeIntent(question: string): boolean {
   return TIME_INTENT.some((re) => re.test(question ?? ''));
+}
+
+/** The outcome of a route with no query to look at. */
+export function skippedDateOutcome(question: string, skippedReason: NonNullable<AmbiguousDateOutcome['skippedReason']>): AmbiguousDateOutcome {
+  return {
+    checked: false,
+    skippedReason,
+    timeIntent: hasTimeIntent(question),
+    candidates: [],
+    joinAlternatives: [],
+    resolvedBy: null,
+    resolvedTo: [],
+    clarified: false,
+  };
 }
 
 // ─── Dataset YAML ───

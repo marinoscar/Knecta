@@ -88,6 +88,14 @@ describe('Live activity settings', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { datasetsOnly: { enabled: false } } } }));
   });
 
+  it('saves only dataAgent.guards.competingMeasures from its own section (#853)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, { guards: { datasetsOnly: { enabled: true } } });
+    await user.click(screen.getByRole('switch', { name: 'Ask which dataset to use' }));
+    await user.click(screen.getByRole('button', { name: 'Save the measures setting' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { competingMeasures: { enabled: true } } } }));
+  });
+
   it('saves only dataAgent.guards.periodCoverage from its own section (#855)', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, { guards: { periodCoverage: { enabled: true } } });

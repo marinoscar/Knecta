@@ -479,6 +479,19 @@ const ChecksSchema = z.object({
         clarified: boolOrNull,
       })
       .nullable(),
+    /** Competing measures guard (#853); absent when it was off or did not run. Names only. */
+    competingMeasures: z
+      .object({
+        checked: boolOrNull,
+        reason: strOrNull,
+        phrases: numOrNull,
+        candidates: names,
+        resolvedBy: strOrNull,
+        resolvedTo: names,
+        clarified: boolOrNull,
+        assumed: strOrNull,
+      })
+      .optional(),
     requirements: z
       .object({
         extracted: numOrNull,

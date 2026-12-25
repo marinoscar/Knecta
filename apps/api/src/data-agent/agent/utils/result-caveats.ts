@@ -4,6 +4,7 @@ import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
+import { competingMeasuresCaveats } from './competing-measures';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
@@ -66,6 +67,7 @@ export function buildResultCaveats(
   }
   // Ambiguous date or join answered at the clarification round limit (#147)
   caveats.push(...ambiguousDateCaveats(routing?.ambiguousDate));
+  caveats.push(...competingMeasuresCaveats(routing?.competingMeasures));
   // The second look for missing data (#852) has its own caveat (`conceptCoverageCaveats`)
   if (routing?.escalated && routing.escalationReason !== COVERAGE_RETRY) {
     caveats.push(

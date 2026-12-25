@@ -20,7 +20,7 @@ const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === '
 
 /**
  * The guard outcomes of an answer, from its message metadata:
- * `routing.conceptCoverage`, `routing.ambiguousDate`, `requirements`,
+ * `routing.conceptCoverage`, `routing.ambiguousDate`, `routing.competingMeasures`, `requirements`,
  * `answerCheck`, `periodCoverage`, `guards.sourceChanges`, `guards.datasetsOnly` and the empty-result probe of the step results. A guard that
  * is absent (switched off, or did not run on this path) is not recorded.
  */
@@ -42,6 +42,16 @@ export function guardOutcomes(metadata: unknown): Record<string, TrialGuardOutco
       checked: ad.checked === true,
       clarified: ad.clarified === true,
       roundLimitReached: ad.roundLimitReached === true,
+    };
+  }
+
+  const cm = routing && isObject(routing.competingMeasures) ? routing.competingMeasures : null;
+  if (cm) {
+    guards.competingMeasures = {
+      fired: cm.clarified === true || cm.roundLimitReached === true,
+      checked: cm.checked === true,
+      clarified: cm.clarified === true,
+      roundLimitReached: cm.roundLimitReached === true,
     };
   }
 

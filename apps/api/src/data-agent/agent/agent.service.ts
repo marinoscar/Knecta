@@ -10,8 +10,10 @@ import { MESSAGES_NEWEST_FIRST } from '../message-order';
 import { buildDataAgentGraph } from './graph';
 import { packState } from './utils/pack-state';
 import type { CoverageRetry } from './utils/coverage-retry';
+import type { MeasureCatalogReader } from './utils/competing-measures';
+import { routingMetadata } from './utils/routing-metadata';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
 import { datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
 import { datasetsOnlyRecorder } from './utils/datasets-only';
@@ -104,35 +106,6 @@ export interface ExecuteAgentOptions {
   excludeVerifiedQueryIds?: string[];
   /** DA4.15 (#348): `deep_research` runs the research graph; absent or `standard` runs today's graph, unchanged. */
   mode?: AgentMode;
-}
-
-/**
- * Routing metadata of a message (DA2.13). With the fast path off the Planner
- * was the entry point and the tier follows the plan.
- */
-export function routingMetadata(
-  routing: RoutingInfo | null | undefined,
-  plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
-  /** Concept coverage check of the run (DA3.1); absent when the guard is off. */
-  conceptCoverage?: ConceptCoverageInfo | null,
-): RoutingInfo {
-  if (routing) return conceptCoverage ? { ...routing, conceptCoverage } : routing;
-  const tier: RoutingInfo['tier'] = plan?.shouldClarify
-    ? 'clarify'
-    : plan?.complexity === 'conversational'
-      ? 'conversational'
-      : plan?.complexity === 'information'
-        ? 'information'
-        : 'analytical';
-  // The router always records routing, so none means the fast path was off
-  return {
-    fastPath: false,
-    route: null,
-    tier,
-    escalated: false,
-    repairs: 0,
-    ...(conceptCoverage ? { conceptCoverage } : {}),
-  };
 }
 
 export interface AgentStreamEvent {
@@ -371,6 +344,7 @@ export class DataAgentAgentService {
       groundingOptions,
     );
     const coverageRetry = this.coverageRetry(ontology.id, agentSettings.guards, groundingOptions);
+    const measureCatalog = this.measureCatalog(ontology.id, agentSettings.guards);
 
     versions.graphVersion = contextPack.graphVersion ?? null;
 
@@ -475,6 +449,7 @@ export class DataAgentAgentService {
         today,
         discoveryResult: storedDiscoveryOf(contextPack),
         coverageRetry,
+        measureCatalog,
         startedAt,
         activityOptions,
         withActivity,
@@ -511,6 +486,7 @@ export class DataAgentAgentService {
       sqlErrors,
       ...(sourceChanges ? { sourceChanges } : {}),
       coverageRetry,
+      measureCatalog,
       // #649: results of several connections are complete or refused
       ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
     });
@@ -899,6 +875,8 @@ export class DataAgentAgentService {
     sqlErrors?: SqlErrorLog;
     /** The second look for a missing concept (#852); null when it is off. */
     coverageRetry?: CoverageRetry | null;
+    /** The names the competing measures guard reads (#853); null when it is off. */
+    measureCatalog?: MeasureCatalogReader | null;
   }): Promise<void> {
     const { chatId, messageId, resolved, userId, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
@@ -966,6 +944,7 @@ export class DataAgentAgentService {
           sqlErrors: ctx.sqlErrors,
           ...(sourceChanges ? { sourceChanges } : {}),
           coverageRetry: ctx.coverageRetry ?? null,
+          measureCatalog: ctx.measureCatalog ?? null,
         },
         limits,
         business: {
@@ -1286,6 +1265,18 @@ export class DataAgentAgentService {
     return {
       lookAgain: (phrases) => this.groundingService.buildContextPack(ontologyId, phrases.join(' '), [], [], options),
       extendPack: (pack, addition) => this.groundingService.extendContextPack(pack, addition, options),
+    };
+  }
+
+  /** The names of the whole ontology for the competing measures guard (#853), from the caches grounding uses; null when it is off. */
+  private measureCatalog(ontologyId: string, guards: GuardSettings): MeasureCatalogReader | null {
+    if (!guards.competingMeasures?.enabled) return null;
+    return async () => {
+      const [catalog, topology] = await Promise.all([
+        this.groundingService.getCatalog(ontologyId),
+        this.joinPathResolver.getTopology(ontologyId),
+      ]);
+      return { datasets: catalog.datasets, metrics: catalog.metrics, relationships: topology.edges };
     };
   }
 

@@ -26,6 +26,9 @@ jest.mock('./nodes', () => ({
   createExplainerNode: jest.fn(),
 }));
 
+/** The Planner's own ambiguity guards at their defaults (#853). */
+const AMBIGUITY_GUARDS = { ambiguousDate: true, measureCatalog: null };
+
 describe('buildDataAgentGraph', () => {
   let mockRegularLlm: any;
   let mockStructuredLlm: any;
@@ -85,6 +88,9 @@ describe('buildDataAgentGraph', () => {
         true, // dataAgent.guards.conceptCoverage.enabled (default on, DA3.1)
         false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
         true, // dataAgent.guards.information.enabled (default on, DA3.6)
+        false, // SQL only: research sub-runs
+        null, // no second look for a missing concept
+        AMBIGUITY_GUARDS,
       );
     });
 
@@ -106,7 +112,7 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled: false } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false, true);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false, true, false, null, AMBIGUITY_GUARDS);
     });
 
     it('passes the information switch to the planner node (DA3.6)', () => {
@@ -127,7 +133,7 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, information: { ...DEFAULT_GUARD_SETTINGS.information, enabled: false } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, false, false);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, false, false, false, null, AMBIGUITY_GUARDS);
     });
 
     it('passes the requirements check switch to the planner and SQL Builder nodes (DA3.3)', () => {
@@ -148,7 +154,7 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, requirementsCheck: { enabled: true } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true, true);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true, true, false, null, AMBIGUITY_GUARDS);
       expect(createSqlBuilderNode).toHaveBeenLastCalledWith(
         mockStructuredLlm,
         mockNeoOntologyService,
