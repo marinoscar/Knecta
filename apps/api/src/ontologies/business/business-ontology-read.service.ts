@@ -25,6 +25,7 @@ import { conceptReferences } from './business-edit';
 import { listDomains, type DomainList } from './business-domains';
 import {
   LAYER_ORDER,
+  readAttributeDisplayNames,
   readConceptsById,
   readConceptsByName,
   readReferrers,
@@ -580,6 +581,15 @@ export class BusinessOntologyReadService {
   async getLayerVersion(ontologyId: string): Promise<number> {
     const model = await this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } });
     return model?.version ?? 0;
+  }
+
+  /**
+   * Display names of the attributes the fields of these datasets are mapped to
+   * (#856), by `dataset.field` in lower case; a field without one is absent.
+   * For the names in suggested questions; never the whole layer.
+   */
+  async attributeDisplayNames(ontologyId: string, datasets: readonly string[]): Promise<Map<string, string>> {
+    return readAttributeDisplayNames(this.prisma, ontologyId, datasets);
   }
 
   /** One concept in the Ossie shape, with its version. */

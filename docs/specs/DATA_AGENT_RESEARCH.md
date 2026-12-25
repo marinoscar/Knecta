@@ -883,7 +883,7 @@ A report written after a cap, "Answer now" or a partly failed run is complete in
 1. **A stopped-by line first**, in plain words: which cap, its limit and the value reached, or "stopped at your request". Also in `ResearchReport.stoppedBy`.
 2. **The direct answer to the extent the evidence supports it**, or a statement that the evidence so far does not answer the question. Never an answer that fills a gap with a guess.
 3. **Every finding that exists**, each with its status. A finding with no result is `not_answerable`; one whose checks did not all run is `inconclusive` with the check named.
-4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, `source_changed`, the connection reasons of "Several connections (#649)", or the cap's name); each `noData` concept; the part of the question those leave open.
+4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, `source_changed`, `read_only` for a request to change data, the connection reasons of "Several connections (#649)", or the cap's name); each `noData` concept; the part of the question those leave open.
 5. **Assumptions** from the brief and from the sub-runs.
 6. **Caveats** of every finding, as the Standard caveat list.
 7. **Totals**: sub-questions run of planned, queries, model calls, duration and cost (`costKnown` false says the cost is partial).
