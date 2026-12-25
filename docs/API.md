@@ -1917,7 +1917,7 @@ Common to all five routes:
 - **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
 - **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections` and `/catalog/tables` is redacted from logged URLs.
 - Database, schema and table listings are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)).
-- A query or body that does not pass validation is a 400.
+- A query or body that does not pass validation is a 400. The routes that read a data source answer 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Status and code | When |
 |---|---|
@@ -2473,7 +2473,7 @@ Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `
 
 #### POST /semantic-models/:id/import
 
-Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) into a semantic model (SMQ.15, #768). **Permission:** `semantic_models:write`.
+Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) into a semantic model (SMQ.15, #768). **Permission:** `semantic_models:write`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 ```json
 { "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" } }
@@ -2515,7 +2515,7 @@ Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMP
 
 #### POST /semantic-models/:id/validate
 
-Validate a semantic model against Ossie and Knecta's checks (SMQ.15). **Permission:** `semantic_models:write`.
+Validate a semantic model against Ossie and Knecta's checks (SMQ.15). **Permission:** `semantic_models:write`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 - No body (or `{}`): checks the stored model and stores the Ossie result (`specVersion`, `specValid`, `specProblems`, `specValidatedAt`); the model version does not change.
 - `{ document, format? }` (text or object, as for import): checks that document (for example the YAML tab's unsaved text) and stores nothing.
@@ -2535,7 +2535,7 @@ Response (200):
 
 #### Create, replace and check an element (SMA.2)
 
-Add one element, replace one (its name included) or check a fragment before it is saved. All need `semantic_models:write`. A `fragment` is the Ossie 0.1.1 object of the element. Create and replace never run a statement on the data source, except a replace that changes a dataset's query (see [query datasets](#add-a-dataset-from-a-query-qds4)); check again after the save (`.../recheck`, relationships and metrics only). Rules on rows, renames and rejected keys: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#create-replace-and-check-sma2).
+Add one element, replace one (its name included) or check a fragment before it is saved. All need `semantic_models:write`. A `fragment` is the Ossie 0.1.1 object of the element. Create and replace never run a statement on the data source, except a replace that changes a dataset's query (see [query datasets](#add-a-dataset-from-a-query-qds4)); check again after the save (`.../recheck`, relationships and metrics only). Rules on rows, renames and rejected keys: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#create-replace-and-check-sma2). 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 **Source of an unsaved dataset.** `POST elements` and `elements/check` take `datasetSource`: `{ sourceKey }`, or `{ connectionId, database }`, which also needs `connections:read`. A connection or database the model does not have becomes a source of it in the same write as the dataset (`check` stores nothing). On `check` it applies to a new dataset (`fragment`) or to the `datasetFragment` of a relationship, and is 400 anywhere else. It overrides the fragment's `source_key`. Without it, the fragment's `source_key` or database says which source it is (with one source, that one); a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`.
 
@@ -2573,7 +2573,7 @@ Each problem is `{ pointer, message, code?: structural\|schema }`. In `problems`
 
 #### Element review (SMQ.5)
 
-Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#element-review-state-smq5). Changes need `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale); `PATCH /semantic-models/:id` accepts it optionally.
+Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#element-review-state-smq5). Changes need `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale); `PATCH /semantic-models/:id` accepts it optionally. `recheck`, `remap`, `columns`, `suggestions` and `draft`: 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -2604,7 +2604,7 @@ Both read one source: `sourceKey` (a source of the model), or `connectionId` and
 
 #### Add a dataset from a query (QDS.4)
 
-Creates one dataset whose `source` is a query, after testing and checking it on the server. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#creating-and-checking-a-dataset-from-a-query-670) (flow, check steps, key statements).
+Creates one dataset whose `source` is a query, after testing and checking it on the server. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#creating-and-checking-a-dataset-from-a-query-670) (flow, check steps, key statements). 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -2640,7 +2640,7 @@ Errors: 400 `NOT_A_DATASET`; 403 `QUERY_DATASETS_DISABLED` (a query dataset whil
 
 #### Test a dataset query (QDS.3)
 
-Runs the query of a dataset read-only and returns its columns, first rows and row count. Stores nothing, calls no model. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#testing-a-dataset-query-669) (check order, codes, engines).
+Runs the query of a dataset read-only and returns its columns, first rows and row count. Stores nothing, calls no model. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#testing-a-dataset-query-669) (check order, codes, engines). 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -2690,7 +2690,7 @@ A table with more rows than `inputRowCap` is the problem `input_too_large` (with
 
 #### Draft a dataset query with AI (QDS.5)
 
-Drafts the query of a query dataset from a request in plain language. It runs no query and stores nothing but the LLM trace. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#drafting-a-dataset-query-with-ai-671) (what the model sees, how tables are chosen, the check).
+Drafts the query of a query dataset from a request in plain language. It runs no query and stores nothing but the LLM trace. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#drafting-a-dataset-query-with-ai-671) (what the model sees, how tables are chosen, the check). 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -3232,7 +3232,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 
 #### Verified queries (DA2.15)
 
-A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids, field names and source keys only.
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids, field names and source keys only. Create, update and validate: 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -5065,6 +5065,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | 428 | Precondition Required - `If-Match` is required |
 | 500 | Internal Server Error - Server error occurred |
 | 503 | Service Unavailable - Service temporarily unavailable |
+| 504 | Gateway Timeout - The request took too long and was stopped (`REQUEST_TIMED_OUT`) |
 
 ---
 
@@ -5085,6 +5086,7 @@ The common codes; routes with their own codes list them in their sections.
 | `FILE_TYPE_NOT_ALLOWED` | 415 | A storage upload of an unknown or not allowed type |
 | `FILE_SIZE_MISMATCH` | 400 | A completed resumable upload does not have the declared size |
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | A semantic model's generation context does not fit the model |
+| `REQUEST_TIMED_OUT` | 504 | The request waited more than 50 seconds for a data source or a model and was stopped; see [Requests that take too long](#requests-that-take-too-long) |
 | `CONFLICT` | 409 | Resource already exists or version mismatch (also a failed `If-Match` on settings) |
 | `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
 | `SUITE_BUSY` | 409 | The benchmark suite is being installed, reloaded or restored |
@@ -5134,6 +5136,15 @@ The common codes; routes with their own codes list them in their sections.
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |
 | `DOCTOR_NOT_COMPLETED` | 409 | The check-up is live, failed or was cancelled, so it cannot be exported |
+
+### Requests that take too long
+
+A route that waits for a data source or a model has 50 seconds. After that it answers 504 `REQUEST_TIMED_OUT`, its statements and model calls are cancelled where the provider supports it, and **nothing was changed**. Try again, with less at once if you can.
+
+- **A write is never cut off unseen.** Once the route has started to save, it answers with the result of the write, not with this code.
+- **Routes:** connection tests, schema discovery and the catalog; the LLM provider test; on a semantic model, `PATCH`, `import`, `validate`, `drift`, `tables/available`, adding, replacing, checking, rechecking and remapping an element, `columns`, the dataset query test and draft, and every AI suggestion or draft; verified queries (create, update, validate); answer reviews (`PUT`); and the business layer routes that write, search, suggest domains or read a slice.
+- The API reference (`/api/docs`) lists the 504 on each of them.
+- Work that takes longer (a build, a generation run, a check-up) answers at once and goes on in the background.
 
 ---
 

@@ -220,6 +220,15 @@ cd /opt/infra/apps/knecta
 
 This pulls latest code, rebuilds only changed images, runs migrations, restarts services, and updates the proxy config if it changed. It exits early if already up to date and shows rollback instructions if something fails.
 
+**Proxy time limit (#828).** `knecta.conf` waits 65 seconds for `/api`; it was 60. The API ends a request after 50 seconds, but a write that started before that may take until just under 65. An existing deployment must take over the new file. `update.sh` does it, except when you use `--skip-proxy`, have your own proxy config, or keep the deployment directory in Git (it then uses the `knecta.conf` of that directory). In those cases copy the file yourself, or set `proxy_read_timeout` and `proxy_send_timeout` of `location /api` to `65s`, then reload:
+
+```bash
+cp /opt/infra/apps/knecta/repo/infra/deploy/knecta.conf /opt/infra/proxy/nginx/conf.d/
+docker exec proxy-nginx nginx -t && docker exec proxy-nginx nginx -s reload
+```
+
+Another proxy or load balancer in front needs at least the same limit.
+
 See [UPDATE.md](UPDATE.md) for full details, options (`--no-cache`, `--skip-proxy`), rollback procedures, and troubleshooting.
 
 ---
