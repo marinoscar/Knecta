@@ -626,7 +626,7 @@ interface ResearchBrief {
     source: 'business_model' | 'semantic_model';
   }>;
   population: string | null;                    // what is counted, with the rules that define it
-  timeScope: string | null;
+  timeScope: string | null;                     // a placeholder ("null", ",") is read as null (#952; DATA_AGENT.md, section 8)
   subQuestions: Array<{
     id: string;                                 // 'sq1', 'sq2', ... assigned by code
     text: string;                               // answerable by one query in principle
