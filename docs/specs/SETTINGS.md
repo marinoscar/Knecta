@@ -1010,7 +1010,7 @@ If-Match: 13
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **AI clients (MCP)** and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **Token budgets**, **AI clients (MCP)** and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*
@@ -1086,6 +1086,19 @@ If-Match: 13
 **Features**:
 - One switch, **Allow web search**
 - **Save Changes** sends `PATCH { features: { webSearchEnabled } }`; the server merges `features`, so other stored keys are kept
+
+---
+
+### Token Budgets Component
+
+**Location**: `apps/web/src/components/admin/TokenBudgetsForm.tsx`
+
+**Purpose**: Set the `aiUsage` group (Administration > AI > Token budgets, `/admin/settings/token-budgets`, `TokenBudgetsPage.tsx`; [`AI-USAGE.md`](AI-USAGE.md))
+
+**Features**:
+- **Default daily cap (tokens)**, **Warn people at (% of the cap)** and **Keep usage for (days)**. An empty default cap is saved as `null`: no limit
+- A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/aiUsageLimits.ts`
+- **Save Changes** sends `PATCH { aiUsage: { defaultDailyTokenCap, warnAtPercent, retentionDays } }`
 
 ---
 
