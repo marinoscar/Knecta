@@ -24,7 +24,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 ### Core Capabilities
 
 - **User Settings**: Per-user preferences (theme, profile, default LLM provider)
-- **System Settings**: Global application configuration (feature flags, UI overrides, Data Agent provider config)
+- **System Settings**: Global application configuration (web search switch, UI overrides, Data Agent provider config)
 - **Optimistic Concurrency**: Version-based conflict detection with 409 responses
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
 - **Audit Trails**: All system settings changes logged to `audit_events` table
@@ -35,7 +35,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 ### Use Cases
 
 1. **User Customization**: Users set theme preference, profile image, and default LLM provider
-2. **Admin Control**: Admins configure feature flags and global UI settings
+2. **Admin Control**: Admins configure web search and global UI settings
 3. **Data Agent Configuration**: Admins configure per-provider LLM model settings (temperature, reasoning level)
 4. **Graceful Defaults**: Missing settings keys use default values from Zod schemas
 5. **Concurrent Updates**: Multiple admin sessions prevented from overwriting each other's changes
@@ -54,7 +54,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 │  SettingsPage → useUserSettings hook → API client          │
 │  SystemSettingsPage → useSystemSettings hook → API client  │
 │  ThemeSettings, ProfileSettings, DefaultProviderSettings    │
-│  UISettings, FeatureFlagsList, DataAgentSettings            │
+│  UISettings, WebSearchSettingsForm, DataAgentSettings       │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
                              ▼
@@ -87,7 +87,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 #### Frontend
 - **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
-- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `FeatureFlagsList.tsx`, `DataAgentSettings.tsx`, `SystemSettingsEditor.tsx` and one form per settings block)
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
@@ -243,7 +243,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | Key | What it holds | Where documented |
 |-----|---------------|------------------|
 | `ui` | `allowUserThemeOverride` (required) | below |
-| `features` | `Record<string, boolean>` feature flags (required) | below |
+| `features` | `Record<string, boolean>` switches, of which only `webSearchEnabled` is read (required) | below |
 | `agentConfigs` | `dataAgent` and `semanticModel`: per-provider model settings and `phases` | [Data Agent Provider Configuration](#data-agent-provider-configuration) |
 | `notifications` | `email.enabled`, `sms.enabled` | [MCP and notification switches](#mcp-and-notification-switches) |
 | `mcp` | MCP hosted clients | [MCP and notification switches](#mcp-and-notification-switches) |
@@ -261,7 +261,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `ui.allowUserThemeOverride` | Boolean | `true` | Stored and editable (Administration > Interface); no code enforces it today |
-| `features` | Record<string, boolean> | `{}` | Feature flags. `webSearchEnabled` (built in, off unless set) lets the Data Agent search the web; other names are custom |
+| `features` | Record<string, boolean> | `{}` | `webSearchEnabled` (off unless set, Administration > Web search) lets the Data Agent search the web. No code reads another key; the API still accepts and keeps them |
 | `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name; unset uses the provider's configured model |
 | `agentConfigs.dataAgent.<provider>.temperature` | Number 0-2 | unset | Temperature |
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
@@ -729,7 +729,7 @@ export const PERMISSIONS = {
 **Notes**:
 - All users (including Viewer) can manage their own settings
 - Only Admins can access system settings
-- System settings include sensitive configuration (feature flags, provider API settings)
+- System settings include sensitive configuration (web search switch, provider API settings)
 
 ---
 
@@ -1008,7 +1008,7 @@ If-Match: 13
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **AI clients (MCP)**, **Interface**, **Feature flags** and **Advanced (JSON)**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **AI clients (MCP)** and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*
@@ -1075,17 +1075,15 @@ If-Match: 13
 
 ---
 
-### Feature Flags List Component
+### Web Search Settings Component
 
-**Location**: `apps/web/src/components/admin/FeatureFlagsList.tsx`
+**Location**: `apps/web/src/components/admin/WebSearchSettingsForm.tsx`
 
-**Purpose**: Manage feature flags dynamically
+**Purpose**: Allow or forbid web search by the Data Agent (Administration > AI > Web search, `/admin/settings/web-search`, `WebSearchSettingsPage.tsx`)
 
 **Features**:
-- A **Built-in Features** list (`webSearchEnabled`, shown as Web Search) and a **Custom Flags** list
-- A switch per flag; custom flags can be deleted
-- **Add Flag** dialog with a name field (spaces become underscores); the new flag starts off
-- **Save Changes** writes the whole `features` object
+- One switch, **Allow web search**
+- **Save Changes** sends `PATCH { features: { webSearchEnabled } }`; the server merges `features`, so other stored keys are kept
 
 ---
 
@@ -1103,19 +1101,6 @@ If-Match: 13
 - **Advanced: per phase** overrides (`DataAgentPhaseSettings.tsx`)
 
 The saved value is `agentConfigs.dataAgent`.
-
----
-
-### System Settings Editor Component
-
-**Location**: `apps/web/src/components/admin/SystemSettingsEditor.tsx`
-
-**Purpose**: Raw JSON editor for advanced users
-
-**Features**:
-- A monospace multiline text field holding the `ui` and `features` blocks only
-- Checks that the text is JSON and that `ui.allowUserThemeOverride` is a boolean; the API validates the rest
-- **Save Changes** sends the edited blocks as a `PATCH`
 
 ---
 
@@ -1429,17 +1414,13 @@ File: `apps/web/src/__tests__/components/settings/ProfileSettings.test.tsx`
 
 ---
 
-#### FeatureFlagsList Tests
+#### Web Search Page Tests
 
-File: `apps/web/src/__tests__/components/admin/FeatureFlagsList.test.tsx`
+File: `apps/web/src/__tests__/pages/admin/SystemSettingsPages.test.tsx`
 
 **Coverage**:
-- ✅ Renders table with flags
-- ✅ Toggles flag on switch click
-- ✅ Opens add dialog on "Add New Flag" click
-- ✅ Adds new flag on dialog submit
-- ✅ Deletes flag on delete button click
-- ✅ Shows confirmation dialog before delete
+- ✅ Shows the stored value on the switch
+- ✅ Saves `features.webSearchEnabled` with Save Changes
 
 ---
 
@@ -1472,7 +1453,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
 2. **System Settings**:
    - Login as admin
    - Navigate to `/admin/settings`
-   - Open Feature flags → enable Web Search → Save → Verify the chat offers web search
+   - Open Web search → turn on Allow web search → Save Changes → Verify the chat offers web search
    - Configure OpenAI reasoning level to "high" → Create Data Agent chat → Verify LLM uses reasoning_effort=high
    - Configure Anthropic thinking budget to 4096 → Create Data Agent chat → Verify thinking budget applied
 
@@ -1547,7 +1528,7 @@ The Settings feature provides a production-ready, type-safe configuration framew
 - **Audit Trail**: System settings changes logged for compliance and debugging
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
 - **User Preferences**: Theme, profile, and LLM provider defaults
-- **Admin Control**: Feature flags, UI overrides, and Data Agent configuration
+- **Admin Control**: Web search, UI overrides, and Data Agent configuration
 - **Data Integrity**: Display name synced between settings and users table
 
 This specification serves as both documentation and a blueprint for extending the settings framework with new configuration options.
