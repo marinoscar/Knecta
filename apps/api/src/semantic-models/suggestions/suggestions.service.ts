@@ -57,6 +57,7 @@ import {
   SuggestionTarget,
   SuggestionsResponse,
 } from './suggestion-types';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Most fields one bulk synonym call covers (SMS.4 batches above it). */
 export const MAX_BULK_FIELDS = 40;
@@ -92,6 +93,7 @@ export interface BulkSynonymRequest {
 
 interface LoadedModel {
   id: string;
+  status: string;
   model: unknown;
   generationContext: string | null;
 }
@@ -566,9 +568,10 @@ export class SuggestionsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = (await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, model: true, generationContext: true },
+      select: { id: true, status: true, model: true, generationContext: true },
     })) as LoadedModel | null;
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return model;
   }

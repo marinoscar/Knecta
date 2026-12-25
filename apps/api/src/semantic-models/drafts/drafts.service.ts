@@ -60,6 +60,7 @@ import { RunSource, connectionOfDataset, promptConnectionOfDataset, severalSourc
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import { requireSources } from '../sources/source-rows';
 import { engineOfMetric } from '../elements/metric-source';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Phase of `agentConfigs.semanticModel` each kind runs on. */
 const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
@@ -384,9 +385,10 @@ export class DraftsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, model: true, generationContext: true },
+      select: { id: true, name: true, status: true, model: true, generationContext: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return { ...model, sources: requireSources(await this.sources.sourcesOf(modelId)) };
   }

@@ -1,12 +1,9 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
+import { lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 /** The Prisma surface the backfill needs (a PrismaService or a test double). */
-export interface BackfillPrisma {
-  semanticModel: {
-    findMany(args: { select: { id: true; model: true }; orderBy: { createdAt: 'asc' } }): Promise<Array<{ id: string; model: unknown }>>;
-    update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
-  };
-}
+export type BackfillPrisma = Pick<PrismaClient, 'semanticModel' | '$transaction'>;
 
 export interface BackfillResult {
   scanned: number;
@@ -32,7 +29,7 @@ export async function backfillSemanticModelExtensions(
   options: { dryRun?: boolean } = {},
 ): Promise<BackfillResult> {
   const result: BackfillResult = { scanned: 0, normalized: [], invalid: [], skipped: [], failed: [] };
-  const rows = await prisma.semanticModel.findMany({ select: { id: true, model: true }, orderBy: { createdAt: 'asc' } });
+  const rows = await prisma.semanticModel.findMany({ where: { status: { not: 'deleting' } }, select: { id: true, model: true }, orderBy: { createdAt: 'asc' } });
   for (const row of rows) {
     result.scanned += 1;
     if (!row.model || typeof row.model !== 'object') {
@@ -45,9 +42,12 @@ export async function backfillSemanticModelExtensions(
       if (changed) result.normalized.push(row.id);
       if (!checked.schema.valid) result.invalid.push({ id: row.id, problems: checked.schema.problems.length });
       if (!options.dryRun) {
-        await prisma.semanticModel.update({
-          where: { id: row.id },
-          data: { ...(changed ? { model: checked.document } : {}), ...ossieSpecColumns(checked) },
+        await prisma.$transaction(async (tx) => {
+          await lockModelUnlessDeleting(tx, row.id);
+          await tx.semanticModel.update({
+            where: { id: row.id },
+            data: { ...(changed ? { model: checked.document as Prisma.InputJsonValue } : {}), ...ossieSpecColumns(checked) },
+          });
         });
       }
     } catch (err) {

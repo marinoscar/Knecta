@@ -110,6 +110,8 @@ describe('OntologiesService value index (DA2.14)', () => {
       },
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn((work: any) => work(prisma)),
     };
     const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
@@ -148,6 +150,8 @@ describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
       },
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+      $transaction: jest.fn((work: any) => work(prisma)),
     };
     const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     return { prisma, service: new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any) };
@@ -199,6 +203,8 @@ function creationSetup(options: { loadGraph?: jest.Mock; seed?: jest.Mock } = {}
     },
     semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
+    $transaction: jest.fn((work: any) => work(prisma)),
   };
   const loadGraph = options.loadGraph ?? jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 });
   const neo: any = { loadGraph, embedGraph, fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined) };

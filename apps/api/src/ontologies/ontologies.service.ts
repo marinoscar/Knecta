@@ -45,6 +45,7 @@ import {
   unrecordedJobs,
   type BuildClaim,
 } from './build/ontology-build.service';
+import { assertModelNotDeleting, holdModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 
 /**
  * What the list, get and availability routes load with an ontology: its
@@ -320,24 +321,28 @@ export class OntologiesService {
     const { model, sources } = await readModel();
     const build = this.builds?.creation(userId);
 
-    const ontology = await this.prisma.ontology.create({
-      data: {
-        name: dto.name,
-        description: dto.description,
-        semanticModelId: dto.semanticModelId,
-        createdByUserId: userId,
-        status: 'creating',
-        ...(build ? { build: { create: build.row } } : {}),
-      },
-      include: {
-        semanticModel: {
-          select: {
-            name: true,
-            status: true,
-          },
+    const ontology = await this.prisma.$transaction(async (tx) => {
+      // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
+      await holdModelUnlessDeleting(tx, dto.semanticModelId);
+      return tx.ontology.create({
+        data: {
+          name: dto.name,
+          description: dto.description,
+          semanticModelId: dto.semanticModelId,
+          createdByUserId: userId,
+          status: 'creating',
+          ...(build ? { build: { create: build.row } } : {}),
         },
-        build: { select: { startedByUser: JOB_STARTER_SELECT } },
-      },
+        include: {
+          semanticModel: {
+            select: {
+              name: true,
+              status: true,
+            },
+          },
+          build: { select: { startedByUser: JOB_STARTER_SELECT } },
+        },
+      });
     }).catch(async (error: unknown) => {
       // The model was deleted since it was read (#746): 404, not the database's error
       if (isForeignKeyViolation(error)) await readModel();
@@ -355,6 +360,7 @@ export class OntologiesService {
       include: { sources: MODEL_SOURCES_INCLUDE },
     });
     if (!semanticModel) throw missing();
+    assertModelNotDeleting(semanticModel);
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
     return { model: semanticModel.model, sources: toModelSources(semanticModel.sources) };

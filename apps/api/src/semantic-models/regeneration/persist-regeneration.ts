@@ -18,7 +18,7 @@
  *
  * Logs and audit meta hold ids, keys, counts and reason codes only.
  */
-import { Logger } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AgentStateType } from '../agent/state';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -42,6 +42,7 @@ import { RunSource, keyRejectedDatasets, severalSources, sourceOfPair, withSourc
 import { ModelSource, addModelSources, readModelSources } from '../sources/source-rows';
 import { MergeResult, mergeCounts, mergeRegeneration, queryColumnsKey } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
+import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 const logger = new Logger('PersistRegeneration');
 
@@ -178,6 +179,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
     for (let attempt = 1; ; attempt++) {
       try {
         const out = await prisma.$transaction(async (tx) => {
+          await lockModelUnlessDeleting(tx, modelId);
           const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
           if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
           if ((await tx.semanticModelElement.count({ where: { semanticModelId: modelId } })) === 0) {
@@ -332,7 +334,8 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
         onMerged?.(modelId);
         return { semanticModelId: modelId };
       } catch (err) {
-        if (err instanceof RunEndedError) {
+        // A model is deleted only when it has no live run: this one had ended
+        if (err instanceof RunEndedError || isSemanticModelDeleting(err) || err instanceof NotFoundException) {
           logger.warn(`Run ${runId} had already ended; model ${modelId} left unchanged`);
           return { semanticModelId: modelId };
         }

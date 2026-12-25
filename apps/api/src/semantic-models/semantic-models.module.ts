@@ -6,6 +6,8 @@ import { SettingsModule } from '../settings/settings.module';
 import { SemanticModelsController } from './semantic-models.controller';
 import { AgentStreamController } from './agent-stream.controller';
 import { LiveSemanticRunsService } from './runs/live-semantic-runs.service';
+import { SemanticModelDeletionService } from './deletion/semantic-model-deletion.service';
+import { SemanticModelDeletionStore } from './deletion/semantic-model-deletion.store';
 import { SemanticModelsService } from './semantic-models.service';
 import { AgentService } from './agent/agent.service';
 import { OsiSpecService } from './agent/osi';
@@ -67,6 +69,8 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     DatasetQueryTestController,
   ],
   providers: [
+    SemanticModelDeletionStore,
+    SemanticModelDeletionService,
     LiveSemanticRunsService,
     SemanticModelsService,
     AgentService,
@@ -95,6 +99,6 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     SemanticModelTraceRetentionService,
     SemanticModelTraceRetentionTask,
   ],
-  exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
+  exports: [SemanticModelsService, SemanticModelDeletionService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })
 export class SemanticModelsModule {}

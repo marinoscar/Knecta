@@ -49,6 +49,7 @@ import {
   type DatasetQueryTestResponse,
   type SentStatement,
 } from './dataset-query-test';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Tests per user and minute. */
 export const DATASET_QUERY_TEST_RATE_LIMIT = 20;
@@ -278,8 +279,9 @@ export class DatasetQueryTestService {
       });
     }
 
-    const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, model: true } });
+    const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     const sources = await this.sources.sourcesOf(model.id);
     const cross = this.sourcesOfCrossQuery(sources, body.sourceKeys);
     const source = cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);

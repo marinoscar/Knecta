@@ -649,29 +649,79 @@ describe('Semantic Models (Integration)', () => {
         .expect(403);
     });
 
-    it('should return 204 on success', async () => {
+    /** A model without rows of its own that can be deleted; the stored deletion follows the writes. */
+    function deletable() {
+      const model = createMockSemanticModel({ id: '123e4567-e89b-12d3-a456-426614174011', name: 'To Delete', connectionId: '123e4567-e89b-12d3-a456-426614174001' });
+      const deletion: any = { startedAt: new Date(), stoppedAt: null, updatedAt: new Date(), errorCode: null };
+      const prisma = context.prismaMock;
+      prisma.semanticModel.findUnique.mockImplementation((async () => ({ ...model, ...(deletion.status ? { deletion } : {}) })) as any);
+      prisma.semanticModel.update.mockImplementation((async ({ data }: any) => Object.assign(model, data)) as any);
+      prisma.semanticModel.delete.mockResolvedValue(model);
+      prisma.semanticModelRun.findFirst.mockResolvedValue(null);
+      prisma.semanticModelRun.findMany.mockResolvedValue([]);
+      prisma.ontology.findMany.mockResolvedValue([]);
+      prisma.semanticModelDeletion.create.mockImplementation((async ({ data }: any) => Object.assign(deletion, data)) as any);
+      prisma.semanticModelDeletion.updateMany.mockImplementation((async ({ data }: any) => (Object.assign(deletion, data), { count: 1 })) as any);
+      for (const table of [prisma.semanticModelElement, prisma.semanticModelRun, prisma.llmTrace, prisma.semanticModelContextPart] as any[]) {
+        table.count.mockResolvedValue(0);
+        table.findMany.mockResolvedValue([]);
+      }
+      prisma.auditEvent.create.mockResolvedValue({} as any);
+      return { id: model.id as string, deletion };
+    }
+    const until = async (done: () => boolean) => {
+      while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    const audited = () => context.prismaMock.auditEvent.create.mock.calls.map(([{ data }]: any) => data.action);
+
+    it('should return 202 with the model in `deleting` and delete it in the background (#826)', async () => {
       const contributor = await createMockContributorUser(context);
+      const { id } = deletable();
 
-      const mockModel = createMockSemanticModel({
-        id: '123e4567-e89b-12d3-a456-426614174011',
-        name: 'To Delete',
-        connectionId: '123e4567-e89b-12d3-a456-426614174001',
-        createdByUserId: contributor.id,
-      });
-
-      context.prismaMock.semanticModel.findUnique.mockResolvedValue(mockModel);
-      context.prismaMock.ontology.findMany.mockResolvedValue([]);
-      context.prismaMock.semanticModel.delete.mockResolvedValue(mockModel);
-      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-
-      await request(context.app.getHttpServer())
-        .delete('/api/semantic-models/123e4567-e89b-12d3-a456-426614174011')
+      const response = await request(context.app.getHttpServer())
+        .delete(`/api/semantic-models/${id}`)
         .set(authHeader(contributor.accessToken))
-        .expect(204);
+        .expect(202);
 
-      expect(context.prismaMock.semanticModel.delete).toHaveBeenCalledWith({
-        where: { id: '123e4567-e89b-12d3-a456-426614174011' },
+      expect(response.body.data).toMatchObject({
+        id,
+        status: 'deleting',
+        deletion: { kind: 'semantic_model_deletion', status: 'running', stepCount: 4, canCancel: false, canRetry: false },
       });
+      await until(() => context.prismaMock.semanticModel.delete.mock.calls.length > 0);
+      expect(context.prismaMock.semanticModel.delete).toHaveBeenCalledWith({ where: { id }, select: { name: true } });
+      await until(() => audited().includes('semantic_model.deleted'));
+      expect(audited()).toEqual(['semantic_model.deletion_started', 'semantic_model.deleted']);
+    });
+
+    it.each([
+      ['P2003', new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'x' })],
+      ['23001 of PostgreSQL 18', new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "23001", message: "violates RESTRICT" }', { clientVersion: 'x' })],
+    ])('stops, and can be continued, when a foreign key refuses the last step (%s)', async (_code, error) => {
+      const contributor = await createMockContributorUser(context);
+      const { id, deletion } = deletable();
+      context.prismaMock.semanticModel.delete.mockRejectedValueOnce(error);
+      const server = context.app.getHttpServer();
+
+      await request(server).delete(`/api/semantic-models/${id}`).set(authHeader(contributor.accessToken)).expect(202);
+      await until(() => deletion.status === 'stopped');
+
+      const read = await request(server).get(`/api/semantic-models/${id}`).set(authHeader(contributor.accessToken)).expect(200);
+      expect(read.body.data.deletion).toMatchObject({ status: 'stopped', errorCode: 'database_error', stepIndex: 4, canRetry: true });
+
+      context.prismaMock.semanticModelDeletion.findUnique.mockImplementation((async () => ({ ...deletion })) as any);
+      const goesOn = await request(server)
+        .post(`/api/semantic-models/${id}/deletion/continue`)
+        .set(authHeader(contributor.accessToken))
+        .expect(202);
+      expect(goesOn.body.data).toMatchObject({ status: 'deleting', deletion: { status: 'running', errorCode: null } });
+      await until(() => audited().includes('semantic_model.deleted'));
+      expect(audited()).toEqual([
+        'semantic_model.deletion_started',
+        'semantic_model.deletion_stopped',
+        'semantic_model.deletion_continued',
+        'semantic_model.deleted',
+      ]);
     });
 
     describe('while ontologies use the model (#746)', () => {
@@ -700,19 +750,6 @@ describe('Semantic Models (Integration)', () => {
         expect(response.body).toMatchObject(inUse);
         expect(context.prismaMock.semanticModel.delete).not.toHaveBeenCalled();
         expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalled();
-      });
-
-      it.each([
-        ['P2003', new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'x' })],
-        ['23001 of PostgreSQL 18', new Prisma.PrismaClientUnknownRequestError('PostgresError { code: "23001", message: "violates RESTRICT" }', { clientVersion: 'x' })],
-      ])('answers the same 409 when the foreign key refuses (%s)', async (_code, error) => {
-        context.prismaMock.ontology.findMany.mockResolvedValueOnce([]).mockResolvedValue(ontologies);
-        context.prismaMock.semanticModel.delete.mockRejectedValue(error);
-
-        const response = await remove();
-
-        expect(response.status).toBe(409);
-        expect(response.body).toMatchObject(inUse);
       });
     });
 

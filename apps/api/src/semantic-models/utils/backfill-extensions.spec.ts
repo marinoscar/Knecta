@@ -13,12 +13,15 @@ const legacy = () => ({
 });
 
 function prismaWith(rows: Array<{ id: string; model: unknown }>) {
-  return {
+  const prisma: any = {
     semanticModel: {
       findMany: jest.fn(async () => rows),
       update: jest.fn(async () => ({})),
     },
+    $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
+    $transaction: jest.fn((work: any) => work(prisma)),
   };
+  return prisma;
 }
 
 describe('backfillSemanticModelExtensions', () => {

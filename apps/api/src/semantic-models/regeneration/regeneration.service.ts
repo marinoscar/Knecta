@@ -35,6 +35,7 @@ import {
   selectionOfLegacyBody,
   sourcesOfSelection,
 } from '../sources/run-selection';
+import { assertModelNotDeleting, holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 /** Statuses of a run that is not over. */
 
@@ -100,6 +101,7 @@ export class SemanticModelRegenerationService {
       select: {
         id: true,
         name: true,
+        status: true,
         model: true,
         modelVersion: true,
         generationContext: true,
@@ -107,6 +109,7 @@ export class SemanticModelRegenerationService {
       },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(model);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to regenerate' });
     }
@@ -162,17 +165,20 @@ export class SemanticModelRegenerationService {
       selection.length > 0
         ? runSelectionColumns(selection)
         : { connectionId: querySource.connectionId, databaseName: querySource.databaseName ?? '', selectedSchemas: [], selectedTables: [], selection: [] };
-    const run = await this.prisma.semanticModelRun.create({
-      data: {
-        semanticModelId: modelId,
-        ...columns,
-        selectedTables: plan.tables,
-        name: model.name,
-        instructions,
-        status: 'pending',
-        plan: plan as unknown as Prisma.InputJsonValue,
-        createdByUserId: userId,
-      },
+    const run = await this.prisma.$transaction(async (tx) => {
+      await holdModelUnlessDeleting(tx, modelId);
+      return tx.semanticModelRun.create({
+        data: {
+          semanticModelId: modelId,
+          ...columns,
+          selectedTables: plan.tables,
+          name: model.name,
+          instructions,
+          status: 'pending',
+          plan: plan as unknown as Prisma.InputJsonValue,
+          createdByUserId: userId,
+        },
+      });
     });
     await this.prisma.auditEvent.create({
       data: {

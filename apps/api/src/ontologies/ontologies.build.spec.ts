@@ -66,6 +66,7 @@ function setup() {
     semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
     $executeRaw: jest.fn(async () => []),
+    $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
     $transaction: jest.fn(async (work: any): Promise<any> => {
       const before = [{ ...row }, { ...buildRow }];
       db.inTransaction = true;

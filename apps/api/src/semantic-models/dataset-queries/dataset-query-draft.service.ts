@@ -75,6 +75,7 @@ import {
   type QueryDraftProblem,
   type QueryDraftResponse,
 } from './dataset-query-draft.types';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** Phase of `agentConfigs.semanticModel` the draft runs on. */
 const PHASE = 'queryDraft';
@@ -184,9 +185,10 @@ export class DatasetQueryDraftService {
 
     const stored = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, model: true, generationContext: true },
+      select: { id: true, status: true, model: true, generationContext: true },
     });
     if (!stored) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    assertModelNotDeleting(stored);
 
     const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };
     try {

@@ -477,7 +477,7 @@ export interface ConnectionTestResult {
 // Semantic Models
 // ==========================================
 
-export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
+export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed' | 'deleting';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 

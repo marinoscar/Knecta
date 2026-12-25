@@ -42,6 +42,7 @@ import { analyzeDatasetQuery, type DatasetQueryRead } from '../sources/dataset-q
 import { datasetQueryDialect } from '../sources/dataset-relation';
 import { checkImportQueries, IMPORT_QUERY_CODES } from './import-queries';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -160,6 +161,7 @@ export class SemanticModelInterchangeService {
     }
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
     const read = this.read(request);
@@ -288,6 +290,7 @@ export class SemanticModelInterchangeService {
       const stats = computeModelStats(next as any);
       const newVersion = existing.modelVersion + 1;
       const elements = await runBulkTransaction(this.prisma, async (tx) => {
+        await lockModelUnlessDeleting(tx, id);
         const bumped = await tx.semanticModel.updateMany({
           where: { id, modelVersion: existing.modelVersion },
           data: {
@@ -429,6 +432,7 @@ export class SemanticModelInterchangeService {
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const stored = body.document === undefined;
+    if (stored) assertModelNotDeleting(existing);
     let read: ReadDocument;
     if (stored) {
       if (!existing.model || typeof existing.model !== 'object' || Array.isArray(existing.model)) {
@@ -444,7 +448,10 @@ export class SemanticModelInterchangeService {
       : this.skippedSources();
     const at = new Date();
     if (stored) {
-      await this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check!.checked, at) });
+      await this.prisma.$transaction(async (tx) => {
+        await lockModelUnlessDeleting(tx, id);
+        await tx.semanticModel.update({ where: { id }, data: ossieSpecColumns(check!.checked, at) });
+      });
     }
     const found = [...read.problems, ...relocate(check?.errors ?? [], read)];
     const ossie = found.filter((p) => p.source === 'ossie');

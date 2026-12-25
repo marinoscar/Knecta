@@ -396,8 +396,8 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     expect(await prisma.ontology.findUnique({ where: { id: first.ontologyId } })).toBeNull();
     expect(await prisma.semanticModel.findUnique({ where: { id: first.semanticModelId } })).toBeNull();
     expect((await neo.getGraph(first.ontologyId)).nodes).toHaveLength(0);
-    // The run row stays, with its tokens: the spend happened
-    expect((await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: first.runId } })).promptTokens).toBeGreaterThan(0);
+    // The runs of a model go with it (#826)
+    expect(await prisma.semanticModelRun.findUnique({ where: { id: first.runId } })).toBeNull();
   });
 
   it('uninstall removes a generated variant with the suite', async () => {

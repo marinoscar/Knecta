@@ -13,6 +13,7 @@ import { fragmentAfterMetricCheck, metricProposalFromFragment, otherFormulas, ro
 import { recheckedElement } from './recheck-response';
 import { requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
+import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 
@@ -53,9 +54,10 @@ export class MetricRecheckService {
     const version = requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    assertModelNotDeleting(model);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId, kind: 'metric' } });
     if (!row) throw new NotFoundException(`Metric ${elementId} not found in semantic model ${semanticModelId}`);
     if (model.modelVersion !== version) throwStaleModelVersion(model.modelVersion);
@@ -95,6 +97,7 @@ export class MetricRecheckService {
     const nextProposal = nextFragment && !row.inModel && proposal ? { ...proposal, fragment: nextFragment } : null;
 
     await this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, semanticModelId);
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },
