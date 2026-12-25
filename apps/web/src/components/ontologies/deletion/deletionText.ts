@@ -1,7 +1,8 @@
 // Every word about deleting an ontology (#750, #751): the confirmation's lines,
 // the steps, the reasons it stopped, and the message at the end.
 import { ONTOLOGY_DELETING, hasErrorCode, hasErrorStatus } from '../../../services/errorCodes';
-import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDeletionPreview, OntologyDeletionStep, OntologyDeletionStepKey } from '../../../types';
+import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDeletionPreview, OntologyDeletionStepKey } from '../../../types';
+import type { JobProgressStep } from '../../../types/jobProgress';
 import { CATCHES_UP } from '../../../ui';
 import { formatCount } from '../build/buildText';
 
@@ -18,7 +19,7 @@ export const isDeletionStopped = (ontology: Pick<Ontology, 'status' | 'deletion'
   isOntologyDeleting(ontology) && !isDeletionRunning(ontology);
 
 /** The chip: "Deleting" or "Deletion stopped". */
-export const deletionDisplayStatus = (ontology: Pick<Ontology, 'deletion'>): string => (ontology.deletion?.status === 'stopped' ? 'deletion_stopped' : 'deleting');
+export const deletionDisplayStatus = (ontology: { deletion?: { status: string } | null }): string => (ontology.deletion?.status === 'stopped' ? 'deletion_stopped' : 'deleting');
 
 // ─── Steps ───────────────────────────────────────────────────────────────────
 
@@ -34,10 +35,10 @@ export const deletionStepTitle = (key: OntologyDeletionStepKey): string => STEP[
 export const deletionStepDetail = (key: OntologyDeletionStepKey): string => STEP[key]?.detail ?? '';
 
 /** "8,412 of 14,380"; null for a step with nothing counted. */
-export const deletionCountText = (step: Pick<OntologyDeletionStep, 'done' | 'total'>): string | null =>
-  step.total !== null && step.total > 0 ? `${formatCount(step.done)} of ${formatCount(step.total)}` : null;
+export const deletionCountText = (step: Pick<JobProgressStep, 'done' | 'total'>): string | null =>
+  step.total !== null && step.total > 0 ? `${formatCount(step.done ?? 0)} of ${formatCount(step.total)}` : null;
 
-export function deletionStepStateText(step: OntologyDeletionStep): string {
+export function deletionStepStateText(step: Pick<JobProgressStep, 'state' | 'done' | 'total'>): string {
   const count = deletionCountText(step);
   switch (step.state) {
     case 'done':

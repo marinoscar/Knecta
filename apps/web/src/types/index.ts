@@ -1,4 +1,5 @@
 import type { McpSystemSettings } from './oauth';
+import type { JobProgressView } from './jobProgress';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
 
@@ -554,6 +555,8 @@ export interface SemanticModel {
   failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
+  /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
+  deletion?: JobProgressView | null;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */

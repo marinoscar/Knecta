@@ -51,6 +51,7 @@ import {
   statusLabel,
   type Column,
 } from '../ui';
+import { getOntology } from '../services/api';
 import type { Ontology, OntologyStatus } from '../types';
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
@@ -110,7 +111,7 @@ export default function OntologiesPage() {
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
   // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
-  const checkingDeletions = useFinishedDeletions(ontologies, (names) =>
+  const checkingDeletions = useFinishedDeletions(ontologies, getOntology, (names) =>
     setSnackbar({ open: true, message: deletedText(names), severity: 'success' }),
   );
 

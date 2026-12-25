@@ -1224,6 +1224,42 @@ const DELETED = {
     await p.waitForTimeout(500);
   },
 };
+// Deleting a semantic model (#826; docs/ux/mocks/long-running-work/06). `states` as for a build.
+const MODEL_DELETION_STEPS = ['take_out_of_use', 'delete_review', 'delete_runs', 'delete_model'];
+const modelDeletion = (over, states) => ({
+  kind: 'semantic_model_deletion', status: 'running', stepCount: 4, errorCode: null, startedAt: ago(4), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-2', name: 'María López' }, canCancel: false, canRetry: false, ...over,
+  steps: MODEL_DELETION_STEPS.map((key, i) => { const [state = 'waiting', done = null, total = null, errorCode = null] = states[i] ?? []; return { key, state, done, total, errorCode }; }),
+});
+const MODEL_DELETIONS = {
+  running: modelDeletion({ percent: 29, stepIndex: 2 }, [['done'], ['running', 1310, 2264]]),
+  stopped: modelDeletion({ status: 'stopped', errorCode: 'database_error', finishedAt: ago(1), canRetry: true, percent: 29, stepIndex: 2 }, [['done'], ['failed', 1310, 2264, 'database_error']]),
+};
+const deletingModel = (deletion) => ({ ...model('m-d1', 'Upstream operations', 'deleting', connections[1], 120, 1842, 96, 14, 60), deletion });
+/** The list and the model, with its deletion. */
+const modelDeletionRespond = (deletion) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/api\/semantic-models$/.test(p)) return page([deletingModel(deletion), ...models.slice(0, 2)]);
+  return /\/semantic-models\/m-d1$/.test(p) ? deletingModel(deletion) : undefined;
+};
+/** As `DELETED`: the row is there once, then gone. */
+let deletedModelReads = 0;
+const MODEL_DELETED = {
+  respond: (method, path) => {
+    if (method !== 'GET' || !/\/api\/semantic-models$/.test(path.split('?')[0])) return undefined;
+    deletedModelReads += 1;
+    return page(deletedModelReads === 1 ? [deletingModel(MODEL_DELETIONS.running), ...models.slice(0, 2)] : models.slice(0, 2));
+  },
+  mock: (method, p) => {
+    if (method !== 'GET' || !/\/semantic-models\/m-d1$/.test(p)) return undefined;
+    deletedModelReads = 0;
+    return { status: 404, json: { code: 'NOT_FOUND', message: 'Semantic model not found' } };
+  },
+  action: async (p) => {
+    await p.getByText('“Upstream operations” was deleted.').waitFor({ timeout: 15000 });
+    await p.waitForTimeout(500);
+  },
+};
 /** The benchmark suite's own ontology with a build. */
 const suiteBuildRespond = (over) => (method, path) =>
   method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 87, relationshipCount: 95, ...over }) : undefined;
@@ -3006,6 +3042,11 @@ const SHOTS = [
   { name: 'ontology-delete-running', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.running }) },
   { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
   { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
+  // Deleting a semantic model (#826): the progress and the end
+  { name: 'semantic-models-deleting', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: modelDeletionRespond(MODEL_DELETIONS.running) },
+  { name: 'semantic-model-delete-running', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.running) },
+  { name: 'semantic-model-delete-stopped', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.stopped) },
+  { name: 'semantic-models-deleted', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...MODEL_DELETED },
   // A semantic model with ontologies is not deleted (#746)
   {
     name: 'semantic-model-in-use', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
