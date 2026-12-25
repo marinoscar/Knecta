@@ -94,6 +94,8 @@ export const DIAGNOSTIC_FALLBACK_NAMES = [
   'report_rows',
   /** Deep research: a reflection call failed or was refused and the loop continued with the plan. */
   'reflection',
+  /** Deep research: the concept tools could not run; the brief was written from the starting concepts (#848). */
+  'concept_tools_unavailable',
 ] as const;
 
 export type DiagnosticFallbackName = (typeof DIAGNOSTIC_FALLBACK_NAMES)[number];
