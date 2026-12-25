@@ -1,20 +1,26 @@
 /**
- * Cancel a generation run (SMQ.14): ask first, then
- * `POST /semantic-models/runs/:runId/cancel`. The API stops the graph and
- * saves no model. Needs `semantic_models:generate`, as the API does.
+ * Stop a generation run (SMQ.14): ask first, then
+ * `POST /semantic-models/runs/:runId/cancel`. The API stops the run and saves
+ * nothing. Needs `semantic_models:generate`, as the API does.
  */
 import { useCallback, useState } from 'react';
+import { RUN_ENDED, hasErrorCode } from '../../../services/errorCodes';
+import type { RunProgress } from '../../../services/semanticModelRunProgress';
 import { cancelRun, type RunWithReport } from '../../../services/semanticModelRuns';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useConfirm } from '../../../ui';
+import { stopRunBody } from './runText';
 
 export interface CancelRunState {
   /** False without `semantic_models:generate`: hide the button. */
   canCancel: boolean;
   cancelling: boolean;
   error: string | null;
-  /** Resolves the cancelled run, or null when the person said no or the call failed (see `error`). */
-  cancel: (runId: string) => Promise<RunWithReport | null>;
+  /**
+   * Resolves the stopped run, `ended` when it had ended before the person
+   * confirmed, or null when the person said no or the call failed (see `error`).
+   */
+  cancel: (runId: string, progress: Pick<RunProgress, 'kind'> | null) => Promise<RunWithReport | 'ended' | null>;
 }
 
 export function useCancelRun(): CancelRunState {
@@ -23,12 +29,12 @@ export function useCancelRun(): CancelRunState {
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cancel = useCallback(
-    async (runId: string) => {
+  const cancel = useCallback<CancelRunState['cancel']>(
+    async (runId, progress) => {
       const ok = await confirm({
-        title: 'Cancel this run?',
-        body: 'The run stops and no model is saved. The work done so far is lost.',
-        confirmLabel: 'Cancel run',
+        title: 'Stop this run?',
+        body: stopRunBody(progress),
+        confirmLabel: 'Stop the run',
         cancelLabel: 'Keep running',
         destructive: true,
       });
@@ -38,7 +44,8 @@ export function useCancelRun(): CancelRunState {
       try {
         return await cancelRun(runId);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'The run could not be cancelled');
+        if (hasErrorCode(err, RUN_ENDED)) return 'ended';
+        setError(err instanceof Error ? err.message : 'The run could not be stopped');
         return null;
       } finally {
         setCancelling(false);

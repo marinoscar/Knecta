@@ -14,7 +14,7 @@ vi.mock('../../../../components/semantic-models/tables', async () => {
   return { ...actual, useDebounced: <T,>(value: T) => actual.useDebounced(value, 5) };
 });
 
-vi.mock('../../../../components/semantic-models/AgentLog', () => ({ AgentLog: () => <div /> }));
+vi.mock('../../../../components/semantic-models/runs/RunProgressView', () => ({ RunProgressView: () => <div /> }));
 
 const twin: FakeConnection = { id: 'wh2', name: 'Replica', databaseName: 'sales', databases: { sales: { public: ['orders'] } } };
 

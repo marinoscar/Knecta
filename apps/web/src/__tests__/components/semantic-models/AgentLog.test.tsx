@@ -1,875 +1,154 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { render, mockUser } from '../../utils/test-utils';
+/** #822: the "Activity" section under the card of a run: collapsed, fed by the stream, silent without it. */
+import { StrictMode } from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
+import { render } from '../../utils/test-utils';
 import { AgentLog } from '../../../components/semantic-models/AgentLog';
-import * as apiModule from '../../../services/api';
 
-// Mock useNavigate
-const mockNavigate = vi.fn();
-vi.mock('react-router-dom', async () => {
-  const actual = await vi.importActual('react-router-dom');
-  return {
-    ...actual,
-    useNavigate: () => mockNavigate,
-  };
-});
+type Event = Record<string, unknown>;
+const STEP = { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' };
+const table = (tableName: string, over: Event = {}): Event => ({ type: 'progress', tableName, phase: 'discover', ...over });
 
-// Helper to create SSE stream
-function createSSEStream(events: Array<Record<string, any>>): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    start(controller) {
-      for (const event of events) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-      }
-      controller.close();
-    },
-  });
+let posts: number;
+let cancel: MockInstance;
+let controller: ReadableStreamDefaultController<Uint8Array>;
+const send = (event: Event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+
+/** A stream that sends `events` and stays open unless `close`. */
+function serveStream(events: Event[], close = false) {
+  server.use(
+    http.post('*/api/semantic-models/runs/r1/stream', () => {
+      posts += 1;
+      return new HttpResponse(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+            events.forEach(send);
+            if (close) c.close();
+          },
+        }),
+      );
+    }),
+  );
 }
 
-describe('AgentLog', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+beforeEach(() => {
+  posts = 0;
+  cancel = vi.spyOn(ReadableStreamDefaultReader.prototype, 'cancel');
+});
+afterEach(() => {
+  cancel.mockRestore();
+  vi.useRealTimers();
+});
 
-    // Mock api.getAccessToken()
-    vi.spyOn(apiModule.api, 'getAccessToken').mockReturnValue('mock-token');
+const show = (props: Partial<Parameters<typeof AgentLog>[0]> = {}) => render(<StrictMode><AgentLog runId="r1" live {...props} /></StrictMode>);
+const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Activity' }));
+const line = (name: string) => screen.getByText(name).closest('.MuiTypography-root')!.parentElement!;
 
-    // Mock scrollIntoView (not implemented in JSDOM)
-    Element.prototype.scrollIntoView = vi.fn();
+describe('the Activity section', () => {
+  it('is collapsed, at 44 px, and opens to the steps and the text of the AI model', async () => {
+    serveStream([STEP, { type: 'text', content: 'Found **5 tables**' }, { type: 'step_end', step: 'describe_datasets' }, { type: 'step_start', step: 'check', label: 'Checking Metrics' }, { type: 'text', content: 'Trying revenue' }]);
+    show();
+    const toggle = await screen.findByRole('button', { name: 'Activity' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveStyle({ minHeight: '44px' });
+    expect(screen.queryByText('Describing Datasets')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByText('Trying revenue')).toBeInTheDocument();
+    expect(screen.getByText('5 tables').tagName).toBe('STRONG');
+    expect(within(line('Describing Datasets')).getByTestId('CheckCircleIcon')).toBeInTheDocument();
+    expect(within(line('Checking Metrics')).getByRole('progressbar')).toBeInTheDocument();
+    expect(posts).toBe(1);
   });
 
-  describe('Initial State', () => {
-    it('should show connecting spinner initially', async () => {
-      // Mock fetch to never resolve (stay in connecting state)
-      global.fetch = vi.fn(() => new Promise(() => {}));
-
-      render(<AgentLog runId="test-run-1" />);
-
-      expect(screen.getByText('Connecting to agent...')).toBeInTheDocument();
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    });
+  it('has one line per table, with its state and why it failed', async () => {
+    serveStream([
+      STEP,
+      table('public.orders'), table('public.orders', { phase: 'generate' }), { type: 'table_complete', tableName: 'public.orders' },
+      table('public.returns'), { type: 'table_error', tableName: 'public.returns', error: 'No answer in time' },
+      table('public.customers'),
+      table('public.products', { phase: 'generate' }),
+      // Counts and tokens are the card's
+      { type: 'table_profiled', tableName: 'public.orders', profiledTables: 1, totalTables: 4 }, { type: 'token_update', tokensUsed: { prompt: 1, completion: 2, total: 3 } }, { type: 'run_progress', status: 'executing', progress: {} },
+    ]);
+    show();
+    await open();
+    expect(await screen.findByText('Failed: No answer in time')).toBeInTheDocument();
+    expect(screen.getAllByText('public.orders')).toHaveLength(1);
+    expect(line('public.orders')).toHaveTextContent('Complete');
+    expect(line('public.customers')).toHaveTextContent('Discovering...');
+    expect(line('public.products')).toHaveTextContent('Generating...');
+    expect(screen.queryByText(/%|Overall Progress|in · /)).not.toBeInTheDocument();
   });
 
-  describe('Progress Events', () => {
-    it('should show progress bar when progress event received', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 5, tableName: 'public.orders', phase: 'discover', percentComplete: 20 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Overall Progress')).toBeInTheDocument();
-      });
-
-      // Check for progress percentage
-      await waitFor(() => {
-        expect(screen.getByText('20%')).toBeInTheDocument();
-      });
-
-      // LinearProgress should be rendered
-      const progressBar = document.querySelector('.MuiLinearProgress-root');
-      expect(progressBar).toBeInTheDocument();
-    });
-
-    it('should update progress percentage as events arrive', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 5, tableName: 'public.orders', phase: 'discover', percentComplete: 20 },
-          { type: 'progress', currentTable: 2, totalTables: 5, tableName: 'public.customers', phase: 'discover', percentComplete: 40 },
-          { type: 'progress', currentTable: 3, totalTables: 5, tableName: 'public.products', phase: 'generate', percentComplete: 60 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-
-      // Should show final percentage
-      await waitFor(() => {
-        expect(screen.getByText('60%')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
+  it('shows what happens in a step that began before the stream opened', async () => {
+    serveStream([{ type: 'text', content: 'In the middle' }]);
+    show();
+    await open();
+    expect(await screen.findByText('In the middle')).toBeInTheDocument();
   });
 
-  describe('Table Progress Events', () => {
-    it('should show discovering table with spinner', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Discovering...')).toBeInTheDocument();
-      });
-    });
-
-    it('should show generating table with spinner', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'generate', percentComplete: 50 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Generating...')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should show completed table with checkmark', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'generate', percentComplete: 50 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 2, datasetName: 'orders' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Complete')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Check for success icon
-      const checkIcons = document.querySelectorAll('[data-testid="CheckCircleIcon"]');
-      expect(checkIcons.length).toBeGreaterThan(0);
-    });
-
-    it('should show failed table with error message', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-          { type: 'table_error', tableName: 'public.orders', error: 'Table not accessible' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText(/Failed: Table not accessible/)).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Check for error icon
-      const errorIcons = document.querySelectorAll('[data-testid="ErrorIcon"]');
-      expect(errorIcons.length).toBeGreaterThan(0);
-    });
-
-    it('passes a profiled table on and adds nothing to the log for it', async () => {
-      const profiled = { type: 'table_profiled', tableName: 'public.orders', profiledTables: 1, totalTables: 2, percentComplete: 10 };
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 0 },
-          profiled,
-          { type: 'text', content: 'After the event' },
-        ]),
-      } as Response);
-      const onEvent = vi.fn();
-
-      render(<AgentLog runId="test-run-1" onEvent={onEvent} />);
-
-      expect(await screen.findByText(/After the event/)).toBeInTheDocument();
-      expect(onEvent).toHaveBeenCalledWith(profiled);
-      expect(screen.getAllByText('public.orders')).toHaveLength(1);
-    });
-
-    it('should track multiple tables simultaneously', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 3, tableName: 'public.orders', phase: 'discover', percentComplete: 10 },
-          { type: 'progress', currentTable: 2, totalTables: 3, tableName: 'public.customers', phase: 'discover', percentComplete: 20 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 3, datasetName: 'orders' },
-          { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'public.products', phase: 'discover', percentComplete: 30 },
-          { type: 'table_complete', tableName: 'public.customers', tableIndex: 1, totalTables: 3, datasetName: 'customers' },
-          { type: 'table_error', tableName: 'public.products', error: 'Insufficient permissions' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-        expect(screen.getByText('public.customers')).toBeInTheDocument();
-        expect(screen.getByText('public.products')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Verify statuses
-      await waitFor(() => {
-        // Find all "Complete" texts and verify at least 2
-        const completeTexts = screen.getAllByText('Complete');
-        expect(completeTexts.length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText(/Failed: Insufficient permissions/)).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
+  it('names that step from the progress of the run, and keeps what happened in it', async () => {
+    const steps = [{ key: 'profile_tables', state: 'done' }, { key: 'describe_datasets', state: 'running' }];
+    serveStream([{ type: 'run_start' }, { type: 'run_progress', status: 'executing', progress: { steps } }, table('public.orders'), STEP, { type: 'run_progress', status: 'executing', progress: { steps } }]);
+    show();
+    await open();
+    expect(await screen.findByText('Describing Datasets')).toBeInTheDocument();
+    expect(screen.getAllByText('Describe tables and fields')).toHaveLength(1);
+    expect(line('public.orders')).toHaveTextContent('Discovering...');
   });
 
-  describe('Token Count Display', () => {
-    it('should display token count from token_update events', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'token_update', tokensUsed: { prompt: 100, completion: 50, total: 150 } },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('100 in · 50 out')).toBeInTheDocument();
-      }, { timeout: 3000 });
+  it('skips a line it cannot read and keeps the others', async () => {
+    serveStream([STEP]);
+    show();
+    await open();
+    await act(async () => {
+      controller.enqueue(new TextEncoder().encode('data: {not json\n\n: ping\n\n'));
+      send({ type: 'text', content: 'After it' });
     });
-
-    it('should update token count as more tokens are used', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'token_update', tokensUsed: { prompt: 100, completion: 50, total: 150 } },
-          { type: 'token_update', tokensUsed: { prompt: 250, completion: 120, total: 370 } },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-
-      // Should show updated prompt and completion tokens (SMQ.14 splits them)
-      await waitFor(() => {
-        expect(screen.getByText('250 in · 120 out')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should hide token chip when no tokens used', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      });
-
-      // Token chip should not be present
-      expect(screen.queryByText(/ in · /)).not.toBeInTheDocument();
-    });
+    expect(await screen.findByText('After it')).toBeInTheDocument();
   });
 
-  describe('Elapsed Timer', () => {
-    it('should show elapsed time timer chip', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      });
-
-      // Should show initial time (0:00)
-      await waitFor(() => {
-        expect(screen.getByText('0:00')).toBeInTheDocument();
-      });
-    });
-
-    it('should show elapsed timer with time format', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('0:00')).toBeInTheDocument();
-      });
-
-      // Timer should be present (format: M:SS)
-      const timer = screen.getByText(/^\d+:\d{2}$/);
-      expect(timer).toBeInTheDocument();
-    });
-
-    it('should show timer icon', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        const timerIcons = document.querySelectorAll('[data-testid="TimerIcon"]');
-        expect(timerIcons.length).toBeGreaterThan(0);
-      });
-    });
+  it('is not there while the stream has nothing to say, or is refused; only the polls go on', async () => {
+    server.use(http.post('*/api/semantic-models/runs/r1/stream', () => HttpResponse.json({ code: 'FORBIDDEN', message: 'refused' }, { status: 403 })));
+    const onStreamEnded = vi.fn();
+    show({ onStreamEnded });
+    await waitFor(() => expect(onStreamEnded).toHaveBeenCalledTimes(1));
+    expect(document.body).not.toHaveTextContent(/Activity|refused/);
   });
 
-  describe('Completion State', () => {
-    it('should show success alert on successful completion', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 1, tableName: 'public.orders', phase: 'discover', percentComplete: 50 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 1, datasetName: 'orders' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Model generated successfully in 5s')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should show duration in success alert', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 12500 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Model generated successfully in 12s')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('goes to the run report of the saved model on completion (SMQ.14)', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-123/run-report'), { timeout: 3000 });
-      expect(screen.queryByText(/Model generated successfully/)).not.toBeInTheDocument();
-      mockNavigate.mockClear();
-      await userEvent.click(screen.getByRole('button', { name: 'Open the run report' }));
-      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-123/run-report');
-    });
-
-    it('should show warning for failed tables on completion', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 2, datasetName: 'orders' },
-          { type: 'progress', currentTable: 2, totalTables: 2, tableName: 'public.customers', phase: 'discover', percentComplete: 50 },
-          { type: 'table_error', tableName: 'public.customers', error: 'Access denied' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers'], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText(/1 table\(s\) failed during generation and were skipped:/)).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Verify the failed table name appears in the warning message
-      const warningAlert = screen.getByText(/1 table\(s\) failed/).closest('.MuiAlert-root');
-      expect(warningAlert).toHaveTextContent('public.customers');
-    });
-
-    it('should show multiple failed tables in warning', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers', 'public.products', 'public.inventory'], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText(/3 table\(s\) failed during generation and were skipped:/)).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Verify all failed table names appear in the warning message
-      const warningAlert = screen.getByText(/3 table\(s\) failed/).closest('.MuiAlert-root');
-      expect(warningAlert).toHaveTextContent('public.customers');
-      expect(warningAlert).toHaveTextContent('public.products');
-      expect(warningAlert).toHaveTextContent('public.inventory');
-    });
-
-    it('should not show warning when no tables failed', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Model generated successfully in 5s')).toBeInTheDocument();
-      });
-
-      // No warning should be present
-      expect(screen.queryByText(/table\(s\) failed/)).not.toBeInTheDocument();
-    });
+  it('asks for a read of the run at its last event, once, and reads no further', async () => {
+    serveStream([STEP]);
+    const onStreamEnded = vi.fn();
+    show({ onStreamEnded });
+    await open();
+    expect(onStreamEnded).not.toHaveBeenCalled();
+    await act(async () => send({ type: 'run_complete', semanticModelId: 'm1' }));
+    await waitFor(() => expect(onStreamEnded).toHaveBeenCalledTimes(1));
+    expect(cancel).toHaveBeenCalled();
+    // Its last step was not told to be done: neither turning nor done
+    expect(within(line('Describing Datasets')).getByTestId('RemoveCircleOutlineIcon')).toBeInTheDocument();
   });
 
-  describe('Error State', () => {
-    it('should show error message on run_error', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'run_error', message: 'Connection to database failed' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Connection to database failed')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should show retry button when onRetry callback provided', async () => {
-      const mockRetry = vi.fn();
-
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_error', message: 'Connection to database failed' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" onRetry={mockRetry} />);
-
-
-      await waitFor(() => {
-        expect(screen.getByText('Retry')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should call onRetry when retry button clicked', async () => {
-      const mockRetry = vi.fn();
-
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_error', message: 'Connection to database failed' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" onRetry={mockRetry} />);
-
-
-      const retryButton = await screen.findByText('Retry', {}, { timeout: 3000 });
-      await userEvent.click(retryButton);
-
-      expect(mockRetry).toHaveBeenCalled();
-    });
-
-    it('should show exit button when onExit callback provided', async () => {
-      const mockExit = vi.fn();
-
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_error', message: 'Connection to database failed' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" onExit={mockExit} />);
-
-
-      await waitFor(() => {
-        expect(screen.getByText('Back to List')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should call onExit when exit button clicked', async () => {
-      const mockExit = vi.fn();
-
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_error', message: 'Connection to database failed' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" onExit={mockExit} />);
-
-
-      const exitButton = await screen.findByText('Back to List', {}, { timeout: 3000 });
-      await userEvent.click(exitButton);
-
-      expect(mockExit).toHaveBeenCalled();
-    });
-
-    // #816: a failed connection says nothing about the run, which may still work
-    it('should show no error on failed fetch connection, and keep following the run', async () => {
-      global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
-
-      render(<AgentLog runId="test-run-1" onRetry={vi.fn()} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Overall Progress')).toBeInTheDocument();
-      }, { timeout: 3000 });
-      expect(screen.queryByText('Network error')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    });
+  it('does not ask when the run is over', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serveStream([STEP]);
+    show({ live: false });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(posts).toBe(0);
   });
 
-  describe('Step Sections', () => {
-    it('should show step with active spinner', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      });
-
-      // Active step should have spinner
-      const progressBars = screen.getAllByRole('progressbar');
-      expect(progressBars.length).toBeGreaterThan(0);
-    });
-
-    it('should show completed step with checkmark', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'step_end', step: 'discover_and_generate' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      });
-
-      await waitFor(() => {
-        const checkIcons = document.querySelectorAll('[data-testid="CheckCircleIcon"]');
-        expect(checkIcons.length).toBeGreaterThan(0);
-      }, { timeout: 3000 });
-    });
-
-    it('should show text entries in step', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'text', content: 'Analyzing database schema...' },
-          { type: 'text', content: 'Found 5 tables to process' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Analyzing database schema...')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      await waitFor(() => {
-        expect(screen.getByText('Found 5 tables to process')).toBeInTheDocument();
-      });
-    });
-
-    it('should handle multiple sequential steps', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'initialize', label: 'Initializing' },
-          { type: 'text', content: 'Setting up connection...' },
-          { type: 'step_end', step: 'initialize' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'text', content: 'Processing tables...' },
-          { type: 'step_end', step: 'discover_and_generate' },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Initializing')).toBeInTheDocument();
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      await waitFor(() => {
-        expect(screen.getByText('Setting up connection...')).toBeInTheDocument();
-        expect(screen.getByText('Processing tables...')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Integration: Full Run Lifecycle', () => {
-    it('should handle complete successful run lifecycle', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'text', content: 'Starting discovery process...' },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'discover', percentComplete: 25 },
-          { type: 'progress', currentTable: 1, totalTables: 2, tableName: 'public.orders', phase: 'generate', percentComplete: 37 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 2, datasetName: 'orders' },
-          { type: 'progress', currentTable: 2, totalTables: 2, tableName: 'public.customers', phase: 'discover', percentComplete: 62 },
-          { type: 'progress', currentTable: 2, totalTables: 2, tableName: 'public.customers', phase: 'generate', percentComplete: 87 },
-          { type: 'table_complete', tableName: 'public.customers', tableIndex: 1, totalTables: 2, datasetName: 'customers' },
-          { type: 'token_update', tokensUsed: { prompt: 1500, completion: 800, total: 2300 } },
-          { type: 'step_end', step: 'discover_and_generate' },
-          { type: 'run_complete', semanticModelId: 'model-456', tokensUsed: { prompt: 1500, completion: 800, total: 2300 }, failedTables: [], duration: 8500 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-
-      // Check step appears
-      await waitFor(() => {
-        expect(screen.getByText('Discovering & Generating Datasets')).toBeInTheDocument();
-      });
-
-      // Check text appears
-      await waitFor(() => {
-        expect(screen.getByText('Starting discovery process...')).toBeInTheDocument();
-      });
-
-      // Check tables appear and complete
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-        expect(screen.getByText('public.customers')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Check completion
-      await waitFor(() => {
-        expect(screen.getByText('1,500 in · 800 out')).toBeInTheDocument();
-        expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-456/run-report');
-      }, { timeout: 3000 });
-    });
-
-    it('should handle run with partial failures', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
-          { type: 'progress', currentTable: 1, totalTables: 3, tableName: 'public.orders', phase: 'discover', percentComplete: 16 },
-          { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 3, datasetName: 'orders' },
-          { type: 'progress', currentTable: 2, totalTables: 3, tableName: 'public.customers', phase: 'discover', percentComplete: 33 },
-          { type: 'table_error', tableName: 'public.customers', error: 'Permission denied' },
-          { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'public.products', phase: 'discover', percentComplete: 50 },
-          { type: 'table_complete', tableName: 'public.products', tableIndex: 2, totalTables: 3, datasetName: 'products' },
-          { type: 'step_end', step: 'discover_and_generate' },
-          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 1200, completion: 600, total: 1800 }, failedTables: ['public.customers'], duration: 6500 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-
-      // Check all tables appear
-      await waitFor(() => {
-        expect(screen.getByText('public.orders')).toBeInTheDocument();
-        expect(screen.getByText('public.customers')).toBeInTheDocument();
-        expect(screen.getByText('public.products')).toBeInTheDocument();
-      }, { timeout: 3000 });
-
-      // Check completion with warning
-      await waitFor(() => {
-        expect(screen.getByText(/1 table\(s\) failed during generation and were skipped:/)).toBeInTheDocument();
-        expect(screen.getByText('Model generated successfully in 6s')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-  });
-
-  // SMQ.16: a regeneration run is shown on the model's own page
-  describe('Regeneration run view', () => {
-    it('reports the end of the run and opens the model through the callback, not a navigation', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([{ type: 'run_start' }, { type: 'run_complete', semanticModelId: 'model-1', failedTables: [], duration: 2000 }]),
-      } as Response);
-      const onFinished = vi.fn();
-      const onViewModel = vi.fn();
-      const user = userEvent.setup();
-      render(<AgentLog runId="test-run-1" onFinished={onFinished} onViewModel={onViewModel} viewModelLabel="Back to the model" />);
-      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('completed'));
-      await user.click(await screen.findByRole('button', { name: /Back to the model/ }));
-      expect(onViewModel).toHaveBeenCalled();
-      expect(mockNavigate).not.toHaveBeenCalled();
-    });
-
-    it('reports a failed run', async () => {
-      global.fetch = vi.fn().mockResolvedValue({ ok: true, body: createSSEStream([{ type: 'run_start' }, { type: 'run_error', message: 'boom' }]) } as Response);
-      const onFinished = vi.fn();
-      render(<AgentLog runId="test-run-1" onFinished={onFinished} />);
-      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('error'));
-    });
-
-    it('reports a cancelled run and says the model was not changed', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([{ type: 'run_start' }, { type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' }]),
-      } as Response);
-      const onFinished = vi.fn();
-      render(<AgentLog runId="test-run-1" onFinished={onFinished} onViewModel={vi.fn()} />);
-      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('cancelled'));
-      expect(await screen.findByText('The run was cancelled. The model was not changed.')).toBeInTheDocument();
-    });
-  });
-
-  describe('Cancel (SMQ.14)', () => {
-    const generator = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:generate'] };
-
-    /** A stream that stays open after run_start, as a run that is still going. */
-    function openStream(): ReadableStream<Uint8Array> {
-      const encoder = new TextEncoder();
-      return new ReadableStream({
-        start(controller) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'run_start' })}\n\n`));
-        },
-      });
-    }
-
-    it('asks, cancels the run and shows it as cancelled', async () => {
-      const user = userEvent.setup();
-      const calls: string[] = [];
-      global.fetch = vi.fn((input: RequestInfo | URL) => {
-        const url = String(input);
-        calls.push(url);
-        if (url.endsWith('/cancel')) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ data: { id: 'test-run-1', status: 'cancelled' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-          );
-        }
-        return Promise.resolve({ ok: true, body: openStream() } as Response);
-      }) as typeof fetch;
-
-      render(<AgentLog runId="test-run-1" onExit={vi.fn()} />, { wrapperOptions: { user: generator } });
-
-      await user.click(await screen.findByRole('button', { name: 'Cancel run' }, { timeout: 3000 }));
-      const dialog = await screen.findByRole('dialog', { name: 'Cancel this run?' });
-      await user.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
-
-      expect(await screen.findByText('The run was cancelled. No model was saved.')).toBeInTheDocument();
-      expect(calls.some((u) => u.endsWith('/semantic-models/runs/test-run-1/cancel'))).toBe(true);
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument());
-    });
-
-    it('keeps the run going when the person says no', async () => {
-      const user = userEvent.setup();
-      const fetchMock = vi.fn((_input: RequestInfo | URL) => Promise.resolve({ ok: true, body: openStream() } as Response));
-      global.fetch = fetchMock as unknown as typeof fetch;
-
-      render(<AgentLog runId="test-run-1" />, { wrapperOptions: { user: generator } });
-      await user.click(await screen.findByRole('button', { name: 'Cancel run' }, { timeout: 3000 }));
-      await user.click(await screen.findByRole('button', { name: 'Keep running' }));
-      expect(screen.queryByText('The run was cancelled. No model was saved.')).not.toBeInTheDocument();
-      expect(fetchMock.mock.calls.some((c) => String((c as unknown[])[0]).endsWith('/cancel'))).toBe(false);
-      expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument();
-    });
-
-    it('shows a run the server cancelled (run_cancelled)', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([{ type: 'run_start' }, { type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' }]),
-      } as Response);
-      render(<AgentLog runId="test-run-1" />, { wrapperOptions: { user: generator } });
-      expect(await screen.findByText('The run was cancelled. No model was saved.', {}, { timeout: 3000 })).toBeInTheDocument();
-    });
-
-    it('offers no Cancel without semantic_models:generate', async () => {
-      global.fetch = vi.fn(() => Promise.resolve({ ok: true, body: openStream() } as Response)) as unknown as typeof fetch;
-      render(<AgentLog runId="test-run-1" />);
-      await waitFor(() => expect(screen.queryByText('Connecting to agent...')).not.toBeInTheDocument(), { timeout: 3000 });
-      expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
-    });
+  it('closes the stream when the view is left, and says nothing of it', async () => {
+    serveStream([STEP]);
+    const onStreamEnded = vi.fn();
+    const { unmount } = show({ onStreamEnded });
+    await screen.findByRole('button', { name: 'Activity' });
+    expect(cancel).not.toHaveBeenCalled();
+    unmount();
+    await waitFor(() => expect(cancel).toHaveBeenCalled());
+    expect(onStreamEnded).not.toHaveBeenCalled();
   });
 });
