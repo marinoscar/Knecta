@@ -194,6 +194,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     if (row) {
       await prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { status: 'failed', generatedStatus: 'none' } });
       await suites.uninstall(KEY, user).catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
+      await suites.waitForIdle(KEY);
     }
     await admin(async (c) => {
       await c.query(`DROP DATABASE IF EXISTS "${BENCH_DB}" WITH (FORCE)`);
@@ -409,6 +410,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     const modelId = row.generatedSemanticModelId!;
 
     await suites.uninstall(KEY, user);
+    await suites.waitForIdle(KEY);
     expect(await prisma.ontology.findUnique({ where: { id: ontologyId } })).toBeNull();
     expect(await prisma.semanticModel.findUnique({ where: { id: modelId } })).toBeNull();
     expect((await neo.getGraph(ontologyId)).nodes).toHaveLength(0);

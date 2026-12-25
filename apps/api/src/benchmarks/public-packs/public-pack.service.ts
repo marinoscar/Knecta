@@ -36,18 +36,29 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Client } from 'pg';
-import type { BenchmarkSuiteInstall } from '@prisma/client';
+import type { BenchmarkSuiteInstall, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { errorKind } from '../../common/utils/error-kind';
 import { ConnectionsService } from '../../connections/connections.service';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
-import { SuiteDatabase, SuitePrivilegeError, quoteIdent } from '../suites/suite-database';
-import { ADMIN_SQL_MARKER, DEFAULT_BENCHMARK_DB_NAME, SuiteInstallService } from '../suites/suite-install.service';
+import { SuiteDatabase, quoteIdent } from '../suites/suite-database';
+import {
+  ADMIN_SQL_MARKER,
+  DEFAULT_BENCHMARK_DB_NAME,
+  failInterruptedInstall,
+  installErrorMessage,
+  removalStep,
+  SuiteInstallService,
+} from '../suites/suite-install.service';
+import { SuiteStepError, suiteErrorCode } from '../suites/suite-job-steps';
+import { endSuiteJob, SUITE_JOBS_INCLUDE, SuiteJobs, suiteProgress, type SuiteJob } from '../suites/suite-jobs';
 import { TRIAL_RESULT_ROW_CAP } from '../trials/trial-executor.service';
 import { gradingRuleInfo } from '../grading/pack-rules';
 import { PUBLIC_PACKS } from './adapters';
-import { ChecksumUnknownError, checksumEnvVar, downloadVerified, expectedChecksum, sha256OfFile } from './download';
+import { ChecksumMismatchError, ChecksumUnknownError, checksumEnvVar, downloadVerified, expectedChecksum, sha256OfFile } from './download';
 import { fingerprintSchema, loadPublicPack } from './public-pack-loader';
 import { PREPARED_FORMAT, SAMPLE_SEED, questionId, readPrepared, selectPackQuestions, toLoadedSuite, writePrepared, type PreparedPack } from './prepared-pack';
 import type { ExcludedQuestion, PublicPackAdapter } from './public-pack.types';
@@ -68,7 +79,7 @@ const GOLD_CHECK_TIMEOUT_MS = 60_000;
 export class PublicPackService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PublicPackService.name);
   private readonly adapters: ReadonlyMap<string, PublicPackAdapter>;
-  private readonly jobs = new Map<string, Promise<void>>();
+  private readonly jobs: SuiteJobs;
   /** Replaces `fetch` (tests). */
   fetchImpl?: Parameters<typeof downloadVerified>[2]['fetchImpl'];
 
@@ -80,8 +91,16 @@ export class PublicPackService implements OnApplicationBootstrap {
     private readonly connections: ConnectionsService,
     @Optional() @Inject(PUBLIC_PACK_ADAPTERS) adapters?: readonly PublicPackAdapter[],
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
+    @Optional() runner?: JobRunner,
   ) {
     this.adapters = new Map((adapters ?? PUBLIC_PACKS).map((a) => [a.key, a]));
+    this.jobs = new SuiteJobs(prisma, runner ?? new JobRunner(), {
+      name: 'benchmark_public_pack',
+      noun: 'public pack operations',
+      slot: 'suite',
+      kinds: ['pack_install', 'pack_uninstall'],
+      interrupted: (tx, { installId }) => failInterruptedInstall(tx, installId),
+    });
   }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -112,25 +131,28 @@ export class PublicPackService implements OnApplicationBootstrap {
   }
 
   async waitForIdle(key: string): Promise<void> {
-    await this.jobs.get(key);
+    await this.jobs.waitForIdle(key);
   }
 
   // ─── Reads ────────────────────────────────────────────────────────────────
 
   /** `GET /api/benchmarks/public-packs`: what each pack is and what installing it means. */
   async list() {
-    const rows = await this.prisma.benchmarkSuiteInstall.findMany({ where: { suiteKey: { in: [...this.adapters.keys()] } } });
+    const rows = await this.prisma.benchmarkSuiteInstall.findMany({
+      where: { suiteKey: { in: [...this.adapters.keys()] } },
+      include: SUITE_JOBS_INCLUDE,
+    });
     const byKey = new Map(rows.map((r) => [r.suiteKey, r]));
     return [...this.adapters.values()].map((a) => this.view(a, byKey.get(a.key) ?? null));
   }
 
   async get(key: string) {
     const adapter = this.adapter(key);
-    const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
+    const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key }, include: SUITE_JOBS_INCLUDE });
     return this.view(adapter, row);
   }
 
-  private view(adapter: PublicPackAdapter, row: BenchmarkSuiteInstall | null) {
+  private view(adapter: PublicPackAdapter, row: Prisma.BenchmarkSuiteInstallGetPayload<{ include: typeof SUITE_JOBS_INCLUDE }> | null) {
     const dir = this.packDir(adapter.key);
     const blockers: string[] = [];
     const artifacts = adapter.artifacts.map((artifact) => {
@@ -159,7 +181,7 @@ export class PublicPackService implements OnApplicationBootstrap {
       return { ...f, present, path: path.join(dir, f.fileName) };
     });
     const prepared = row?.status === 'ready' ? readPrepared(dir) : null;
-    const state = !row ? 'not_installed' : row.status === 'ready' ? 'ready' : row.status === 'failed' ? 'failed' : 'installing';
+    const state = !row ? 'not_installed' : ['ready', 'failed', 'uninstalling'].includes(row.status) ? row.status : 'installing';
     const [message, adminSql] = (row?.errorMessage ?? '').split(ADMIN_SQL_MARKER);
     return {
       key: adapter.key,
@@ -178,6 +200,8 @@ export class PublicPackService implements OnApplicationBootstrap {
       databaseName: suiteDbName(this.config.get<string>('BENCHMARK_DB_NAME') ?? DEFAULT_BENCHMARK_DB_NAME, adapter.databaseSuffix),
       blockers,
       state,
+      /** The steps of the latest install or uninstall (#829); null when none was recorded. */
+      progress: suiteProgress(row, 'suite'),
       install: row
         ? {
             status: row.status,
@@ -236,52 +260,65 @@ export class PublicPackService implements OnApplicationBootstrap {
         });
       }
     }
-    let row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
-    if (row?.status === 'ready') return { key, status: row.status, started: false };
-    if (this.jobs.has(key) || (row && row.status !== 'failed')) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Public pack "${key}" is already being installed` });
-    }
-    if (row) {
-      const claimed = await this.prisma.benchmarkSuiteInstall.updateMany({
-        where: { id: row.id, status: 'failed' },
-        data: { status: 'installing', errorMessage: null, suiteVersion: String(adapter.version) },
-      });
-      if (claimed.count === 0) throw new ConflictException({ code: 'SUITE_BUSY', message: `Public pack "${key}" is busy` });
-    } else {
-      try {
-        row = await this.prisma.benchmarkSuiteInstall.create({
-          data: { suiteKey: key, suiteVersion: String(adapter.version), status: 'installing' },
-        });
-      } catch {
-        throw new ConflictException({ code: 'SUITE_BUSY', message: `Public pack "${key}" is already being installed` });
+    const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key }, include: SUITE_JOBS_INCLUDE });
+    if (row?.status === 'ready') return { key, status: row.status, started: false, progress: suiteProgress(row, 'suite') };
+    const { row: claimed, job, progress } = await this.claim('pack_install', adapter, user.id, row, ['failed'], `Public pack "${key}" is already being installed`);
+    this.launch(key, 'benchmark.public_pack_installed', user.id, claimed.id, job, () => this.runInstall(adapter, claimed.id, user.id, sampleSize, job));
+    return { key, status: 'installing', started: true, sampleSize, progress };
+  }
+
+  /** Moves the install to a busy status, or creates it, together with its job. 409 `SUITE_BUSY` when it cannot be had. */
+  private claim(
+    kind: 'pack_install' | 'pack_uninstall',
+    adapter: PublicPackAdapter,
+    userId: string,
+    row: BenchmarkSuiteInstall | null,
+    from: string[],
+    message: string,
+  ) {
+    const busy = () => new ConflictException({ code: 'SUITE_BUSY', message });
+    if (this.jobs.isRunning(adapter.key)) throw busy();
+    const data = kind === 'pack_install' ? { status: 'installing', suiteVersion: String(adapter.version) } : { status: 'uninstalling' };
+    return this.jobs.create(kind, userId, async (tx) => {
+      if (!row) {
+        try {
+          return await tx.benchmarkSuiteInstall.create({ data: { suiteKey: adapter.key, status: 'installing', suiteVersion: String(adapter.version) } });
+        } catch (error) {
+          this.logger.warn(`Could not create the install of public pack ${adapter.key} (${errorKind(error)})`);
+          throw busy();
+        }
       }
-    }
-    const rowId = row.id;
-    const job = this.runInstall(adapter, rowId, user.id, sampleSize)
-      .catch(async (error) => {
-        const message = error instanceof SuitePrivilegeError ? `${error.message}${ADMIN_SQL_MARKER}${error.adminSql}` : errorText(error);
-        this.logger.error(`Public pack ${key}: install failed: ${error instanceof SuitePrivilegeError ? error.message : message}`);
-        await this.prisma.benchmarkSuiteInstall
-          .update({ where: { id: rowId }, data: { status: 'failed', errorMessage: message.slice(0, 8000) } })
-          .catch((e) => this.logger.error(`Could not record the failed install of ${key}: ${errorText(e)}`));
-        await this.audit(user.id, 'benchmark.public_pack_installed', rowId, {
-          suiteKey: key,
-          outcome: 'failed',
-          reason: error?.name ?? 'error',
-        }).catch(() => undefined);
-      })
-      .finally(() => this.jobs.delete(key));
-    this.jobs.set(key, job);
-    return { key, status: 'installing', started: true, sampleSize };
+      const { count } = await tx.benchmarkSuiteInstall.updateMany({
+        where: { id: row.id, status: { in: from } },
+        data: { ...data, errorMessage: null },
+      });
+      if (count === 0) throw busy();
+      return row;
+    });
+  }
+
+  private launch(key: string, action: string, userId: string, rowId: string, job: SuiteJob, task: () => Promise<void>): void {
+    this.jobs.start(key, job, task, async (error) => {
+      this.logger.error(`Public pack ${key}: ${action} failed: ${errorText(error)}`);
+      const data = { status: 'failed', errorMessage: installErrorMessage(error) };
+      if (!(await endSuiteJob(job, 'failed', (tx) => tx.benchmarkSuiteInstall.update({ where: { id: rowId }, data }), suiteErrorCode(error)))) {
+        this.logger.error(`Could not record the failure of ${action} on ${key}`);
+        return;
+      }
+      await this.audit(userId, action, rowId, { suiteKey: key, outcome: 'failed', reason: (error as Error)?.name ?? 'error' }).catch(() => undefined);
+    });
   }
 
   /** The background install. Exported steps are tested on their own. */
-  async runInstall(adapter: PublicPackAdapter, rowId: string, userId: string, sampleSize: number | null): Promise<void> {
+  async runInstall(adapter: PublicPackAdapter, rowId: string, userId: string, sampleSize: number | null, job: SuiteJob): Promise<void> {
     const key = adapter.key;
     const dir = this.packDir(key);
     fs.mkdirSync(dir, { recursive: true });
 
     // 1. Files: download and verify each one (a mismatch aborts here)
+    await job.stepStarted('download', adapter.artifacts.reduce((n, a) => n + a.sizeBytes, 0));
+    let before = 0;
+    let downloaded = false;
     const files: Record<string, string> = {};
     const fileRecords: PreparedPack['files'] = [];
     for (const artifact of adapter.artifacts) {
@@ -291,11 +328,25 @@ export class PublicPackService implements OnApplicationBootstrap {
         expectedSha256: expected.sha256,
         maxBytes: Math.ceil(artifact.sizeBytes * 1.05) + 1024,
         fetchImpl: this.fetchImpl,
+        onProgress: (bytes) => job.advance('download', before + bytes),
+      }).catch(async (error) => {
+        if (error instanceof ChecksumMismatchError) {
+          // The bytes came: it is the check that failed
+          await job.stepEnded('download', 'done');
+          await job.stepStarted('verify');
+        }
+        throw error;
       });
+      before += artifact.sizeBytes;
+      job.advance('download', before);
+      downloaded ||= !result.reused;
       this.logger.log(`Public pack ${key}: ${artifact.fileName} ${result.reused ? 'already downloaded' : `downloaded (${result.bytes} bytes)`}, sha256 verified`);
       files[artifact.id] = dest;
       fileRecords.push({ id: artifact.id, fileName: artifact.fileName, sha256: result.sha256, checksum: expected.source });
     }
+    if (downloaded) await job.stepEnded('download', 'done');
+    else await job.skip('download', 'already_downloaded');
+    await job.stepStarted('verify');
     for (const f of adapter.suppliedFiles) {
       const file = path.join(dir, f.fileName);
       files[f.id] = file;
@@ -306,19 +357,27 @@ export class PublicPackService implements OnApplicationBootstrap {
     const opened = await adapter.open(files);
     try {
       const selection = selectPackQuestions(adapter, opened.questions, sampleSize);
+      await job.stepEnded('verify', 'done');
 
       // 3. Database, schema and data, column comments
       const db = this.database(adapter);
+      await job.stepStarted('load_data', adapter.expected.tables);
       await db.assertPrivileges();
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { databaseName: db.databaseName } });
       await db.ensureDatabase();
       const loaded = await this.withClient(db.databaseName, (c) =>
-        loadPublicPack(c, adapter.schemaName, opened, (m) => this.logger.log(`Public pack ${key}: ${m}`)),
+        loadPublicPack(
+          c,
+          adapter.schemaName,
+          opened,
+          (m) => this.logger.log(`Public pack ${key}: ${m}`),
+          (tables) => job.advance('load_data', tables),
+        ),
       );
       this.logger.log(
         `Public pack ${key}: ${loaded.tables.length} tables, ${loaded.rows} rows loaded; ${loaded.comments.applied} column descriptions (${loaded.comments.unmatched} unmatched)`,
       );
-      if (loaded.tables.length === 0) throw new Error(`Public pack ${key}: the dumps created no table`);
+      if (loaded.tables.length === 0) throw new SuiteStepError('pack_empty', `Public pack ${key}: the dumps created no table`);
 
       // 4. Read-only login (its search path is the pack schema, so the gold SQL runs unqualified)
       const password = randomBytes(24).toString('hex');
@@ -333,11 +392,13 @@ export class PublicPackService implements OnApplicationBootstrap {
       await this.warehousePool?.evict(connectionId);
 
       // 5. Every gold SQL once, on the read-only login
-      const checked = await this.checkGoldSql(db, password, selection.questions);
+      await job.stepEnded('load_data', 'done');
+      await job.stepStarted('check_reference_sql', selection.questions.length);
+      const checked = await this.checkGoldSql(db, password, selection.questions, job);
       const questions = selection.questions.filter((q) => !checked.failed.has(q.id));
       // Exclusions name the publisher's id, as the adapter's own exclusions do.
       const sourceOf = new Map(opened.questions.map((q) => [questionId(adapter.questionIdPrefix, q.sourceId), q.sourceId]));
-      if (questions.length === 0) throw new Error(`Public pack ${key}: no question's gold SQL ran on the loaded data`);
+      if (questions.length === 0) throw new SuiteStepError('pack_empty', `Public pack ${key}: no question's gold SQL ran on the loaded data`);
       const excluded: ExcludedQuestion[] = [
         ...opened.excluded,
         ...selection.excluded,
@@ -369,15 +430,9 @@ export class PublicPackService implements OnApplicationBootstrap {
       };
       writePrepared(dir, prepared);
       this.registry.register(toLoadedSuite(prepared, dir, adapter.databaseSuffix));
-      await this.prisma.benchmarkSuiteInstall.update({
-        where: { id: rowId },
-        data: {
-          status: 'ready',
-          suiteVersion: String(adapter.version),
-          errorMessage: null,
-          installedAt: new Date(),
-        },
-      });
+      await job.stepEnded('check_reference_sql', 'done');
+      const ready = { status: 'ready', suiteVersion: String(adapter.version), errorMessage: null, installedAt: new Date() };
+      if (!(await endSuiteJob(job, 'completed', (tx) => tx.benchmarkSuiteInstall.update({ where: { id: rowId }, data: ready })))) return;
       await this.audit(userId, 'benchmark.public_pack_installed', rowId, {
         suiteKey: key,
         suiteVersion: adapter.version,
@@ -399,12 +454,14 @@ export class PublicPackService implements OnApplicationBootstrap {
    * questions whose gold SQL failed or returned more rows than a trial
    * compares, with the reason (the database's error message).
    */
-  private async checkGoldSql(db: SuiteDatabase, password: string, questions: readonly BenchmarkQuestion[]) {
+  private async checkGoldSql(db: SuiteDatabase, password: string, questions: readonly BenchmarkQuestion[], job: SuiteJob) {
     const failed = new Map<string, string>();
     const client = new Client({ ...this.clientBase(db.databaseName), user: db.roleName, password });
     await client.connect();
     try {
-      for (const q of questions) {
+      for (const [i, q] of questions.entries()) {
+        job.advance('check_reference_sql', i);
+        await job.prove();
         if (!q.referenceSql) continue;
         try {
           await client.query('BEGIN READ ONLY');
@@ -428,42 +485,60 @@ export class PublicPackService implements OnApplicationBootstrap {
   // ─── Uninstall ────────────────────────────────────────────────────────────
 
   /**
-   * `DELETE /api/benchmarks/public-packs/:key`: the generated variant, the
-   * connection, the database and its login, the install row and the
+   * `DELETE /api/benchmarks/public-packs/:key` (202): the generated variant,
+   * the connection, the database and its login, the install row and the
    * registration. Benchmark rows are kept. The downloaded files stay (so a
-   * reinstall needs no download) unless `deleteFiles` is true.
+   * reinstall needs no download) unless `deleteFiles` is true. Whatever
+   * refuses it is checked before anything is removed. One that failed or was
+   * interrupted is started again with the same request.
    */
   async uninstall(key: string, user: RequestUser, options: { deleteFiles?: boolean } = {}) {
     const adapter = this.adapter(key);
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
     if (!row) throw new NotFoundException(`Public pack "${key}" is not installed`);
-    if (this.jobs.has(key) || row.status === 'installing') {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Public pack "${key}" is being installed` });
+    const message = `Public pack "${key}" is being ${row.status === 'uninstalling' ? 'uninstalled' : 'installed'}`;
+    if (this.jobs.isRunning(key) || row.status === 'installing' || row.status === 'uninstalling') {
+      throw new ConflictException({ code: 'SUITE_BUSY', message });
     }
     await this.suites.assertNoLiveBenchmark(key);
     this.suites.assertNotGenerating(row);
+    const leftover = await this.suites.leftoverGeneration(row);
     // Before anything is removed: a model someone else built on this connection stops the uninstall
     if (row.connectionId) {
-      const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
+      const own = [row.semanticModelId, row.generatedSemanticModelId, leftover?.semanticModelId].filter((id): id is string => !!id);
       await this.connections.assertNotInUse(row.connectionId, own);
     }
-    const generated = await this.suites.removeGeneratedVariant(row, user.id);
-    if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
-      await this.connections.delete(row.connectionId, user.id);
-    }
+    await this.suites.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
+
+    const deleteFiles = options.deleteFiles === true;
+    const { job, progress } = await this.claim('pack_uninstall', adapter, user.id, row, ['ready', 'failed'], message);
+    this.launch(key, 'benchmark.public_pack_uninstalled', user.id, row.id, job, () => this.runUninstall(adapter, row, user.id, deleteFiles, job));
+    return { key, status: 'uninstalling', started: true, deleteFiles, progress };
+  }
+
+  private async runUninstall(adapter: PublicPackAdapter, row: BenchmarkSuiteInstall, userId: string, deleteFiles: boolean, job: SuiteJob): Promise<void> {
+    const { key } = adapter;
+    const generated = await this.suites.removeGeneratedStep(job, row, userId);
+    await removalStep(job, 'delete_connection', () => this.suites.deleteConnection(row.connectionId, userId));
+    await job.stepStarted('drop_database');
     await this.database(adapter, row.databaseName ?? undefined).dropAll();
-    await this.prisma.benchmarkSuiteInstall.delete({ where: { id: row.id } });
+    await job.stepEnded('drop_database', 'done');
+    if (deleteFiles) {
+      await job.stepStarted('delete_files');
+      fs.rmSync(this.packDir(key), { recursive: true, force: true });
+      await job.stepEnded('delete_files', 'done');
+    } else await job.skip('delete_files', 'files_kept');
+    // The row takes its job with it
+    if (!(await endSuiteJob(job, 'completed', (tx) => tx.benchmarkSuiteInstall.delete({ where: { id: row.id } })))) return;
     this.registry.unregister(key);
-    if (options.deleteFiles) fs.rmSync(this.packDir(key), { recursive: true, force: true });
-    await this.audit(user.id, 'benchmark.public_pack_uninstalled', row.id, {
+    await this.audit(userId, 'benchmark.public_pack_uninstalled', row.id, {
       suiteKey: key,
       connectionId: row.connectionId,
       generatedOntologyId: generated.ontologyId,
       generatedSemanticModelId: generated.semanticModelId,
-      filesDeleted: options.deleteFiles === true,
+      filesDeleted: deleteFiles,
       outcome: 'uninstalled',
     });
-    return { key, uninstalled: true, filesDeleted: options.deleteFiles === true };
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────

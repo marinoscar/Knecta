@@ -2,6 +2,7 @@
  * Download, checksum and the install's refusal paths (BM.21, #258).
  * A fake `fetch` serves the stand-in archive; nothing leaves the machine.
  */
+import { fakeSuiteJobs } from '../../../../test/helpers/suite-jobs.fake';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -106,6 +107,7 @@ describe('PublicPackService install', () => {
   let archive: Buffer;
   let adapter: PublicPackAdapter & { open: jest.Mock };
   let prisma: any;
+  let jobs: ReturnType<typeof fakeSuiteJobs>;
   let service: PublicPackService;
   const user = { id: 'admin-1', permissions: ['benchmarks:run'] } as any;
 
@@ -130,7 +132,10 @@ describe('PublicPackService install', () => {
       open: jest.fn(),
     };
     const rows: any[] = [];
+    jobs = fakeSuiteJobs();
     prisma = {
+      benchmarkSuiteJob: jobs.table,
+      $transaction: jest.fn(async (fn: any) => fn(prisma)),
       benchmarkSuiteInstall: {
         findUnique: jest.fn(async ({ where }: any) => rows.find((r) => r.suiteKey === where.suiteKey || r.id === where.id) ?? null),
         findMany: jest.fn(async () => rows),
@@ -156,6 +161,8 @@ describe('PublicPackService install', () => {
     await service.waitForIdle('stand-in');
     const failed = prisma.benchmarkSuiteInstall.update.mock.calls.map((c: any[]) => c[0].data).find((d: any) => d.status === 'failed');
     expect(failed.errorMessage).toMatch(/Checksum mismatch for minidev\.zip: expected sha256 b{64}, got [0-9a-f]{64}/);
+    expect(jobs.states()).toEqual({ download: 'done', verify: 'failed', load_data: 'waiting', check_reference_sql: 'waiting' });
+    expect(jobs.rows[0]).toMatchObject({ status: 'failed', errorCode: 'checksum_mismatch' });
     expect(adapter.open).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(dir, 'stand-in', 'minidev.zip'))).toBe(false);
     expect(prisma.auditEvent.create).toHaveBeenCalledWith(

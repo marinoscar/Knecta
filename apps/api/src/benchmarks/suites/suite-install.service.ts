@@ -2,11 +2,11 @@
  * Install, reload, restore and uninstall a built-in benchmark suite (BM.6,
  * #243; docs/specs/BENCHMARKS.md §4.2 and §5).
  *
- * Knecta has no job queue: each operation runs as an in-process background
- * task (as `ValueIndexService.scheduleRefresh` does) whose state lives in the
- * `benchmark_suite_installs` row. An operation interrupted by an API restart
- * is marked `failed` with a Retry in `onApplicationBootstrap`. Every step is
- * idempotent, so Retry runs the whole operation again.
+ * Each operation is a background job (`SuiteJobs`, #829): its steps are in
+ * `benchmark_suite_jobs`, the status of the suite in
+ * `benchmark_suite_installs`. One whose process stopped is ended `failed` by
+ * any API process. Every step is idempotent, so starting it again runs the
+ * whole operation again; an uninstall removes what is left.
  *
  * Verified examples are written through `VerifiedQueriesController` as the
  * signed-in user who started the operation, who must hold `ontologies:write`
@@ -21,7 +21,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  OnApplicationBootstrap,
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -29,6 +28,10 @@ import { ModuleRef } from '@nestjs/core';
 import { createHash, randomBytes } from 'crypto';
 import { Prisma, type BenchmarkSuiteInstall } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { JobRunner } from '../../common/jobs/job-runner';
+import type { JobProgressView } from '../../common/jobs/job-steps';
+import { ago, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/job-timing';
+import { errorKind } from '../../common/utils/error-kind';
 import { ConnectionsService } from '../../connections/connections.service';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
 import { OntologiesService } from '../../ontologies/ontologies.service';
@@ -52,6 +55,8 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { RelationshipRecheckService } from '../../semantic-models/elements/relationship-recheck.service';
 import { SuiteRegistry } from './suite-registry';
 import { SuiteDatabase, SuitePrivilegeError } from './suite-database';
+import { SUITE_JOB_STEPS, SuiteStepError, suiteErrorCode, type SuiteJobKind } from './suite-job-steps';
+import { endSuiteJob, SUITE_INTERRUPTED_MESSAGE, SUITE_JOBS_INCLUDE, SuiteJobs, suiteProgress, type SuiteJob } from './suite-jobs';
 import { diffSemanticModels, diffVerifiedExamples, type SuiteChange } from './suite-changes';
 import { syncVerifiedQueries, type VerifiedQueriesWriter } from './verified-queries';
 import { importSuiteBusinessLayer, type BusinessLayerImporter } from './business-layer';
@@ -62,9 +67,9 @@ import type { BenchmarkPackManifest, LoadedSuite } from './suite.types';
 export const BENCHMARK_USER_EMAIL = 'benchmark@knecta.local';
 export const DEFAULT_BENCHMARK_DB_NAME = 'knecta_benchmark';
 
-export type SuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading';
+export type SuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading' | 'uninstalling';
 /** Status of the generated variant (BM.19). */
-export type GeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
+export type GeneratedStatus = 'none' | 'generating' | 'ready' | 'failed' | 'uninstalling';
 export type SuiteState = 'not_installed' | SuiteInstallStatus | 'factory' | 'modified';
 /** One database of a suite and what it holds; a usual suite has one. */
 interface SuitePart {
@@ -77,12 +82,18 @@ interface SuiteConnection {
   connectionId: string;
   databaseName: string;
 }
-type Operation = 'install' | 'restore' | 'reload_data';
+type Operation = Extract<SuiteJobKind, 'install' | 'restore' | 'reload_data' | 'uninstall'>;
+/** An install row as the views read it. */
+type InstallRow = Prisma.BenchmarkSuiteInstallGetPayload<{ include: typeof SUITE_JOBS_INCLUDE }>;
 
-const BUSY: SuiteInstallStatus[] = ['installing', 'restoring', 'reloading'];
+const BUSY: SuiteInstallStatus[] = ['installing', 'restoring', 'reloading', 'uninstalling'];
+/** The generated variant is being made or removed: the data, the connection and the variant must stay as they are. */
+const GENERATED_BUSY: GeneratedStatus[] = ['generating', 'uninstalling'];
 const LIVE_BENCHMARK = ['queued', 'running'];
 /** Separates the message from the administrator SQL in `error_message`. */
 export const ADMIN_SQL_MARKER = '\n\n-- SQL for a PostgreSQL administrator --\n';
+/** How the names of a generated model and its ontology start. */
+export const GENERATED_TITLE = 'Benchmark (generated): ';
 const VALUE_INDEX_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Database of a suite: `base`, or `<base>_<databaseSuffix>` for a pack with a suffix. */
@@ -90,14 +101,39 @@ export function suiteDatabaseName(base: string, manifest?: Pick<BenchmarkPackMan
   return manifest?.databaseSuffix ? `${base}_${manifest.databaseSuffix}` : base;
 }
 
+/** An install row whose operation cannot go on, public packs included. In the transaction that ends its job. */
+export const failInterruptedInstall = (tx: Prisma.TransactionClient, installId: string) =>
+  tx.benchmarkSuiteInstall.updateMany({
+    where: { id: installId, status: { in: BUSY } },
+    data: { status: 'failed', errorMessage: SUITE_INTERRUPTED_MESSAGE },
+  });
+
+/** What an install row keeps of a failure: the message, and the SQL for an administrator when a privilege is missing. */
+export function installErrorMessage(error: unknown): string {
+  const message = error instanceof SuitePrivilegeError ? `${error.message}${ADMIN_SQL_MARKER}${error.adminSql}` : errorText(error);
+  return message.slice(0, 8000);
+}
+
+/** The columns of an install without a generated variant. */
+export const noVariant = () => ({
+  generatedStatus: 'none',
+  generatedOntologyId: null,
+  generatedSemanticModelId: null,
+  generatedRunId: null,
+  generatedCacheKey: null,
+  generatedSettings: Prisma.DbNull,
+  generatedScore: Prisma.DbNull,
+  generatedErrorMessage: null,
+  generatedAt: null,
+});
+
 /** Why the ontology no longer matches its semantic model. */
 export type OntologyOutOfDateReason = 'model_changed' | 'build_not_recorded' | null;
 
 @Injectable()
-export class SuiteInstallService implements OnApplicationBootstrap {
+export class SuiteInstallService {
   private readonly logger = new Logger(SuiteInstallService.name);
-  /** Operations running in this process, by suite key. */
-  private readonly jobs = new Map<string, Promise<void>>();
+  private readonly jobs: SuiteJobs;
   /** Poll interval of the value index wait (tests shorten it). */
   pollMs = 500;
 
@@ -112,37 +148,51 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     private readonly embeddings: EmbeddingService,
     private readonly moduleRef: ModuleRef,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
-  ) {}
+    @Optional() runner?: JobRunner,
+  ) {
+    this.jobs = new SuiteJobs(prisma, runner ?? new JobRunner(), {
+      name: 'benchmark_suite',
+      noun: 'benchmark suite operations',
+      slot: 'suite',
+      kinds: ['install', 'reload_data', 'restore', 'uninstall'],
+      interrupted: (tx, { installId }) => failInterruptedInstall(tx, installId),
+      afterSweep: () => this.failWithoutJob(),
+    });
+  }
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
-  /** An operation that was running when the API stopped cannot finish: fail it with a Retry. */
-  async onApplicationBootstrap(): Promise<void> {
-    try {
-      const result = await this.prisma.benchmarkSuiteInstall.updateMany({
-        where: { status: { in: BUSY } },
-        data: { status: 'failed', errorMessage: 'Interrupted by an API restart. Press Retry to run it again.' },
-      });
-      if (result.count > 0) this.logger.warn(`Marked ${result.count} interrupted suite operation(s) failed`);
-    } catch (error) {
-      this.logger.warn(`Could not check for interrupted suite operations: ${errorText(error)}`);
-    }
+  /**
+   * A suite or public pack that is busy without a job: a version before #829
+   * started it. Its process may still run while an upgrade rolls out, so it is
+   * failed only after a long silence.
+   */
+  private async failWithoutJob(): Promise<void> {
+    const { count } = await this.prisma.benchmarkSuiteInstall.updateMany({
+      where: {
+        status: { in: BUSY },
+        updatedAt: { lt: ago(NO_HEARTBEAT_STALE_MS) },
+        jobs: { none: { slot: 'suite', status: 'running' } },
+      },
+      data: { status: 'failed', errorMessage: SUITE_INTERRUPTED_MESSAGE },
+    });
+    if (count > 0) this.logger.warn(`Marked ${count} suite installs failed that no job was working on`);
   }
 
-  /** True while an install, reload or restore of the suite runs in this process. */
+  /** True while an operation on the suite runs in this process. */
   isBusy(key: string): boolean {
-    return this.jobs.has(key);
+    return this.jobs.isRunning(key);
   }
 
   /** Resolves when the suite's running operation (if any) ends. For tests and shutdown. */
   async waitForIdle(key: string): Promise<void> {
-    await this.jobs.get(key);
+    await this.jobs.waitForIdle(key);
   }
 
   // ─── Reads ────────────────────────────────────────────────────────────────
 
   async list() {
-    const rows = await this.prisma.benchmarkSuiteInstall.findMany();
+    const rows = await this.prisma.benchmarkSuiteInstall.findMany({ include: SUITE_JOBS_INCLUDE });
     const byKey = new Map(rows.map((r) => [r.suiteKey, r]));
     return Promise.all(
       this.registry.list().map(async (summary) => {
@@ -154,6 +204,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
           ...summary,
           install: row ? this.installView(row) : null,
           state: this.state(row, semantics?.state ?? null),
+          progress: suiteProgress(row, 'suite'),
         };
       }),
     );
@@ -191,6 +242,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       categories: suite.categories,
       changelog: manifest.changelog,
       state: this.state(row, semantics?.state ?? null),
+      /** The steps of the latest install, reload, restore or uninstall (#829); null when none was recorded. */
+      progress: suiteProgress(row, 'suite'),
       install: row ? this.installView(row) : null,
       versionMismatch: row ? row.suiteVersion !== String(manifest.version) : false,
       semantics: semantics
@@ -272,21 +325,11 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const suite = this.registry.load(key);
     this.refusePublicPack(suite.manifest, 'installed');
     this.requireOntologiesWrite(user);
-    let row = await this.findRow(key);
-    if (row?.status === 'ready') return this.statusView(row);
-    if (row) {
-      row = await this.claim(row, 'installing', ['failed']);
-    } else {
-      try {
-        row = await this.prisma.benchmarkSuiteInstall.create({
-          data: { suiteKey: key, suiteVersion: String(suite.manifest.version), status: 'installing' },
-        });
-      } catch {
-        throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is already being installed` });
-      }
-    }
-    this.launch(key, 'install', user.id, () => this.runInstall(suite, row!.id, user.id));
-    return this.statusView(row);
+    const row = await this.findRow(key);
+    if (row?.status === 'ready') return this.statusView(row, suiteProgress(row, 'suite'));
+    const { row: claimed, job, progress } = await this.claim('install', user.id, key, row, 'installing', ['failed'], String(suite.manifest.version));
+    this.launch(key, 'install', user.id, claimed.id, job, () => this.runInstall(suite, claimed.id, user.id, job));
+    return this.statusView(claimed, progress);
   }
 
   /** `POST /suites/:key/reload-data` (202): re-create the data from the pack. */
@@ -297,9 +340,11 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const row = await this.requireInstalled(key);
     await this.assertNoLiveBenchmark(key);
     this.assertNotGenerating(row);
-    const claimed = await this.claim(row, 'reloading', ['ready', 'failed']);
-    this.launch(key, 'reload_data', user.id, () => this.runReload(suite, claimed));
-    return this.statusView(claimed);
+    // An install or an uninstall that did not finish: new data alone would not make it `ready`
+    if (!row.ontologyId || !row.semanticModelId || !row.connectionId) throw incomplete();
+    const { row: claimed, job, progress } = await this.claim('reload_data', user.id, key, row, 'reloading', ['ready', 'failed']);
+    this.launch(key, 'reload_data', user.id, claimed.id, job, () => this.runReload(suite, claimed, job));
+    return this.statusView(claimed, progress);
   }
 
   /**
@@ -314,102 +359,77 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     this.requireOntologiesWrite(user);
     const row = await this.requireInstalled(key);
     if (!row.ontologyId || !row.semanticModelId || !row.connectionId) {
-      throw new ConflictException({ code: 'SUITE_INCOMPLETE', message: 'The install did not finish: press Retry on the install instead' });
+      throw incomplete();
     }
     await this.assertNoLiveBenchmark(key);
     this.assertNotGenerating(row);
     const removeGenerated = options.removeGenerated === true;
     if (removeGenerated) await this.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
-    const claimed = await this.claim(row, 'restoring', ['ready', 'failed']);
-    this.launch(key, 'restore', user.id, () => this.runRestore(suite, claimed, user.id, removeGenerated));
-    return this.statusView(claimed);
+    const steps = removeGenerated ? undefined : INSTALL_STEP_KEYS;
+    const { row: claimed, job, progress } = await this.claim('restore', user.id, key, row, 'restoring', ['ready', 'failed'], undefined, steps);
+    this.launch(key, 'restore', user.id, claimed.id, job, () => this.runRestore(suite, claimed, user.id, job, removeGenerated));
+    return this.statusView(claimed, progress);
   }
 
   /**
-   * `DELETE /suites/:key`: drop the database and its login, delete the
+   * `DELETE /suites/:key` (202): drop the database and its login, delete the
    * connection, model and ontology (Neo4j graph included), and the generated
-   * variant's model and ontology (BM.19). Benchmark rows are kept. Synchronous.
+   * variant's model and ontology (BM.19). Benchmark rows are kept. Whatever
+   * refuses it is checked before anything is removed. One that failed or was
+   * interrupted is started again with the same request.
    */
   async uninstall(key: string, user: RequestUser) {
     const suite = this.registry.load(key);
     this.refusePublicPack(suite.manifest, 'uninstalled');
     const row = await this.requireInstalled(key);
     await this.assertNoLiveBenchmark(key);
-    if (this.jobs.has(key) || BUSY.includes(row.status as SuiteInstallStatus)) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy (${row.status})` });
-    }
+    if (this.jobs.isRunning(key) || BUSY.includes(row.status as SuiteInstallStatus)) throw suiteBusy(key, row.status);
     this.assertNotGenerating(row);
-    // Before anything is removed: a model someone else built on this connection stops the uninstall
+    const leftover = await this.leftoverGeneration(row);
+    // A model someone else built on this connection stops the uninstall
     if (row.connectionId) {
-      const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
+      const own = [row.semanticModelId, row.generatedSemanticModelId, leftover?.semanticModelId].filter((id): id is string => !!id);
       await this.connections.assertNotInUse(row.connectionId, own);
     }
     // #649: the other connections of the suite, by the login that only its install creates
-    const [first, ...others] = this.partsOf(suite, row.databaseName ?? undefined);
-    const otherConnections: string[] = [];
+    const others = this.partsOf(suite, row.databaseName ?? undefined).slice(1);
     for (const { db } of others) {
       const id = await this.connectionOf(db);
-      if (!id) continue;
-      await this.connections.assertNotInUse(id, row.semanticModelId ? [row.semanticModelId] : []);
-      otherConnections.push(id);
+      if (id) await this.connections.assertNotInUse(id, row.semanticModelId ? [row.semanticModelId] : []);
     }
-
     await this.assertOnlyOwnOntology(row.semanticModelId, row.ontologyId);
+    await this.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
 
-    const generated = await this.removeGeneratedVariant(row, user.id);
-
-    if (row.ontologyId && (await this.prisma.ontology.findUnique({ where: { id: row.ontologyId }, select: { id: true } }))) {
-      await this.ontologies.deleteAndWait(row.ontologyId, user.id);
-    }
-    if (row.semanticModelId) {
-      await removeSemanticModel(this.prisma, row.semanticModelId);
-    }
-    if (row.connectionId && (await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } }))) {
-      await this.connections.delete(row.connectionId, user.id);
-    }
-    for (const id of otherConnections) await this.connections.delete(id, user.id);
-    for (const { db } of [first, ...others]) await db.dropAll();
-    await this.prisma.benchmarkSuiteInstall.delete({ where: { id: row.id } });
-    await this.audit(user.id, 'benchmark.suite_uninstalled', row.id, {
-      suiteKey: key,
-      suiteVersion: suite.manifest.version,
-      ontologyId: row.ontologyId,
-      semanticModelId: row.semanticModelId,
-      connectionId: row.connectionId,
-      generatedOntologyId: generated.ontologyId,
-      generatedSemanticModelId: generated.semanticModelId,
-      outcome: 'uninstalled',
-    });
-    return { key, uninstalled: true };
+    const { row: claimed, job, progress } = await this.claim('uninstall', user.id, key, row, 'uninstalling', ['ready', 'failed']);
+    this.launch(key, 'uninstall', user.id, claimed.id, job, () => this.runUninstall(suite, claimed, user.id, job));
+    return this.statusView(claimed, progress);
   }
 
   // ─── Background tasks ─────────────────────────────────────────────────────
 
-  private launch(key: string, op: Operation, userId: string, task: () => Promise<void>): void {
-    const run = task()
-      .catch(async (error) => {
-        const message =
-          error instanceof SuitePrivilegeError ? `${error.message}${ADMIN_SQL_MARKER}${error.adminSql}` : errorText(error);
-        this.logger.error(`Benchmark suite ${key}: ${op} failed: ${error instanceof SuitePrivilegeError ? error.message : message}`);
-        await this.prisma.benchmarkSuiteInstall
-          .updateMany({ where: { suiteKey: key }, data: { status: 'failed', errorMessage: message.slice(0, 8000) } })
-          .catch((e) => this.logger.error(`Could not record the failure of ${op} on ${key}: ${errorText(e)}`));
-        const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } }).catch(() => null);
-        if (row && op !== 'reload_data') {
-          await this.audit(userId, op === 'install' ? 'benchmark.suite_installed' : 'benchmark.suite_restored', row.id, {
-            suiteKey: key,
-            outcome: 'failed',
-            reason: error instanceof SuitePrivilegeError ? 'insufficient_privilege' : 'error',
-          }).catch(() => undefined);
-        }
-      })
-      .finally(() => this.jobs.delete(key));
-    this.jobs.set(key, run);
+  private launch(key: string, op: Operation, userId: string, rowId: string, job: SuiteJob, task: () => Promise<void>): void {
+    this.jobs.start(key, job, task, async (error) => {
+      this.logger.error(`Benchmark suite ${key}: ${op} failed: ${errorText(error)}`);
+      const code = suiteErrorCode(error);
+      const data = { status: 'failed', errorMessage: installErrorMessage(error) };
+      if (!(await endSuiteJob(job, 'failed', (tx) => tx.benchmarkSuiteInstall.updateMany({ where: { id: rowId }, data }), code))) {
+        this.logger.error(`Could not record the failure of ${op} on ${key}`);
+        return;
+      }
+      if (op === 'reload_data') return;
+      const action = { install: 'benchmark.suite_installed', restore: 'benchmark.suite_restored', uninstall: 'benchmark.suite_uninstalled' }[op];
+      await this.audit(userId, action, rowId, {
+        suiteKey: key,
+        outcome: 'failed',
+        reason: error instanceof SuitePrivilegeError ? 'insufficient_privilege' : 'error',
+      }).catch(() => undefined);
+    });
   }
 
-  private async runInstall(suite: LoadedSuite, rowId: string, userId: string): Promise<void> {
+  private async runInstall(suite: LoadedSuite, rowId: string, userId: string, job: SuiteJob): Promise<void> {
     const { manifest } = suite;
     const key = manifest.key;
+    await job.stepStarted('create_database');
     // Embeddings are part of the ontology and of every verified example: without
     // them the suite cannot be what it claims to be, so stop before creating anything.
     this.assertEmbeddingsAvailable();
@@ -418,15 +438,22 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     for (const { db } of parts) await db.assertPrivileges();
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { databaseName: parts[0].db.databaseName } });
 
+    for (const { db } of parts) await db.ensureDatabase();
+    await job.stepEnded('create_database', 'done');
+
     const connections: SuiteConnection[] = [];
     const fingerprints: string[] = [];
+    const loaded = await this.startLoading(job, parts);
     for (const { part, db } of parts) {
-      // 1. Database, schema, data, fingerprint
-      await db.ensureDatabase();
-      const rows = await db.loadData(part.manifest, part.schemaSql);
+      // 1. Schema, data, fingerprint
+      const rows = await db.loadData(part.manifest, part.schemaSql, loaded);
       this.logger.log(`Benchmark suite ${key}: loaded ${rows} rows into ${db.databaseName}`);
 
-      // 2. Read-only login and a system connection that uses it
+      // 2. Read-only login and a system connection that uses it. The one of a further source is made before the next data is loaded
+      if (connections.length === parts.length - 1) {
+        await job.stepEnded('load_data', 'done');
+        await job.stepStarted('create_connection');
+      }
       const password = randomBytes(24).toString('hex');
       await db.ensureReadOnlyRole(part.manifest.schemaName, password);
       await db.verifyReadOnlyLogin(part.manifest.schemaName, part.manifest.tableOrder[0], password);
@@ -438,37 +465,37 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data });
     }
     const { connectionId } = connections[0];
+    await job.stepEnded('create_connection', 'done');
 
     // 3. Gold semantic model (status ready)
+    await job.stepStarted('create_model');
     const benchmarkUser = await this.ensureBenchmarkUser();
     const semanticModelId = await this.ensureGoldModel(suite, rowId, connections, benchmarkUser);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { semanticModelId } });
     await this.proveCrossingRelationships(suite, semanticModelId, userId);
+    await job.stepEnded('create_model', 'done');
 
     // 4. Ontology through OntologiesService (graph + embeddings), switched off at once
+    await job.stepStarted('build_ontology');
     const ontologyId = await this.ensureOntology(suite, rowId, semanticModelId, userId);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ontologyId } });
     await this.assertOntologyEmbedded(ontologyId);
     // 4b. The pack's curated business layer (DA4.17), through the business import
     await this.importBusinessLayer(suite, ontologyId, userId);
+    await job.stepEnded('build_ontology', 'done');
 
     // 5. Value index, then the verified examples (dry run on the read-only login)
     const since = await this.lastValueIndexRefresh(ontologyId);
-    await this.waitForValueIndex(ontologyId, since);
-    await this.syncExamples(suite, ontologyId, userId);
+    await this.indexValues(job, ontologyId, since, () => this.syncExamples(suite, ontologyId, userId));
 
-    const row = await this.prisma.benchmarkSuiteInstall.update({
-      where: { id: rowId },
-      data: {
-        status: 'ready',
-        suiteVersion: String(manifest.version),
-        factoryModelHash: hashSemanticModel(manifest.buildSemanticModel()),
-        factoryExamplesHash: hashVerifiedExamples(suite.verifiedQueries),
-        errorMessage: null,
-        installedAt: new Date(),
-      },
+    const ended = await this.endReady(job, rowId, {
+      suiteVersion: String(manifest.version),
+      factoryModelHash: hashSemanticModel(manifest.buildSemanticModel()),
+      factoryExamplesHash: hashVerifiedExamples(suite.verifiedQueries),
+      installedAt: new Date(),
     });
-    await this.audit(userId, 'benchmark.suite_installed', row.id, {
+    if (!ended) return;
+    await this.audit(userId, 'benchmark.suite_installed', rowId, {
       suiteKey: key,
       suiteVersion: manifest.version,
       connectionId,
@@ -479,33 +506,35 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     this.logger.log(`Benchmark suite ${key} installed (ontology ${ontologyId})`);
   }
 
-  private async runReload(suite: LoadedSuite, row: BenchmarkSuiteInstall): Promise<void> {
-    const { manifest } = suite;
-    const dataFingerprint = await this.reloadParts(suite, row);
-    if (row.ontologyId) {
-      const since = await this.lastValueIndexRefresh(row.ontologyId);
-      await this.valueIndex.scheduleRefresh(row.ontologyId);
-      await this.waitForValueIndex(row.ontologyId, since);
-    }
-    await this.prisma.benchmarkSuiteInstall.update({
-      where: { id: row.id },
-      data: { status: 'ready', dataFingerprint, errorMessage: null },
-    });
-    this.logger.log(`Benchmark suite ${manifest.key}: data reloaded`);
+  private async runReload(suite: LoadedSuite, row: BenchmarkSuiteInstall, job: SuiteJob): Promise<void> {
+    const dataFingerprint = await this.reloadParts(suite, row, job);
+    await job.skip('create_connection', 'unchanged');
+    await job.skip('create_model', 'unchanged');
+    await job.skip('build_ontology', 'unchanged');
+    const ontologyId = row.ontologyId!;
+    const since = await this.lastValueIndexRefresh(ontologyId);
+    await this.valueIndex.scheduleRefresh(ontologyId);
+    await this.indexValues(job, ontologyId, since);
+    if (await this.endReady(job, row.id, { dataFingerprint })) this.logger.log(`Benchmark suite ${suite.manifest.key}: data reloaded`);
   }
 
   private async runRestore(
     suite: LoadedSuite,
     row: BenchmarkSuiteInstall,
     userId: string,
-    removeGenerated = false,
+    job: SuiteJob,
+    removeGenerated: boolean,
   ): Promise<void> {
     const { manifest } = suite;
     const ontologyId = row.ontologyId!;
     const semanticModelId = row.semanticModelId!;
-    this.assertEmbeddingsAvailable();
+
+    // Data from the pack, grants again (the tables are new)
+    const dataFingerprint = await this.reloadParts(suite, row, job, () => this.assertEmbeddingsAvailable());
+    await job.skip('create_connection', 'unchanged');
 
     // Gold model back in place (same row, same id)
+    await job.stepStarted('create_model');
     const gold = manifest.buildSemanticModel();
     const stats = computeModelStats(gold as unknown as Record<string, unknown>);
     // Stored as a conforming Ossie document (SMQ.4); the hash and the
@@ -524,48 +553,134 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     });
     // SMQ.5: element rows follow the stored document
     await syncElements(this.prisma, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
-
-    // Data from the pack, grants again (the tables are new)
-    const dataFingerprint = await this.reloadParts(suite, row);
     await this.proveCrossingRelationships(suite, semanticModelId, userId);
+    await job.stepEnded('create_model', 'done');
 
     // Ontology rebuilt in place: same id, availability switch untouched
+    await job.stepStarted('build_ontology');
     const since = await this.lastValueIndexRefresh(ontologyId);
-    const rebuilt: { status: string; errorMessage?: string | null } = await this.ontologies.rebuild(ontologyId, userId);
-    if (rebuilt.status !== 'ready') throw new Error(`Ontology rebuild failed: ${rebuilt.errorMessage ?? rebuilt.status}`);
+    await this.rebuildOntology(ontologyId, userId);
     await this.assertOntologyEmbedded(ontologyId);
     await this.importBusinessLayer(suite, ontologyId, userId);
-    await this.waitForValueIndex(ontologyId, since);
-    await this.syncExamples(suite, ontologyId, userId);
+    await job.stepEnded('build_ontology', 'done');
+    await this.indexValues(job, ontologyId, since, () => this.syncExamples(suite, ontologyId, userId));
 
     // The generated variant stays unless asked: it cost tokens and the data is the same pack
-    const generated = removeGenerated ? await this.removeGeneratedVariant(row, userId) : null;
+    if (removeGenerated) await this.removeGeneratedStep(job, row, userId);
 
-    const updated = await this.prisma.benchmarkSuiteInstall.update({
-      where: { id: row.id },
-      data: {
-        // A restore reloads the current pack, so it records that pack's version
-        suiteVersion: String(manifest.version),
-        status: 'ready',
-        dataFingerprint,
-        factoryModelHash: hashSemanticModel(gold),
-        factoryExamplesHash: hashVerifiedExamples(suite.verifiedQueries),
-        errorMessage: null,
-        restoredAt: new Date(),
-      },
+    const ended = await this.endReady(job, row.id, {
+      // A restore reloads the current pack, so it records that pack's version
+      suiteVersion: String(manifest.version),
+      dataFingerprint,
+      factoryModelHash: hashSemanticModel(gold),
+      factoryExamplesHash: hashVerifiedExamples(suite.verifiedQueries),
+      restoredAt: new Date(),
     });
-    await this.audit(userId, 'benchmark.suite_restored', updated.id, {
+    if (!ended) return;
+    await this.audit(userId, 'benchmark.suite_restored', row.id, {
       suiteKey: manifest.key,
       suiteVersion: manifest.version,
       ontologyId,
       semanticModelId,
-      generatedRemoved: generated !== null,
+      generatedRemoved: removeGenerated,
       outcome: 'ready',
     });
     this.logger.log(`Benchmark suite ${manifest.key} restored to factory settings`);
   }
 
+  /** From what is built on top down to the data. What an earlier try removed is no longer there. */
+  private async runUninstall(suite: LoadedSuite, row: BenchmarkSuiteInstall, userId: string, job: SuiteJob): Promise<void> {
+    const key = suite.manifest.key;
+    const generated = await this.removeGeneratedStep(job, row, userId);
+    await removalStep(job, 'delete_ontology', async () => {
+      if (!row.ontologyId || !(await this.ontologyExists(row.ontologyId))) return false;
+      await this.ontologies.deleteAndWait(row.ontologyId, userId);
+      return true;
+    });
+    await removalStep(job, 'delete_model', async () => !!row.semanticModelId && !!(await removeSemanticModel(this.prisma, row.semanticModelId)));
+    const parts = this.partsOf(suite, row.databaseName ?? undefined);
+    await removalStep(job, 'delete_connection', async () => {
+      const ids = [row.connectionId];
+      for (const { db } of parts.slice(1)) ids.push(await this.connectionOf(db));
+      let deleted = false;
+      for (const id of ids) deleted = (await this.deleteConnection(id, userId)) || deleted;
+      return deleted;
+    });
+    await job.stepStarted('drop_database', parts.length);
+    for (const [i, { db }] of parts.entries()) {
+      await db.dropAll();
+      job.advance('drop_database', i + 1);
+    }
+    await job.stepEnded('drop_database', 'done');
+    // The row takes its job with it
+    if (!(await endSuiteJob(job, 'completed', (tx) => tx.benchmarkSuiteInstall.delete({ where: { id: row.id } })))) return;
+    await this.audit(userId, 'benchmark.suite_uninstalled', row.id, {
+      suiteKey: key,
+      suiteVersion: suite.manifest.version,
+      ontologyId: row.ontologyId,
+      semanticModelId: row.semanticModelId,
+      connectionId: row.connectionId,
+      generatedOntologyId: generated.ontologyId,
+      generatedSemanticModelId: generated.semanticModelId,
+      outcome: 'uninstalled',
+    });
+    this.logger.log(`Benchmark suite ${key} uninstalled`);
+  }
+
   // ─── Steps ────────────────────────────────────────────────────────────────
+
+  /** The suite is ready again, together with the end of its job. False when that could not be written. */
+  private endReady(job: SuiteJob, rowId: string, data: Prisma.BenchmarkSuiteInstallUncheckedUpdateInput): Promise<boolean> {
+    return endSuiteJob(job, 'completed', (tx) =>
+      tx.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ...data, status: 'ready', errorMessage: null } }),
+    );
+  }
+
+  /** Starts `load_data`; the returned function counts one loaded table. */
+  private async startLoading(job: SuiteJob, parts: SuitePart[]): Promise<() => void> {
+    let done = 0;
+    await job.stepStarted('load_data', parts.reduce((sum, { part }) => sum + part.manifest.tableOrder.length, 0));
+    return () => job.advance('load_data', ++done);
+  }
+
+  /** The value index, whose progress is shown as a percentage, and what is written once it is there. */
+  private async indexValues(job: SuiteJob, ontologyId: string, since: number, then?: () => Promise<void>): Promise<void> {
+    await job.stepStarted('index_values', 100);
+    const built = await this.waitForValueIndex(ontologyId, since, (percent) => job.advance('index_values', percent));
+    await then?.();
+    if (built === false) await job.skip('index_values', 'value_index_off');
+    else await job.stepEnded('index_values', 'done');
+  }
+
+  /** The step `delete_generated` of a suite or public pack. */
+  async removeGeneratedStep(job: SuiteJob, row: BenchmarkSuiteInstall, userId: string) {
+    let removed: { ontologyId: string | null; semanticModelId: string | null } = { ontologyId: null, semanticModelId: null };
+    await removalStep(job, 'delete_generated', async () => {
+      const leftover = await this.leftoverGeneration(row);
+      if (leftover) await this.deleteGeneratedArtifacts(leftover.ontologyId, leftover.semanticModelId, userId);
+      removed = await this.removeGeneratedVariant(row, userId);
+      return removed.ontologyId !== null || removed.semanticModelId !== null || leftover !== null;
+    });
+    return removed;
+  }
+
+  private async ontologyExists(id: string): Promise<boolean> {
+    return (await this.prisma.ontology.findUnique({ where: { id }, select: { id: true } })) !== null;
+  }
+
+  /** False when there is none. */
+  async deleteConnection(id: string | null, userId: string): Promise<boolean> {
+    if (!id || !(await this.prisma.dataConnection.findUnique({ where: { id }, select: { id: true } }))) return false;
+    await this.connections.delete(id, userId);
+    return true;
+  }
+
+  private async rebuildOntology(ontologyId: string, userId: string): Promise<void> {
+    const rebuilt: { status: string; errorMessage?: string | null } = await this.ontologies.rebuild(ontologyId, userId);
+    if (rebuilt.status !== 'ready') {
+      throw new SuiteStepError('ontology_failed', `Ontology rebuild failed: ${rebuilt.errorMessage ?? rebuilt.status}`);
+    }
+  }
 
   /** The databases of a suite. `name`: the suite database recorded on the install row. */
   private partsOf(suite: LoadedSuite, name?: string): SuitePart[] {
@@ -577,18 +692,23 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   }
 
   /** The data of every database from the pack again, with its grants (the tables are new); the new data fingerprint. */
-  private async reloadParts(suite: LoadedSuite, row: BenchmarkSuiteInstall): Promise<string> {
+  private async reloadParts(suite: LoadedSuite, row: BenchmarkSuiteInstall, job: SuiteJob, first?: () => void): Promise<string> {
     const parts = this.partsOf(suite, row.databaseName ?? undefined);
+    await job.stepStarted('create_database');
+    first?.();
     for (const { db } of parts) await db.assertPrivileges();
+    for (const { db } of parts) await db.ensureDatabase();
+    await job.stepEnded('create_database', 'done');
+    const loaded = await this.startLoading(job, parts);
     const fingerprints: string[] = [];
     for (const { part, db } of parts) {
-      await db.ensureDatabase();
-      await db.loadData(part.manifest, part.schemaSql);
+      await db.loadData(part.manifest, part.schemaSql, loaded);
       await db.grantSelect(part.manifest.schemaName);
       fingerprints.push(await db.fingerprint(part.manifest));
       const connectionId = part.suffix ? await this.connectionOf(db) : row.connectionId;
       if (connectionId) await this.warehousePool?.evict(connectionId);
     }
+    await job.stepEnded('load_data', 'done');
     return combinedFingerprint(fingerprints);
   }
 
@@ -622,7 +742,10 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       await recheck.recheck(semanticModelId, element.id, model.modelVersion, userId);
       const after = await this.prisma.semanticModelElement.findFirst({ where, select: { checkStatus: true, reasonCode: true } });
       if (after?.checkStatus !== 'passed') {
-        throw new Error(`The relationship ${name} between the suite's connections was not confirmed (${after?.reasonCode ?? after?.checkStatus ?? 'unknown'})`);
+        throw new SuiteStepError(
+          'relationship_not_confirmed',
+          `The relationship ${name} between the suite's connections was not confirmed (${after?.reasonCode ?? after?.checkStatus ?? 'unknown'})`,
+        );
       }
     }
   }
@@ -722,8 +845,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       const existing = await this.prisma.ontology.findUnique({ where: { id: row.ontologyId } });
       if (existing) {
         if (existing.status === 'ready' && existing.sourceModelHash === goldHash) return existing.id;
-        const rebuilt: { status: string; errorMessage?: string | null } = await this.ontologies.rebuild(existing.id, userId);
-        if (rebuilt.status !== 'ready') throw new Error(`Ontology rebuild failed: ${rebuilt.errorMessage ?? rebuilt.status}`);
+        await this.rebuildOntology(existing.id, userId);
         return existing.id;
       }
     }
@@ -738,7 +860,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     // Off before anything else can see it: only the benchmark runner answers on it (§6)
     await this.prisma.ontology.update({ where: { id: created.id }, data: { dataAgentEnabled: false } });
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ontologyId: created.id } });
-    if (created.status !== 'ready') throw new Error(`Ontology creation failed: ${created.errorMessage ?? created.status}`);
+    if (created.status !== 'ready') throw new SuiteStepError('ontology_failed', `Ontology creation failed: ${created.errorMessage ?? created.status}`);
     return created.id;
   }
 
@@ -746,7 +868,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     try {
       this.embeddings.getProvider();
     } catch (error) {
-      throw new Error(
+      throw new SuiteStepError(
+        'embeddings_unavailable',
         `Embeddings are unavailable (${errorText(error)}). The suite's ontology and verified examples need an embedding provider; configure one and press Retry.`,
       );
     }
@@ -758,7 +881,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const datasets = catalog.datasets.length;
     const embedded = catalog.datasets.filter((d) => d.embedded).length;
     if (datasets === 0 || embedded < datasets || catalog.embeddedFieldCount < catalog.fieldCount) {
-      throw new Error(
+      throw new SuiteStepError(
+        'embeddings_incomplete',
         `The ontology was built without complete embeddings (${embedded}/${datasets} datasets, ${catalog.embeddedFieldCount}/${catalog.fieldCount} fields). ` +
           'Check the embedding provider and press Retry.',
       );
@@ -773,12 +897,12 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   /**
    * Wait until a value index build newer than `since` has finished. Starts one
    * when none was scheduled. Off in system settings: nothing to wait for (the
-   * suite page shows it). A build that indexes no field fails the operation.
+   * suite page shows it) and false. A build that indexes no field fails the operation.
    */
-  async waitForValueIndex(ontologyId: string, since: number): Promise<void> {
+  async waitForValueIndex(ontologyId: string, since: number, onPercent?: (percent: number) => void): Promise<boolean> {
     if (!(await this.valueIndex.getSettings()).enabled) {
       this.logger.warn(`Value index is switched off: ontology ${ontologyId} has none`);
-      return;
+      return false;
     }
     const started = Date.now();
     let kicked = false;
@@ -787,10 +911,14 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       const last = status.lastRefreshedAt ? Date.parse(status.lastRefreshedAt) : 0;
       if (status.state === 'idle' && last > since) {
         if (status.fieldsIndexed === 0) {
-          throw new Error('The value index indexed no field: check that the read-only login can read the suite tables, then press Retry');
+          throw new SuiteStepError(
+            'value_index_failed',
+            'The value index indexed no field: check that the read-only login can read the suite tables, then press Retry',
+          );
         }
-        return;
+        return true;
       }
+      if (status.progress?.fieldsTotal) onPercent?.((status.progress.fieldsDone * 100) / status.progress.fieldsTotal);
       if (status.state === 'idle' && !kicked && Date.now() - started > 2000) {
         kicked = true;
         try {
@@ -799,7 +927,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
           if (!(error instanceof ConflictException)) throw error;
         }
       }
-      if (Date.now() - started > VALUE_INDEX_TIMEOUT_MS) throw new Error('The value index build did not finish in time; press Retry');
+      if (Date.now() - started > VALUE_INDEX_TIMEOUT_MS) {
+        throw new SuiteStepError('value_index_failed', 'The value index build did not finish in time; press Retry');
+      }
       await new Promise((r) => setTimeout(r, this.pollMs));
     }
   }
@@ -856,20 +986,31 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     if (current) {
       await this.prisma.benchmarkSuiteInstall.update({
         where: { id: row.id },
-        data: {
-          generatedStatus: 'none',
-          generatedOntologyId: null,
-          generatedSemanticModelId: null,
-          generatedRunId: null,
-          generatedCacheKey: null,
-          generatedSettings: Prisma.DbNull,
-          generatedScore: Prisma.DbNull,
-          generatedErrorMessage: null,
-          generatedAt: null,
-        },
+        data: noVariant(),
       });
     }
     return { ontologyId, semanticModelId };
+  }
+
+  /**
+   * What a generation that was cut off left behind: the model of its run and
+   * the ontology on it, which are not the variant in use. Null when nothing is
+   * left. Another ontology on that model is somebody else's: 409.
+   */
+  async leftoverGeneration(
+    row: Pick<BenchmarkSuiteInstall, 'generatedRunId' | 'generatedSemanticModelId'>,
+  ): Promise<{ ontologyId: string | null; semanticModelId: string } | null> {
+    if (!row.generatedRunId) return null;
+    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: row.generatedRunId }, select: { semanticModelId: true } });
+    const semanticModelId = run?.semanticModelId;
+    if (!semanticModelId || semanticModelId === row.generatedSemanticModelId) return null;
+    const own = await this.prisma.ontology.findFirst({
+      where: { semanticModelId, name: { startsWith: GENERATED_TITLE } },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    await this.assertOnlyOwnOntology(semanticModelId, own?.id ?? null);
+    return { ontologyId: own?.id ?? null, semanticModelId };
   }
 
   /** Delete a generated ontology (graph included) and semantic model, when they exist. */
@@ -884,16 +1025,16 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   }
 
   /** 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on a model of the suite (#746): checked before anything is removed. */
-  private async assertOnlyOwnOntology(semanticModelId: string | null, ontologyId: string | null): Promise<void> {
+  async assertOnlyOwnOntology(semanticModelId: string | null, ontologyId: string | null): Promise<void> {
     if (semanticModelId) await assertSemanticModelNotInUse(this.prisma, semanticModelId, ontologyId ? [ontologyId] : []);
   }
 
   /** 409 while the generated variant is being generated: the data and connection must stay. */
   assertNotGenerating(row: Pick<BenchmarkSuiteInstall, 'suiteKey' | 'generatedStatus'>): void {
-    if (row.generatedStatus === 'generating') {
+    if (GENERATED_BUSY.includes(row.generatedStatus as GeneratedStatus)) {
       throw new ConflictException({
         code: 'SUITE_BUSY',
-        message: `Benchmark suite "${row.suiteKey}" is generating its semantic model; wait for it to finish`,
+        message: `Benchmark suite "${row.suiteKey}" is ${row.generatedStatus === 'generating' ? 'generating' : 'removing'} its generated semantic model; wait for it to finish`,
       });
     }
   }
@@ -981,12 +1122,12 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     }
   }
 
-  private async findRow(key: string): Promise<BenchmarkSuiteInstall | null> {
+  private async findRow(key: string): Promise<InstallRow | null> {
     this.registry.getManifest(key); // 404 for an unknown suite
-    return this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
+    return this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key }, include: SUITE_JOBS_INCLUDE });
   }
 
-  private async requireInstalled(key: string): Promise<BenchmarkSuiteInstall> {
+  private async requireInstalled(key: string): Promise<InstallRow> {
     const row = await this.findRow(key);
     if (!row) throw new NotFoundException(`Benchmark suite "${key}" is not installed`);
     return row;
@@ -1002,23 +1143,35 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     }
   }
 
-  /** Move the row to a busy status, atomically; 409 when it is busy already. */
+  /** Moves the install to a busy status, or creates it, together with its job. 409 when it is busy already, here or in another process. */
   private async claim(
-    row: BenchmarkSuiteInstall,
+    kind: Operation,
+    userId: string,
+    key: string,
+    row: BenchmarkSuiteInstall | null,
     status: SuiteInstallStatus,
     from: SuiteInstallStatus[],
-  ): Promise<BenchmarkSuiteInstall> {
-    if (this.jobs.has(row.suiteKey)) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${row.suiteKey}" is busy (${row.status})` });
-    }
-    const claimed = await this.prisma.benchmarkSuiteInstall.updateMany({
-      where: { id: row.id, status: { in: from } },
-      data: { status, errorMessage: null },
-    });
-    if (claimed.count === 0) {
-      throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${row.suiteKey}" is busy (${row.status})` });
-    }
-    return { ...row, status, errorMessage: null };
+    version?: string,
+    steps?: readonly string[],
+  ): Promise<{ row: BenchmarkSuiteInstall; job: SuiteJob; progress: JobProgressView | null }> {
+    if (this.jobs.isRunning(key)) throw suiteBusy(key, row?.status ?? status);
+    const claimRow = async (tx: Prisma.TransactionClient): Promise<BenchmarkSuiteInstall> => {
+      if (!row) {
+        try {
+          return await tx.benchmarkSuiteInstall.create({ data: { suiteKey: key, suiteVersion: version!, status } });
+        } catch (error) {
+          this.logger.warn(`Could not create the install of suite ${key} (${errorKind(error)})`);
+          throw suiteBusy(key, status);
+        }
+      }
+      const { count } = await tx.benchmarkSuiteInstall.updateMany({
+        where: { id: row.id, status: { in: from }, generatedStatus: { notIn: GENERATED_BUSY } },
+        data: { status, errorMessage: null },
+      });
+      if (count === 0) throw suiteBusy(key, row.status);
+      return { ...row, status, errorMessage: null };
+    };
+    return this.jobs.create(kind, userId, claimRow, steps);
   }
 
   private state(row: BenchmarkSuiteInstall | null, semantics: 'factory' | 'modified' | null): SuiteState {
@@ -1056,8 +1209,14 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     };
   }
 
-  private statusView(row: BenchmarkSuiteInstall) {
-    return { key: row.suiteKey, status: row.status as SuiteInstallStatus, install: this.installView(row) };
+  /** The answer of an operation, with the progress of the job it started. */
+  private statusView(row: BenchmarkSuiteInstall, progress: JobProgressView | null) {
+    return {
+      key: row.suiteKey,
+      status: row.status as SuiteInstallStatus,
+      progress,
+      install: this.installView(row),
+    };
   }
 
   private async valueIndexSummary(ontologyId: string) {
@@ -1078,6 +1237,22 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       data: { actorUserId, action, targetType: 'benchmark_suite', targetId, meta: meta as any },
     });
   }
+}
+
+const suiteBusy = (key: string, status: string) =>
+  new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy (${status})` });
+
+const incomplete = () =>
+  new ConflictException({ code: 'SUITE_INCOMPLETE', message: 'The install did not finish: press Retry on the install instead' });
+
+/** The steps of a restore that keeps the generated variant. */
+const INSTALL_STEP_KEYS = SUITE_JOB_STEPS.install.definitions.map(({ key }) => key);
+
+/** One step of a removal: `skipped` when there was nothing to remove. */
+export async function removalStep(job: SuiteJob, key: string, remove: () => Promise<boolean>): Promise<void> {
+  await job.stepStarted(key);
+  if (await remove()) await job.stepEnded(key, 'done');
+  else await job.skip(key, 'nothing_to_delete');
 }
 
 /** Database of a further source of a suite. */

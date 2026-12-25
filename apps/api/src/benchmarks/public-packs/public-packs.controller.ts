@@ -48,7 +48,7 @@ export class PublicPacksController {
 
   @Get(':key')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'Get a public pack', description: 'Its source, licence, files, install state and exclusions.' })
+  @ApiOperation({ summary: 'Get a public pack', description: 'Its source, licence, files, install state (state not_installed, installing, uninstalling, ready or failed), the steps of its latest operation (progress) and exclusions.' })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiResponse({ status: 404, description: 'Unknown public pack' })
   @ApiData(PublicPackSchema, { description: 'The pack' })
@@ -82,13 +82,16 @@ export class PublicPacksController {
   }
 
   @Delete(':key')
+  @HttpCode(HttpStatus.ACCEPTED)
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
   @ApiOperation({
-    summary: 'Uninstall a public pack',
-    description: 'Drops its database and login, deletes its connection and generated variant; benchmark rows are kept. Downloads stay unless deleteFiles=true.',
+    summary: 'Uninstall a public pack in the background',
+    description:
+      'Poll GET /api/benchmarks/public-packs/:key: state uninstalling, then not_installed, or failed; the same request goes on with what is left. Drops its database and login, deletes its connection and generated variant; benchmark rows are kept. Downloads stay unless deleteFiles=true.',
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiQuery({ name: 'deleteFiles', required: false, type: Boolean })
+  @ApiResponse({ status: 202, description: '{ key, status: uninstalling, started, deleteFiles, progress }' })
   @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection) or SEMANTIC_MODEL_IN_USE (someone built another ontology on the generated model); nothing is removed' })
   @ApiData(PublicPackUninstalledSchema, { description: 'Whether the pack was uninstalled and its files deleted' })
   async uninstall(@Param() params: SuiteKeyParamDto, @Query('deleteFiles') deleteFiles: string | undefined, @CurrentUser() user: RequestUser) {

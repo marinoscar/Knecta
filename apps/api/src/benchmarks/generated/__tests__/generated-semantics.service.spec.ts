@@ -5,6 +5,8 @@
  */
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { GeneratedSemanticsService, generationCacheKey, GENERATED_INTERRUPTED } from '../generated-semantics.service';
+import { fakeSuiteJobs } from '../../../../test/helpers/suite-jobs.fake';
+import { JobRunner } from '../../../common/jobs/job-runner';
 import { SuiteRegistry } from '../../suites/suite-registry';
 import { ontologyForArm } from '../../trials/trial-executor.service';
 import { SuiteInstallService } from '../../suites/suite-install.service';
@@ -19,9 +21,12 @@ function settingsFor(model = 'claude-sonnet-5-5') {
 }
 
 function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
-  const prisma = {
+  const prisma: any = {
+    benchmarkSuiteJob: fakeSuiteJobs().table,
+    $transaction: jest.fn(async (fn: any) => fn(prisma)),
     benchmarkSuiteInstall: {
       findUnique: jest.fn().mockResolvedValue(row),
+      findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn(),
     },
@@ -30,7 +35,8 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
     semanticModelRun: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(opts.lastRun ?? null) },
     auditEvent: { create: jest.fn() },
   };
-  const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn() };
+  const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), leftoverGeneration: jest.fn().mockResolvedValue(null) };
+  const runner = new JobRunner();
   const semanticModels = { createRun: jest.fn() };
   const agent = { describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
   const systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {}, benchmarks: { prices: [] } }) };
@@ -43,8 +49,9 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
     {} as any,
     {} as any,
     systemSettings as any,
+    runner,
   );
-  return { service, prisma, suites, semanticModels };
+  return { runner, service, prisma, suites, semanticModels };
 }
 
 const readyRow = (over: any = {}) => ({
@@ -83,7 +90,7 @@ describe('GeneratedSemanticsService', () => {
     semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
 
     await expect(
-      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id),
+      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, { stepStarted: jest.fn() } as any),
     ).rejects.toThrow('stop after the run request');
 
     expect(semanticModels.createRun).toHaveBeenCalledWith(
@@ -151,12 +158,17 @@ describe('GeneratedSemanticsService', () => {
     expect(none).toMatchObject({ cached: false, needsGeneration: true, usd: null, known: false, basis: 'none', lastCost: null });
   });
 
-  it('marks a generation cut off by a restart failed', async () => {
-    const { service, prisma } = make(readyRow());
-    await service.onApplicationBootstrap();
+  it.each([
+    ['ready', { id: 'gen-onto', status: 'ready' }],
+    ['failed', null],
+  ])('a generation cut off without a job is %s again depending on the variant before it (#829)', async (status, ontology) => {
+    const { runner, prisma } = make(readyRow());
+    prisma.benchmarkSuiteInstall.findMany.mockResolvedValue([{ id: 'r1' }]);
+    prisma.ontology.findUnique.mockResolvedValue(ontology);
+    await runner.sweep('benchmark_generated');
     expect(prisma.benchmarkSuiteInstall.updateMany).toHaveBeenCalledWith({
-      where: { generatedStatus: 'generating' },
-      data: { generatedStatus: 'failed', generatedErrorMessage: GENERATED_INTERRUPTED },
+      where: { id: 'r1', generatedStatus: { in: ['generating', 'uninstalling'] } },
+      data: { generatedStatus: status, generatedErrorMessage: GENERATED_INTERRUPTED },
     });
   });
 });

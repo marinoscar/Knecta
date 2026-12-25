@@ -16,11 +16,6 @@ const SRC = join(__dirname, '..', '..', 'src');
 
 /** Background work that is not on the job module yet: starts per file. This list only gets shorter. */
 const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
-  'benchmarks/checks/component-checks.service.ts': { starts: 1, issue: 829 },
-  'benchmarks/generated/generated-semantics.service.ts': { starts: 1, issue: 829 },
-  'benchmarks/public-packs/public-pack.service.ts': { starts: 1, issue: 829 },
-  'benchmarks/runner/benchmarks.service.ts': { starts: 1, issue: 829 },
-  'benchmarks/suites/suite-install.service.ts': { starts: 1, issue: 829 },
   'ontologies/doctor/doctor-run.service.ts': { starts: 1, issue: 824 },
   'ontologies/ontologies.service.ts': { starts: 2, issue: 825 },
   'ontologies/value-index/value-index.service.ts': { starts: 1, issue: 825 },
@@ -28,6 +23,7 @@ const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
 
 /** Promises nobody waits for that are no job: at most this many in a file. */
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
+  'benchmarks/runner/benchmarks.service.ts': { atMost: 1, why: 'the trial loop: its rows say where it was, and the next API start goes on with it' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },
   'connections/catalog-cache/catalog-listing-cache.service.ts': { atMost: 1, why: 'a listing that requests wait for' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },

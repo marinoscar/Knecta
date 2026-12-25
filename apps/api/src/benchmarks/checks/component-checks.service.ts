@@ -14,10 +14,10 @@
  *   no generated variant. It calls no model: generation is a separate,
  *   explicit step (`POST /api/benchmarks/suites/:key/generated`).
  *
- * A run is an in-process background task (as `ValueIndexService` builds its
- * index) whose state lives in its `benchmark_check_runs` row; a run cut off
- * by an API restart is marked `failed` in `onApplicationBootstrap`. A check
- * that cannot run is `inconclusive` with the reason, never a pass.
+ * A run is a background job (#829) with one step per check, all of it in its
+ * `benchmark_check_runs` row; one whose process stopped is ended `failed` by
+ * any API process. A check that cannot run is `inconclusive` with the reason,
+ * never a pass.
  *
  * Results and logs hold ids, table, dataset and field names, counts and
  * timings: never a warehouse value.
@@ -27,11 +27,16 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  OnApplicationBootstrap,
   Optional,
 } from '@nestjs/common';
-import type { BenchmarkCheckRun, BenchmarkSuiteInstall } from '@prisma/client';
+import { Prisma, type BenchmarkCheckRun, type BenchmarkSuiteInstall } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { interruptSteps, JOB_STARTER_SELECT, JobSteps, type CommonJobCode, type JobStatus, type JobStep } from '../../common/jobs/job-steps';
+import { ago, CLAIM_STALE_MS, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/job-timing';
+import { errorKind } from '../../common/utils/error-kind';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
@@ -46,7 +51,7 @@ import { readModelSources } from '../../semantic-models/sources/source-rows';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { LoadedSuite } from '../suites/suite.types';
-import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, checkOutcome, counts, inconclusiveCheck } from './check-types';
+import { CHECK_NAMES, type CheckName, type CheckQuestionResult, type CheckResult, checkOutcome, counts, inconclusiveCheck } from './check-types';
 import { gradeContextPackQuestion, summarizeContextPackRecall } from './context-pack-recall';
 import {
   deriveExpectedJoins,
@@ -62,7 +67,45 @@ import { scoreSemanticModel, type ElementScore, type MetricScore } from '../gene
 import { suiteSchemaTypes } from '../generated/suite-column-types';
 
 export type CheckRunStatus = 'running' | 'completed' | 'failed';
-export const INTERRUPTED_MESSAGE = 'Interrupted by an API restart. Start the checks again.';
+export const INTERRUPTED_MESSAGE = 'Knecta restarted while this was running. Start the checks again.';
+
+type CheckStepCode = 'inconclusive' | 'not_applicable';
+type CheckStep = JobStep<CheckName, CheckStepCode | CommonJobCode>;
+interface CheckJobState extends JobState {
+  steps: CheckStep[];
+}
+type CheckJob = JobRecorder<CheckJobState>;
+
+/** One step per check. `done` is a check that ran, whatever it found; `skipped` one that could not say anything. */
+export const CHECK_STEPS = new JobSteps<CheckName, CheckStepCode>(
+  [
+    { key: CHECK_NAMES.contextPackRecall, weight: 60 },
+    { key: CHECK_NAMES.joinPaths, weight: 15 },
+    { key: CHECK_NAMES.valueIndexMatches, weight: 15 },
+    { key: CHECK_NAMES.semanticModelVsGold, weight: 10 },
+  ],
+  ['inconclusive', 'not_applicable'],
+);
+const JOB_TYPE = 'benchmark_checks';
+const STARTER = { startedByUser: JOB_STARTER_SELECT } as const;
+
+/** A run nobody works on. One without a heartbeat was started by a version before #829, whose process can live on for a while. */
+const leftBehind = () => ({
+  status: 'running',
+  OR: [
+    { heartbeatAt: { lt: ago(CLAIM_STALE_MS) } },
+    { heartbeatAt: { not: null }, claimToken: null },
+    { heartbeatAt: null, startedAt: { lt: ago(NO_HEARTBEAT_STALE_MS) } },
+  ],
+});
+
+const toRow = ({ status, steps, finishedAt, errorCode }: CheckJobState) => ({
+  status,
+  steps: steps as unknown as Prisma.InputJsonValue,
+  completedAt: finishedAt ?? null,
+  errorCode: errorCode ?? null,
+  heartbeatAt: new Date(),
+});
 
 /** Why no check of a run can run: the suite or its ontology is not usable. */
 interface Blocker {
@@ -75,10 +118,11 @@ interface RunContext {
 }
 
 @Injectable()
-export class ComponentChecksService implements OnApplicationBootstrap {
+export class ComponentChecksService {
   private readonly logger = new Logger(ComponentChecksService.name);
+  private readonly runner: JobRunner;
   /** Runs in this process, by suite key. */
-  private readonly jobs = new Map<string, Promise<void>>();
+  private readonly jobs = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -88,7 +132,25 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     private readonly valueIndex: ValueIndexService,
     private readonly embeddings: EmbeddingService,
     @Optional() private readonly discovery?: DiscoveryService,
-  ) {}
+    @Optional() runner?: JobRunner,
+  ) {
+    this.runner = runner ?? new JobRunner();
+    this.runner.register<{ id: string }>({
+      name: JOB_TYPE,
+      noun: 'component checks',
+      findAbandoned: async () => (await prisma.benchmarkCheckRun.findMany({ where: leftBehind(), select: { id: true } })) ?? [],
+      onAbandoned: 'interrupt',
+      recover: ({ id }) => this.interrupt(id),
+      release: (claims) =>
+        prisma.benchmarkCheckRun.updateMany({
+          where: { status: 'running', OR: claims.map(({ id, token }) => ({ id, claimToken: token })) },
+          data: { claimToken: null },
+        }),
+      swept: (ended) => {
+        if (ended.length > 0) this.logger.warn(`Ended ${ended.length} interrupted component-check run(s) (${ended.map(({ id }) => id).join(', ')})`);
+      },
+    });
+  }
 
   /** A run that was going when the API stopped cannot finish: mark it failed. */
   async onApplicationBootstrap(): Promise<void> {
@@ -129,15 +191,21 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       });
     }
     if (this.jobs.has(suiteKey)) {
-      throw new ConflictException({ code: 'CHECKS_RUNNING', message: `Component checks of suite "${suiteKey}" are already running` });
+      throw checksRunning(suiteKey);
     }
     // Claim the suite before the first await, so two requests cannot both start
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     this.jobs.set(suiteKey, gate);
-    let row: BenchmarkCheckRun;
+    const token = randomUUID();
+    const now = new Date();
+    const steps = CHECK_STEPS.initial();
+    let row: Prisma.BenchmarkCheckRunGetPayload<{ include: typeof STARTER }>;
     let install: BenchmarkSuiteInstall | null;
     try {
+      // Of another process
+      const live = await this.prisma.benchmarkCheckRun.findFirst({ where: { suiteKey, status: 'running' }, select: { id: true } });
+      if (live) throw checksRunning(suiteKey);
       install = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey } });
       const fingerprint = install ? await this.semanticsFingerprint(install).catch(() => null) : null;
       row = await this.prisma.benchmarkCheckRun.create({
@@ -147,7 +215,13 @@ export class ComponentChecksService implements OnApplicationBootstrap {
           semanticsFingerprint: fingerprint,
           status: 'running',
           commit: currentCommit(),
+          steps: steps as unknown as Prisma.InputJsonValue,
+          startedByUserId: userId,
+          startedAt: now,
+          heartbeatAt: now,
+          claimToken: token,
         },
+        include: STARTER,
       });
     } catch (error) {
       this.jobs.delete(suiteKey);
@@ -155,49 +229,88 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       throw error;
     }
     const runId = row.id;
-    const job = this.execute(runId, { suite, install }, userId)
-      .catch((error) => this.logger.error(`Component-check run ${runId} crashed: ${errorText(error)}`))
-      .finally(() => {
-        this.jobs.delete(suiteKey);
-        release();
-      });
-    this.jobs.set(suiteKey, job);
+    const job: CheckJob = new JobRecorder<CheckJobState>(
+      { id: runId, token, since: now },
+      { status: 'running', steps },
+      {
+        ...rowHooks<CheckJobState, ReturnType<typeof toRow>>({
+          prisma: this.prisma,
+          token,
+          update: (client, where, data) => client.benchmarkCheckRun.updateMany({ where: { id: runId, ...where }, data }),
+          toRow,
+        }),
+        onWriteError: (error) => this.logger.warn(`Could not record the progress of component-check run ${runId} (${errorKind(error)})`),
+      },
+    );
+    const run = this.runner.start(JOB_TYPE, job, () => this.execute(job, { suite, install }, userId));
+    this.jobs.set(suiteKey, run.done);
+    void run.done.then(() => {
+      this.jobs.delete(suiteKey);
+      release();
+    });
     return this.view(row);
   }
 
   async latest(suiteKey: string) {
     this.registry.getManifest(suiteKey); // 404 for an unknown suite
-    const row = await this.prisma.benchmarkCheckRun.findFirst({ where: { suiteKey }, orderBy: { startedAt: 'desc' } });
+    const row = await this.prisma.benchmarkCheckRun.findFirst({ where: { suiteKey }, orderBy: { startedAt: 'desc' }, include: STARTER });
     if (!row) throw new NotFoundException(`No component-check run for suite "${suiteKey}"`);
     return this.view(row);
   }
 
   async get(id: string) {
-    const row = await this.prisma.benchmarkCheckRun.findUnique({ where: { id } });
+    const row = await this.prisma.benchmarkCheckRun.findUnique({ where: { id }, include: STARTER });
     if (!row) throw new NotFoundException(`Component-check run ${id} not found`);
     return this.view(row);
   }
 
   // ─── The run ──────────────────────────────────────────────────────────────
 
-  /** Run all three checks and store the results (awaitable; `start` runs it in the background). */
-  async execute(runId: string, ctx: RunContext, userId: string): Promise<void> {
+  /** A run whose process stopped: failed, with no results. False when somebody else ended it meanwhile. */
+  private async interrupt(id: string): Promise<boolean> {
+    const row = await this.prisma.benchmarkCheckRun.findFirst({ where: { id, ...leftBehind() }, select: { steps: true } });
+    if (!row) return false;
+    const { count } = await this.prisma.benchmarkCheckRun.updateMany({
+      where: { id, ...leftBehind() },
+      data: {
+        status: 'failed',
+        completedAt: new Date(),
+        results: { checks: [], error: INTERRUPTED_MESSAGE },
+        ...(row.steps ? { steps: interruptSteps(CHECK_STEPS.parse(row.steps), 'interrupted') as unknown as Prisma.InputJsonValue } : {}),
+        errorCode: 'interrupted',
+        claimToken: null,
+      },
+    });
+    return count > 0;
+  }
+
+  /** Runs the checks and stores the results together with the end of the job. */
+  private async execute(job: CheckJob, ctx: RunContext, userId: string): Promise<void> {
+    const runId = job.id;
     const started = Date.now();
     let results: BenchmarkCheckRunResults;
-    let status: CheckRunStatus = 'completed';
+    let status: 'completed' | 'failed' = 'completed';
     try {
-      results = await this.runChecks(ctx);
+      results = await this.runChecks(ctx, job);
     } catch (error) {
+      if (job.stopReason) throw error;
       status = 'failed';
       results = { checks: [], error: `The checks stopped on an unexpected error: ${errorText(error)}`.slice(0, 2000) };
       this.logger.error(`Component-check run ${runId} failed: ${errorText(error)}`);
     }
     results.durationMs = Date.now() - started;
     const parsed = benchmarkCheckRunResultsSchema.parse(results);
-    await this.prisma.benchmarkCheckRun.update({
-      where: { id: runId },
-      data: { status, results: parsed as any, completedAt: new Date() },
+    const stored = await job.end(status, {
+      errorCode: status === 'failed' ? 'internal' : undefined,
+      alongside: async (tx) => {
+        await tx.benchmarkCheckRun.update({ where: { id: runId }, data: { status, results: parsed as any, completedAt: new Date() } });
+        return true;
+      },
     });
+    if (!stored) {
+      this.logger.error(`Component-check run ${runId}: the results could not be stored`);
+      return;
+    }
     await this.audit(userId, runId, {
       suiteKey: ctx.suite.manifest.key,
       suiteVersion: String(ctx.suite.manifest.version),
@@ -211,11 +324,12 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     );
   }
 
-  /** The three checks; the blockers that stop them all come first. */
-  async runChecks(ctx: RunContext): Promise<BenchmarkCheckRunResults> {
+  /** The checks, one step each; the blockers that stop them all come first. */
+  private async runChecks(ctx: RunContext, job: CheckJob): Promise<BenchmarkCheckRunResults> {
     const ontologyId = ctx.install?.ontologyId ?? null;
     const blocker = await this.blocker(ctx);
     if (blocker) {
+      for (const { key } of CHECK_STEPS.definitions) await job.skip(key, 'inconclusive');
       return {
         ontologyId,
         checks: [
@@ -231,10 +345,10 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     return {
       ontologyId: id,
       checks: [
-        await this.contextPackCheck(ctx.suite, id),
-        await this.joinPathCheck(ctx.suite, id, datasetTables),
-        await this.valueIndexCheck(ctx.suite, id),
-        await this.semanticModelCheck(ctx),
+        await checkStep(job, CHECK_NAMES.contextPackRecall, () => this.contextPackCheck(ctx.suite, id, job)),
+        await checkStep(job, CHECK_NAMES.joinPaths, () => this.joinPathCheck(ctx.suite, id, datasetTables)),
+        await checkStep(job, CHECK_NAMES.valueIndexMatches, () => this.valueIndexCheck(ctx.suite, id)),
+        await checkStep(job, CHECK_NAMES.semanticModelVsGold, () => this.semanticModelCheck(ctx)),
       ],
     };
   }
@@ -257,7 +371,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
 
   // ─── Context-pack recall ──────────────────────────────────────────────────
 
-  private async contextPackCheck(suite: LoadedSuite, ontologyId: string): Promise<CheckResult> {
+  private async contextPackCheck(suite: LoadedSuite, ontologyId: string, job: CheckJob): Promise<CheckResult> {
     const started = Date.now();
     try {
       this.embeddings.getProvider();
@@ -265,7 +379,10 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       return inconclusiveCheck(CHECK_NAMES.contextPackRecall, `embeddings_unavailable: ${errorText(error)}`);
     }
     const perQuestion: CheckQuestionResult[] = [];
-    for (const [questionId, sql] of referenceQuestions(suite)) {
+    const questions = referenceQuestions(suite);
+    for (const [questionId, sql] of questions) {
+      job.advance(CHECK_NAMES.contextPackRecall, perQuestion.length, questions.length);
+      await job.prove();
       const question = suite.questions.find((q) => q.id === questionId)!;
       const referenceTables = extractReferenceTables(sql);
       try {
@@ -585,7 +702,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     });
   }
 
-  private view(row: BenchmarkCheckRun) {
+  private view(row: BenchmarkCheckRun & { startedByUser?: Prisma.BenchmarkCheckRunGetPayload<{ include: typeof STARTER }>['startedByUser'] }) {
     const parsed = row.results ? benchmarkCheckRunResultsSchema.safeParse(row.results) : null;
     return {
       id: row.id,
@@ -596,6 +713,22 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       commit: row.commit,
       startedAt: row.startedAt,
       completedAt: row.completedAt,
+      /** One step per check (#829); null for a run recorded before steps were. */
+      progress: row.steps
+        ? CHECK_STEPS.view(
+            {
+              kind: 'component_checks',
+              status: row.status as JobStatus,
+              steps: row.steps,
+              errorCode: row.errorCode,
+              startedAt: row.startedAt,
+              finishedAt: row.completedAt,
+              updatedAt: row.updatedAt ?? row.startedAt,
+              startedByUser: row.startedByUser,
+            },
+            { retry: true },
+          )
+        : null,
       results: parsed?.success ? parsed.data : null,
     };
   }
@@ -605,6 +738,19 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       data: { actorUserId, action: 'benchmark.checks_run', targetType: 'benchmark_check_run', targetId, meta: meta as any },
     });
   }
+}
+
+const checksRunning = (suiteKey: string) =>
+  new ConflictException({ code: 'CHECKS_RUNNING', message: `Component checks of suite "${suiteKey}" are already running` });
+
+/** Runs one check as a step of the job. */
+async function checkStep(job: CheckJob, key: CheckName, check: () => Promise<CheckResult>): Promise<CheckResult> {
+  await job.stepStarted(key);
+  const result = await check();
+  if (result.outcome === 'inconclusive') await job.skip(key, 'inconclusive');
+  else if (result.outcome === 'skipped') await job.skip(key, 'not_applicable');
+  else await job.stepEnded(key, 'done');
+  return result;
 }
 
 /**

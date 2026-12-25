@@ -78,6 +78,8 @@ model User {
   doctorAcknowledgements      OntologyDoctorAcknowledgement[] @relation("UserDoctorAcknowledgements")
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
+  benchmarkSuiteJobs BenchmarkSuiteJob[] @relation("UserBenchmarkSuiteJobs")
+  benchmarkCheckRuns BenchmarkCheckRun[] @relation("UserBenchmarkCheckRuns")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
 
   @@map("users")
@@ -1730,7 +1732,7 @@ model BenchmarkSuiteInstall {
   id                   String    @id @default(uuid()) @db.Uuid
   suiteKey             String    @unique @map("suite_key") @db.VarChar(100)
   suiteVersion         String    @map("suite_version") @db.VarChar(50)
-  /// installing | ready | failed | restoring | reloading
+  /// installing | ready | failed | restoring | reloading | uninstalling
   status               String    @default("installing") @db.VarChar(20)
   connectionId         String?   @map("connection_id") @db.Uuid
   semanticModelId      String?   @map("semantic_model_id") @db.Uuid
@@ -1747,7 +1749,7 @@ model BenchmarkSuiteInstall {
   // suite connection, and an ontology built from its model (switched off in
   // the Data Agent). Cached per suite version, data and settings
   // (`generated_cache_key`) until regenerated on request.
-  /// none | generating | ready | failed
+  /// none | generating | ready | failed | uninstalling
   generatedStatus          String    @default("none") @map("generated_status") @db.VarChar(20)
   generatedSemanticModelId String?   @map("generated_semantic_model_id") @db.Uuid
   generatedOntologyId      String?   @map("generated_ontology_id") @db.Uuid
@@ -1769,11 +1771,42 @@ model BenchmarkSuiteInstall {
   generatedSemanticModel SemanticModel?    @relation("SuiteInstallGeneratedSemanticModel", fields: [generatedSemanticModelId], references: [id], onDelete: SetNull)
   generatedOntology      Ontology?         @relation("SuiteInstallGeneratedOntology", fields: [generatedOntologyId], references: [id], onDelete: SetNull)
   generatedRun           SemanticModelRun? @relation("SuiteInstallGeneratedRun", fields: [generatedRunId], references: [id], onDelete: SetNull)
+  jobs                   BenchmarkSuiteJob[]
 
   @@index([status])
   @@index([ontologyId])
   @@index([generatedOntologyId])
   @@map("benchmark_suite_installs")
+}
+
+// The latest background operation on a suite install (#829): one row per slot,
+// replaced by the next operation and removed with the install.
+model BenchmarkSuiteJob {
+  id              String    @id @default(uuid()) @db.Uuid
+  installId       String    @map("install_id") @db.Uuid
+  /// suite (the install itself) | generated (its generated variant)
+  slot            String    @db.VarChar(20)
+  /// install | reload_data | restore | uninstall | pack_install | pack_uninstall | generate | remove_generated
+  kind            String    @db.VarChar(30)
+  /// running | completed | partial | failed
+  status          String    @default("running") @db.VarChar(20)
+  // Entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json      @db.JsonB
+  errorCode       String?   @map("error_code") @db.VarChar(50)
+  startedByUserId String?   @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life and claim of the process that runs it
+  heartbeatAt     DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?   @map("claim_token") @db.Uuid
+
+  install       BenchmarkSuiteInstall @relation(fields: [installId], references: [id], onDelete: Cascade)
+  startedByUser User?                 @relation("UserBenchmarkSuiteJobs", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([installId, slot])
+  @@index([status])
+  @@map("benchmark_suite_jobs")
 }
 
 model Benchmark {
@@ -1881,6 +1914,15 @@ model BenchmarkCheckRun {
   commit               String?   @db.VarChar(64)
   startedAt            DateTime  @default(now()) @map("started_at") @db.Timestamptz
   completedAt          DateTime? @map("completed_at") @db.Timestamptz
+  // The background job (#829): one step per check; null for runs before it
+  steps                Json?     @db.JsonB
+  errorCode            String?   @map("error_code") @db.VarChar(50)
+  startedByUserId      String?   @map("started_by_user_id") @db.Uuid
+  updatedAt            DateTime? @updatedAt @map("updated_at") @db.Timestamptz
+  heartbeatAt          DateTime? @map("heartbeat_at") @db.Timestamptz
+  claimToken           String?   @map("claim_token") @db.Uuid
+
+  startedByUser User? @relation("UserBenchmarkCheckRuns", fields: [startedByUserId], references: [id], onDelete: SetNull)
 
   @@index([suiteKey, startedAt])
   @@map("benchmark_check_runs")
