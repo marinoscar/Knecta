@@ -980,7 +980,7 @@ describe('Ontologies (Integration)', () => {
     let build: jest.SpyInstance;
 
     beforeEach(() => {
-      build = jest.spyOn(valueIndex(), 'build').mockResolvedValue({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });
+      build = jest.spyOn(valueIndex(), 'build').mockResolvedValue({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0, rangesRead: 0, rangesFailed: 0 });
       context.prismaMock.ontologyFieldValueStat.findMany.mockResolvedValue([
         {
           datasetName: 'customers',
@@ -1019,6 +1019,23 @@ describe('Ontologies (Integration)', () => {
         expect.objectContaining({ dataset: 'customers', field: 'state', indexed: true, distinctCount: 3 }),
       );
       expect(context.prismaMock.ontologyFieldValue.findMany).not.toHaveBeenCalled();
+    });
+
+    it('GET says whether the dates of a time field are stored, and shows no date of them (#854)', async () => {
+      const viewer = await createMockViewerUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      const at = new Date('2026-12-01T10:00:00Z');
+      const row = { datasetName: 'orders', indexed: false, distinctCount: null, reasonSkipped: 'time', refreshedAt: at };
+      context.prismaMock.ontologyFieldValueStat.findMany.mockResolvedValue([
+        { ...row, fieldName: 'order_date', rangeMin: '2024-01-07', rangeMax: '2025-05-31', rangeRefreshedAt: at },
+        { ...row, fieldName: 'ship_date', rangeMin: null, rangeMax: null, rangeRefreshedAt: null },
+      ]);
+      const response = await request(context.app.getHttpServer()).get(statusUrl).set(authHeader(viewer.accessToken)).expect(200);
+      expect(response.body.data.fields).toEqual([
+        { dataset: 'orders', field: 'order_date', indexed: false, distinctCount: null, reasonSkipped: 'time', refreshedAt: at.toISOString(), hasRange: true, rangeRefreshedAt: at.toISOString() },
+        { dataset: 'orders', field: 'ship_date', indexed: false, distinctCount: null, reasonSkipped: 'time', refreshedAt: at.toISOString(), hasRange: false, rangeRefreshedAt: null },
+      ]);
+      expect(response.text).not.toMatch(/2024-01-07|2025-05-31/);
     });
 
     it('GET returns 404 for an unknown ontology', async () => {

@@ -127,6 +127,7 @@ function decisionsSection(title: string, d: DiagnosticDecisions): string[] {
   if ((d.matchedConceptCount ?? 0) > d.concepts.length) {
     out.push(`Concepts matched: ${d.matchedConceptCount}, the best ${d.concepts.length} shown`, '');
   }
+  if (typeof d.timeRangeCount === 'number') out.push(`Time fields with a known date range: ${d.timeRangeCount}`, '');
   out.push(...table(['Matched metric', 'Score', 'Matched by'], d.metrics.map((x) => [x.name, x.score, x.source])));
   if (d.trimming) {
     out.push(

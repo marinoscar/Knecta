@@ -39,8 +39,9 @@ import {
   type BusinessVectorHits,
 } from './business-terms';
 import type { AnswerSources } from '../sources/answer-sources';
+import { ValueIndexReadService } from '../value-index/value-index-read.service';
 import { ValueIndexService } from '../value-index/value-index.service';
-import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
+import type { FieldTimeRange, FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
 import { datasetsReferencedBySql } from '../verified-queries/verified-query-match';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
@@ -166,6 +167,7 @@ export class GroundingService {
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
     @Optional() private readonly businessTermsReader?: BusinessTermsReader,
+    @Optional() private readonly valueIndexReadService?: ValueIndexReadService,
   ) {}
 
   /** Drop the cached catalog of an ontology (call on delete and rebuild). */
@@ -308,6 +310,8 @@ export class GroundingService {
     const newTo = (dataset: string) => added.has(dataset) && !held.has(dataset);
     const fieldValues = [...(pack.fieldValues ?? []), ...(found.fieldValues ?? []).filter((v) => newTo(v.dataset))];
 
+    // The dates of the datasets found (#854)
+    const timeRanges = [...(pack.timeRanges ?? []), ...(found.timeRanges ?? []).filter((r) => newTo(r.dataset))];
     this.logger.log(
       `Context pack for ontology ${ontologyId} extended after a second look: ${added.size} datasets found, ` +
         `${datasets.length} datasets, ${metrics.length} metrics, joins=${joins.status}`,
@@ -320,6 +324,7 @@ export class GroundingService {
       metrics,
       valueMatches: [...pack.valueMatches, ...found.valueMatches.filter((v) => newTo(v.dataset))],
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
+      ...(timeRanges.length > 0 ? { timeRanges } : {}),
       ...(sources ? { connections: sources.describe([...names], relationships, metrics) } : {}),
       ...(pack.concepts || concepts.length > 0 ? { concepts, conceptRelationships } : {}),
       retrieval: [
@@ -337,6 +342,7 @@ export class GroundingService {
               ...pack.decisions,
               datasets: datasets.map(({ name, role, score, reasons, matchedFields }) => ({ name, role, score, reasons, matchedFields })),
               omittedDatasets: pack.decisions.omittedDatasets.filter((d) => !names.has(d.name)),
+              ...(pack.decisions.timeRangeCount !== undefined || timeRanges.length > 0 ? { timeRangeCount: timeRanges.length } : {}),
               trimming,
             },
           }
@@ -577,6 +583,20 @@ export class GroundingService {
       valuesMs += Date.now() - lookupStart;
     }
 
+    // The dates the time fields of the pack datasets cover (#854)
+    const timeFields = timeFieldsOf(catalog, packNames.filter((n) => detailByName.has(n)));
+    let timeRanges: FieldTimeRange[] | undefined;
+    if (valueIndexOn && this.valueIndexReadService && timeFields.length > 0) {
+      const rangesStart = Date.now();
+      try {
+        timeRanges = await this.valueIndexReadService.timeRanges(ontologyId, timeFields, true);
+      } catch (error) {
+        warnings.push('time_ranges_failed');
+        this.logger.warn(`Time range lookup failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+      valuesMs += Date.now() - rangesStart;
+    }
+
     // ── Business terms (BO.13): matched concepts and relationships, inside the budget ──
     let terms: BusinessTermsPack | null = null;
     if (business) {
@@ -655,6 +675,7 @@ export class GroundingService {
       graphVersion,
       valueMatches,
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
+      ...(timeRanges?.length ? { timeRanges } : {}),
       verifiedExamples,
       ...(sources ? { connections: sources.describe(datasets.map((d) => d.name), relationships, metrics) } : {}),
       preferences,
@@ -682,6 +703,7 @@ export class GroundingService {
         briefConcepts: business?.briefOnly,
         conceptCatalog: business?.catalog.concepts ?? [],
         packConcepts: (terms?.concepts ?? []).map((c) => c.name),
+        timeRangeCount: timeRanges?.length,
         metrics: matchedMetrics,
         caps: {
           maxDatasets: settings.maxDatasets,
@@ -1011,6 +1033,14 @@ function fieldKey(dataset: string, field: string): string {
 function splitFieldKey(key: string): [string, string] {
   const i = key.indexOf(FIELD_KEY_SEP);
   return [key.slice(0, i), key.slice(i + 1)];
+}
+
+/** The time fields of the named datasets, in dataset then field order (#854). */
+function timeFieldsOf(catalog: GroundingCatalog, datasets: readonly string[]): Array<{ dataset: string; field: string }> {
+  const byName = new Map(catalog.datasets.map((d) => [d.name, d]));
+  return datasets.flatMap((dataset) =>
+    (byName.get(dataset)?.fields ?? []).filter((f) => f.isTime).map((f) => ({ dataset, field: f.name })),
+  );
 }
 
 function fromResolution(r: JoinResolution): ContextPackJoins {

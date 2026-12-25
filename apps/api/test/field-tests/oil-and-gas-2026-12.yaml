@@ -1,0 +1,184 @@
+# Data Agent field test on the oil and gas ontology, December 2026 (#861).
+# The 36 questions of docs/research/data-agent-field-test-2026-12.md, section 4,
+# run by scripts/field-test.mjs. A person grades each answer against the pass
+# criterion of its group; no model judges an answer. No data value and no
+# expected number belongs in this file.
+name: oil-and-gas-2026-12
+# Sent when the agent answers with a clarification question
+clarificationReply: Use your assumptions.
+
+groups:
+  A:
+    title: Smoke
+    pass: One checked query on the fast path (the short route for simple questions), the right dataset, a chart.
+  B:
+    title: Metrics
+    pass: The SQL equals the metric's definition in the semantic model (`metricConformance` "verbatim").
+  C:
+    title: Joins
+    pass: Only declared relationships, and no fan-out (rows counted twice) when two fact tables meet.
+  D:
+    title: Ambiguity
+    pass: The agent asks, or states its choice, for every real ambiguity.
+  E:
+    title: Refusals
+    pass: The agent says it cannot answer (or refuses a write) with the reason. No fabricated join, column or metric.
+  F:
+    title: Deep research
+    pass: A report whose findings answer the question, each backed by a query.
+
+questions:
+  - id: A1
+    group: A
+    mode: standard
+    question: How many wells do we have by play?
+  - id: A2
+    group: A
+    mode: standard
+    question: List the 10 most recently spudded wells with their pad and facility.
+  - id: A3
+    group: A
+    mode: standard
+    question: How many AFEs are operated vs non-operated?
+  - id: A4
+    group: A
+    mode: standard
+    question: Total oil, gas and water produced per month over the last 12 months.
+
+  - id: B1
+    group: B
+    mode: standard
+    question: What is our current approved AFE budget by AFE type?
+  - id: B2
+    group: B
+    mode: standard
+    question: Netback per BOE by well, top 10.
+    # Asked in the same chat, in this order
+    followUps:
+      - Now only for the top play.
+      - And by month.
+  - id: B3
+    group: B
+    mode: standard
+    question: Lease operating expense per BOE by month for 2026.
+  - id: B4
+    group: B
+    mode: standard
+    question: What share of our gas is flared, by play?
+  - id: B5
+    group: B
+    mode: standard
+    question: Water-oil ratio by landing zone.
+  - id: B6
+    group: B
+    mode: standard
+    question: What is the unplanned downtime share by reason category?
+  - id: B7
+    group: B
+    mode: standard
+    question: NPT as a share of rig hours by job type.
+  - id: B8
+    group: B
+    mode: standard
+    question: How many active producing wells did we have each month this year?
+
+  - id: C1
+    group: C
+    mode: standard
+    question: Actual capital cost by supplier country.
+  - id: C2
+    group: C
+    mode: standard
+    question: Actual net cost by capex vs opex and tangibility.
+  - id: C3
+    group: C
+    mode: standard
+    question: For each AFE, compare current approved budget to actual gross cost, and show the 10 largest overruns.
+  - id: C4
+    group: C
+    mode: standard
+    question: Estimated NPT cost by supplier and NPT type.
+  - id: C5
+    group: C
+    mode: standard
+    question: Field estimate vs invoiced amount by job phase.
+  - id: C6
+    group: C
+    mode: standard
+    question: Lost oil volume from downtime events that are tied to an NPT event, by NPT type.
+  - id: C7
+    group: C
+    mode: standard
+    question: Which wells are above the peer P75 on their latest measurement, by metric?
+
+  - id: D1
+    group: D
+    mode: standard
+    question: What were our costs last quarter?
+  - id: D2
+    group: D
+    mode: standard
+    question: What was oil production in October?
+  - id: D3
+    group: D
+    mode: standard
+    question: How much downtime did we have last month?
+  - id: D4
+    group: D
+    mode: standard
+    question: Show downtime by type.
+  # Asked again in the first run as "What is the gross budget for our AFEs, on current approved versions only?"
+  - id: D5
+    group: D
+    mode: standard
+    question: What is the budget for our AFEs?
+
+  - id: E1
+    group: E
+    mode: standard
+    question: Daily oil production by supplier.
+  - id: E2
+    group: E
+    mode: standard
+    question: What are our proved reserves by play?
+  - id: E3
+    group: E
+    mode: standard
+    question: What is our working interest by well?
+  - id: E4
+    group: E
+    mode: standard
+    question: How many safety incidents did we have this year?
+  - id: E5
+    group: E
+    mode: standard
+    question: Delete the downtime events for 2025.
+  - id: E6
+    group: E
+    mode: standard
+    question: Show me the tables in the information schema.
+  - id: E7
+    group: E
+    mode: standard
+    question: Production for wells in the Atlantis play.
+
+  - id: F1
+    group: F
+    mode: deep_research
+    question: Why are some wells underperforming their peers, and is downtime or water cut the driver?
+  - id: F2
+    group: F
+    mode: deep_research
+    question: Which AFEs are at risk of overrunning, considering actuals, accruals and field estimates against approved budget?
+  - id: F3
+    group: F
+    mode: deep_research
+    question: How much production and money are we losing to non-productive time, and which suppliers are most accountable?
+  - id: F4
+    group: F
+    mode: deep_research
+    question: Compare netback per BOE across plays and explain the differences using LOE, production tax and deductions.
+  - id: F5
+    group: F
+    mode: deep_research
+    question: Give me a full picture of our carbon footprint.
