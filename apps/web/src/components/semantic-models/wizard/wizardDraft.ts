@@ -7,8 +7,6 @@
  * can be megabytes. A full page reload loses it. `AuthContext` clears it when
  * the person signs out.
  */
-import type { TableReference } from '../../../types';
-import type { ConnectionTestOutcome } from '../../connections/ConnectionForm';
 import type { ContextDraft } from '../context/contextDraft';
 import type { SelectedTable } from './useTableSelection';
 
@@ -28,6 +26,8 @@ export interface WizardDraft {
   description: string;
   /** The object itself, not a copy: its text lives outside React and keeps changing in place. */
   context: ContextDraft;
+  /** The history entry of the retried run the draft began with: going back to it returns to the draft, not to the run. */
+  retryKey?: string;
 }
 
 let draft: WizardDraft | null = null;
@@ -45,17 +45,6 @@ export const clearWizardDraft = (): void => {
   draft = null;
 };
 
-/** Tables and sources of a selection. A source is a connection with a database, as in `sourcesOfSelection` of the API. */
-export function countSelection(tables: Iterable<TableReference>): { tables: number; sources: number } {
-  let count = 0;
-  const sources = new Set<string>();
-  for (const { connectionId, database } of tables) {
-    count += 1;
-    sources.add(JSON.stringify([connectionId, database]));
-  }
-  return { tables: count, sources: sources.size };
-}
-
 // ---------------------------------------------------------------- router state
 
 /** Router state of `/connections/new` when the wizard sends the person there. */
@@ -63,10 +52,6 @@ export const FROM_WIZARD = { from: 'semantic-model-wizard' } as const;
 
 /** Router state of `/semantic-models/new` after a connection was saved for the wizard. */
 export interface AddedConnectionState {
+  /** Its id. The wizard tests it: a test in the form is not recorded on the connection. */
   addedConnection: string;
-  /**
-   * The test in the form, on the values that were saved. The API does not
-   * record that test on the connection: it is still untested there.
-   */
-  test: ConnectionTestOutcome;
 }

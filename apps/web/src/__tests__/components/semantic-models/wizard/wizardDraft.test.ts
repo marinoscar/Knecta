@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createContextDraft } from '../../../../components/semantic-models/context/contextDraft';
 import { tableKey, type SelectedTable } from '../../../../components/semantic-models/wizard/useTableSelection';
-import { clearWizardDraft, countSelection, readWizardDraft, writeWizardDraft, type WizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
+import { clearWizardDraft, readWizardDraft, writeWizardDraft, type WizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
 
 const table = (connectionId: string, database: string, name: string): SelectedTable => ({ connectionId, database, schema: 'public', table: name });
 const draftOf = (tables: SelectedTable[]): WizardDraft => ({
@@ -35,14 +35,5 @@ describe('wizardDraft', () => {
     writeWizardDraft(draftOf([table('c-1', 'ventas', 'orders')]));
     clearWizardDraft();
     writes.forEach((write) => expect(write).not.toHaveBeenCalled());
-  });
-});
-
-describe('countSelection', () => {
-  it('counts a connection with a database as one source', () => {
-    expect(countSelection([])).toEqual({ tables: 0, sources: 0 });
-    expect(countSelection([table('c-1', 'ventas', 'orders'), table('c-1', 'ventas', 'customers')])).toEqual({ tables: 2, sources: 1 });
-    // Two databases of one connection are two sources
-    expect(countSelection([table('c-1', 'ventas', 'orders'), table('c-1', 'inventario', 'stock'), table('c-2', 'ventas', 'orders')])).toEqual({ tables: 3, sources: 3 });
   });
 });

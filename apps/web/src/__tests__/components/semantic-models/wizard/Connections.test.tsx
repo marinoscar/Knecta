@@ -1,4 +1,4 @@
-/** Connections of the "Choose tables" step (#641): a new connection, untested ones, data imports, and the run estimate. */
+/** Connections of the "Choose tables" step (#641): untested ones, data imports, and the run estimate. */
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
@@ -15,66 +15,6 @@ vi.mock('../../../../components/semantic-models/tables', async () => {
 });
 
 const without = (permission: string) => ALL_PERMISSIONS.filter((p) => p !== permission);
-
-describe('New connection', () => {
-  it('is not offered without connections:write', async () => {
-    serveCatalog();
-    renderWizard({ permissions: without('connections:write') });
-    await findCard('Warehouse');
-    expect(screen.queryByRole('button', { name: 'New connection' })).not.toBeInTheDocument();
-  });
-
-  /** Creates "Fresh" in the dialog. The test answers `success`. */
-  async function create(success: boolean, permissions?: string[]) {
-    const connections: FakeConnection[] = [WAREHOUSE];
-    const log = serveCatalog({ connections });
-    server.use(
-      http.post('*/api/connections', () => {
-        connections.push({ id: 'new', name: 'Fresh', databaseName: 'db', lastTestedAt: null, databases: { db: { public: ['t'] } } });
-        return ok({ id: 'new', name: 'Fresh' }, 201);
-      }),
-      http.post('*/api/connections/:id/test', ({ params }) => {
-        log.tests.push(String(params.id));
-        return ok({ success, message: success ? 'Connection successful' : 'password refused', latencyMs: 1 });
-      }),
-    );
-    renderWizard({ permissions });
-    await findCard('Warehouse');
-    click('New connection');
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(/Connection Name/), { target: { value: 'Fresh' } });
-    fireEvent.change(within(dialog).getByLabelText(/^Host/), { target: { value: 'db.example.test' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    return log;
-  }
-
-  const tables = () => screen.findByLabelText('Select t, Fresh, db / public');
-
-  it('tests it and opens its tables when the test passes', async () => {
-    const log = await create(true);
-    await tables();
-    expect(log.tests).toEqual(['new']);
-    click('All sources, from Fresh');
-    expect(screen.queryByText(/Not tested|test failed/)).not.toBeInTheDocument();
-  });
-
-  it('says on its card that the test failed, and stays with the sources', async () => {
-    const log = await create(false);
-    expect(await screen.findByText('The last test failed: password refused')).toBeInTheDocument();
-    expect(card('Fresh')).toBeInTheDocument();
-    expect(log.tests).toEqual(['new']);
-    expect(log.tree).toEqual([]);
-  });
-
-  it('opens it untested without connections:test', async () => {
-    const log = await create(true, without('connections:test'));
-    await tables();
-    expect(log.tests).toEqual([]);
-    click('All sources, from Fresh');
-    expect(screen.getByText('Not tested. A run needs a tested connection.')).toBeInTheDocument();
-  });
-});
 
 describe('untested connections', () => {
   const untested: FakeConnection = { ...WAREHOUSE, lastTestedAt: null };

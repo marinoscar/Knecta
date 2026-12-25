@@ -10,6 +10,7 @@ import { ChooseTablesStep } from './ChooseTablesStep';
 import { GenerateStep } from './GenerateStep';
 import { NameContextStep } from './NameContextStep';
 import { useTablePicker } from './useTablePicker';
+import { clearWizardDraft, readWizardDraft, writeWizardDraft, type AddedConnectionState } from './wizardDraft';
 
 export const NEW_MODEL_BACK = { to: '/semantic-models', label: 'Semantic models' };
 export const NEW_MODEL_TITLE = 'New semantic model';
@@ -25,16 +26,22 @@ export function NewSemanticModelWizard() {
   const location = useLocation();
   const { isPhone } = useBreakpoint();
   // SMQ.14: a retried run (Runs list, run page) brings its tables, name, description and context
-  const [retry] = useState<RetryRun | null>(() => (location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null);
-  const [initial] = useState(() => (retry ? selectionOfRetry(retry) : []));
+  // #895: else the draft that waited while the person was on another page. A new retry wins over it
+  const [{ retry, waiting, retryKey, added }] = useState(() => {
+    const state = location.state as { retryRun?: RetryRun } & Partial<AddedConnectionState> | null;
+    const draft = readWizardDraft();
+    const fresh = state?.retryRun && draft?.retryKey !== location.key ? state.retryRun : null;
+    return { retry: fresh, waiting: fresh ? null : draft, retryKey: fresh ? location.key : draft?.retryKey, added: state?.addedConnection ?? null };
+  });
+  const [initial] = useState(() => (retry ? selectionOfRetry(retry) : [...(waiting?.selection.values() ?? [])]));
 
-  const picker = useTablePicker(initial);
-  const [step, setStep] = useState(initial.length > 0 ? 1 : 0);
-  const [modelName, setModelName] = useState(retry?.name ?? '');
+  const picker = useTablePicker({ tables: initial, place: (added ? null : waiting?.place) ?? { screen: 'sources' }, added });
+  const [step, setStep] = useState(() => (added ? 0 : (waiting?.step ?? (initial.length > 0 ? 1 : 0))));
+  const [modelName, setModelName] = useState(retry?.name ?? waiting?.name ?? '');
   const [refusedName, setRefusedName] = useState<string | null>(null);
-  const [description, setDescription] = useState(retry?.description ?? '');
+  const [description, setDescription] = useState(retry?.description ?? waiting?.description ?? '');
   // Above the steps, so going on and back changes nothing. The parts of the retried run when it gives them, else its text
-  const [draft] = useState(() => (retry?.contextParts?.length ? createContextDraft(retry.contextParts) : draftOfText(retry?.instructions)));
+  const [draft] = useState(() => waiting?.context ?? (retry?.contextParts?.length ? createContextDraft(retry.contextParts) : draftOfText(retry?.instructions)));
   const [isStarting, setIsStarting] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -47,6 +54,21 @@ export function NewSemanticModelWizard() {
     checked.current = true;
     if (unusable) setStep(0);
   }, [picker.tree.status, unusable]);
+
+  // An added connection is opened once: a reload of this address does not do it again
+  useEffect(() => {
+    if (added) navigate(location.pathname, { replace: true, state: null });
+    // The address the wizard opened with
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Kept while the person is on another page. The text of the context is in `draft` itself
+  const { tables: selection } = picker.selection;
+  const { place } = picker;
+  useEffect(() => {
+    if (runId) clearWizardDraft();
+    else writeWizardDraft({ selection, place, step, name: modelName, description, context: draft, retryKey });
+  }, [runId, selection, place, step, modelName, description, draft, retryKey]);
 
   const goTo = (next: number) => {
     setError(null);
@@ -65,6 +87,8 @@ export function NewSemanticModelWizard() {
         selection: [...picker.selection.tables.values()].map(({ connectionId, database, schema, table }) => ({ connectionId, database, schema, table })),
         ...(picker.dataImportId ? { dataImportId: picker.dataImportId } : {}),
       });
+      // Also when the person left while it was starting; another draft stays
+      if (readWizardDraft()?.context === draft) clearWizardDraft();
       setRunId(run.id);
     } catch (err) {
       setError(err);
@@ -73,7 +97,10 @@ export function NewSemanticModelWizard() {
       setIsStarting(false);
     }
   };
-  const exit = () => navigate(NEW_MODEL_BACK.to);
+  const exit = () => {
+    clearWizardDraft();
+    navigate(NEW_MODEL_BACK.to);
+  };
 
   return (
     <>

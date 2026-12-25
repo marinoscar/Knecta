@@ -183,7 +183,7 @@ describe('NewConnectionPage', () => {
     };
     const test = () => user.click(screen.getByRole('button', { name: 'Test connection' }));
 
-    it('returns with the connection after a test that passed, the draft intact', async () => {
+    it('returns with the connection, the draft intact, after a test that saved nothing', async () => {
       const draft = keepSelection([['c-1', 'ventas', 'orders']]);
       answerTest({ data: { success: true, message: 'Connection successful', latencyMs: 42 } });
       open({ fromWizard: true });
@@ -192,36 +192,20 @@ describe('NewConnectionPage', () => {
       expect(await screen.findByText('Connection successful (42ms)')).toBeInTheDocument();
       expect(created).toEqual([]);
 
-      expect(await save()).toEqual({ at: '/semantic-models/new', state: { addedConnection: 'conn-new', test: 'passed' } });
+      expect(await save()).toEqual({ at: '/semantic-models/new', state: { addedConnection: 'conn-new' } });
       expect(readWizardDraft()).toBe(draft);
     });
 
-    it('says that the test failed', async () => {
+    it('shows a test that failed, or could not run, and still saves', async () => {
       answerTest({ data: { success: false, message: 'Login refused', latencyMs: 0 } });
       open({ fromWizard: true });
       await fill();
       await test();
       expect(await screen.findByText('Login refused')).toBeInTheDocument();
-      expect((await save()).state).toEqual({ addedConnection: 'conn-new', test: 'failed' });
-    });
-
-    it('does not take a test of other values, or one that did not run, for a test', async () => {
-      answerTest({ data: { success: true, message: 'Connection successful', latencyMs: 42 } });
-      open({ fromWizard: true });
-      await fill();
-      await test();
-      await screen.findByText('Connection successful (42ms)');
-      await user.type(field(/^username/i), 'maria.lopez');
-      expect((await save()).state.test).toBe('not_run');
-    });
-
-    it('counts a test the API refused as not run', async () => {
       answerTest({ message: 'Service unavailable' }, 503);
-      open({ fromWizard: true });
-      await fill();
       await test();
       expect(await screen.findByText('Service unavailable')).toBeInTheDocument();
-      expect((await save()).state.test).toBe('not_run');
+      expect((await save()).state).toEqual({ addedConnection: 'conn-new' });
     });
   });
 
@@ -236,6 +220,6 @@ describe('NewConnectionPage', () => {
     expect(screen.queryByRole('button', { name: 'Test connection' })).not.toBeInTheDocument();
     await fill();
     await user.click(screen.getByRole('button', { name: 'Save and choose tables' }));
-    await waitFor(async () => expect((await landed()).state).toEqual({ addedConnection: 'conn-new', test: 'not_run' }));
+    await waitFor(async () => expect((await landed()).state).toEqual({ addedConnection: 'conn-new' }));
   });
 });

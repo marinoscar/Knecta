@@ -2,7 +2,6 @@ import { useState, useCallback } from 'react';
 import type {
   DataConnection,
   ConnectionsResponse,
-  CreateConnectionPayload,
   UpdateConnectionPayload,
   TestConnectionPayload,
   ConnectionTestResult,
@@ -10,7 +9,6 @@ import type {
 import {
   ApiError,
   getConnections as getConnectionsApi,
-  createConnection as createConnectionApi,
   updateConnection as updateConnectionApi,
   deleteConnection as deleteConnectionApi,
   testNewConnection as testNewConnectionApi,
@@ -33,7 +31,6 @@ interface UseConnectionsResult {
     sortBy?: string;
     sortOrder?: 'asc' | 'desc';
   }) => Promise<void>;
-  createConnection: (data: CreateConnectionPayload) => Promise<void>;
   updateConnection: (id: string, data: UpdateConnectionPayload) => Promise<void>;
   deleteConnection: (id: string) => Promise<void>;
   testConnection: (id: string) => Promise<ConnectionTestResult>;
@@ -77,23 +74,6 @@ export function useConnections(): UseConnectionsResult {
       }
     },
     [],
-  );
-
-  const createConnection = useCallback(
-    async (data: CreateConnectionPayload) => {
-      setError(null);
-      try {
-        await createConnectionApi(data);
-        // Refresh the list
-        await fetchConnections({ page, pageSize });
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to create connection';
-        setError(message);
-        throw err;
-      }
-    },
-    [fetchConnections, page, pageSize],
   );
 
   const updateConnection = useCallback(
@@ -170,7 +150,6 @@ export function useConnections(): UseConnectionsResult {
     isLoading,
     error,
     fetchConnections,
-    createConnection,
     updateConnection,
     deleteConnection,
     testConnection,

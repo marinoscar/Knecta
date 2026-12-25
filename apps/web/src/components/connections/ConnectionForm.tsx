@@ -19,9 +19,6 @@ import type {
   DatabaseType,
 } from '../../types';
 
-/** How the test in the form went for the exact values that are saved: another value makes it `not_run`. */
-export type ConnectionTestOutcome = 'passed' | 'failed' | 'not_run';
-
 export interface ConnectionFormParts {
   /** The fields and, under them, the result of the test. */
   fields: ReactNode;
@@ -41,7 +38,7 @@ interface ConnectionFormProps {
   /** A change of this starts the form again (a dialog that opens or closes). */
   resetKey?: unknown;
   /** Saves the values. A rejection is shown in the form. */
-  onSave: (data: CreateConnectionPayload | UpdateConnectionPayload, test: ConnectionTestOutcome) => Promise<void>;
+  onSave: (data: CreateConnectionPayload | UpdateConnectionPayload) => Promise<void>;
   /** Tests the values as they are, saved or not. */
   onTestNew: (data: TestConnectionPayload) => Promise<ConnectionTestResult>;
   /** The host (a dialog, a page) places the parts. */
@@ -58,11 +55,11 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
   azure_blob: 443,
 };
 
-/** What an empty database means, per type that shows the field. */
-const ALL_DATABASES_HINT = 'Optional. When empty, Knecta lists every database the login can read.';
+/** What the database is for, per type that shows the field. */
+const DEFAULT_DATABASE_HINT = 'Optional. The database that opens by default. Every database the login can read is offered either way.';
 const DATABASE_HINTS: Partial<Record<DatabaseType, string>> = {
-  postgresql: ALL_DATABASES_HINT,
-  snowflake: ALL_DATABASES_HINT,
+  postgresql: DEFAULT_DATABASE_HINT,
+  snowflake: DEFAULT_DATABASE_HINT,
   // No table listing for these types yet, so the hint says what the connection itself does.
   mysql: 'Optional. When empty, the connection opens without a default database.',
   sqlserver: "Optional. When empty, the login's default database is used.",
@@ -124,8 +121,6 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [portManuallySet, setPortManuallySet] = useState(false);
-  // What the source answered, and for which values
-  const [answered, setAnswered] = useState<{ values: string; success: boolean } | null>(null);
 
   // Reset form to defaults
   const resetForm = () => {
@@ -207,7 +202,6 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       resetForm();
     }
     setTestResult(null);
-    setAnswered(null);
     setError(null);
   }, [connection, resetKey]);
 
@@ -343,8 +337,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
         data.password = password;
       }
 
-      const tested = answered?.values === JSON.stringify(testPayload()) ? answered : null;
-      await onSave(data, !tested ? 'not_run' : tested.success ? 'passed' : 'failed');
+      await onSave(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection');
     } finally {
@@ -355,15 +348,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   // Handle test connection
   const handleTest = async () => {
     setTestResult(null);
-    setAnswered(null);
     setIsTesting(true);
     try {
-      const data = testPayload();
-      const result = await onTestNew(data);
-      setAnswered({ values: JSON.stringify(data), success: result.success });
-      setTestResult(result);
+      setTestResult(await onTestNew(testPayload()));
     } catch (err) {
-      // The test did not run (no permission, API unreachable): shown, but no answer of the source
       setTestResult({
         success: false,
         message: err instanceof Error ? err.message : 'Test failed',

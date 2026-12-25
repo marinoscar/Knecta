@@ -6,8 +6,9 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Paper, Typography } from '@mui/material';
-import { ConnectionForm, type ConnectionTestOutcome } from '../components/connections/ConnectionForm';
-import { countSelection, FROM_WIZARD, readWizardDraft, type AddedConnectionState } from '../components/semantic-models/wizard/wizardDraft';
+import { ConnectionForm } from '../components/connections/ConnectionForm';
+import { sourcesOfSelection } from '../components/semantic-models/runs/runSources';
+import { FROM_WIZARD, readWizardDraft, type AddedConnectionState } from '../components/semantic-models/wizard/wizardDraft';
 import { usePermissions } from '../hooks/usePermissions';
 import { createConnection, testNewConnection } from '../services/api';
 import type { CreateConnectionPayload } from '../types';
@@ -21,8 +22,10 @@ const plural = (count: number, one: string) => `${count.toLocaleString('en-US')}
 
 /** The tables chosen in the wizard, which wait there. Nothing without a table. */
 function SelectionKept() {
-  const { tables, sources } = countSelection(readWizardDraft()?.selection.values() ?? []);
-  if (tables === 0) return null;
+  const selection = readWizardDraft()?.selection;
+  if (!selection?.size) return null;
+  const tables = selection.size;
+  const sources = sourcesOfSelection(selection.values()).length;
   return (
     <Paper variant="outlined" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, mb: 2 }}>
       <Box
@@ -62,11 +65,11 @@ export default function NewConnectionPage() {
     );
   }
 
-  const save = async (data: CreateConnectionPayload, test: ConnectionTestOutcome) => {
+  const save = async (data: CreateConnectionPayload) => {
     const { id } = await createConnection(data);
     if (!here.current) return;
     // `replace`: the browser's Back does not return to a form that was saved
-    if (fromWizard) navigate(TO_WIZARD.to, { replace: true, state: { addedConnection: id, test } satisfies AddedConnectionState });
+    if (fromWizard) navigate(TO_WIZARD.to, { replace: true, state: { addedConnection: id } satisfies AddedConnectionState });
     else navigate(`${TO_CONNECTIONS.to}?${new URLSearchParams({ connection: id }).toString()}`, { replace: true });
   };
 
@@ -82,7 +85,7 @@ export default function NewConnectionPage() {
         }
       />
       {fromWizard && <SelectionKept />}
-      <ConnectionForm onSave={(data, test) => save(data as CreateConnectionPayload, test)} onTestNew={testNewConnection}>
+      <ConnectionForm onSave={(data) => save(data as CreateConnectionPayload)} onTestNew={testNewConnection}>
         {({ fields, error, isSubmitting, isTesting, testDisabled, test, submit }) => (
           <Paper
             variant="outlined"

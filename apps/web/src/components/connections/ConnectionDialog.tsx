@@ -1,14 +1,15 @@
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
-import type { ConnectionTestResult, CreateConnectionPayload, DataConnection, TestConnectionPayload, UpdateConnectionPayload } from '../../types';
+import type { ConnectionTestResult, DataConnection, TestConnectionPayload, UpdateConnectionPayload } from '../../types';
 import { useBreakpoint } from '../../ui';
 import { ConnectionForm } from './ConnectionForm';
 
 interface ConnectionDialogProps {
   open: boolean;
   onClose: () => void;
-  onSave: (data: CreateConnectionPayload | UpdateConnectionPayload) => Promise<void>;
+  onSave: (data: UpdateConnectionPayload) => Promise<void>;
   onTestNew: (data: TestConnectionPayload) => Promise<ConnectionTestResult>;
-  connection?: DataConnection | null;
+  /** The connection to edit; null only while the dialog is closed. */
+  connection: DataConnection | null;
 }
 
 /** `ConnectionForm` in a dialog, to edit a connection. A new one has its own page (`NewConnectionPage`). */
@@ -27,7 +28,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
     >
       {({ fields, error, isSubmitting, isTesting, testDisabled, test, submit }) => (
         <Dialog open={open} onClose={() => !isSubmitting && onClose()} maxWidth="sm" fullWidth fullScreen={isPhone}>
-          <DialogTitle>{connection ? 'Edit Connection' : 'Add Connection'}</DialogTitle>
+          <DialogTitle>Edit Connection</DialogTitle>
           <DialogContent>
             <Box display="flex" flexDirection="column" gap={2} mt={1}>
               {error}
@@ -43,7 +44,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
               Cancel
             </Button>
             <Button variant="contained" onClick={submit} disabled={isSubmitting}>
-              {isSubmitting ? <CircularProgress size={20} /> : connection ? 'Save Changes' : 'Create'}
+              {isSubmitting ? <CircularProgress size={20} /> : 'Save Changes'}
             </Button>
           </DialogActions>
         </Dialog>
