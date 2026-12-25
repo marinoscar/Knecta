@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { LlmProviderSettings as LlmProviderSettingsComponent } from '../../../components/admin/LlmProviderSettings';
 import { ConfirmProvider } from '../../../ui';
-import type { LLMProviderInfo, LLMProviderDetail } from '../../../types';
+import type { LLMProviderInfo, LLMProviderDetail, LlmProviderTestChecks } from '../../../types';
 import * as api from '../../../services/api';
 
 vi.mock('../../../hooks/useLlmProvidersCrud', () => ({
@@ -26,6 +26,29 @@ function LlmProviderSettings() {
 
 // Import after mock so we can configure per-test
 import { useLlmProvidersCrud } from '../../../hooks/useLlmProvidersCrud';
+
+const allPassed: LlmProviderTestChecks = {
+  connection: { status: 'passed' },
+  structuredOutput: { status: 'passed' },
+  toolCalling: { status: 'passed' },
+};
+const toolsFailed: LlmProviderTestChecks = {
+  ...allPassed,
+  toolCalling: { status: 'failed', message: '400 Function tools are not supported' },
+};
+const connectionFailed: LlmProviderTestChecks = {
+  connection: { status: 'failed', message: 'Invalid API key' },
+  structuredOutput: { status: 'skipped' },
+  toolCalling: { status: 'skipped' },
+};
+const NO_TOOLS_SENTENCE = 'Deep research cannot explore business concepts with this model';
+
+/** The chip words of the three checks, in order. */
+function checkWords(container: HTMLElement) {
+  return within(within(container).getByRole('list', { name: 'Test checks' }))
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('[data-status]')?.textContent);
+}
 
 const mockProviders: LLMProviderInfo[] = [
   {
@@ -96,6 +119,7 @@ describe('LlmProviderSettings', () => {
     mockTestProviderConnection = vi.fn().mockResolvedValue({
       success: true,
       message: 'Connection successful',
+      checks: allPassed,
     });
     setupCrudMock();
     vi.mocked(api.getLlmProviderById).mockResolvedValue(mockProviderDetail);
@@ -392,12 +416,15 @@ describe('LlmProviderSettings', () => {
           screen.getByText(/connection test passed: connection successful/i),
         ).toBeInTheDocument();
       });
+      expect(checkWords(screen.getByRole('alert'))).toEqual(['Passed', 'Passed', 'Passed']);
+      expect(screen.queryByText(NO_TOOLS_SENTENCE)).not.toBeInTheDocument();
     });
 
     it('shows error message after failed test', async () => {
       mockTestProviderConnection.mockResolvedValue({
         success: false,
         message: 'Invalid API key',
+        checks: connectionFailed,
       });
       setupCrudMock({ testProviderConnection: mockTestProviderConnection });
 
@@ -414,6 +441,80 @@ describe('LlmProviderSettings', () => {
           screen.getByText(/connection test failed: invalid api key/i),
         ).toBeInTheDocument();
       });
+      const alert = screen.getByRole('alert');
+      expect(checkWords(alert)).toEqual(['Failed', 'Skipped', 'Skipped']);
+      expect(alert).toHaveClass('MuiAlert-colorError');
+    });
+
+    it('warns when the connection passes but tool calling fails (#849)', async () => {
+      mockTestProviderConnection.mockResolvedValue({
+        success: true,
+        message: 'Connection successful',
+        checks: toolsFailed,
+      });
+      const user = userEvent.setup();
+
+      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+
+      const dataRows = screen.getAllByRole('row').slice(1);
+      await user.click(within(dataRows[0]).getAllByRole('button')[0]);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveClass('MuiAlert-colorWarning');
+      expect(checkWords(alert)).toEqual(['Passed', 'Passed', 'Failed']);
+      expect(within(alert).getByText(NO_TOOLS_SENTENCE)).toBeInTheDocument();
+      expect(within(alert).getByText('400 Function tools are not supported')).toBeInTheDocument();
+    });
+  });
+
+  describe('Last test (#849)', () => {
+    const withChecks = (lastTestChecks: LlmProviderTestChecks | null, lastTestResult = true) =>
+      setupCrudMock({ providers: [mockProviders[0], { ...mockProviders[1], lastTestResult, lastTestChecks }] });
+
+    it('opens the three checks from the row with a click, and says what a failed tool check means', async () => {
+      withChecks(toolsFailed);
+      const user = userEvent.setup();
+      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+
+      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: partly passed/i }));
+
+      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
+      expect(checkWords(details)).toEqual(['Passed', 'Passed', 'Failed']);
+      expect(within(details).getByText(NO_TOOLS_SENTENCE)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['pass', allPassed, true, /: passed\./i],
+      ['fail', connectionFailed, false, /: failed\./i],
+    ] as const)('says in the row when the checks %s', (_name, checks, result, label) => {
+      withChecks(checks, result);
+      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    });
+
+    it('shows what a passed check depended on', async () => {
+      withChecks({ ...allPassed, toolCalling: { status: 'passed', message: 'Passed without a reasoning effort' } });
+      const user = userEvent.setup();
+      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+
+      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: passed/i }));
+
+      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
+      expect(within(details).getByText('Passed without a reasoning effort')).toBeInTheDocument();
+      expect(within(details).queryByText(NO_TOOLS_SENTENCE)).not.toBeInTheDocument();
+    });
+
+    it('shows no checks for a provider tested before they existed', async () => {
+      withChecks(null);
+      const user = userEvent.setup();
+      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+
+      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: passed/i }));
+
+      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
+      expect(within(details).getByText('Connection test passed: OK')).toBeInTheDocument();
+      expect(within(details).queryByRole('list')).not.toBeInTheDocument();
     });
   });
 
