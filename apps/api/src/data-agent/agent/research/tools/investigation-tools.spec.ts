@@ -147,7 +147,8 @@ describe('probe_sql (#858)', () => {
     const t = setup();
     const { payload } = await t.run('SELECT count(*) AS n FROM public.orders');
     expect(payload).toEqual({ columns: [{ name: 'n', type: 'number' }], rows: [[3]], rowCount: 1, truncated: false, hiddenColumns: [] });
-    expect(t.service.executeQuery).toHaveBeenCalledWith(CONN, 'SELECT count(*) AS n FROM public.orders', 100, 'shop');
+    expect(t.service.executeQuery).toHaveBeenCalledTimes(1);
+    expect(t.service.executeQuery.mock.calls[0].slice(0, 4)).toEqual([CONN, 'SELECT count(*) AS n FROM public.orders', 100, 'shop']);
     expect(t.calls[0]).toMatchObject({ tool: 'probe_sql', outcome: 'ok', purpose: 'look', rowCount: 1, truncated: false, checks: { readOnly: 'passed', datasetsOnly: 'passed', joins: 'passed' } });
     expect(Object.keys(t.calls[0])).not.toContain('rows');
     expect(t.executed).toHaveLength(1);
