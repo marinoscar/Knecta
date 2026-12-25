@@ -634,7 +634,7 @@ Rules:
 
 ### Tool-calling calls (#848)
 
-Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. The scope stage of Deep research is the only caller today. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
+Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. It has three callers today: the scope stage of Deep research (`research_scope`), the investigation loop of a sub-question (`research_investigate`, with `dataAgent.research.investigation.mode` `tools`) and the tool-calling check of the provider test. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
 
 | Provider | `model` | `withoutReasoning` |
 |---|---|---|

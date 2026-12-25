@@ -4162,6 +4162,15 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
 | `dataAgent.fastPath.enabled` | true | boolean | On starts each question at the Router, which answers simple questions with one query. Off starts at the Planner |
 | `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
+| `dataAgent.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest silence of one Data Agent model call (since the last streamed fragment, or since the start); 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+| `dataAgent.llm.callMaxSeconds` | 300 | 0, or 30 to 3600 | Longest time of one attempt of a model call in all, whether or not the reply keeps arriving; 0 means none. Then as above |
+| `dataAgent.llm.degenerateOutputChars` | 4000 | 0, or 500 to 100000 | Blank characters in a row in a streamed reply after which the attempt is stopped; 0 turns the check off. Structured replies are streamed only with `dataAgent.activity.enabled` |
+| `dataAgent.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | Most output tokens of one Data Agent model call, reasoning tokens included; 0 means none is set and the provider's maximum applies |
+| `semanticModel.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | The same limit for one model call of semantic model generation, suggestions, drafts and domain suggestions |
+| `dataAgent.research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a Deep research sub-question is investigated: in one pass, or with the agent searching again and probing before it submits one statement. Experimental |
+| `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | 24 | 4 to 60 | Tool calls of one sub-question together (mode `tools`) |
+| `dataAgent.research.investigation.maxProbesPerSubQuestion` | 10 | 0 to 30 | Probes of one sub-question; each also counts toward `dataAgent.research.maxQueries` |
+| `dataAgent.research.investigation.probeRowCap` | 100 | 10 to 500 | Rows one probe returns to the model |
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
 | `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology, and on the time fields whose date range is read |
