@@ -41,6 +41,7 @@ import {
   OntologyBuildService,
   type BuildClaim,
 } from './build/ontology-build.service';
+import { totalPagesOf } from '../common/utils/paging';
 
 /**
  * What the list, get and availability routes load with an ontology: its
@@ -170,7 +171,7 @@ export class OntologiesService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Put,
   Query,
@@ -15,6 +14,7 @@ import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { AnswerFeedbackService } from './answer-feedback.service';
 import {
   AnswerFeedbackQueueQueryDto,

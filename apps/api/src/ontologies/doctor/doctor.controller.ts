@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorExportService } from './doctor-export.service';
@@ -126,7 +127,7 @@ export class DoctorController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
-  @ApiData(DoctorRunPageSchema, { description: '`{ items, total, page, pageSize }`' })
+  @ApiData(DoctorRunPageSchema, { description: '`{ items, total, page, pageSize, totalPages }`' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async listRuns(@Param('id', ParseUUIDPipe) id: string, @Query() query: DoctorRunsQueryDto) {
@@ -177,7 +178,7 @@ export class DoctorController {
   @ApiQuery({ name: 'acknowledged', required: false, enum: ['true', 'false'], description: 'Only the acknowledged findings, or only the others' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
-  @ApiData(DoctorFindingPageSchema, { description: '`{ items, total, page, pageSize, counts, groups }`' })
+  @ApiData(DoctorFindingPageSchema, { description: '`{ items, total, page, pageSize, totalPages, counts, groups }`' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async listFindings(

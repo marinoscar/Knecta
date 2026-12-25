@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../../openapi/response-schema';
+import { component, dateTime, pageOf } from '../../openapi/response-schema';
 import { OSIAIContextSchema } from '../../semantic-models/semantic-models.responses';
 
 export const RoleDocumentSchema = component(
@@ -439,11 +439,7 @@ export const ConceptListRowSchema = component(
 export const ConceptListPageSchema = component(
   'ConceptListPage',
   z.object({
-    items: z.array(ConceptListRowSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(ConceptListRowSchema),
     layerTruncated: z.literal(true).optional(),
     layerTotals: LayerTotalsSchema.optional(),
   }),

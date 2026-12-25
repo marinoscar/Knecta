@@ -5,7 +5,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -23,6 +22,7 @@ import { FastifyRequest } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { OAuthAdminClientsService } from './oauth-admin-clients.service';
 import {
   CreateOAuthClientDto,

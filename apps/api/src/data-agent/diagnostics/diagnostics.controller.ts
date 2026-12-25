@@ -1,10 +1,11 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { DiagnosticsExportService } from './diagnostics-export.service';
 import { countDiagnosticsDownload, DIAGNOSTICS_LEVEL_NOTE as LEVEL_NOTE, sendDiagnosticsFile } from './diagnostics-http';

@@ -78,13 +78,32 @@ export class CachedDiscovery implements CatalogBrowser {
 }
 
 /**
- * The databases of a connection: the one it is set to, else every one listed
- * (undefined when they are not known). Snowflake stores names in upper case and
- * is asked for them exactly, so a set name takes the letter case of the listing.
+ * The database saved on the connection. Snowflake stores names in upper case
+ * and is asked for them exactly, so there it takes the letter case of the
+ * listing; elsewhere `Shop` and `shop` are two databases.
+ */
+export function savedDatabase(connection: CatalogConnection, listed: readonly string[] = []): string | undefined {
+  const saved = connection.databaseName;
+  if (!saved) return undefined;
+  return connection.dbType === 'snowflake' ? (matchName(listed, saved) ?? saved) : saved;
+}
+
+/**
+ * The databases a search that names none reads, and `tableCountEstimate`
+ * counts: the saved one, else every one listed (undefined when they are not
+ * known). A search over many connections must not read every database of each.
  */
 export function databasesToRead(connection: CatalogConnection, listed: string[] | undefined): string[] | undefined {
-  const set = connection.databaseName;
-  return set ? [matchName(listed ?? [], set) ?? set] : listed;
+  const saved = savedDatabase(connection, listed);
+  return saved === undefined ? listed : [saved];
+}
+
+/** The databases a person may browse (#892): every one listed, in that order, and the saved one also when it is not listed. */
+export function databasesToBrowse(connection: CatalogConnection, listed: readonly string[]): string[] {
+  const saved = savedDatabase(connection, listed);
+  if (saved === undefined || listed.includes(saved)) return [...listed];
+  const after = listed.findIndex((name) => name > saved);
+  return after < 0 ? [...listed, saved] : [...listed.slice(0, after), saved, ...listed.slice(after)];
 }
 
 /**

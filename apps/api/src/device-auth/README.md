@@ -197,13 +197,14 @@ Lists the user's device sessions: devices that hold a live refresh token (status
 
 **Query Parameters:**
 - `page` (optional): Page number (default: 1)
-- `limit` (optional): Page size (default: 10)
+- `pageSize` (optional): Items per page (default: 10)
+- `limit` (optional, deprecated): older name of `pageSize`, which wins when both are given
 
 **Response:**
 ```json
 {
   "data": {
-    "sessions": [
+    "items": [
       {
         "id": "123e4567-e89b-12d3-a456-426614174000",
         "userCode": "ABCD-1234",
@@ -217,10 +218,15 @@ Lists the user's device sessions: devices that hold a live refresh token (status
     ],
     "total": 1,
     "page": 1,
+    "pageSize": 10,
+    "totalPages": 1,
+    "sessions": [...],
     "limit": 10
   }
 }
 ```
+
+**Deprecated:** `sessions` holds the same list as `items`, and `limit` the same number as `pageSize`. Both are still sent for older clients.
 
 ### 6. DELETE /api/auth/device/sessions/:id (Authenticated)
 

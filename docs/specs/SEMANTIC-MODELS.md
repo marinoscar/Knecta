@@ -1367,7 +1367,7 @@ POST /api/semantic-models/runs/:runId/cancel
 
 | Route | Permission | Does |
 |---|---|---|
-| `GET /api/semantic-models/runs?page=&pageSize=&status=` | `semantic_models:read` | Every run, newest first: `{ runs, total, page, pageSize }`, each with its `semanticModel` (`id`, `name`) |
+| `GET /api/semantic-models/runs?page=&pageSize=&status=` | `semantic_models:read` | Every run, newest first: `{ items, total, page, pageSize, totalPages }`, each with its `semanticModel` (`id`, `name`). `runs` holds the same list as `items` and is deprecated |
 | `DELETE /api/semantic-models/runs/:runId` | `semantic_models:delete` | Delete a failed or cancelled run (204; 400 otherwise) |
 | `POST /api/semantic-models/validate` | `semantic_models:write` | Check a `{ model }` document that is sent in the body; nothing is saved |
 
@@ -2673,7 +2673,7 @@ Two routes build a dataset without an AI run. Both need `semantic_models:write` 
 
 Both routes read one source: `sourceKey`, or `connectionId` and `database` ([adding a connection](#which-connection-a-read-or-check-uses-647)); with neither, the first source of the model.
 
-**`GET /api/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }`
+**`GET /api/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages, database, databaseFixed }`
 
 - `schemas` lists every schema of the database that is read. `schema` (matched ignoring letter case) defaults to the first schema the model uses that still exists, else the first of the database; it is `null`, with no items, when none is listed.
 - A table is left out when its lower-case `schema.table` is a dataset's source (`schemaTableOf`). `q` is a case-insensitive part of the table name. 50 per page, at most 100. `total` counts the matches.
@@ -3104,30 +3104,32 @@ const {
 
 File: `apps/web/src/pages/NewSemanticModelPage.tsx` (the permission gate, `semantic_models:generate`); the wizard is `components/semantic-models/wizard/NewSemanticModelWizard.tsx`.
 
-**Purpose:** create a semantic model from tables of one or several connections, data imports included. There is no source, database or schema step. The state of step 1 is kept while moving between the steps.
+**Purpose:** create a semantic model from tables of one or several connections, data imports included. Step 1 picks a source, then a database, then tables. What it holds is kept while moving between the steps.
 
 A run over more than one source (a connection and database, so also two databases of one connection) produces one model, with each table read on its own connection; see [Generation over several sources](#generation-over-several-sources-644).
 
 #### Step 1: Choose tables
 
-![Choose tables step with a tree of connections, a search over tables and the selected tables of two connections](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+![Choose tables: the tables of one database in a group per schema, with checkboxes, the selected tables in a panel on the right and the bar with Next](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 
-*Step 1 with tables selected from two connections.*
+*The Tables screen on a desktop.*
 
+`ChooseTablesStep`: three screens inside one wizard step, the same on phone, tablet and desktop. One thing is done per screen and the page scrolls. **Cancel** is at the top of each screen.
 
-Three panels, side by side from `lg`, stacked below it. Below `sm` they are the tabs **Browse**, **Tables** and **Selected** (with the number selected), above a sticky footer with **Cancel**, the number of tables and **Next**.
+- **Sources** (`SourcesScreen`): one card per connection, with its name, type and "n selected". A connection that was never tested, or failed its last test, says so and offers **Test it** or **Test again** (`connections:test`). A type without discovery is greyed: "Knecta cannot list its tables yet". A source that cannot be listed says why, with **Try again**. The number of databases or buckets shows once the source has been opened. With `connections:write`, the last card is **New connection**, which opens the [New connection page](DATABASE-CONNECTIONS.md#2-new-connection-page).
+- **Find a table** (`FindTable`, under the cards): searches by name in every source, from 2 characters, in at most 20 connections. It reads each connection's default database (every database when none is saved). Sources that could not be searched are named.
+- **Databases** (`DatabasesScreen`): the databases (buckets or containers for files) the login can read, the saved one marked **default**, with a filter from 8 entries. The screen is skipped when there is exactly one database. When the databases cannot be listed, only the saved one is offered, with a warning.
+- **Tables** (`TablesScreen`): the source and database at the top change either one. Then one group per schema (`SchemaGroup`), the first one open, each with "n of m" selected. A group reads its tables when it first opens, 50 a page. At first 100 schemas show, then **Show more**. A schema that cannot be read says why, with **Try again**. The search box searches the whole database with one request and spreads its page over the groups. The columns button of a table opens its columns (`ColumnPreviewDrawer`: names and types, never a value), where the table can be selected or removed.
 
-- **Connections** (`ConnectionsPanel`, `ConnectionTree`): every connection as a keyboard tree of connection → database → schema, each level read from the [catalog API](../API.md#catalog) when opened. A filter by name or type, and chips **All**, **Warehouses**, **Files**, **With selected**. A connection made by a data import is labelled **Data import**. A connection without discovery is listed but cannot be opened. With `connections:write`, **New connection** adds one (and tests it, with `connections:test`).
-- **Tables** (`TablesPanel`): one search over the connections in scope, 50 rows a page, filtered by type and sorted by name or rows. The eye on a narrow screen (the table name on a wide one) opens the columns (`ColumnPreviewDrawer`: names and types, never a value).
-- **Selected** (`SelectedPanel`): the chosen tables per connection, with remove and **Remove all**, the connections used, the columns to profile and the estimated time.
+**Selection.** The bar at the bottom (`SelectionBar`) shows the number of tables and sources and **Next**. From `lg` the selected tables are a panel on the right. Below `lg`, tapping the number opens them in a sheet. `SelectedPanel` lists the tables with remove, **Remove all** per connection, **Clear all** (can be undone), the connections used, the columns to profile and the estimated time. Changing source or database keeps the selection.
 
-**Search scope.** By default, the opened connections that the filter and chips show. **All connections** or the **Search all connections** switch takes every connection they show. Choosing a connection, database or schema in the tree searches only that one. One search covers at most 20 connections, and the panel says how many are left out. A search needs a search text, a database or a schema (a single connection with one database counts as a database). Connections that could not be read are named, with **Try again**.
+**Select all.** **Select all** on a schema (**Select matches** during a search) sends the filter to `POST /catalog/tables/resolve` and adds every match, on every page. **Clear** removes them again.
 
-**Select all.** **Select all N matches** sends the current filter to `POST /catalog/tables/resolve` and adds every match; above 2,000 matches it is not offered. **Clear** can be undone.
+**Limits.** A selection holds at most 2,000 tables from 20 connections. An addition that would pass a limit adds nothing and says why. A table is identified by `[connectionId, database, schema, table]`, never by a dotted name.
 
-**Limits.** A selection holds at most 2,000 tables from 20 connections. An addition that would pass a limit adds nothing. A table is identified by `[connectionId, database, schema, table]`, never by a dotted name.
+**Untested and unreadable connections.** A table of a connection that was never tested can be selected (data imports need no test), but the run is refused (`SOURCE_NOT_DISCOVERABLE`). A selected connection that no longer exists or cannot list its tables (possible on a retry) blocks **Next** until its tables are removed.
 
-**Untested and undiscoverable connections.** A selected table of a connection that was never tested (data imports excepted) shows a warning with **Test it** (`connections:test`); the warning does not block **Next**, but the run is refused (`SOURCE_NOT_DISCOVERABLE`). A selected connection that no longer exists or cannot list its tables (possible on a retry) blocks **Next** until its tables are removed.
+**New connection and back.** The wizard's state is kept in memory (`wizardDraft.ts`) while the person is on another page, never in browser storage, so a full page reload loses it. After **Save and choose tables** the wizard opens the new connection and says it was saved. Starting a run, **Cancel** and sign-out clear the draft.
 
 **Estimate.** The columns reported for the selected tables, divided by the columns per AI call, at **about one minute per call**, shown as a range of ±20%. The minute per call is an assumption, not a measurement. The columns per call is `semanticModel.describe.columnsPerCall` for a user with `system_settings:read`, else the default 40. Tables whose source reports no column count are left out, and the panel says "more than".
 
@@ -3147,9 +3149,9 @@ The model name and the number of tables per connection, then **Start Agent**, wh
 
 **Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), the model name, the description and the context. Both read the run with `GET /semantic-models/runs/:runId`, so its `contextParts` come back as parts and files stay files (the list itself carries no parts). It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
 
-**Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of one [chosen connection](#adding-and-editing-datasets-web-sma5-623) and has no type filter.
+**Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of one [chosen connection](#adding-and-editing-datasets-web-sma5-623).
 
-**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read), `context`, `context-empty` and `context-over` (step 2) on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-view-*.png` is the run view.
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `sources`, `databases`, `tables`, `search`, `selection`, `find`, `problems`, `problems-tables` and `columns` (step 1) on desktop, tablet and phone; `context`, `context-empty` and `context-over` (step 2) on desktop and phone. `web-connection-new-*.png` and `web-connection-new-from-wizard-*.png` are the New connection page; `web-semantic-model-run-view-*.png` is the run view. Tests: `src/__tests__/components/semantic-models/wizard/` and `src/__tests__/pages/NewSemanticModelPage.test.tsx`.
 
 #### Run view over connections (#646)
 
@@ -3963,7 +3965,7 @@ apps/web/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
     │       ├── wizard/                         # New semantic model: the three steps and their state
-    │       ├── tables/                         # Table list, search, pager, type filter, column preview (shared)
+    │       ├── tables/                         # Table list, search, pager, column preview (shared)
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/

@@ -165,6 +165,14 @@ describe('LoginPage: the password form', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/wait a minute and try again/i);
   });
 
+  it('400: names the field that does not validate', async () => {
+    const message = 'Validation failed: email: String must contain at most 320 character(s)';
+    const loginWithPassword = vi.fn().mockRejectedValue(new ApiError(message, 400, 'BAD_REQUEST'));
+    renderLogin({ passwordEnabled: true, authOverrides: { loginWithPassword } });
+    await fillAndSubmit();
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  });
+
   it('shows the confirmation after a password change', () => {
     renderLogin({ passwordEnabled: true, route: '/login?passwordChanged=1' });
     expect(screen.getByText('Your password was changed. Sign in with the new one.')).toBeInTheDocument();

@@ -27,6 +27,7 @@ import {
   type DiagnosticsSummaryRow,
   type RatingScope,
 } from './admin-diagnostics.sql';
+import { totalPagesOf } from '../../common/utils/paging';
 
 /** Most answers in one export; `X-Diagnostics-Truncated: true` when more match. */
 export const ADMIN_DIAGNOSTICS_EXPORT_MAX = 500;
@@ -124,7 +125,7 @@ export class AdminDiagnosticsService {
     this.logger.log(
       `Diagnostics listed: ontology=${ontologyId} page=${query.page} pageSize=${query.pageSize} items=${items.length} total=${total} ms=${Date.now() - started}`,
     );
-    return { items, total, page: query.page, pageSize: query.pageSize, totalPages: Math.ceil(total / query.pageSize) };
+    return { items, total, page: query.page, pageSize: query.pageSize, totalPages: totalPagesOf(total, query.pageSize) };
   }
 
   /**

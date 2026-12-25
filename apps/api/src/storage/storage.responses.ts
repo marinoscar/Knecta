@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component } from '../openapi/response-schema';
+import { component, deprecated, pageOf } from '../openapi/response-schema';
 
 export const StorageObjectSchema = component(
   'StorageObject',
@@ -18,13 +18,16 @@ export const StorageObjectSchema = component(
 export const StorageObjectPageSchema = component(
   'StorageObjectPage',
   z.object({
-    items: z.array(StorageObjectSchema),
-    meta: z.object({
-      page: z.number(),
-      pageSize: z.number(),
-      totalItems: z.number(),
-      totalPages: z.number(),
-    }),
+    ...pageOf(StorageObjectSchema),
+    meta: deprecated(
+      z.object({
+        page: z.number(),
+        pageSize: z.number(),
+        totalItems: z.number(),
+        totalPages: z.number(),
+      }),
+      'Use the fields beside it: `total` is its `totalItems`.',
+    ),
   }),
 );
 

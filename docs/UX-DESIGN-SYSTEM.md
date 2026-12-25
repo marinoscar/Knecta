@@ -1076,7 +1076,7 @@ Behaviour:
 <PageHeader
   title="Connections"
   subtitle="Manage your database connection configurations"
-  primary={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openCreate, hidden: !canWrite }}
+  primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
 />
 ```
 
@@ -1130,7 +1130,7 @@ Never colour a status any other way. A new backend status is added to the table 
 
 ```tsx
 <EmptyState Icon={StorageOutlined} title="No connections yet" body="Add one to start modelling."
-  action={{ key: 'new', label: 'New connection', onClick: openCreate }} />
+  action={{ key: 'new', label: 'New connection', to: '/connections/new' }} />
 ```
 
 ### 8.6 `ErrorBanner`
@@ -1212,7 +1212,7 @@ PageContainer wide
   EmptyState  "nothing yet" (create action) | "no matches" (Clear filters)
 ```
 
-Row actions (test, edit, delete) are icon buttons with `aria-label="Delete connection {name}"` (and `Test connection …`, `Edit connection …`) plus a tooltip. Delete goes through `useConfirm`.
+A new thing with a long form, such as a connection, has its own page (`/connections/new`, `PageContainer narrow`, `back` to where the person came from); editing a connection stays in a dialog. Row actions (test, edit, delete) are icon buttons with `aria-label="Delete connection {name}"` (and `Test connection …`, `Edit connection …`) plus a tooltip. Delete goes through `useConfirm`.
 
 <table>
 <tr>
@@ -1441,10 +1441,10 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 `PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
 
-**New semantic model** differs: `PageContainer wide`, and its first step is three panels (from `lg`), stacked below, and three tabs with a sticky footer on a phone (`docs/specs/SEMANTIC-MODELS.md`). A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3 and the run page show a running run with the same view (`components/semantic-models/runs/RunOverview.tsx`): summary and phases, plus, over several connections, the relationships found so far (two columns from `lg`); the detailed log waits behind a button.
+**New semantic model** differs: `PageContainer wide`, and its first step is three screens inside one wizard step, the same on every size: sources (cards), databases (skipped when there is one), tables (groups per schema). One thing to do per screen, and the page scrolls: nothing inside it has its own vertical scroll, except a dialog and the selection sheet. A sticky bar at the bottom always shows the selection (which opens a bottom sheet, or a panel on the right from `lg`) and **Next**; **Cancel** stays reachable. See `docs/specs/SEMANTIC-MODELS.md`. A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3 and the run page show a running run with the same view (`components/semantic-models/runs/RunOverview.tsx`): summary and phases, plus, over several connections, the relationships found so far (two columns from `lg`); the detailed log waits behind a button.
 
-![The first wizard step: a connection tree, a searchable table list with checkboxes and the selected tables, dark](ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*Choosing tables from several connections.*
+![The Tables screen: a group per schema with checkboxes, the selected tables on the right and the bar with Next, dark](ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+*Choosing tables on the Tables screen.*
 
 ### 9.4 Settings and administration pages
 
@@ -2138,7 +2138,7 @@ xvfb-run -a node scripts/ux-screens/web.mjs                 # every shot
 xvfb-run -a node scripts/ux-screens/web.mjs home agent     # only these names
 ```
 
-Needs `playwright` resolvable from the repo root and a Chromium it can launch (headful). Viewports: desktop 1440×900, phone 390×844 (mobile, touch), tablet 768×900, `w360` 360×780, `w900` 900×900, `w1024` 1024×900.
+Needs `playwright` resolvable from the repo root and a Chromium it can launch (headful). Viewports: desktop 1440×900, phone 390×844 (mobile, touch), tablet 768×900, `w360` 360×780, `w900` 900×900, `w1024` 1024×900. The shots of the new semantic model's first step and of the New connection page use a 900×1180 tablet instead.
 
 Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<light|dark>.png`.
 
@@ -2160,11 +2160,17 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
 | `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
-| `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
-| `semantic-model-wizard-browse` | `/semantic-models/new` (the Browse tab) | phone | light, dark |
-| `semantic-model-wizard-selected` | `/semantic-models/new` (the Selected tab) | phone | light, dark |
-| `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, phone | light, dark |
-| `semantic-model-wizard-partial` | `/semantic-models/new` (a connection that could not be read) | desktop, phone | light, dark |
+| `semantic-model-wizard-sources` | `/semantic-models/new` (one card per connection) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-databases` | `/semantic-models/new` (the databases of one connection) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables` | `/semantic-models/new` (tables by schema) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-search` | `/semantic-models/new` (search inside a database) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-selection` | `/semantic-models/new` (the selected tables) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-find` | `/semantic-models/new` (find a table in every source) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-problems` | `/semantic-models/new` (a source that cannot be read) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-problems-tables` | `/semantic-models/new` (schemas that cannot be read) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, tablet, phone | light, dark |
+| `connection-new` | `/connections/new` | desktop, tablet, phone | light, dark |
+| `connection-new-from-wizard` | `/connections/new` (reached from the wizard) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
 | `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |

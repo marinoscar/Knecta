@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime, openObject } from '../openapi/response-schema';
+import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 
 export const DataImportRunSchema = component(
   'DataImportRun',
@@ -22,11 +22,7 @@ export const DataImportRunSchema = component(
 export const DataImportRunPageSchema = component(
   'DataImportRunPage',
   z.object({
-    items: z.array(DataImportRunSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(DataImportRunSchema),
   }),
 );
 
@@ -76,4 +72,4 @@ const DataImportWithConnection = DataImportSchema.extend({
 
 export const DataImportDetailSchema = component('DataImportDetail', DataImportWithConnection);
 
-export const DataImportPageSchema = component('DataImportPage', z.object({ items: z.array(DataImportDetailSchema), total: z.number(), page: z.number(), pageSize: z.number(), totalPages: z.number() }));
+export const DataImportPageSchema = component('DataImportPage', z.object({ ...pageOf(DataImportDetailSchema) }));

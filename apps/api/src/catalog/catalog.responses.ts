@@ -1,12 +1,20 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const CatalogDatabasesSchema = component(
   'CatalogDatabases',
   z.object({
     databases: z.array(z.object({
       name: z.string(),
-    })),
+      default: z.literal(true).optional().describe('Only on the database saved on the connection.'),
+    })).describe('In name order.'),
+    listing: z.union([
+      z.object({ status: z.literal('complete') }),
+      z.object({
+        status: z.literal('saved_only'),
+        reason: z.enum(['permission_denied', 'discovery_failed', 'timeout']),
+      }),
+    ]).describe('`saved_only`: the databases could not be listed, for the reason given, and `databases` holds the saved one alone.'),
   }),
 );
 
@@ -70,10 +78,7 @@ export const CatalogPartialSchema = component(
 export const CatalogTablesPageSchema = component(
   'CatalogTablesPage',
   z.object({
-    items: z.array(CatalogTableItemSchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
+    ...pageOf(CatalogTableItemSchema),
     partial: z.array(CatalogPartialSchema),
   }),
 );

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/platform-fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyMultipart from '@fastify/multipart';
+import { FASTIFY_LOGGER_OPTIONS } from '../../src/common/logger/redact-url';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
@@ -33,6 +34,8 @@ export interface TestAppOptions {
   routerOptions?: { maxParamLength?: number };
   /** Registers the multipart plugin as main.ts does, with this file size limit in bytes */
   multipart?: { fileSize: number };
+  /** Receives each line of the request log main.ts writes, for a test that reads the logs */
+  requestLog?: (line: string) => void;
   /** Runs after the global prefix is set and before init, where main.ts wires what is not a module */
   configure?: (app: NestFastifyApplication) => void;
 }
@@ -130,7 +133,10 @@ export async function createTestApp(
   }
 
   const app = moduleFixture.createNestApplication<NestFastifyApplication>(
-    new FastifyAdapter(options.routerOptions ? { routerOptions: options.routerOptions } : {}),
+    new FastifyAdapter({
+      ...(options.routerOptions ? { routerOptions: options.routerOptions } : {}),
+      ...(options.requestLog ? { logger: { ...FASTIFY_LOGGER_OPTIONS, stream: { write: options.requestLog } } } : {}),
+    }),
   );
 
   // Register cookie plugin for auth tests

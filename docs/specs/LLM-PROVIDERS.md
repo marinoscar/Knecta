@@ -232,7 +232,7 @@ Create, get and update return masked configs; list, delete and test return no co
 
 ### Type-Specific Config Validation
 
-Before encryption, the submitted config is validated against a per-type Zod schema (`CONFIG_SCHEMAS[dto.type]`). Invalid configs are rejected with HTTP 400 before any write to the database.
+Before encryption, the submitted config is validated against a per-type Zod schema (`CONFIG_SCHEMAS[dto.type]`). Invalid configs are rejected with HTTP 400, naming the fields in `details.fields` (such as `config.apiKey`), before any write to the database.
 
 ### Provider Type Immutability
 

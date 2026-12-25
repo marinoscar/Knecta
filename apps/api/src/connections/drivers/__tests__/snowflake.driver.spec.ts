@@ -63,6 +63,10 @@ const mockCreateConnection = jest.fn(() => fakeConnection);
 
 jest.mock('snowflake-sdk', () => ({ createConnection: (...a: unknown[]) => mockCreateConnection(...(a as [])) }));
 
+import { randomBytes } from 'crypto';
+import { encrypt, getEncryptionKey } from '../../../common/utils/encryption.util';
+import { DiscoveryService } from '../../../discovery/discovery.service';
+import { WarehouseConnectionPool } from '../../pool/warehouse-connection-pool.service';
 import { SnowflakeDriver, SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS } from '../snowflake.driver';
 
 const params: ConnectionParams = {
@@ -196,6 +200,47 @@ describe('SnowflakeSession', () => {
     expect(await session.isAlive()).toBe(false);
     await session.close();
     expect(await session.isAlive()).toBe(false);
+  });
+});
+
+describe('a database other than the one saved on the connection (#892)', () => {
+  it('is the one every reader opens and names, pooled or not', async () => {
+    process.env.ENCRYPTION_KEY ??= randomBytes(32).toString('base64');
+    const connection = {
+      ...params,
+      id: 'c1',
+      dbType: 'snowflake',
+      encryptedCredential: encrypt('p', getEncryptionKey()),
+    };
+    answer = (sql) => (sql.startsWith('SHOW PRIMARY KEYS') ? [{ column_name: 'ID' }] : sql.includes('INFORMATION_SCHEMA') ? [{ COLUMN_NAME: 'ID' }] : undefined);
+    const pool = new WarehouseConnectionPool();
+    try {
+      for (const warehousePool of [undefined, pool]) {
+        const discovery = new DiscoveryService({ dataConnection: { findUnique: async () => connection } } as never, warehousePool);
+        executed.length = 0;
+        mockCreateConnection.mockClear();
+        const at = ['c1', 'OTHER', 'PUBLIC', 'ORDERS'] as const;
+        await discovery.listSchemas('c1', 'OTHER');
+        await discovery.listTables('c1', 'OTHER', 'PUBLIC');
+        await discovery.listColumns(...at);
+        await discovery.profileColumnStats(...at, [{ name: 'ID', kind: 'numeric' }], 100);
+        await discovery.getDistinctColumnValues(...at, 'ID', undefined, 5, null);
+        await discovery.runRelationshipProof('c1', 'OTHER', { kind: 'uniqueness', schema: 'PUBLIC', table: 'ORDERS', columns: ['ID'] });
+        await discovery.validateQuery('c1', 'SELECT ID FROM ORDERS', 'OTHER');
+        await discovery.executeQuery('c1', 'SELECT ID FROM ORDERS', 10, 'OTHER');
+        const session = await discovery.openReadOnlySession('c1', 'OTHER', {});
+        await session.close();
+
+        const opened = mockCreateConnection.mock.calls.map(([config]: unknown[]) => (config as { database?: string }).database);
+        expect(opened.length).toBeGreaterThan(0);
+        expect(new Set(opened)).toEqual(new Set(['OTHER']));
+        const named = executed.map((e) => e.sqlText).filter((sql) => sql.includes('"'));
+        expect(named.length).toBeGreaterThan(4);
+        expect(named.filter((sql) => /"DB"/.test(sql) || !sql.includes('"OTHER"'))).toEqual([]);
+      }
+    } finally {
+      await pool.onModuleDestroy();
+    }
   });
 });
 

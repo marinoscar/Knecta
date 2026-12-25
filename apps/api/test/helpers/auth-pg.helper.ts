@@ -434,12 +434,13 @@ export class ApiClient {
 
   /**
    * GET /api/auth/google/callback (the provider is mocked by the guard). The API
-   * answers with a redirect to the web app: a token on success, an error otherwise.
+   * answers with a redirect to the web app: a token in the fragment on success,
+   * an error in the query otherwise.
    */
   async googleCallback(): Promise<{ session?: Session; error?: string; status: number }> {
     const res = await this.send('get', '/api/auth/google/callback');
     const location = res.headers.location ? new URL(res.headers.location, 'http://localhost') : null;
-    const token = location?.searchParams.get('token');
+    const token = new URLSearchParams(location?.hash.slice(1)).get('token');
     const cookie = refreshCookieOf(res);
     if (token && cookie) return { session: { accessToken: token, cookie }, status: res.status };
     return { error: location?.searchParams.get('error') ?? undefined, status: res.status };

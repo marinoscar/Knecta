@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiExcludeController, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Public } from '../auth/decorators/public.decorator';
+import { signInRedirectUrl } from '../auth/sign-in-redirect';
 import { TestEnvironmentGuard } from './guards/test-environment.guard';
 import { TestAuthService } from './test-auth.service';
 import { TestLoginDto } from './dto/test-login.dto';
@@ -47,7 +48,7 @@ export class TestAuthController {
   })
   @ApiResponse({
     status: 302,
-    description: 'Redirects to /auth/callback with access token',
+    description: 'Redirects to `/auth/callback` of the web app, with `token` and `expiresIn` in the fragment',
   })
   @ApiResponse({
     status: 403,
@@ -64,13 +65,9 @@ export class TestAuthController {
     // Set refresh token in HttpOnly cookie
     res.setCookie(REFRESH_TOKEN_COOKIE, result.refreshToken, COOKIE_OPTIONS);
 
-    // Redirect to frontend with access token
+    // Redirect to frontend with the access token in the fragment; never log the address
     const appUrl = this.configService.get<string>('appUrl');
-    const redirectUrl = new URL('/auth/callback', appUrl);
-    redirectUrl.searchParams.set('token', result.accessToken);
-    redirectUrl.searchParams.set('expiresIn', result.expiresIn.toString());
-
-    this.logger.log(`Test login successful, redirecting to: ${redirectUrl.toString()}`);
-    return res.status(302).redirect(redirectUrl.toString());
+    this.logger.log('Test sign-in completed');
+    return res.status(302).redirect(signInRedirectUrl(appUrl, result));
   }
 }

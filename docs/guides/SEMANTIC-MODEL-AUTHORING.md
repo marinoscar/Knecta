@@ -34,7 +34,7 @@ On the **Datasets** tab press **Add dataset**, then choose:
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
 
-**Which connection the table is on.** You are asked after that choice when the model uses several connections. For **From a table** you are also asked if you can view connections. Choose one the model already uses or, if you can view connections, **Another connection** and its database. A new connection must have passed its test. It joins the model when you save the dataset, not before.
+**Which connection the table is on.** You are asked after that choice when the model uses several connections. For **From a table** you are also asked if you can view connections. Choose one the model already uses or, if you can view connections, **Another connection** and its database. A connection the model does not have yet must have passed its test. It joins the model when you save the dataset, not before.
 
 If you write a dataset by hand on another connection, an AI draft made before the first save may not know which connection it is on. Read the draft and press **Check**.
 

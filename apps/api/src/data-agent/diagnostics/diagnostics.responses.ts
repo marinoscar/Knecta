@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DiagnosticBundleSchema, ReplyShapeSchema } from './bundle.types';
-import { component, dateTime } from '../../openapi/response-schema';
+import { component, dateTime, pageOf } from '../../openapi/response-schema';
 
 export const DiagnosticsSummarySchema = component(
   'DiagnosticsSummary',
@@ -25,11 +25,7 @@ export const DiagnosticsSummarySchema = component(
 export const DiagnosticsSummaryPageSchema = component(
   'DiagnosticsSummaryPage',
   z.object({
-    items: z.array(DiagnosticsSummarySchema),
-    total: z.number(),
-    page: z.number(),
-    pageSize: z.number(),
-    totalPages: z.number(),
+    ...pageOf(DiagnosticsSummarySchema),
   }),
 );
 

@@ -6,8 +6,10 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { ZodValidationException } from 'nestjs-zod';
 import { RawBodyHttpException } from '../exceptions/raw-body-http.exception';
 import { redactUrl } from '../logger/redact-url';
+import { VALIDATION_FAILED, describeValidationError } from '../validation/validation-problems';
 
 interface ErrorResponse {
   statusCode: number;
@@ -39,8 +41,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let code = 'INTERNAL_ERROR';
     let message = 'An unexpected error occurred';
     let details: unknown;
+    let logMessage: string | undefined;
 
-    if (exception instanceof HttpException) {
+    if (exception instanceof ZodValidationException) {
+      status = exception.getStatus();
+      code = this.getCodeFromStatus(status);
+      ({ message, details } = describeValidationError(exception.getZodError()));
+      // The problems can hold what the client sent: they go to the client only.
+      logMessage = VALIDATION_FAILED;
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
 
@@ -85,7 +94,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         exception instanceof Error ? exception.stack : exception,
       );
     } else {
-      this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${status}: ${message}`);
+      this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${status}: ${logMessage ?? message}`);
     }
 
     // Fastify response - use code() and send()

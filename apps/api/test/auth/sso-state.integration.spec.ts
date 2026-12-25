@@ -7,6 +7,8 @@
  * Microsoft ID token is signed with a key generated here and validated by the
  * library. The login handlers are spied on: a refused callback must never
  * reach them, and sends the browser back to the web app with a fixed code (#877).
+ * A successful one hands over the access token in the fragment, and nothing of
+ * the sign-in reaches a log (#880).
  */
 import { generateKeyPairSync } from 'crypto';
 import { inspect } from 'util';
@@ -14,6 +16,8 @@ import { Logger } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AuthService } from '../../src/auth/auth.service';
 import { closeTestApp, createTestApp, TestContext } from '../helpers/test-app.helper';
+import { clearMockUserRegistry, setupBaseMocks, setupMockUser } from '../fixtures/mock-setup.helper';
+import { resetPrismaMock } from '../mocks/prisma.mock';
 
 // Same library instances as the ones the application loads.
 const jws = require('jws');
@@ -129,8 +133,46 @@ function expectSignedIn(response: Response) {
   expect(response.statusCode).toBe(302);
   const location = new URL(response.headers.location as string);
   expect(location.origin + location.pathname).toBe(`${APP_URL}/auth/callback`);
-  expect(location.searchParams.get('token')).toBe(TOKENS.accessToken);
+  expect(location.search).toBe('');
+  expect(Object.fromEntries(new URLSearchParams(location.hash.slice(1)))).toEqual({
+    token: TOKENS.accessToken,
+    expiresIn: '900',
+  });
   expect(setCookies(response).join('\n')).toContain(`refresh_token=${TOKENS.refreshToken};`);
+}
+
+/** The database holds one active user, whom every sign-in of the test finds. */
+function knownUser(context: TestContext, email: string): void {
+  resetPrismaMock();
+  clearMockUserRegistry();
+  setupBaseMocks();
+  setupMockUser({ email });
+  context.prismaMock.allowedEmail.findUnique.mockResolvedValue({ id: 'allowed-1', email });
+  context.prismaMock.userIdentity.findUnique.mockResolvedValue(null);
+  context.prismaMock.userIdentity.create.mockResolvedValue({});
+  context.prismaMock.refreshToken.create.mockResolvedValue({});
+}
+
+/** A sign-in with real tokens: they are in the fragment and the cookie, and in no log (#880). */
+function expectNothingLogged(response: Response, completed: string, secrets: string[]) {
+  expect(response.statusCode).toBe(302);
+  const location = new URL(response.headers.location as string);
+  expect(location.origin + location.pathname).toBe(`${APP_URL}/auth/callback`);
+  expect(location.search).toBe('');
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  expect([...fragment.keys()]).toEqual(['token', 'expiresIn']);
+  const accessToken = fragment.get('token')!;
+  expect(accessToken).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+  expect(Number(fragment.get('expiresIn'))).toBeGreaterThan(0);
+  const refreshToken = /refresh_token=([^;]+);/.exec(setCookies(response).join('\n'))![1];
+  expect(refreshToken.length).toBeGreaterThan(20);
+
+  // The capture works: the request log and the line that says it completed.
+  expect(logText()).toContain('incoming request');
+  expect(logged.filter((line) => line.includes(completed))).toEqual([`log ${completed}`]);
+  for (const secret of [accessToken, refreshToken, decodeURIComponent(refreshToken), ...secrets]) {
+    expect(logText()).not.toContain(secret);
+  }
 }
 
 const ENV_KEYS = [
@@ -148,7 +190,7 @@ async function appForTenant(tenant: string): Promise<TestContext> {
   process.env.MICROSOFT_CLIENT_SECRET = 'ms-test-client-secret';
   process.env.MICROSOFT_CALLBACK_URL = `${APP_URL}/api/auth/microsoft/callback`;
   process.env.MICROSOFT_TENANT_ID = tenant;
-  return createTestApp();
+  return createTestApp({ requestLog: (line) => logged.push(line) });
 }
 
 beforeEach(() => {
@@ -218,6 +260,7 @@ describe('Google sign-in state (real guard and strategy)', () => {
   let app: NestFastifyApplication;
   let login: jest.SpyInstance;
   let exchange: jest.Mock;
+  let realGoogleLogin: AuthService['handleGoogleLogin'];
 
   beforeAll(async () => {
     context = await appForTenant('common');
@@ -234,7 +277,9 @@ describe('Google sign-in state (real guard and strategy)', () => {
         displayName: 'Lucía Gómez',
         emails: [{ value: 'lucia@example.com' }],
       });
-    login = jest.spyOn(context.module.get(AuthService, { strict: false }), 'handleGoogleLogin');
+    const service = context.module.get(AuthService, { strict: false });
+    realGoogleLogin = service.handleGoogleLogin.bind(service);
+    login = jest.spyOn(service, 'handleGoogleLogin');
   });
 
   beforeEach(() => {
@@ -271,6 +316,16 @@ describe('Google sign-in state (real guard and strategy)', () => {
       `knecta-oauth-state.google.${state}=; Max-Age=0;`,
     );
     expect(browser.names()).toEqual(['refresh_token']);
+  });
+
+  it('hands over real tokens without logging any part of the sign-in', async () => {
+    knownUser(context, 'lucia@example.com');
+    login.mockImplementation(realGoogleLogin);
+    const { browser, state } = await startSignIn(app, 'google');
+
+    const response = await browser.get(callback(state));
+
+    expectNothingLogged(response, 'Single sign-on completed: provider=google', [CODE, state]);
   });
 
   it('refuses a second callback from the same browser', async () => {
@@ -375,11 +430,14 @@ describe.each([
   let context: TestContext;
   let app: NestFastifyApplication;
   let login: jest.SpyInstance;
+  let realMicrosoftLogin: AuthService['handleMicrosoftLogin'];
 
   beforeAll(async () => {
     context = await appForTenant(tenant);
     app = context.app;
-    login = jest.spyOn(context.module.get(AuthService, { strict: false }), 'handleMicrosoftLogin');
+    const service = context.module.get(AuthService, { strict: false });
+    realMicrosoftLogin = service.handleMicrosoftLogin.bind(service);
+    login = jest.spyOn(service, 'handleMicrosoftLogin');
   });
 
   beforeEach(() => {
@@ -441,6 +499,16 @@ describe.each([
     );
     expect(setCookies(response).join('\n')).toContain(`${stateCookie}=; Max-Age=0;`);
     expect(browser.names()).toEqual(['refresh_token']);
+  });
+
+  it('hands over real tokens without logging any part of the sign-in', async () => {
+    knownUser(context, 'diego@corp.example');
+    login.mockImplementation(realMicrosoftLogin);
+    const { browser, state } = await answering();
+
+    const response = await browser.get(callback(state));
+
+    expectNothingLogged(response, 'Single sign-on completed: provider=microsoft', [CODE, state]);
   });
 
   it('refuses a second callback from the same browser', async () => {
@@ -553,6 +621,24 @@ describe.each([
       expect(logText()).toContain('error=MicrosoftSignInRefusedError reason=email_not_verified');
     } else {
       expectSignedIn(response);
+    }
+  });
+});
+
+describe('The test sign-in', () => {
+  it('hands over real tokens without logging them', async () => {
+    const context = await appForTenant('common');
+    try {
+      knownUser(context, 'lucia@example.com');
+      const response = await context.app.inject({
+        method: 'POST',
+        url: '/api/auth/test/login',
+        payload: { email: 'lucia@example.com', role: 'viewer' },
+      });
+
+      expectNothingLogged(response, 'Test sign-in completed', []);
+    } finally {
+      await closeTestApp(context);
     }
   });
 });

@@ -22,6 +22,7 @@ import {
 } from '../auth/password/credential.service';
 import { PasswordPolicy } from '../auth/password/password-policy';
 import { PasswordGenerator } from '../auth/password/password-generator';
+import { totalPagesOf } from '../common/utils/paging';
 
 /** Id prefix of a pending invitation in the users list. */
 export const INVITATION_ID_PREFIX = 'invite:';
@@ -193,7 +194,7 @@ export class UsersService {
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: totalPagesOf(total, pageSize),
     };
   }
 

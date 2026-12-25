@@ -14,6 +14,11 @@ export type ObjectListQueryDto = z.infer<typeof objectListQuerySchema>;
 
 export interface ObjectListResponseDto {
   items: ObjectResponseDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  /** @deprecated The fields above say the same. */
   meta: {
     page: number;
     pageSize: number;

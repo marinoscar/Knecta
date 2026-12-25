@@ -4,9 +4,14 @@
  * and helpers to render the wizard.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { server } from '../../../mocks/server';
 import { render, mockUser, type MockUser } from '../../../utils/test-utils';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { AuthContext } from '../../../../contexts/AuthContext';
+import { NotificationProvider } from '../../../../contexts/NotificationContext';
+import { clearWizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
+import NewConnectionPage from '../../../../pages/NewConnectionPage';
 import NewSemanticModelPage from '../../../../pages/NewSemanticModelPage';
 import type { TableReference } from '../../../../types';
 
@@ -29,6 +34,10 @@ export interface FakeConnection {
   tableCountEstimate?: number;
   /** database → schema → tables */
   databases?: Record<string, Record<string, (string | FakeTable)[]>>;
+  /** Schemas whose tables the API could not count, with its reason. */
+  uncounted?: Record<string, string>;
+  /** How the API says the databases were listed. Left out, it says nothing, as an API before #892. */
+  listing?: { status: 'complete' | 'saved_only'; reason?: string };
 }
 
 export const WAREHOUSE: FakeConnection = {
@@ -153,8 +162,16 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
       const database = url.searchParams.get('database');
       log.tree.push({ id: String(params.id), database, refresh: url.searchParams.get('refresh') === 'true' });
       const c = connections.find((x) => x.id === params.id);
-      if (database === null) return ok({ databases: Object.keys(c?.databases ?? {}).map((name) => ({ name })) });
-      return ok({ schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) => ({ name, tableCount: t.length })) });
+      if (database === null)
+        return ok({
+          databases: Object.keys(c?.databases ?? {}).map((name) => ({ name, ...(c?.listing && name === c.databaseName ? { default: true } : {}) })),
+          ...(c?.listing ? { listing: c.listing } : {}),
+        });
+      return ok({
+        schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) =>
+          c?.uncounted?.[name] ? { name, tableCount: null, reason: c.uncounted[name] } : { name, tableCount: t.length },
+        ),
+      });
     }),
     http.get('*/api/catalog/tables/columns', ({ request }) => {
       log.columns.push(new URL(request.url).searchParams);
@@ -231,12 +248,35 @@ export interface RenderWizardOptions {
 }
 
 export function renderWizard({ permissions, state = null }: RenderWizardOptions = {}) {
+  // A draft of the test before is not of this one
+  clearWizardDraft();
   return render(<NewSemanticModelPage />, {
     wrapperOptions: {
       user: userWith(permissions),
       route: { pathname: '/semantic-models/new', state } as unknown as string,
     },
   });
+}
+
+/** The wizard and the New connection page at their addresses, as in the app, for what goes from one to the other. */
+export function renderRoutes({ permissions, state = null }: RenderWizardOptions = {}) {
+  clearWizardDraft();
+  const router = createMemoryRouter(
+    [
+      { path: '/semantic-models/new', element: <NewSemanticModelPage /> },
+      { path: '/connections/new', element: <NewConnectionPage /> },
+      { path: '*', element: <p>Elsewhere</p> },
+    ],
+    { initialEntries: [{ pathname: '/semantic-models/new', state, key: 'first' }] },
+  );
+  const view = renderBare(
+    <AuthContext.Provider value={{ user: userWith(permissions), isAuthenticated: true, isLoading: false } as never}>
+      <NotificationProvider>
+        <RouterProvider router={router} />
+      </NotificationProvider>
+    </AuthContext.Provider>,
+  );
+  return { router, ...view };
 }
 
 export const ref = (table: string, over: Partial<TableReference> = {}): TableReference => ({
@@ -265,26 +305,51 @@ export function retryOf(selection: TableReference[], over: Record<string, unknow
 
 export const many = (count: number, prefix = 'table_') => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
 
-/** The tree row whose accessible name starts with `name`. */
-export const treeRow = (name: string | RegExp) =>
-  screen.getByRole('treeitem', { name: typeof name === 'string' ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(,|$)`) : name });
+const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export const findTreeRow = async (name: string) => {
-  await screen.findByRole('tree');
-  return treeRow(name);
-};
+/** The card of a source that can be opened, by the name of its connection. */
+export const card = (name: string) => screen.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+export const findCard = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+/** A row of the Databases screen. */
+export const findDatabase = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}(,|$)`) });
 
-/** A tick box of the table list (wide screen): by table name and where it is. */
+/** The tick box of a listed table: by its name and where it is. */
 export const tableBox = (name: string, connection = 'Warehouse', path = 'sales / public') =>
   screen.getByLabelText(`Select ${name}, ${connection}, ${path}`) as HTMLInputElement;
 
-/** Opens the Warehouse connection and lists every table of its database. */
+/** A schema of the Tables screen. */
+export const group = (schema: string) => screen.getByRole('group', { name: schema });
+export const findGroup = (schema: string) => screen.findByRole('group', { name: schema });
+/** The header that opens and closes it; its name ends with the count. */
+export const groupHeader = (schema: string) => within(within(group(schema)).getByRole('heading')).getByRole('button');
+/** "Select all", "Select matches" or "Clear" of a schema. */
+export const groupAction = (schema: string) => within(group(schema)).getByRole('button', { name: new RegExp(`, ${escaped(schema)}$`) });
+export const SEARCH = 'Search tables in this database';
+
+/** Opens the Warehouse connection, whose first schema is open. */
 export async function openWarehouse() {
-  fireEvent.click(await findTreeRow('Warehouse'));
+  fireEvent.click(await findCard('Warehouse'));
   await screen.findByLabelText('Select orders, Warehouse, sales / public');
 }
 
-export const selectedCount = () => screen.getByRole('heading', { name: 'Selected' }).parentElement!.textContent!.replace('Selected', '');
+/** The bar of "Choose tables". An open drawer hides it from assistive technology. */
+export const bar = () => screen.getByRole('region', { name: 'Selection', hidden: true });
+/** "2 tables", from what the bar says. */
+export const selectedCount = () => {
+  // A notice above the count may be a status too
+  const text = within(bar()).getAllByRole('status', { hidden: true }).slice(-1)[0].textContent!;
+  return text === 'No tables yet' ? '0 tables' : text.replace(/ from .*/, '');
+};
+
+/** Opens the selection from the bar. */
+export async function review() {
+  fireEvent.click(within(bar()).getByRole('button', { name: /Review the selection$/ }));
+  return screen.findByRole('dialog', { name: 'Selected tables' });
+}
+export async function closeReview() {
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Selected tables' })).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Selected tables' })).not.toBeInTheDocument());
+}
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 /** From step 2 to the review; Next waits for the name and size checks. */

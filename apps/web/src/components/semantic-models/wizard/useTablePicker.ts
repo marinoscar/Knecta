@@ -1,37 +1,36 @@
 /** The state of the "Choose tables" step. It lives above the steps, so going on and back changes nothing. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePermissions } from '../../../hooks/usePermissions';
-import { createConnection, getDataImports, testExistingConnection } from '../../../services/api';
+import { getDataImports, testExistingConnection } from '../../../services/api';
 import {
-  MAX_SEARCH_CONNECTIONS,
   catalogErrorMessage,
   dbTypeLabel,
-  resolveCatalogTables,
   type CatalogConnection,
-  type CatalogFilter,
-  type CatalogPartial,
-  type CatalogSort,
   type CatalogTable,
-  type CatalogTableType,
 } from '../../../services/catalog';
-import type { CreateConnectionPayload, TableReference } from '../../../types';
+import type { TableReference } from '../../../types';
 import { useDebounced } from '../tables';
-import { useCatalogTree } from './useCatalogTree';
-import { useTableSearch } from './useTableSearch';
+import { useCatalogTree, type DatabaseLevel } from './useCatalogTree';
+import { useSchemaChoice, type Notice } from './useSchemaChoice';
 import { tableKey, useTableSelection } from './useTableSelection';
+import type { TablePlace } from './wizardDraft';
 
-/** Longer than elsewhere: one search can read twenty connections, and the catalog takes 120 requests a minute. */
+/** Longer than elsewhere: the catalog takes 120 requests a minute. */
 export const CATALOG_SEARCH_DELAY_MS = 500;
-
-/** Where the table list looks: the opened connections, all of them, or one node of the tree. */
-export type Scope = { kind: 'opened' } | { kind: 'all' } | { kind: 'node'; connectionId: string; database?: string; schema?: string };
-export type ConnectionChip = 'all' | 'warehouse' | 'files' | 'selected';
-/** Why the list asks for something in place of listing. */
-export type Prompt = 'open_or_search_all' | 'narrow' | null;
 
 export type TestState = 'testing' | 'failed' | 'ok';
 
 export const referenceOf = (t: CatalogTable): TableReference => ({ connectionId: t.connectionId, database: t.database, schema: t.schema, table: t.name });
+
+/**
+ * The one database there is to choose from, so its connection opens on the
+ * tables. Not when the others could not be read: then the person is told.
+ */
+function soleDatabase(level: DatabaseLevel | undefined): string | undefined {
+  if (level?.status !== 'ready' || level.items.length !== 1) return undefined;
+  if (level.listing.status === 'saved_only' && level.listing.reason !== 'not_supported') return undefined;
+  return level.items[0].name;
+}
 
 /**
  * The connections data imports made. `complete` is false when they could not all
@@ -55,26 +54,25 @@ function useImportConnections(): { byConnection: ReadonlyMap<string, string>; co
   return state;
 }
 
-export function useTablePicker(initial: readonly TableReference[]) {
+/** What a picker starts with. */
+export interface PickerStart {
+  tables: readonly TableReference[];
+  place: TablePlace;
+  /** The id of a connection that was just saved: it is tested, then opened. */
+  added: string | null;
+}
+
+export function useTablePicker(start: PickerStart) {
   const tree = useCatalogTree();
-  const selection = useTableSelection(initial);
+  const selection = useTableSelection(start.tables);
   const imports = useImportConnections();
   const { hasPermission } = usePermissions();
 
   // ------------------------------------------------------------ connections
-  const [filterText, setFilterText] = useState('');
-  const [chip, setChip] = useState<ConnectionChip>('all');
   const [tests, setTests] = useState<Record<string, { state: TestState; message?: string }>>({});
 
   const isImport = (id: string) => imports.byConnection.has(id);
   const typeLabelOf = (c: CatalogConnection) => (isImport(c.id) ? 'Data import' : dbTypeLabel(c.dbType));
-  const text = filterText.trim().toLowerCase();
-  const inChip = (c: CatalogConnection, which: ConnectionChip) => which === 'all' || (which === 'selected' ? selection.counts.has(c.id) : c.kind === which);
-  const passes = (c: CatalogConnection, words: string) => inChip(c, chip) && (!words || c.name.toLowerCase().includes(words) || typeLabelOf(c).toLowerCase().includes(words));
-  const visible = tree.connections.filter((c) => passes(c, text));
-  // The tree follows each key; the table list, which asks the server, waits for typing to rest
-  const settledText = useDebounced(text, CATALOG_SEARCH_DELAY_MS);
-  const chipCounts = Object.fromEntries((['all', 'warehouse', 'files', 'selected'] as const).map((k) => [k, tree.connections.filter((c) => inChip(c, k)).length])) as Record<ConnectionChip, number>;
   const connectionOf = (id: string) => tree.connections.find((c) => c.id === id);
   const nameOf = (id: string) => connectionOf(id)?.name ?? 'Deleted connection';
 
@@ -86,7 +84,6 @@ export function useTablePicker(initial: readonly TableReference[]) {
     if (c.lastTestedAt || isImport(id)) return false;
     return !(c.dbType === 's3' && !imports.complete);
   };
-  const { reload, open } = tree;
   const test = useCallback(
     async (id: string): Promise<boolean> => {
       setTests((s) => ({ ...s, [id]: { state: 'testing' } }));
@@ -102,63 +99,113 @@ export function useTablePicker(initial: readonly TableReference[]) {
     [],
   );
   const canTest = hasPermission('connections:test');
-  const addConnection = async (data: CreateConnectionPayload) => {
-    const created = await createConnection(data);
-    setFilterText('');
-    setChip('all');
-    const listed = (await reload()).find((c) => c.id === created.id);
-    if (!listed?.capabilities.discovery) return;
-    // The dialog closes meanwhile; the tree says how the test went
-    if (canTest) void test(created.id).then((ok) => ok && open(created.id));
-    else open(created.id);
+
+  // ------------------------------------------------------------ the screen
+  const [place, setPlace] = useState<TablePlace>(start.place);
+  /** The source that was tapped, while its databases are read. */
+  const [opening, setOpening] = useState<string | null>(null);
+  /** Raised by every move of the person: what was still on its way then no longer moves the screen. */
+  const moves = useRef(0);
+  const cancelOpening = useCallback(() => {
+    moves.current += 1;
+    announcing.current = null;
+    setOpening(null);
+  }, []);
+
+  const [typed, setTyped] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
+  /** The connection that was just saved and opened, until the next move. */
+  const [saved, setSaved] = useState<{ name: string; tested: boolean; kept: boolean } | null>(null);
+  /** Set while the added connection opens: whether its test passed. */
+  const announcing = useRef<{ id: string; tested: boolean } | null>(null);
+  const go = (next: TablePlace) => {
+    cancelOpening();
+    setSaved(null);
+    setTyped('');
+    setNotice(null);
+    setPlace(next);
   };
+  const openDatabase = (connectionId: string, database: string) => go({ screen: 'tables', connectionId, database });
+  /** Its tables when there is one database, else its databases. */
+  const land = (connectionId: string, level: DatabaseLevel) => {
+    const sole = soleDatabase(level);
+    const added = announcing.current;
+    if (sole === undefined) go({ screen: 'databases', connectionId });
+    else openDatabase(connectionId, sole);
+    if (added?.id === connectionId) setSaved({ name: nameOf(connectionId), tested: added.tested, kept: selection.tables.size > 0 });
+  };
+  const openSource = (id: string) => {
+    const level = tree.databases[id];
+    if (level?.status === 'ready' && level.items.length > 0) {
+      land(id, level);
+      return;
+    }
+    cancelOpening();
+    setOpening(id);
+    // What failed, or showed nothing, is read again past the API's memory
+    if (level && level.status !== 'loading') tree.retry(id);
+    else tree.open(id);
+  };
+  // One move, once the databases are known; a failure stays on the card
+  const openingLevel = opening === null ? undefined : tree.databases[opening];
+  useEffect(() => {
+    if (opening === null || !openingLevel || openingLevel.status === 'loading') return;
+    if (openingLevel.status === 'ready' && openingLevel.items.length > 0) land(opening, openingLevel);
+    else setOpening(null);
+    // `land` is new on every render and only sets state
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, openingLevel]);
+  const backToSources = () => go({ screen: 'sources' });
+  const backToDatabases = () => {
+    if (place.screen === 'tables') go({ screen: 'databases', connectionId: place.connectionId });
+  };
+  /** Whether the Databases screen of a connection has something to choose. */
+  const hasOneDatabase = (id: string) => soleDatabase(tree.databases[id]) !== undefined;
+
+  // A draft can start inside a source: what its screens show is read as if the person had opened it
+  const { open } = tree;
+  const { place: startPlace } = start;
+  useEffect(() => {
+    if (startPlace.screen === 'sources') return;
+    open(startPlace.connectionId);
+    if (startPlace.screen === 'tables') open(startPlace.connectionId, startPlace.database);
+    // Where it started, once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The added connection, until the connections are listed. */
+  const added = useRef(start.added);
+  const arrival = useRef(0);
+  useEffect(() => {
+    arrival.current = moves.current;
+  }, []);
+  const openAdded = async (id: string) => {
+    // One Knecta cannot list stays on its greyed card
+    if (!connectionOf(id)?.capabilities.discovery) return;
+    // The test in the form is not recorded on the connection, and a run asks for one that is
+    const tested = canTest && (await test(id));
+    // A failure stays on its card, and a person who moved meanwhile stays where they are
+    if ((canTest && !tested) || arrival.current !== moves.current) return;
+    openSource(id);
+    announcing.current = { id, tested };
+  };
+  useEffect(() => {
+    if (tree.status !== 'ready' || added.current === null) return;
+    const id = added.current;
+    added.current = null;
+    void openAdded(id);
+    // `openAdded` is new on every render and runs once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree.status]);
 
   // ------------------------------------------------------------ table list
-  const [scope, setScope] = useState<Scope>({ kind: 'opened' });
-  const [typed, setTyped] = useState('');
-  const q = useDebounced(typed.trim(), CATALOG_SEARCH_DELAY_MS);
-  const [type, setType] = useState<CatalogTableType | undefined>(undefined);
-  const [sort, setSort] = useState<CatalogSort>('name');
-
-  let candidates: CatalogConnection[];
-  if (scope.kind === 'node') candidates = tree.connections.filter((c) => c.id === scope.connectionId);
-  else candidates = tree.connections.filter((c) => passes(c, settledText) && c.capabilities.discovery && (scope.kind === 'all' || tree.expanded.has(c.id)));
-  const searched = candidates.slice(0, MAX_SEARCH_CONNECTIONS);
-
-  let filter: CatalogFilter | null = null;
-  let prompt: Prompt = null;
-  if (searched.length === 0) prompt = 'open_or_search_all';
-  else {
-    // One connection with one database: the database needs no choosing
-    const database = scope.kind === 'node' && scope.database !== undefined ? scope.database : searched.length === 1 ? tree.onlyDatabase(searched[0]) : undefined;
-    const schema = scope.kind === 'node' ? scope.schema : undefined;
-    if (!q && database === undefined && schema === undefined) prompt = 'narrow';
-    else
-      filter = {
-        connectionIds: searched.map((c) => c.id),
-        ...(database === undefined ? {} : { database }),
-        ...(schema === undefined ? {} : { schema }),
-        ...(q ? { q } : {}),
-        ...(type ? { type } : {}),
-      };
-  }
-
-  // A page belongs to one filter and sort: any other starts at its first page
-  const listKey = JSON.stringify([filter, sort]);
-  const [paged, setPaged] = useState({ key: '', page: 1 });
-  const page = paged.key === listKey ? paged.page : 1;
-  const search = useTableSearch(filter, sort, page);
+  // An emptied box counts at once, so another database never starts with the search of the last one
+  const settled = useDebounced(typed.trim(), CATALOG_SEARCH_DELAY_MS);
+  const q = typed.trim() ? settled : '';
   const settling = typed.trim() !== q;
 
-  const { learn } = selection;
-  useEffect(() => {
-    if (search.data) learn(search.data.items.map((t) => ({ ...referenceOf(t), columnCount: t.columnCount })));
-  }, [search.data, learn]);
-
   // ------------------------------------------------------------ selecting
-  const [notice, setNotice] = useState<{ severity: 'info' | 'success' | 'warning' | 'error'; text: string; undo?: boolean } | null>(null);
-  const [resolving, setResolving] = useState(false);
-
+  const schemas = useSchemaChoice(selection, setNotice, nameOf);
   const toggle = (t: CatalogTable) => {
     const key = tableKey(referenceOf(t));
     if (selection.tables.has(key)) {
@@ -169,27 +216,8 @@ export function useTablePicker(initial: readonly TableReference[]) {
     const refused = selection.add([{ ...referenceOf(t), columnCount: t.columnCount }]);
     setNotice(refused ? { severity: 'warning', text: refused } : null);
   };
-  const selectAll = async () => {
-    if (!filter) return;
-    setResolving(true);
-    setNotice(null);
-    try {
-      const found = await resolveCatalogTables(filter);
-      const refused = selection.add(found.items);
-      const count = found.items.length;
-      const matching = `${count.toLocaleString('en-US')} matching ${count === 1 ? 'table is' : 'tables are'} selected`;
-      if (refused) setNotice({ severity: 'warning', text: refused });
-      else if (found.partial.length > 0)
-        setNotice({ severity: 'warning', text: `${matching}, but not every table could be read: ${partialNames(found.partial)}.` });
-      else setNotice({ severity: 'success', text: `${matching}.` });
-    } catch (err) {
-      setNotice({ severity: 'error', text: catalogErrorMessage(err) });
-    } finally {
-      setResolving(false);
-    }
-  };
-  const partialNames = (partial: CatalogPartial[]) => partial.map((p) => nameOf(p.connectionId)).join(', ');
   const clear = () => {
+    schemas.dropPending();
     selection.clear();
     setNotice({ severity: 'info', text: 'The selection is empty.', undo: true });
   };
@@ -212,11 +240,11 @@ export function useTablePicker(initial: readonly TableReference[]) {
   const dataImportId = selection.connectionIds.length === 1 ? imports.byConnection.get(firstId) : undefined;
 
   return {
-    tree, selection, visible, chipCounts, filterText, setFilterText, chip, setChip, typeLabelOf, connectionOf, nameOf,
-    needsTest, tests, test, canTest, addConnection, canAddConnection: hasPermission('connections:write'),
-    scope, setScope, typed, setTyped, q, type, setType, sort, setSort, page, setPage: (p: number) => setPaged({ key: listKey, page: p }),
-    searched, omitted: candidates.length - searched.length, prompt, search, settling,
-    notice, setNotice, resolving, toggle, selectAll, clear, undoClear,
+    tree, selection, typeLabelOf, connectionOf, nameOf,
+    needsTest, tests, test, canTest, canAddConnection: hasPermission('connections:write'),
+    place, opening, saved, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, dismissSaved: () => setSaved(null), hasOneDatabase,
+    typed, setTyped, q, settling,
+    notice, setNotice, toggle, schemas, clear, undoClear,
     unusable, canContinue, dataImportId,
   };
 }

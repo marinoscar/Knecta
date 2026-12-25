@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component } from '../openapi/response-schema';
+import { component, deprecated, pageOf } from '../openapi/response-schema';
 
 export const DeviceCodeSchema = component(
   'DeviceCode',
@@ -56,9 +56,8 @@ export const DeviceSessionSchema = component(
 export const DeviceSessionPageSchema = component(
   'DeviceSessionPage',
   z.object({
-    sessions: z.array(DeviceSessionSchema).describe('Array of device sessions'),
-    total: z.number().describe('Total count of sessions'),
-    page: z.number().describe('Current page number'),
-    limit: z.number().describe('Page size'),
+    ...pageOf(DeviceSessionSchema),
+    sessions: deprecated(z.array(DeviceSessionSchema), 'Use `items`.'),
+    limit: deprecated(z.number(), 'Use `pageSize`.'),
   }).describe('One page of device sessions.'),
 );

@@ -29,7 +29,7 @@ import {
 import { getConnection } from '../services/api';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
-import type { ConnectionInUseDetails, DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
+import type { ConnectionInUseDetails, DataConnection, DatabaseType } from '../types';
 import { ConnectionDialog } from '../components/connections/ConnectionDialog';
 import { ConnectionInUseDialog, connectionInUseDetails } from '../components/connections/ConnectionInUseDialog';
 import {
@@ -67,7 +67,6 @@ export default function ConnectionsPage() {
     isLoading,
     error,
     fetchConnections,
-    createConnection,
     updateConnection,
     deleteConnection,
     testConnection,
@@ -147,11 +146,6 @@ export default function ConnectionsPage() {
 
   const handleRowsPerPageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     fetchConnections({ ...currentParams(), page: 1, pageSize: parseInt(event.target.value, 10) });
-  };
-
-  const openNew = () => {
-    setEditingConnection(null);
-    setDialogOpen(true);
   };
 
   const openEdit = (connection: DataConnection) => {
@@ -329,7 +323,7 @@ export default function ConnectionsPage() {
       <PageHeader
         title="Database Connections"
         subtitle="Manage your database connection configurations"
-        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openNew, hidden: !canWrite }}
+        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
       />
 
       <Stack
@@ -373,7 +367,7 @@ export default function ConnectionsPage() {
           Icon={StorageIcon}
           title="No connections found"
           body="Connect a database or storage account to build semantic models and import data."
-          action={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openNew, hidden: !canWrite }}
+          action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
         />
       )}
 
@@ -443,13 +437,9 @@ export default function ConnectionsPage() {
           setEditingConnection(null);
         }}
         onSave={async (data) => {
-          if (editingConnection) {
-            await updateConnection(editingConnection.id, data);
-            setSnackbar({ open: true, message: 'Connection updated successfully', severity: 'success' });
-          } else {
-            await createConnection(data as CreateConnectionPayload);
-            setSnackbar({ open: true, message: 'Connection created successfully', severity: 'success' });
-          }
+          if (!editingConnection) return;
+          await updateConnection(editingConnection.id, data);
+          setSnackbar({ open: true, message: 'Connection updated successfully', severity: 'success' });
         }}
         onTestNew={testNewConnection}
         connection={editingConnection}

@@ -555,29 +555,26 @@ describe('DeviceAuthService', () => {
 
       const result = await service.getUserDeviceSessions('user-1', 1, 10);
 
-      expect(result).toEqual({
-        sessions: [
-          {
-            id: 'session-1',
-            userCode: 'ABCD-1234',
-            status: DeviceCodeStatus.approved,
-            clientInfo: { deviceName: 'Smart TV' },
-            createdAt: expect.any(String),
-            expiresAt: expect.any(String),
-          },
-          {
-            id: 'session-2',
-            userCode: 'EFGH-5678',
-            status: DeviceCodeStatus.approved,
-            clientInfo: { deviceName: 'Mobile App' },
-            createdAt: expect.any(String),
-            expiresAt: expect.any(String),
-          },
-        ],
-        total: 2,
-        page: 1,
-        limit: 10,
-      });
+      const items = [
+        {
+          id: 'session-1',
+          userCode: 'ABCD-1234',
+          status: DeviceCodeStatus.approved,
+          clientInfo: { deviceName: 'Smart TV' },
+          createdAt: expect.any(String),
+          expiresAt: expect.any(String),
+        },
+        {
+          id: 'session-2',
+          userCode: 'EFGH-5678',
+          status: DeviceCodeStatus.approved,
+          clientInfo: { deviceName: 'Mobile App' },
+          createdAt: expect.any(String),
+          expiresAt: expect.any(String),
+        },
+      ];
+      // `sessions` and `limit` are the older names of `items` and `pageSize`
+      expect(result).toEqual({ items, total: 2, page: 1, pageSize: 10, totalPages: 1, sessions: items, limit: 10 });
 
       expect(mockPrisma.deviceCode.findMany).toHaveBeenCalledWith({
         where: {

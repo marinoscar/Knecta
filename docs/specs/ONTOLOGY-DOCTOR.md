@@ -480,7 +480,7 @@ In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, 
 
 `GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` says whether the email channel of the deployment is enabled; when it is `false`, `emailEnabled` is stored and has no effect (section 11.3).
 
-`GET .../findings` answers `{ items, total, page, pageSize, counts, groups }`. `groups` holds only the concepts that the `items` of the page belong to (`concept: null` for the whole ontology), in the order of their worst finding. Each `count` covers all pages under the `severity`, `layer` and `acknowledged` filters (section 17 has the sizes).
+`GET .../findings` answers `{ items, total, page, pageSize, totalPages, counts, groups }`, and `GET .../runs` the first five. `groups` holds only the concepts that the `items` of the page belong to (`concept: null` for the whole ontology), in the order of their worst finding. Each `count` covers all pages under the `severity`, `layer` and `acknowledged` filters (section 17 has the sizes).
 
 `startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
 

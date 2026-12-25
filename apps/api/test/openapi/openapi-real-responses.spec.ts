@@ -1,7 +1,9 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
+import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
@@ -44,9 +46,9 @@ describe('Real responses match the API reference', () => {
     method: 'get' | 'post' | 'patch' | 'delete',
     path: string,
     status: number,
-    { params = {}, body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; body?: object; credential?: object } = {},
+    { params = {}, query = '', body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; query?: string; body?: object; credential?: object } = {},
   ) {
-    const url = path.replace(/\{(\w+)\}/g, (_, name) => params[name]);
+    const url = path.replace(/\{(\w+)\}/g, (_, name) => params[name]) + query;
     const response = await request(context.app.getHttpServer())[method](url).set(credential as any).send(body);
     expect({ status: response.status, body: response.status === status ? undefined : response.body }).toEqual({ status, body: undefined });
     expect(schemas.problems(method, path, status, response.status === 204 ? response.text : response.body)).toEqual([]);
@@ -83,6 +85,38 @@ describe('Real responses match the API reference', () => {
     it('unknown connection', async () => {
       db.dataConnection.findUnique.mockResolvedValue(null);
       await matches('get', '/api/connections/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('catalog', () => {
+    const PATH = '/api/catalog/connections/{id}/tree';
+    let discovery: DiscoveryService;
+
+    beforeEach(() => {
+      discovery = context.module.get(DiscoveryService, { strict: false });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'ventas', updatedAt: new Date() })]);
+      jest.spyOn(discovery, 'listDatabases').mockResolvedValue({ data: [{ name: 'inventario' }, { name: 'ventas' }] });
+      jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'ventas' }] });
+      jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: [] });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('databases, all of them or the saved one alone', async () => {
+      const all = await matches('get', PATH, 200, { params: { id: ID } });
+      expect(all.data).toEqual({ databases: [{ name: 'inventario' }, { name: 'ventas', default: true }], listing: { status: 'complete' } });
+
+      jest.spyOn(discovery, 'listDatabases').mockRejectedValue(new Error('permission denied'));
+      const refresh = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?refresh=true`).set(authHeader(admin.accessToken));
+      expect(refresh.body.data.listing).toEqual({ status: 'saved_only', reason: 'permission_denied' });
+      expect(schemas.problems('get', PATH, 200, refresh.body)).toEqual([]);
+    });
+
+    it('schemas of a database, and an unknown one', async () => {
+      for (const [name, status] of [['inventario', 200], ['nope', 404]] as const) {
+        const response = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?database=${name}`).set(authHeader(admin.accessToken));
+        expect(response.status).toBe(status);
+        expect(schemas.problems('get', PATH, status, response.body)).toEqual([]);
+      }
     });
   });
 
@@ -219,6 +253,132 @@ describe('Real responses match the API reference', () => {
     it('connected apps', async () => {
       db.oAuthGrant.findMany.mockResolvedValue([prismaRow('OAuthGrant', { userId: admin.id, client: prismaRow('OAuthClient') })]);
       expect((await matches('get', '/api/oauth/grants', 200)).data).toHaveLength(1);
+    });
+  });
+
+  // Five fields everywhere, next to the older names that installed clients read
+  describe('paged lists that also keep older fields', () => {
+    const paging = { total: 41, page: 2, pageSize: 20, totalPages: 3 };
+    const empty = { items: [], total: 0, page: 1, totalPages: 0 };
+    const query = '?page=2&pageSize=20';
+
+    it('files: `meta`, inside a body without the envelope `meta`', async () => {
+      db.storageObject.findMany.mockResolvedValue([prismaRow('StorageObject', { id: ID, uploadedById: admin.id })]);
+      db.storageObject.count.mockResolvedValue(41);
+      const body = await matches('get', '/api/storage/objects', 200, { query });
+      expect(Object.keys(body)).toEqual(['data']);
+      expect(body.data).toEqual({ ...paging, items: [expect.objectContaining({ id: ID })], meta: { page: 2, pageSize: 20, totalItems: 41, totalPages: 3 } });
+
+      db.storageObject.findMany.mockResolvedValue([]);
+      db.storageObject.count.mockResolvedValue(0);
+      const none = await matches('get', '/api/storage/objects', 200);
+      expect(none.data).toEqual({ ...empty, pageSize: 20, meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 } });
+    });
+
+    describe('device sessions: `sessions` and `limit`', () => {
+      const path = '/api/auth/device/sessions';
+      beforeEach(() => {
+        db.deviceCode.findMany.mockResolvedValue([{ ...prismaRow('DeviceCode', { id: ID, clientInfo: { deviceName: 'CLI' } }), refreshTokens: [] }]);
+        db.deviceCode.count.mockResolvedValue(41);
+      });
+
+      it.each([
+        ['', 1, 10, 5],
+        ['?page=2&pageSize=20', 2, 20, 3],
+        ['?page=2&limit=20', 2, 20, 3],
+        ['?limit=5&pageSize=20', 1, 20, 3],
+        ['?limit=5&pageSize=', 1, 5, 9],
+        ['?limit=500', 1, 500, 1],
+      ])('"%s"', async (asked, page, pageSize, totalPages) => {
+        const { data } = await matches('get', path, 200, { query: asked });
+        expect(data).toEqual({ items: [expect.objectContaining({ id: ID })], sessions: data.items, total: 41, page, pageSize, limit: pageSize, totalPages });
+        expect(db.deviceCode.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: (page - 1) * pageSize, take: pageSize }));
+      });
+
+      it('none', async () => {
+        db.deviceCode.findMany.mockResolvedValue([]);
+        db.deviceCode.count.mockResolvedValue(0);
+        expect((await matches('get', path, 200)).data).toEqual({ ...empty, sessions: [], pageSize: 10, limit: 10 });
+      });
+    });
+
+    describe('runs of every semantic model: `runs`', () => {
+      const path = '/api/semantic-models/runs';
+      beforeEach(() => {
+        db.semanticModelSource.findMany.mockResolvedValue([source()]);
+        db.dataConnection.findMany.mockResolvedValue([connection()]);
+        db.semanticModelRun.findMany.mockResolvedValue([prismaRow('SemanticModelRun', { id: ID, semanticModelId: ID, semanticModel: { id: ID, name: 'Sales' } })]);
+        db.semanticModelRun.count.mockResolvedValue(41);
+      });
+
+      it.each([
+        ['', 1, 20, 3],
+        ['?page=2&pageSize=20&status=failed', 2, 20, 3],
+        ['?page=&pageSize=&status=', 1, 20, 3],
+        ['?pageSize=500', 1, 500, 1],
+      ])('"%s"', async (asked, page, pageSize, totalPages) => {
+        const { data } = await matches('get', path, 200, { query: asked });
+        expect(data).toEqual({ items: [expect.objectContaining({ id: ID })], runs: data.items, total: 41, page, pageSize, totalPages });
+        const where = asked.includes('failed') ? { status: 'failed' } : {};
+        expect(db.semanticModelRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, skip: (page - 1) * pageSize, take: pageSize }));
+      });
+
+      it.each(['?page=0', '?page=x', '?pageSize=0', '?pageSize=-1', '?status=nothing'])('refuses "%s"', (asked) => matches('get', path, 400, { query: asked }));
+    });
+  });
+
+  describe('paged lists', () => {
+    it('check-ups of the Ontology Doctor', async () => {
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontologyDoctorRun.findMany.mockResolvedValue([]);
+      db.ontologyDoctorRun.count.mockResolvedValue(41);
+      const path = '/api/ontologies/{id}/doctor/runs';
+      expect((await matches('get', path, 200, { params: { id: ID } })).data).toEqual({ items: [], total: 41, page: 1, pageSize: 50, totalPages: 1 });
+      expect((await matches('get', path, 200, { params: { id: ID }, query: '?page=2&pageSize=20' })).data).toMatchObject({ page: 2, pageSize: 20, totalPages: 3 });
+    });
+
+    it('findings of a check-up', async () => {
+      db.ontologyDoctorRun.findFirst.mockResolvedValue(prismaRow('OntologyDoctorRun', { id: ID, ontologyId: ID, status: 'completed' }));
+      db.ontologyDoctorAcknowledgement.findMany.mockResolvedValue([]);
+      db.ontologyDoctorFinding.findMany.mockResolvedValue([]);
+      db.ontologyDoctorFinding.groupBy.mockResolvedValue([]);
+      db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql?.includes('AS total') ? [{ total: 41 }] : []));
+      const { data } = await matches('get', '/api/ontologies/{id}/doctor/runs/{runId}/findings', 200, { params: { id: ID, runId: ID }, query: '?page=2&pageSize=20' });
+      expect(data).toMatchObject({ items: [], total: 41, page: 2, pageSize: 20, totalPages: 3, groups: [] });
+    });
+
+    describe('tables read from the catalog', () => {
+      const names = ['a', 'b', 'c', 'd', 'e'];
+      beforeEach(() => {
+        const discovery = context.module.get(DiscoveryService, { strict: false });
+        jest.spyOn(discovery, 'supportsCatalog').mockResolvedValue(true);
+        jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'db' }] } as any);
+        jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: names.map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' })) } as any);
+      });
+      afterEach(() => jest.restoreAllMocks());
+
+      it('of all connections', async () => {
+        db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'db' })]);
+        const query = `?connectionIds=${ID}&database=db&page=2&pageSize=2`;
+        const { data } = await matches('get', '/api/catalog/tables', 200, { query });
+        expect(data).toMatchObject({ total: 5, page: 2, pageSize: 2, totalPages: 3, partial: [] });
+        expect(data.items.map((t: any) => t.name)).toEqual(['c', 'd']);
+      });
+
+      it('that are not in a semantic model', async () => {
+        const dataset = { name: 'a', source: 'db.public.a', primary_key: ['id'], fields: [] };
+        const stored = { ...model(), connectionId: ID, databaseName: 'db', model: { version: '0.1.1', semantic_model: [{ name: 'Sales', datasets: [dataset] }] } };
+        db.semanticModel.findUnique.mockResolvedValue(stored);
+        db.semanticModelSource.findMany.mockResolvedValue([{ ...source(), connectionId: ID, databaseName: 'db' }]);
+        db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'db' })]);
+        const path = '/api/semantic-models/{id}/tables/available';
+        const { data } = await matches('get', path, 200, { params: { id: ID }, query: '?page=2&pageSize=3' });
+        expect(data).toMatchObject({ total: 4, page: 2, pageSize: 3, totalPages: 2, schema: 'public' });
+        expect(data.items.map((t: any) => t.table)).toEqual(['e']);
+        jest.spyOn(context.module.get(DiscoveryService, { strict: false }), 'listSchemas').mockResolvedValue({ data: [] } as any);
+        const none = await matches('get', path, 200, { params: { id: ID } });
+        expect(none.data).toMatchObject({ schema: null, items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 });
+      });
     });
   });
 

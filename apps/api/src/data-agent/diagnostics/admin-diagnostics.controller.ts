@@ -1,11 +1,12 @@
 import { Readable } from 'stream';
-import { Controller, Get, Param, ParseUUIDPipe, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { AdminDiagnosticsService, ADMIN_DIAGNOSTICS_EXPORT_MAX } from './admin-diagnostics.service';
 import { DiagnosticsEnabledGuard } from './diagnostics-enabled.guard';

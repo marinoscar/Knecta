@@ -132,7 +132,7 @@ describe('Test Auth Integration', () => {
 
       // Verify redirect contains token
       expect(response.headers.location).toBeDefined();
-      expect(response.headers.location).toContain('/auth/callback?token=');
+      expect(response.headers.location).toContain('/auth/callback#token=');
       expect(response.headers.location).toContain('expiresIn=');
     });
 
@@ -187,7 +187,7 @@ describe('Test Auth Integration', () => {
         .send({ email: 'existing@example.com', role: 'viewer' })
         .expect(302);
 
-      expect(response.headers.location).toContain('/auth/callback?token=');
+      expect(response.headers.location).toContain('/auth/callback#token=');
     });
 
     it('should default to viewer role when not specified', async () => {
@@ -209,7 +209,7 @@ describe('Test Auth Integration', () => {
         .send({ email: 'default@example.com' })
         .expect(302);
 
-      expect(response.headers.location).toContain('/auth/callback?token=');
+      expect(response.headers.location).toContain('/auth/callback#token=');
     });
 
     it('should accept all valid roles (admin, contributor, viewer)', async () => {
@@ -238,7 +238,7 @@ describe('Test Auth Integration', () => {
           .send({ email: `${role}@example.com`, role })
           .expect(302);
 
-        expect(response.headers.location).toContain('/auth/callback?token=');
+        expect(response.headers.location).toContain('/auth/callback#token=');
       }
     });
 
