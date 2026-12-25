@@ -433,6 +433,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 | `dataAgent.activity.slowCallSeconds` | 30 (5-600) | Silence after which `llm_slow` is emitted, then again every period |
 | `dataAgent.activity.reasoningSummary.enabled` | false | Ask the provider for its reasoning summary: `llm_thinking` events and the trace's `reasoningSummary` ([LLM-PROVIDERS.md](LLM-PROVIDERS.md)) |
 | `dataAgent.llm.callTimeoutSeconds` | 120 (0 = none, else 10-1800) | Time limit of one model call; the last attempt past it fails the step (section 11) |
+| `dataAgent.llm.maxOutputTokens` | 16000 (0 = none, else 1000-128000) | Most output tokens of one model call, reasoning tokens included (section 11, "Output-token limit") |
 
 ---
 
@@ -869,6 +870,13 @@ Every Data Agent model call has a time limit, `dataAgent.llm.callTimeoutSeconds`
 
 A call made after a time-out in the same scope (the run, or the sub-question) fails at once, so a node's own error handling cannot hide it.
 
+### Output-token limit (DA6.1)
+
+Every Data Agent model call has a maximum number of output tokens, `dataAgent.llm.maxOutputTokens` (16,000; 0 = none; otherwise 1,000-128,000), sent with the request, so a reply that degenerates stops there and not at the provider's maximum. Reasoning tokens count as output tokens. The limit is the same for every phase of a run; what each provider is sent is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61).
+
+- **Recorded.** `outputLimitReached` (`apps/api/src/llm/output-limit.ts`) reads the reason the provider gives for the end of the reply. `DataAgentTracer` sets `outputLimit: true` on the collected trace of a cut reply. The mark is not on the stored trace row.
+- **Shown.** When the shown text of an answer (Explainer or Deep research report, a rewrite and outside context included) was cut, the message has the caveat "The answer was cut at the output limit." (`outputLimitCaveats`, `utils/result-caveats.ts`). A text replaced by the result rows does not.
+
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
 
 ### Message metadata
@@ -1031,7 +1039,7 @@ Phase events of a research sub-run (they carry `subQuestionId`) are not steps; e
 - **Deep research.** Entries with a `subQuestionId` group under their sub-question's row; the line reads "N sub-questions running · X of Y done · Q of M queries · $spent of $budget" (the budget only when the snapshot carries `budgetUsd`) and carries **Answer now**, which moved there from the findings card.
 - **Open or closed** is saved per person in user settings (`dataAgent.activityLogOpen`, default closed) through `useActivityLogPreference`, with a browser copy (`localStorage` `knecta.dataAgent.activityLogOpen`) when the save fails.
 - The Insights trace row shows a trace's `reasoningSummary` when the provider returned one.
-- **Administration.** Administration > Agent configuration has a **Live activity** section: "Show what the agent is doing" (`dataAgent.activity.enabled`), "Warn when a model call is slow after (s)" (`activity.slowCallSeconds`, 5-600), "Ask the model for a reasoning summary" (`activity.reasoningSummary.enabled`, default off) and "Model call time limit (s)" (`dataAgent.llm.callTimeoutSeconds`, 0 or 10-1800). It saves only `dataAgent.activity` and `dataAgent.llm`, which the API merges key by key.
+- **Administration.** Administration > Agent configuration has a **Live activity** section: "Show what the agent is doing" (`dataAgent.activity.enabled`), "Warn when a model call is slow after (s)" (`activity.slowCallSeconds`, 5-600), "Ask the model for a reasoning summary" (`activity.reasoningSummary.enabled`, default off), "Model call time limit (s)" (`dataAgent.llm.callTimeoutSeconds`, 0 or 10-1800) and "Maximum output tokens per model call" (`dataAgent.llm.maxOutputTokens`, 0 or 1,000-128,000). It saves only `dataAgent.activity` and `dataAgent.llm`, which the API merges key by key.
 - **`llm_field` summaries** follow `summarizeField` (API, `utils/activity.ts`): SQL fields and `query` give the query row (`{ lines }`), `queries` gives "2 queries · 31 lines", `steps` gives "Model planned the steps · 3 steps · names" from its nested `datasets`, dataset fields give "Model picked the data". `reconcileSql` has its own row. Decisions (`route`, `complexity`, `decision`, `shouldClarify: true`) and list counts (`{ count }`) fold into one row per model call ("Model decided · investigate further · +2 new sub-questions", "3 metrics · 2 filters"); a zero count, `shouldClarify: false`, `confidenceLevel` and `followUpOf` add nothing, so no row is empty.
 
 The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".

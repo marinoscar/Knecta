@@ -141,7 +141,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2] as any;
     expect(metadata.activity).toEqual(activity);
     // The clients get the time limit and no client retries; the tracer retries visibly
-    expect(llm.getPhaseModels).toHaveBeenCalledWith(undefined, undefined, { maxRetries: 0, timeoutMs: 120000 });
+    expect(llm.getPhaseModels).toHaveBeenCalledWith(undefined, undefined, { maxRetries: 0, timeoutMs: 120000, maxOutputTokens: 16000 });
   });
 
   it('with dataAgent.activity.enabled off emits no activity event and stores none', async () => {

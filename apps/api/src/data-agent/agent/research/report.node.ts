@@ -6,7 +6,7 @@ import type { AnswerCheckMetadata, CannotAnswerArtifact, StepResultData } from '
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
 import { extractTextContent } from '../utils/content-extractor';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
-import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result-caveats';
+import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT, outputLimitCaveats } from '../utils/result-caveats';
 import { extractTokenUsage } from '../utils/token-tracker';
 import type { ResearchBudget } from './budget';
 import { pickPrimaryFinding } from './corroborate';
@@ -525,6 +525,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
     if (head) emit({ type: 'message_chunk', content: head });
 
     let modelText: string | null = null;
+    // Of the call whose text is shown (DA6.1): the rows are never cut
+    let cutCaveats: string[] = [];
     try {
       const buffer = new SentenceBuffer((t) => place(t).text);
       const messages = messagesFor(false);
@@ -541,6 +543,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         recordCall(trace);
         addTokens(response);
         modelText = text;
+        cutCaveats = outputLimitCaveats(trace);
       } else {
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_report', purpose: 'research_report', structuredOutput: false },
@@ -550,6 +553,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         recordCall(trace);
         addTokens(response);
         modelText = extractTextContent(response?.content);
+        cutCaveats = outputLimitCaveats(trace);
       }
       const rest = buffer.flush();
       if (rest) emit({ type: 'message_chunk', content: rest });
@@ -584,6 +588,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
           recordCall(trace);
           addTokens(response);
           rewritten = extractTextContent(response?.content);
+          cutCaveats = outputLimitCaveats(trace);
         } catch {
           recordCall(null);
           rewritten = null;
@@ -623,6 +628,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       parts.push(unansweredSection(unanswered), assumptionsSection(assumptions));
       body = parts.join('\n\n');
       writer = 'rows';
+      cutCaveats = [];
     } else {
       body = ensureUnansweredSection(body, unanswered, stop);
       // Each finding's statement: its paragraph in "What we found", numbers already placed
@@ -671,6 +677,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         addTokens(response);
         // Braces removed: nothing in this section can look like a slot id
         outsideContext = extractTextContent(response?.content).replace(/[{}]/g, '').trim() || null;
+        if (outsideContext) cutCaveats = [...cutCaveats, ...outputLimitCaveats(trace)];
       } catch {
         recordCall(null);
         reportCaveats.push('Outside context could not be fetched.');
@@ -686,7 +693,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       ...(answerCheck ? { answerCheck } : {}),
       slots: slotsUsed,
       outsideContext,
-      caveats: dedupe([...caveats, ...reportCaveats]),
+      caveats: dedupe([...caveats, ...reportCaveats, ...cutCaveats]),
       cannotAnswer: null,
       stoppedBy,
     });

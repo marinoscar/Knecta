@@ -251,12 +251,18 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
+/** `semanticModel.llm` (#845): the most output tokens one model call may write (0 = no limit, else 1,000 to 128,000). */
+export interface SemanticModelLlmSettings {
+  maxOutputTokens: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
   [key: string]: unknown;
 }
 
@@ -271,9 +277,13 @@ export interface ActivitySettings {
   reasoningSummary: { enabled: boolean };
 }
 
-/** `dataAgent.llm`: the time limit of one model call (0 = no limit, else 10-1800 s). */
+/**
+ * `dataAgent.llm`: the limits of one model call: its time (0 = no limit, else
+ * 10-1800 s) and its output tokens (#845; 0 = no limit, else 1,000 to 128,000).
+ */
 export interface DataAgentLlmSettings {
   callTimeoutSeconds: number;
+  maxOutputTokens: number;
 }
 
 export interface DataAgentSystemSettings {
