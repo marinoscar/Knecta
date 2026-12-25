@@ -20,6 +20,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { callTimeoutSeconds: 120 },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -48,6 +49,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { callTimeoutSeconds: 120 },
     });
   });
 
@@ -65,6 +67,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
+      llm: { callTimeoutSeconds: 120 },
     });
   });
 
@@ -79,6 +82,15 @@ describe('semanticModel settings block (SMQ.6)', () => {
     // A patch of another sub-block does not bring the default back
     expect(mergeSemanticModelSettings(kept, semanticModelSettingsPatchSchema.parse({ domains: { max: 5 } })).traces).toEqual({ retentionDays: 0 });
     expect(semanticModelSettingsPatchSchema.parse({ traces: {} }).traces).toEqual({});
+  });
+
+  it('defaults, bounds and merges the time limit of a model call (#828): 0, or 10 to 1800 seconds', () => {
+    for (const [callTimeoutSeconds, ok] of [[0, true], [10, true], [1800, true], [1, false], [9, false], [1801, false], [10.5, false]] as const) {
+      expect(semanticModelSettingsSchema.safeParse({ llm: { callTimeoutSeconds } }).success).toBe(ok);
+      expect(semanticModelSettingsPatchSchema.safeParse({ llm: { callTimeoutSeconds } }).success).toBe(ok);
+    }
+    const off = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), semanticModelSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }));
+    expect(mergeSemanticModelSettings(off, semanticModelSettingsPatchSchema.parse({ llm: {}, domains: { max: 5 } })).llm).toEqual({ callTimeoutSeconds: 0 });
   });
 
   it('switches the relationship proof (SMQ.7): default on, patchable', () => {

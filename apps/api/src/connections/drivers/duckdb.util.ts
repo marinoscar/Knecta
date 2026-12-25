@@ -1,5 +1,6 @@
 import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
 import { DuckDBProcess } from './duckdb-process';
+import { onBudgetEnd, throwIfBudgetEnded } from '../../common/request-budget';
 import { OWN_CATALOG, type ParseTree } from './reserved-lake-names';
 
 // duckdb is intentionally NOT imported at the top level.
@@ -279,8 +280,11 @@ export class DuckDBSession {
   }
 
   private static async open(place: DuckDBSessionPlace = {}): Promise<DuckDBSession> {
+    throwIfBudgetEnded();
     const session = place.killable ? await DuckDBSession.inOwnProcess() : DuckDBSession.inApi();
     try {
+      // The request ran out of time: ending the process stops the statement (#828)
+      if (place.killable) onBudgetEnd(() => void session.close().catch(() => undefined));
       await session.applyLimits();
     } catch (error) {
       await session.close();

@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { getDiscoveryDriver } from '../drivers';
+import { onBudgetEnd, outsideRequestBudget, requestBudgetSignal } from '../../common/request-budget';
 import type { ConnectionParams, SessionOptions, WarehouseSession } from '../drivers';
 
 /**
@@ -147,7 +148,9 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
   /**
    * Runs `fn` with a pooled session for the target and returns its value
    * with how the session was obtained. The session goes back to the pool
-   * afterwards, also when `fn` throws.
+   * afterwards, also when `fn` throws. When the budget of the request ends
+   * first (#828), its statement is cancelled and the session is closed, never
+   * reused: a statement nobody waits for may still run in it.
    */
   async withSession<T>(
     target: PoolTarget,
@@ -155,7 +158,18 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
   ): Promise<{ value: T } & PoolLeaseInfo> {
     const key = this.keyOf(target);
     const lease = await this.acquire(key, target);
+    const ended = requestBudgetSignal();
+    if (ended?.aborted) {
+      // It ended while the session was opened or checked: the session is as good as before
+      this.release(key, lease.session, false);
+      throw ended.reason;
+    }
     let failed = false;
+    let abandoned = false;
+    const keep = onBudgetEnd(() => {
+      abandoned = true;
+      this.abandon(key, lease.session);
+    });
     try {
       const value = await fn(lease.session);
       return { value, reused: lease.reused, connectMs: lease.connectMs };
@@ -163,7 +177,8 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
       failed = true;
       throw error;
     } finally {
-      this.release(key, lease.session, failed);
+      keep?.();
+      if (!abandoned) this.release(key, lease.session, failed);
     }
   }
 
@@ -266,6 +281,12 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
     const deadline = Date.now() + (lane?.acquireTimeoutMs ?? this.options.acquireTimeoutMs);
     for (;;) {
       const pool = this.poolFor(key, target);
+      const ended = requestBudgetSignal();
+      if (ended?.aborted) {
+        this.wakeOne(pool); // the free session this caller was woken for goes to the next one
+        this.dropIfEmpty(key, pool);
+        throw ended.reason;
+      }
 
       // 1. Reuse the most recently used idle session, checking it first.
       while (pool.idle.length > 0) {
@@ -298,7 +319,8 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
         const start = Date.now();
         let session: WarehouseSession;
         try {
-          session = await this.openSession(target);
+          // The session outlives the request that needs it first
+          session = await outsideRequestBudget(() => this.openSession(target));
         } catch (error) {
           pool.opening--;
           this.wakeOne(pool);
@@ -328,11 +350,17 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
           pool.waiters = pool.waiters.filter((w) => w !== wake);
           resolve();
         }, remaining);
+        let keep: (() => void) | undefined;
         const wake = () => {
           clearTimeout(timer);
+          keep?.();
           resolve();
         };
         pool.waiters.push(wake);
+        keep = onBudgetEnd(() => {
+          pool.waiters = pool.waiters.filter((w) => w !== wake);
+          wake();
+        });
       });
     }
   }
@@ -351,6 +379,16 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
       owner.idle.push({ session, lastUsed: Date.now(), suspect: failed });
     }
     this.wakeOne(owner);
+  }
+
+  /** Stops the statement of a leased session and closes it; its place in the pool is free at once. */
+  private abandon(key: string, session: WarehouseSession): void {
+    const owner = this.findOwner(session);
+    void (session.cancel ? session.cancel() : session.close()).catch(() => undefined);
+    if (!owner) return; // evicted while in use
+    owner.inUse.delete(session);
+    this.wakeOne(owner);
+    this.dropIfEmpty(key, owner);
   }
 
   private findOwner(session: WarehouseSession): KeyPool | undefined {

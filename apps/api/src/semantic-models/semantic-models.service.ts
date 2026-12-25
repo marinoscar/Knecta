@@ -57,6 +57,7 @@ import {
   sourcesOfSelection,
   StoredRun,
 } from './sources/run-selection';
+import { commitWithinBudget } from '../common/request-budget';
 
 /** Every column of a run but its context parts: they can be megabytes, and no list shows them. */
 const RUN_LIST_SELECT = Object.fromEntries(
@@ -338,7 +339,7 @@ export class SemanticModelsService {
     const include = MODEL_INCLUDE;
     const model =
       data.model === undefined
-        ? await this.prisma.semanticModel.update({ where: { id }, data, include })
+        ? await commitWithinBudget(() => this.prisma.semanticModel.update({ where: { id }, data, include }))
         : await runBulkTransaction(this.prisma, async (tx) => {
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({

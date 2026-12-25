@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JobStartedBySchema } from '../common/jobs/job-progress.responses';
+import { JobProgressSchema, JobStartedBySchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
 
@@ -158,7 +158,8 @@ export const ValueIndexStatusSchema = component(
       fieldsDone: z.number(),
       fieldsTotal: z.number(),
       startedAt: z.string(),
-    }).nullable().describe('Progress of the running build.'),
+    }).nullable().describe('Progress of the running refresh, whose total is 0 until the fields are counted; `refresh` has the same and its outcome.'),
+    refresh: JobProgressSchema.nullable().describe('The last refresh, running or ended (completed, failed or cancelled), whichever API process runs it; null when there was none. Its kind is value_refresh, with one step, index_fields, counted in fields. errorCode of a failed one: interrupted, model_source_missing or internal.'),
     lastRefreshedAt: z.string().nullable(),
     fieldsIndexed: z.number(),
     fieldsSkipped: z.number(),
@@ -170,7 +171,7 @@ export const ValueIndexStatusSchema = component(
       distinctCount: z.number().nullable(),
       reasonSkipped: z.string().nullable(),
       refreshedAt: z.string(),
-    })).describe("The last build's outcome per field."),
+    })).describe("The last refresh's outcome per field."),
   }).describe("`GET /api/ontologies/:id/values`: the index's state, never its values."),
 );
 

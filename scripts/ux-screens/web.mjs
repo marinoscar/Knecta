@@ -1156,6 +1156,18 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+// #825: a refresh of the value index of o-1, running or failed. Counts and codes only, as the API returns.
+const valueRefresh = (over, state, done) => ({
+  kind: 'value_refresh', status: 'running', percent: 15, stepIndex: 1, stepCount: 1, startedAt: ago(1), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: false, canRetry: false, ...over,
+  steps: [{ key: 'index_fields', state, done, total: 20, errorCode: over.errorCode ?? null }],
+});
+const VALUE_REFRESHES = {
+  running: valueRefresh({}, 'running', 3),
+  failed: valueRefresh({ status: 'failed', percent: 45, finishedAt: ago(1), errorCode: 'interrupted', canRetry: true }, 'failed', 9),
+};
+const valuesRespond = (refresh) => (method, path) => (method === 'GET' && /\/ontologies\/o-1\/values$/.test(path.split('?')[0])
+  ? { ontologyId: 'o-1', enabled: true, state: refresh.status === 'running' ? 'running' : 'idle', progress: null, refresh, lastRefreshedAt: ago(60 * 5), fieldsIndexed: 18, fieldsSkipped: 24, valuesStored: 642, fields: [] }
+  : undefined);
 /** The first read answers and the next ones fail, until the page says so; the count starts again for the next picture. */
 let lostBuildReads = 0;
 const BUILD_CONNECTION_LOST = {
@@ -3031,6 +3043,9 @@ const SHOTS = [
   { name: 'ontology-build-failed-old', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: buildRespond('o-b5', { build: null, errorMessage: 'Creation was interrupted by an API restart. Try the build again.' }) },
   { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.noSearch }) },
   { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
+  // #825: the refresh of the value index in the page's header.
+  { name: 'ontology-values-running', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.running) },
+  { name: 'ontology-values-failed', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.failed) },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },

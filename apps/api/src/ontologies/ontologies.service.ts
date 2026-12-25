@@ -407,8 +407,8 @@ export class OntologiesService {
       },
     );
 
-    // Value index (DA2.14): built in the background, never fails the ontology
-    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
+    // Value index (DA2.14): a background job of its own, never fails the ontology
+    if (ontology.status === 'ready') await this.valueIndexService?.scheduleRefresh(id);
 
     return businessSeed
       ? { ...this.mapOntology(ontology), businessSeed }
@@ -781,9 +781,9 @@ export class OntologiesService {
     });
     if (ontology.build.kind === 'retry') await this.auditRetry(id, userId, 'load_graph', ontology.build);
 
-    // Value index (DA2.14): rebuilt in the background, never fails the ontology
+    // Value index (DA2.14): a background job of its own, never fails the ontology
     if (ontology.status === 'ready') {
-      void this.valueIndexService?.scheduleRefresh(id);
+      await this.valueIndexService?.scheduleRefresh(id);
       announceRebuild(this.events, id, userId);
     }
     return ontology;

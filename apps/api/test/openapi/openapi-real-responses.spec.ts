@@ -155,6 +155,47 @@ describe('Real responses match the API reference', () => {
       expect([deleting.deletion.canRetry, deleting.build.canRetry]).toEqual([true, false]);
     });
 
+    describe('value index', () => {
+      const path = '/api/ontologies/{id}/values';
+      const refresh = (status: string, state: string, errorCode: string | null = null) =>
+        heldRow('OntologyValueRefresh', {
+          ontologyId: ID,
+          status,
+          steps: [{ key: 'index_fields', state, done: 3, total: 20, errorCode }],
+          errorCode,
+          finishedAt: status === 'running' ? null : new Date(),
+          startedByUser: starter,
+        });
+
+      beforeEach(() => {
+        db.ontology.findUnique.mockResolvedValue(ontology());
+        db.ontologyFieldValueStat.findMany.mockResolvedValue([prismaRow('OntologyFieldValueStat', { datasetName: 'customers', fieldName: 'state', indexed: true, distinctCount: 50 })]);
+        db.ontologyFieldValue.count.mockResolvedValue(50);
+      });
+
+      it('status: never refreshed, refreshing and failed', async () => {
+        const get = async () => (await matches('get', path, 200, { params: { id: ID } })).data;
+        db.ontologyValueRefresh.findUnique.mockResolvedValue(null);
+        expect(await get()).toMatchObject({ state: 'idle', progress: null, refresh: null });
+        db.ontologyValueRefresh.findUnique.mockResolvedValue(refresh('running', 'running'));
+        expect(await get()).toMatchObject({ state: 'running', progress: { fieldsDone: 3 }, refresh: { startedBy: { name: 'Lucía Herrera' } } });
+        db.ontologyValueRefresh.findUnique.mockResolvedValue(refresh('failed', 'failed', 'interrupted'));
+        expect(await get()).toMatchObject({ state: 'idle', progress: null, refresh: { errorCode: 'interrupted', canRetry: true } });
+      });
+
+      it('refresh, and a second one', async () => {
+        const start = (status: number) => matches('post', `${path}/refresh`, status, { params: { id: ID } });
+        db.$transaction.mockImplementation((work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
+        db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+        db.ontologyValueRefresh.findUnique.mockResolvedValue(refresh('running', 'running'));
+        db.ontologyValueRefresh.updateMany.mockResolvedValue({ count: 1 });
+        expect((await start(202)).data.refresh.status).toBe('running');
+        db.ontologyValueRefresh.updateMany.mockResolvedValue({ count: 0 });
+        db.ontologyValueRefresh.createMany.mockResolvedValue({ count: 0 });
+        expect((await start(409)).code).toBe('VALUE_INDEX_REFRESHING');
+      });
+    });
+
     it('unknown ontology', async () => {
       db.ontology.findUnique.mockResolvedValue(null);
       db.ontology.findFirst.mockResolvedValue(null);

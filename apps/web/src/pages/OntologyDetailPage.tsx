@@ -251,6 +251,8 @@ export default function OntologyDetailPage() {
   // A build started here: show its card, also from far down a tab.
   const buildCardRef = useRef<HTMLDivElement>(null);
   const [buildsStarted, setBuildsStarted] = useState(0);
+  /** Raised when the Doctor starts a refresh of the stored values. */
+  const [valuesReloadKey, setValuesReloadKey] = useState(0);
   useEffect(() => {
     if (buildsStarted > 0) buildCardRef.current?.focus();
   }, [buildsStarted]);
@@ -549,7 +551,7 @@ export default function OntologyDetailPage() {
             <ValueIndexStatus
               ontologyId={ontology.id}
               canRefresh={canWrite}
-              reloadKey={ontology.updatedAt}
+              reloadKey={`${ontology.updatedAt}:${valuesReloadKey}`}
               connectionOf={connections.connectionOf}
               onConnectionsNeeded={connections.load}
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
@@ -676,6 +678,7 @@ export default function OntologyDetailPage() {
           hasPermission={hasPermission}
           onRebuild={() => void handleRebuild()}
           rebuilding={rebuilding || buildRunning}
+          onValuesRefreshing={() => setValuesReloadKey((k) => k + 1)}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}

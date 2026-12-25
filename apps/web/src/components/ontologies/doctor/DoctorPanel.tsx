@@ -17,6 +17,7 @@ import { Alert, Box, LinearProgress, Typography } from '@mui/material';
 import { MonitorHeartOutlined as DoctorIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { refreshOntologyValueIndex } from '../../../services/api';
+import { hasErrorCode } from '../../../services/errorCodes';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import { useModelSources } from '../../../hooks/useModelSources';
@@ -50,6 +51,8 @@ export interface DoctorPanelProps {
   /** The page's own rebuild, with its confirmation. */
   onRebuild: () => void;
   rebuilding: boolean;
+  /** A refresh of the stored values started here, or was found running: the page shows it. */
+  onValuesRefreshing?: () => void;
   onNotify: (message: string, severity: 'success' | 'error') => void;
 }
 
@@ -160,7 +163,7 @@ function Diagnosis({
 
 const countsTotal = (counts: DoctorCounts) => DOCTOR_SEVERITIES.reduce((sum, s) => sum + counts[s], 0);
 
-export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onNotify }: DoctorPanelProps) {
+export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onValuesRefreshing, onNotify }: DoctorPanelProps) {
   const [params] = useSearchParams();
   const view = parseDoctorView(params.get('view'));
   const findingId = params.get('finding');
@@ -192,8 +195,12 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
     try {
       await refreshOntologyValueIndex(ontologyId);
       onNotify('The stored values are being refreshed', 'success');
+      onValuesRefreshing?.();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to refresh the values', 'error');
+      if (hasErrorCode(err, 'VALUE_INDEX_REFRESHING')) {
+        onNotify('The stored values are already being refreshed', 'success');
+        onValuesRefreshing?.();
+      } else onNotify(err instanceof Error ? err.message : 'Failed to refresh the values', 'error');
     } finally {
       setRefreshingValues(false);
     }

@@ -21,8 +21,6 @@ const TO_MIGRATE: Record<string, { starts: number; issue: number }> = {
   'benchmarks/public-packs/public-pack.service.ts': { starts: 1, issue: 829 },
   'benchmarks/runner/benchmarks.service.ts': { starts: 1, issue: 829 },
   'benchmarks/suites/suite-install.service.ts': { starts: 1, issue: 829 },
-  'ontologies/ontologies.service.ts': { starts: 2, issue: 825 },
-  'ontologies/value-index/value-index.service.ts': { starts: 1, issue: 825 },
 };
 
 /** Promises nobody waits for that are no job: at most this many in a file. */

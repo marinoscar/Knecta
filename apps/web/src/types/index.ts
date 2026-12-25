@@ -1,6 +1,7 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
 import type { ContextPartInput } from '../services/semanticModelSuggestions';
+import type { JobProgressView } from './jobProgress';
 
 export interface Role {
   name: string;
@@ -251,12 +252,18 @@ export interface SemanticModelTracesSettings {
   retentionDays: number;
 }
 
+/** `semanticModel.llm` (#828): the time limit of one model call of a suggestion or draft (0 = no limit, else 10-1800 s). */
+export interface SemanticModelLlmSettings {
+  callTimeoutSeconds: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  llm?: SemanticModelLlmSettings;
   [key: string]: unknown;
 }
 
@@ -864,8 +871,8 @@ export type VerifiedQueryValidation =
 export interface OntologyValueIndexStatus {
   ontologyId: string;
   enabled: boolean;
-  state: 'idle' | 'running';
-  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  /** The last refresh, running or ended (#825); null when there was none. One step, counted in fields. */
+  refresh: JobProgressView | null;
   lastRefreshedAt: string | null;
   fieldsIndexed: number;
   fieldsSkipped: number;
