@@ -2,7 +2,7 @@ import * as yaml from 'js-yaml';
 import { buildOsiModel } from '../../../../benchmarks/packs/knecta-fixture/osi-model';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../../common/schemas/settings.schema';
 import type { Evidence } from '../../evidence/types';
-import { buildFollowUps, MAX_FOLLOW_UPS, previousPeriod } from '../follow-ups';
+import { buildFollowUps, latestFullPeriod, MAX_FOLLOW_UPS, previousPeriod } from '../follow-ups';
 
 /**
  * Follow-up questions (DA4.22, #356) on the benchmark fixture ontology: the
@@ -173,4 +173,38 @@ describe('previousPeriod (DA4.22)', () => {
       expect(previousPeriod(window as string | null)).toBeNull();
     },
   );
+});
+
+describe('no data for the period (#855)', () => {
+  const none = (from: string | null, to: string | null, max: string | null, min: string | null = '2023-01-02') => ({
+    overlap: 'none' as const,
+    filters: [{ dataset: 'orders', field: 'order_date', requested: { from, to }, covered: { min, max }, overlap: 'none' as const }],
+  });
+
+  it.each([
+    ['a quarter', '2026-07-01', '2026-09-30', '2026-05-31', 'Q1 2026'],
+    ['a quarter the data just completes', '2026-07-01', '2026-09-30', '2026-06-30', 'Q2 2026'],
+    ['a month', '2026-09-01', '2026-09-30', '2026-05-30', 'April 2026'],
+    ['a year', '2026-01-01', '2026-12-31', '2025-12-31', '2025'],
+    ['twelve whole months', '2025-10-01', '2026-09-30', '2025-05-31', '2024-06-01 to 2025-05-31'],
+    ['thirty days', '2026-09-09', '2026-10-08', '2026-05-31', '2026-05-02 to 2026-05-31'],
+    ['one day', '2026-10-07', '2026-10-07', '2026-05-31', '2026-05-31'],
+    ['dates beyond today', '2027-01-01', '2027-01-31', '2028-01-01', 'September 2026'],
+  ])('the latest full period for %s', (_name, from, to, max, expected) => {
+    expect(latestFullPeriod(none(from, to, max), '2026-10-08')).toBe(expected);
+  });
+
+  it('none when an end is not known, or the data starts later', () => {
+    expect(latestFullPeriod(none('2026-07-01', '2026-09-30', null), '2026-10-08')).toBeNull();
+    expect(latestFullPeriod(none(null, '2020-12-31', '2026-05-31'), '2026-10-08')).toBeNull();
+    expect(latestFullPeriod(none('2026-07-01', '2026-09-30', '2026-05-31', '2026-02-01'), '2026-10-08')).toBeNull();
+    expect(latestFullPeriod(null, '2026-10-08')).toBeNull();
+  });
+
+  it('is the only follow-up, also for a measure that is no metric', () => {
+    const input = { packDatasets, resultData, today: '2026-10-08', periodCoverage: none('2026-07-01', '2026-09-30', '2026-05-31') };
+    const expected = [{ text: 'Show the same for Q1 2026', kind: 'compare' }];
+    expect(buildFollowUps({ ...input, evidence: evidence() })).toEqual(expected);
+    expect(buildFollowUps({ ...input, evidence: evidence({ metrics: [] }) })).toEqual(expected);
+  });
 });

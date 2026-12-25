@@ -266,6 +266,7 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
       // Empty-result probe (DA3.2, #169)
       ...guards.emptyResultProbe,
       denyPatterns: deps.valueIndexDenyPatterns ?? DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+      periodCoverage: guards.periodCoverage?.enabled ?? true,
     };
     // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
     const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;

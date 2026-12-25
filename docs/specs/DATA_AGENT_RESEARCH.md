@@ -444,6 +444,10 @@ A column key is the column name in lower case with other characters as `_` (a du
 
 **`responsePreview` is not answer text.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids. #348 leaves the event as it is; a client shows the `message_chunk`, `text` and `report` events as the answer, never `responsePreview`.
 
+### Periods without data (#855)
+
+The scope prompts hold today's date, so a sub-question's period is counted from today. Each sub-run checks the period of its queries as in Standard mode. A sub-question whose period has no data, or only a part, carries the sentence as a caveat of its finding; its status does not change, because the query ran and the result is what the data has. When every answered sub-question has nothing for its period, the report starts with "There is no data for ... The data for ... covers ...", written in code, also when the rows writer wrote the report. A result joined from other findings is judged by those findings. The run suggests no other period.
+
 ### Several connections (#649)
 
 A model with several connections is answered in Deep research too. The rules of [DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections) apply inside each sub-run: split by code, one validated read-only query per connection, a combine step only on the keys of a declared usable relationship, and `intermediateRowCap` for each input. There is **no split into one sub-question per connection**: a sub-question that needs two connections reads both and joins them inside its own sub-run.
@@ -856,6 +860,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
 | `dataAgent.guards.sourceChanges.enabled`, `.maxAgeHours` | boolean, integer | `false`, 48 | 1 to 720 | A sub-question that needs an element the Ontology Doctor reports as broken ends `not_answerable` with reason `source_changed` ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166)); the diagnosis is read once per run and the outcome is at `metadata.guards.sourceChanges` |
 | `dataAgent.guards.datasetsOnly.enabled` | boolean | `true` | | The SQL of every sub-question and of corroboration reads the datasets of the model only ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)); one outcome per run at `metadata.guards.datasetsOnly` |
+| `dataAgent.guards.periodCoverage.enabled` | boolean | `true` | | The period of every sub-question's queries is compared with the dates the data has ([DATA_AGENT.md](DATA_AGENT.md#period-coverage-855)); one outcome per run at `metadata.periodCoverage`, each filter with its `subQuestionId` |
 
 Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 

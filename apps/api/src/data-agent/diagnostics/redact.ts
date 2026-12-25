@@ -47,7 +47,7 @@ import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CO
  *    reply the call's `structure` (lengths, roles and fixed template text,
  *    `call-structure.ts`). Both are written from closed sets in code.
  * 5. Left out: the feedback comment, the note of an answer review, reasoning
- *    summaries, filter literals.
+ *    summaries, filter literals, the dates of the period coverage.
  *
  * `sensitiveValues: null` means the value list could not be loaded: no free
  * text can be cleaned, so every free text is replaced by a marker.
@@ -414,6 +414,12 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'combine_failed',
   // A query dataset the statement names cannot be read (#674)
   'dataset_query_refused',
+  // Period coverage (#855): why a period could not be checked
+  'not_evaluated',
+  'range_unknown',
+  'range_outdated',
+  'implausible_range',
+  'empty_period',
   // Source changes guard (OD.17): why the check did not run
   'no_diagnosis',
   'diagnosis_too_old',
@@ -1290,6 +1296,15 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         metricConformance: bundle.checks.guards.metricConformance
           ? { ...bundle.checks.guards.metricConformance, reason: r.derivedOrError(bundle.checks.guards.metricConformance.reason) }
           : null,
+        // The dates the data covers are values, and those asked for can be written from them (#855)
+        ...(bundle.checks.guards.periodCoverage
+          ? {
+              periodCoverage: {
+                ...bundle.checks.guards.periodCoverage,
+                filters: bundle.checks.guards.periodCoverage.filters.map((f) => ({ ...f, requested: r.omit(f.requested), covered: r.omit(f.covered) })),
+              },
+            }
+          : {}),
         fanOut: bundle.checks.guards.fanOut.map((f) => ({ ...f, reasons: f.reasons.map(derivedText) })),
       },
       evidence: bundle.checks.evidence

@@ -35,6 +35,7 @@ import { runValidatedQuery } from '../../data-agent/agent/utils/validated-query'
 import type { EmitFn } from '../../data-agent/agent/graph';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { buildControlPrompt, buildControlRepairPrompt, parseControlReply } from './control-prompt';
+import { utcDay } from '../../data-agent/agent/prompts/output-rules.prompt';
 
 /** The model settings the control arm uses: the arm's `sql` phase (code generation). */
 export const CONTROL_MODEL_PHASE = 'sql' as const;
@@ -121,7 +122,8 @@ export class ControlArmService {
     };
 
     // ── The one model call ──
-    const prompt = buildControlPrompt({ databaseType, schemaDump });
+    const today = utcDay();
+    const prompt = buildControlPrompt({ databaseType, schemaDump, today });
     const messages = [new SystemMessage(prompt.system), new HumanMessage(input.question)];
     let replyText: string;
     try {
@@ -167,7 +169,7 @@ export class ControlArmService {
       onValidationError: (error) =>
         emit({ type: 'tool_error', phase: 'control', stepId: 1, name: 'query_database', error }),
       repair: async (failedSql, error) => {
-        const repairPrompt = buildControlRepairPrompt({ databaseType, schemaDump, sql: failedSql, error });
+        const repairPrompt = buildControlRepairPrompt({ databaseType, schemaDump, today, sql: failedSql, error });
         const repairMessages = [new SystemMessage(repairPrompt.system), new HumanMessage(input.question)];
         const { trace } = await tracer.trace(
           { phase: 'control', purpose: 'control_sql_repair', structuredOutput: false },
