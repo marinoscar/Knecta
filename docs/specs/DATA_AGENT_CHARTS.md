@@ -80,13 +80,14 @@ The Data Agent Interactive Charts feature extends the Data Agent with native vis
   title: string, xAxisLabel?: string | null, yAxisLabel?: string | null, layout?: 'vertical' | 'horizontal' | null }
 ```
 
+- A `series` that is only placeholder text ("NULL", "", "n/a") and names no expected or result column is read as no series, before validation. A placeholder in `x` or `y` still makes the intent unusable.
 - Every column named must be one of the query's `expectedColumns` (case-insensitive); otherwise the intent is ignored and the fallback is used.
 - The Planner's `chartType` is the request: the built chart uses `step.chartType` as its type, with the intent's columns.
 - The intent holds no data values.
 
 ### `buildChartSpec(intent, columns, rows)`
 
-A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok: false, error }`. It produces the existing `ChartSpec` shape, so `ChartRenderer.tsx` is unchanged.
+A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok: false, error, cause? }` (`error` is technical; `cause` picks the sentence a person reads). It produces the existing `ChartSpec` shape, so `ChartRenderer.tsx` is unchanged.
 
 - **Input:** the full capped result (`executeQuery(..., 500)`), not the 100-row text table.
 - **bar / line:** categories from `x`; one series per `y` column, or one series per distinct value of `series` (pivot; at most 10 series, the largest kept; a missing combination is 0 and noted). Repeated categories are added together (noted).
@@ -105,15 +106,24 @@ When a chart was requested but the intent is absent, invalid or cannot be built,
 1. A requested scatter with two numeric columns → scatter.
 2. The first time-like column (dates, ISO strings, or an integer column named like `year`/`order_month`) with numeric columns → line (pivoted by the single text column if there is exactly one).
 3. Exactly one text column with numeric columns → bar (or pie when pie was requested).
-4. Otherwise no chart.
+4. A requested bar or pie whose step groups by one whole-number column (`groupByColumns`) takes that identifier as the category, drawn as a label and never as a measure.
+5. Otherwise no chart.
 
 ### Caveats, not failures
 
 Chart problems never set `StepResult.error` (which would feed the verifier as a failed step). They go to `StepResult.chartCaveats: string[]`, which the Explainer adds to the answer's caveats:
 
-- `Chart columns chosen automatically (<reason>)` when the SQL Builder's intent was unusable but the fallback worked;
-- `Chart not shown: <reason>` when no chart could be built;
+- `The columns of the chart were chosen automatically, so check that it shows what you asked for.` when the SQL Builder's intent was unusable but the fallback worked;
+- `No chart is shown: <why>.` when no chart could be built, where `<why>` is one of:
+  - `the result has no columns that suit one`
+  - `there is no result to draw one from`
+  - `the query returned no rows`
+  - `the result has no values to draw`
+  - `a pie chart needs values above zero, and the result has none`
+  - `it could not be drawn`
 - the builder's notes (categories cut, slices grouped, rows with nulls left out).
+
+The technical reason is not shown to the reader: it goes to the `tool_error` event and the `create_chart` entry of `toolCalls` (`args.reason` when there is no chart, `args.columnsChosenBecause` when the columns were chosen in code).
 
 ### Switching the chart type (DA4.21)
 
