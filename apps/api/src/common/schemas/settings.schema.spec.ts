@@ -71,8 +71,9 @@ describe('mcp settings schema', () => {
 });
 
 const guards = {
-  conceptCoverage: { enabled: true },
+  conceptCoverage: { enabled: true, lookAgain: { enabled: true } },
   ambiguousDate: { enabled: true },
+  competingMeasures: { enabled: false },
   emptyResultProbe: { enabled: true, maxFilters: 4 },
   requirementsCheck: { enabled: false },
   answerNumbers: { enabled: false },

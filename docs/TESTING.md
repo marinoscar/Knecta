@@ -934,7 +934,8 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Answer numbers (DA3.4) | `utils/answer-numbers.ts`: cited and supported numbers, rewrite and fallback |
 | Name suggestions (DA3.5) | `utils/name-suggestions.ts`: error parsing per dialect, ranking |
 | Information route (DA3.6) | `utils/information.ts`: prompt, empty pack, routing off and on |
-| Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
+| Ambiguous date (#147, #853) | candidate dates, join alternatives, resolution order, round limit; the check on the Planner's plan |
+| Competing measures (#853) | `utils/competing-measures.ts`: candidates, what chooses between them, the question, round limit; the graph with the switch on and off |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
 

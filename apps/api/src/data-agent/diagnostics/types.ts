@@ -74,6 +74,7 @@ export interface DiagnosticSignal {
 export const DIAGNOSTIC_GUARD_NAMES = [
   'conceptCoverage',
   'ambiguousDate',
+  'competingMeasures',
   'emptyResultProbe',
   'periodCoverage',
   'requirementsCheck',

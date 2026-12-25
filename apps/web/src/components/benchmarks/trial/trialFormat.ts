@@ -60,6 +60,7 @@ export function rowsText(n: unknown): string | null {
 const GUARD_LABEL: Record<string, string> = {
   conceptCoverage: 'Concept coverage',
   ambiguousDate: 'Ambiguous date',
+  competingMeasures: 'Competing measures',
   requirements: 'Requirements check',
   answerCheck: 'Answer numbers',
   emptyResultProbe: 'Empty-result probe',

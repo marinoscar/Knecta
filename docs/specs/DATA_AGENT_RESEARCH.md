@@ -204,6 +204,8 @@ briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQues
 
 This section describes a sub-question in mode `pipeline`. In mode `tools` the same node runs the investigation loop in place of the sub-run graph ([section 11](#11-investigation-loop-epic-844), #859).
 
+**A missing concept is looked for twice (#852).** The Router and the Planner of a sub-run are the Standard nodes, so before a sub-question is refused for a missing concept, grounding runs once more on the missing phrases alone, at most once per sub-run ([DATA_AGENT.md](DATA_AGENT.md), "The second look"). What it finds joins the sub-run's pack, which corroboration then reads; `metadata.research.located[]` keeps the pack as it was located.
+
 Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. The research graph (#348) builds the node after scope and hands its result to corroborate (#346) and report (#347).
 
 **Signature.**

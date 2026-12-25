@@ -28,6 +28,10 @@ All checks passed.
 
 **IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.
 
+## Assumptions made (state each in one short sentence near the top of the answer)
+- order date
+
+
 ## User Preferences
 
 Tailor your response considering these user preferences:
@@ -69,6 +73,10 @@ West | 20
 **Interactive Chart**: bar chart titled "Net revenue by region" (rendered below your narrative)
 
 
+
+
+## Assumptions made (state each in one short sentence near the top of the answer)
+- order date
 
 
 ## Instructions

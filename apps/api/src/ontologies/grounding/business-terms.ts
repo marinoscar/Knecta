@@ -192,6 +192,11 @@ function relationshipTokens(r: ContextPackConceptRelationship): number {
   return estimateTokens([r.key, ...r.sentences].join(' | ')) + 4;
 }
 
+/** Estimated tokens of the business terms a pack carries. */
+export function businessTermsTokens(concepts: readonly ContextPackConcept[], relationships: readonly ContextPackConceptRelationship[]): number {
+  return concepts.reduce((n, c) => n + conceptTokens(c), 0) + relationships.reduce((n, r) => n + relationshipTokens(r), 0);
+}
+
 export interface BusinessTermsPack {
   concepts: ContextPackConcept[];
   conceptRelationships: ContextPackConceptRelationship[];
@@ -280,7 +285,5 @@ export function buildBusinessTermsPack(
     remaining -= tokens;
   }
 
-  const estimatedTokens =
-    concepts.reduce((n, c) => n + conceptTokens(c), 0) + conceptRelationships.reduce((n, r) => n + relationshipTokens(r), 0);
-  return { concepts, conceptRelationships, estimatedTokens, trimmed };
+  return { concepts, conceptRelationships, estimatedTokens: businessTermsTokens(concepts, conceptRelationships), trimmed };
 }

@@ -30,7 +30,6 @@ export const PROGRESS_STEP_LABELS: Record<string, string> = {
   research_scope: 'Exploring the business concepts',
   research_investigate: 'Investigating',
   research_reflect: 'Reviewing the findings so far',
-  research_investigate: 'Investigating',
   research_corroborate: 'Cross-checking the findings',
   research_report: 'Writing the report',
 };
@@ -406,7 +405,6 @@ const WORKING_TEXT: Record<string, string> = {
   research_scope: 'Model is scoping the research',
   research_investigate: 'Model is investigating',
   research_reflect: 'Model is reviewing the findings',
-  research_investigate: 'Model is investigating',
   research_corroborate: 'Model is cross-checking the findings',
   research_report: 'Model is writing the report',
 };

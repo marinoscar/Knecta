@@ -6,13 +6,16 @@ import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { mappedObjects, neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
 import { promptDatabaseType } from '../prompts/connections.prompt';
+import { COVERAGE_RETRY } from '../utils/result-caveats';
 import { metricRefusal } from '../utils/source-routing';
 import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
-import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
-import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
+import { noMatchingDataArtifact, type CoveredConcept } from '../utils/concept-coverage';
+import { decideCoverage, type CoverageDecision, type CoverageRetry } from '../utils/coverage-retry';
+import { AmbiguousDateOutcome, checkAmbiguousDate, skippedDateOutcome } from '../utils/ambiguous-date';
+import { runCompetingMeasures, type CompetingMeasuresOutcome, type MeasureCatalogReader } from '../utils/competing-measures';
 import { buildRouterInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
@@ -90,12 +93,15 @@ export const RouterOutputSchema = z.object({
 export const RequiredConceptSchema = z.object({
   phrase: z.string().describe('Words of the question that name the concept, copied from the question'),
   kind: z
-    .enum(['measure', 'entity', 'attribute', 'filter_value'])
-    .describe('measure = a quantity to compute; entity = a thing counted or grouped by; attribute = a property; filter_value = a value to filter on'),
+    .enum(['measure', 'entity', 'attribute', 'filter_value', 'derived'])
+    .describe('measure = a quantity the data holds; entity = a thing counted or grouped by; attribute = a property; filter_value = a value to filter on; derived = a quantity computed from other things in the question'),
   mappedTo: z
     .string()
     .nullable()
     .describe('Dataset, dataset.field or metric name from the context pack that holds the concept, exactly as listed; null when nothing does'),
+  derivedFrom: z
+    .array(z.string())
+    .describe('Only for kind "derived": the phrases of the other concepts, or the names from the context pack, it is computed from. Empty for every other kind.'),
 });
 
 export const RequiredConceptsSchema = z
@@ -248,6 +254,10 @@ export function createRouterNode(
   information = false,
   /** Source changes guard (OD.17); null when it is off. */
   sourceChanges: SourceChangeGuard | null = null,
+  /** The second look for a missing concept (#852); null when it is off. */
+  coverageRetry: CoverageRetry | null = null,
+  /** The competing measures guard's names (#853); null when it is off. */
+  measureCatalog: MeasureCatalogReader | null = null,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
@@ -356,6 +366,8 @@ export function createRouterNode(
     output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
     const query = output.query ? normalizeRouterQuery(output.query) : null;
     let conceptCoverageResult: RoutingInfo['conceptCoverage'] | undefined;
+    let concepts: CoveredConcept[] | null = null;
+    let recovered: CoverageDecision['recovered'] = null;
     // Requirements check (DA3.3): keep only requirements grounded in the question
     const questionRequirements: GroundedRequirements | null =
       requirementsCheck && output.route !== 'conversational' ? groundRequirements(output.requirements, state.userQuestion) : null;
@@ -364,12 +376,12 @@ export function createRouterNode(
     // makes the question unanswerable. Decided in code, before any SQL runs
     // and instead of a clarifying question. Conversational questions need no data.
     if (conceptCoverage && output.route !== 'conversational') {
-      const reported = Array.isArray(output.requiredConcepts);
       // An information question asks what a term means: a business concept defines it even without data (BO.13)
-      const coverage = checkConceptCoverage(output.requiredConcepts, state.contextPack, state.userQuestion, {
+      const decision = await decideCoverage(output.requiredConcepts, state, coverageRetry, {
         definitionsOnly: output.route === 'information',
       });
-      const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
+      const { coverage, info } = decision;
+      recovered = decision.recovered;
       if (coverage.missing.length > 0) {
         const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
         const routing: RoutingInfo = {
@@ -396,9 +408,11 @@ export function createRouterNode(
         };
       }
       conceptCoverageResult = info;
+      concepts = info.checked ? coverage.covered : null;
     }
 
-    let route = output.route;
+    // #852: the query was written without the datasets the second look found; the Planner plans with the larger pack
+    let route = recovered ? 'analytical' : output.route;
 
     // Information route (DA3.6): with nothing in the pack to describe, the
     // answer is DA3.1's no_matching_data refusal (written in code, no LLM call).
@@ -433,10 +447,36 @@ export function createRouterNode(
       output.clarificationQuestions = [];
       route = query?.sql ? 'simple' : 'analytical';
     }
-    let escalationReason: string | null = null;
+    let escalationReason: string | null = recovered && output.route !== 'analytical' ? COVERAGE_RETRY : null;
     if (route === 'simple' && !query?.sql) {
       route = 'analytical';
       escalationReason = 'the router chose the simple tier but returned no query';
+    }
+
+    // Competing measures (#853): code, no LLM call. Several datasets hold the
+    // measure and nothing says which: asked first, also when the model asks
+    // something else. The Planner looks at the plan of an analytical question.
+    const codeQuestions: Array<{ question: string; assumption: string }> = [];
+    let competingMeasures: CompetingMeasuresOutcome | undefined;
+    if (measureCatalog && (route === 'simple' || route === 'clarify')) {
+      const guard = await runCompetingMeasures(
+        measureCatalog,
+        concepts,
+        {
+          question: state.userQuestion,
+          packDatasets: (state.contextPack?.datasets ?? []).map((d) => d.name),
+          preferences: state.userPreferences ?? [],
+          previousDatasets: state.previousTurn?.datasets ?? [],
+          usedDatasets: query?.datasetsUsed ?? [],
+        },
+        state.clarificationRound < 3,
+      );
+      competingMeasures = guard.outcome;
+      output.ambiguities = [...(output.ambiguities ?? []), ...guard.assumptions];
+      if (guard.ask) {
+        codeQuestions.push(guard.ask);
+        output.clarificationQuestions = (output.clarificationQuestions ?? []).filter((q) => !guard.asksTheSame(q.question));
+      }
     }
 
     // Ambiguous date or join guard (#147): code, no LLM call. A time question
@@ -460,22 +500,19 @@ export function createRouterNode(
           query.assumptions = [...query.assumptions, guard.clarification.assumption];
         } else if (guard.clarification) {
           ambiguousDate = { ...ambiguousDate, clarified: true };
-          route = 'clarify';
-          output.clarificationQuestions = [guard.clarification];
-          output.confidenceLevel = 'low';
+          codeQuestions.push(guard.clarification);
         }
-      } else {
-        ambiguousDate = {
-          checked: false,
-          skippedReason: 'not_simple_tier',
-          timeIntent: hasTimeIntent(state.userQuestion),
-          candidates: [],
-          joinAlternatives: [],
-          resolvedBy: null,
-          resolvedTo: [],
-          clarified: false,
-        };
+      } else if (route !== 'simple' && route !== 'analytical') {
+        // The Planner checks an analytical question on its plan (#853)
+        ambiguousDate = skippedDateOutcome(state.userQuestion, route);
       }
+    }
+    if (codeQuestions.length > 0) {
+      // A simple question carries no questions of the model's own
+      const own = route === 'clarify' ? output.clarificationQuestions ?? [] : [];
+      output.clarificationQuestions = [...codeQuestions, ...own].slice(0, 3);
+      output.confidenceLevel = 'low';
+      route = 'clarify';
     }
 
     const routing: RoutingInfo = {
@@ -487,6 +524,7 @@ export function createRouterNode(
       repairs: 0,
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
       ...(ambiguousDate ? { ambiguousDate } : {}),
+      ...(competingMeasures ? { competingMeasures } : {}),
     };
 
     let plan: PlanArtifact | null = null;
@@ -528,6 +566,7 @@ export function createRouterNode(
     emit({ type: 'phase_complete', phase: 'router' });
 
     return {
+      ...(recovered ?? {}),
       routing,
       plan,
       routerQuery: route === 'simple' ? query : null,

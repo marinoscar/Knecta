@@ -458,7 +458,17 @@ const ChecksSchema = z.object({
     .nullable(),
   /** Answer-time guards (`dataAgent.guards`); a guard that did not run is null. */
   guards: z.object({
-    conceptCoverage: z.object({ checked: boolOrNull, missing: z.array(Text), noDataYet: names }).nullable(),
+    conceptCoverage: z
+      .object({
+        checked: boolOrNull,
+        missing: z.array(Text),
+        noDataYet: names,
+        /** Counts only (#852); null when the message recorded none. */
+        unresolved: numOrNull,
+        reclassified: numOrNull,
+        retried: z.object({ phrases: numOrNull, recovered: numOrNull, failed: z.boolean() }).nullable(),
+      })
+      .nullable(),
     ambiguousDate: z
       .object({
         checked: boolOrNull,
@@ -471,6 +481,19 @@ const ChecksSchema = z.object({
         clarified: boolOrNull,
       })
       .nullable(),
+    /** Competing measures guard (#853); absent when it was off or did not run. Names only. */
+    competingMeasures: z
+      .object({
+        checked: boolOrNull,
+        reason: strOrNull,
+        phrases: numOrNull,
+        candidates: names,
+        resolvedBy: strOrNull,
+        resolvedTo: names,
+        clarified: boolOrNull,
+        assumed: strOrNull,
+      })
+      .optional(),
     requirements: z
       .object({
         extracted: numOrNull,

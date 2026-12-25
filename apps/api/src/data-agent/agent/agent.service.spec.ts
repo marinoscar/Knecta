@@ -709,6 +709,43 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('the second look for a missing concept grounds on the phrases alone, with the options of the answer (#852)', async () => {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+      const { coverageRetry } = (buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0];
+      mockGroundingService.buildContextPack.mockClear();
+      await coverageRetry.lookAgain(['proved reserves', 'water cut']);
+
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledTimes(1);
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledWith(mockOntologyId, 'proved reserves water cut', [], [], {
+        databaseType: 'postgresql',
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+    });
+
+    it.each([{ lookAgain: { enabled: false } }, { enabled: false }])('no second look with conceptCoverage %j (#852)', async (conceptCoverage) => {
+      const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { guards: { conceptCoverage } } }) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      expect((buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0].coverageRetry).toBeNull();
+    });
+
+    it('a run that ended with a larger pack stores its datasets and grounding (#852)', async () => {
+      const larger = makePack();
+      larger.datasets = [...larger.datasets, { ...larger.datasets[0], name: 'Found', reasons: ['coverage_retry'] }] as any;
+      const state = await mockGraph.invoke({});
+      mockGraph.invoke.mockResolvedValueOnce({ ...state, contextPack: larger });
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      const stored = JSON.stringify(mockDataAgentService.updateAssistantMessage.mock.calls.at(-1));
+      expect(stored).toContain('"Found"');
+      expect(stored).toMatch(/"datasetsUsed":\[[^\]]*"Found"/);
+    });
+
     it('should pass the default guards when the settings cannot be read (epic #166)', async () => {
       const settings = { getSettings: jest.fn().mockRejectedValue(new Error('db down')) };
       const withSettings = new DataAgentAgentService(
@@ -753,6 +790,9 @@ describe('DataAgentAgentService', () => {
         valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
         evidenceInPrompt: false, // dataAgent.evidence.inPrompt defaults to off (DA4.4)
         sqlErrors: expect.any(SqlErrorLog), // DIAG2.2: for metadata.diagnostics.sqlErrors
+        // dataAgent.guards.conceptCoverage.lookAgain.enabled defaults to on (#852)
+        coverageRetry: { lookAgain: expect.any(Function), extendPack: expect.any(Function) },
+        measureCatalog: null, // dataAgent.guards.competingMeasures defaults to off (#853)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({

@@ -18,6 +18,8 @@ import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSetting
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
 import { isSourceRefusal } from './utils/source-routing';
 import { neededByStatements, SOURCE_CHANGED, type SourceChangeGuard } from './utils/source-changes';
+import type { CoverageRetry } from './utils/coverage-retry';
+import type { MeasureCatalogReader } from './utils/competing-measures';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
 
 // ─── Event emitter type ───
@@ -90,6 +92,17 @@ export interface DataAgentGraphDeps {
    * is off: nothing is read and the graph runs as before.
    */
   sourceChanges?: SourceChangeGuard | null;
+  /**
+   * The second look for a missing concept (#852): grounding on the missing
+   * phrases, at most once per run (per sub-run in a research run). Absent or
+   * null when `dataAgent.guards.conceptCoverage.lookAgain` is off.
+   */
+  coverageRetry?: CoverageRetry | null;
+  /**
+   * The names the competing measures guard reads (#853). Absent or null when
+   * `dataAgent.guards.competingMeasures` is off.
+   */
+  measureCatalog?: MeasureCatalogReader | null;
   /**
    * Research sub-runs only (DA4.12, #345). `sqlOnly`: the Planner offers only
    * the "sql" strategy and turns a python step into a sql step (Python is not
@@ -281,10 +294,20 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled);
   const groundingNode = createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit, (phase, kind, detail) =>
     typeof tracer?.emitActivity === 'function' ? tracer.emitActivity(phase, kind, detail) : undefined);
+  /** The second look for a missing concept (#852); none when it is off. */
+  const coverageRetry = deps.coverageRetry ?? null;
+  /** Off whatever the deps hold when its switch is off (#853). */
+  const measureCatalog = guards.competingMeasures?.enabled ? deps.measureCatalog ?? null : null;
+  const routerArgs: [(SourceChangeGuard | null)?, (CoverageRetry | null)?, MeasureCatalogReader?] = measureCatalog
+    ? [deps.sourceChanges ?? null, coverageRetry, measureCatalog]
+    : coverageRetry
+      ? [deps.sourceChanges ?? null, coverageRetry]
+      : guardArg;
   const core = {
-    planner: deps.research
-      ? createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research.sqlOnly)
-      : createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
+    planner: createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research?.sqlOnly ?? false, coverageRetry, {
+      ambiguousDate: guards.ambiguousDate.enabled,
+      measureCatalog,
+    }),
     // Source changes guard (OD.17): the grounded plan, then every generated statement before it is sent
     grounding: guarded(groundingNode, deps.sourceChanges, async (guard, state) => (state.joinPlan ? guard.checkPlan(state, state.joinPlan) : null)),
     sql_builder: guarded(sqlBuilder, deps.sourceChanges, async (guard, state) => {
@@ -311,7 +334,7 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
   // The fast path nodes exist only when asked for (the Standard graph without the fast path never builds them)
   const fast = options.fastPath
     ? {
-        router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled, ...guardArg),
+        router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled, ...routerArgs),
         validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled, deps.sqlErrors ?? null, ...guardArg),
       }
     : null;

@@ -628,7 +628,10 @@ export interface RoutingInfo {
   /** The router's choice; null when the fast path is off or the router failed. */
   route: RouterRoute | null;
   tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
-  /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
+  /**
+   * True when the analytical tier answered in place of the router's choice: the simple tier failed its checks
+   * twice, the router failed, or a missing concept was found on the second look (`coverage_retry`, #852).
+   */
   escalated: boolean;
   /** Why the question escalated (the checks that failed, or the router error). */
   escalationReason?: string | null;
@@ -645,8 +648,10 @@ export interface RoutingInfo {
    * when the dry run failed on an unknown table or column. Names only.
    */
   repairSuggestions?: string[];
-  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  /** Ambiguous date or join guard (#147); absent when the guard is off. */
   ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
+  /** Competing measures guard (#853): names and counts only; absent when the guard is off or no data was needed. */
+  competingMeasures?: import('./utils/competing-measures').CompetingMeasuresOutcome;
 }
 
 // ─── Discovery Result ───
@@ -908,8 +913,12 @@ export interface PeriodCoverage {
 
 // ─── Concept coverage (DA3.1, epic #166) ───
 
-/** What a concept of the question is: a measure or an entity that is missing makes the question unanswerable. */
-export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value';
+/**
+ * What a concept of the question is: a measure or an entity that is missing
+ * makes the question unanswerable. A `derived` one is computed from other
+ * things (#852): it is never missing itself, only what it is computed from.
+ */
+export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value' | 'derived';
 
 /** A business concept the question needs, as the Router or Planner labelled it. */
 export interface RequiredConcept {
@@ -918,6 +927,8 @@ export interface RequiredConcept {
   kind: RequiredConceptKind;
   /** Dataset, `dataset.field` or metric of the context pack that covers it; null when the pack has nothing. */
   mappedTo: string | null;
+  /** `derived` only: phrases of other concepts of the list, or names of pack objects. */
+  derivedFrom?: string[];
 }
 
 /** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
@@ -926,6 +937,18 @@ export interface ConceptCoverageInfo {
   missing: string[];
   /** Business concepts with no data mapped yet that the question needs (BO.13); absent when none. */
   noDataYet?: string[];
+  /** Attributes and filter values nothing in the pack matched (a count, #852); absent when none. */
+  unresolved?: number;
+  /** How many of them are filter values: stated as a caveat; absent when none. */
+  unresolvedFilters?: number;
+  /** Measures and entities taken as derived because they only name a calculation (a count, #852); absent when none. */
+  reclassified?: number;
+  /**
+   * The second look for the missing phrases (#852), at most one per run:
+   * how many were looked for and found. `failed`: it could not run. Absent
+   * when nothing was missing or the switch is off.
+   */
+  retried?: { phrases: number; recovered: number; failed?: true };
 }
 
 // ─── Requirements check (DA3.3, epic #166) ───

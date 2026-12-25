@@ -7,6 +7,7 @@
  * the previous turn resolves it; with the guard off nothing changes.
  */
 import { buildDataAgentGraph } from '../graph';
+import { createPlannerNode } from '../nodes/planner.node';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { buildResultCaveats } from '../utils/result-caveats';
 import { checkAmbiguousDate, hasTimeIntent, stem, AmbiguousDateInput } from '../utils/ambiguous-date';
@@ -278,11 +279,35 @@ function routerOutput(overrides: Partial<RouterOutput> = {}): RouterOutput {
   };
 }
 
-function buildLlm(route: RouterOutput) {
+/** A plan of one step that counts orders per month. */
+function planOutput(overrides: Record<string, unknown> = {}) {
+  return {
+    complexity: 'analytical',
+    intent: 'Orders per month',
+    metrics: [],
+    dimensions: [],
+    timeWindow: null,
+    filters: [],
+    grain: 'per month',
+    ambiguities: [],
+    acceptanceChecks: [],
+    shouldClarify: false,
+    clarificationQuestions: [],
+    confidenceLevel: 'high',
+    followUpOf: null,
+    steps: [
+      { id: 1, description: 'Count orders by month of ship_date', strategy: 'sql', dependsOn: [], datasets: ['orders', 'stores'], expectedOutput: 'month, orders', measureDatasets: ['orders'], groupByDatasets: [] },
+    ],
+    ...overrides,
+  };
+}
+
+function buildLlm(route: RouterOutput, plan = planOutput()) {
   return {
     withStructuredOutput: jest.fn((_schema: unknown, opts: { name: string }) => ({
       invoke: jest.fn(async () => {
         if (opts.name === 'route_question') return { parsed: route, raw };
+        if (opts.name === 'create_plan') return { parsed: plan, raw };
         throw new Error(`unexpected structured call ${opts.name}`);
       }),
     })),
@@ -291,8 +316,8 @@ function buildLlm(route: RouterOutput) {
   };
 }
 
-function run(options: { question?: string; enabled?: boolean; preferences?: Array<{ key: string; value: string; source: string }>; round?: number }) {
-  const llm = buildLlm(routerOutput());
+function run(options: { question?: string; enabled?: boolean; preferences?: Array<{ key: string; value: string; source: string }>; round?: number; route?: Partial<RouterOutput>; plan?: Record<string, unknown> }) {
+  const llm = buildLlm(routerOutput(options.route), planOutput(options.plan));
   const emit = jest.fn();
   const tracer = new DataAgentTracer('msg-1', 'openai', 'test-model', undefined, emit);
   const discoveryService = {
@@ -345,6 +370,19 @@ function run(options: { question?: string; enabled?: boolean; preferences?: Arra
   });
   return { state, tracer, discoveryService };
 }
+
+/** What the Planner reads of the state. */
+const PLANNER_STATE = {
+  userQuestion: 'Show me the number of orders per month.',
+  conversationContext: '',
+  relevantDatasets: DATASETS.map((d) => d.name),
+  relevantDatasetDetails: DATASETS,
+  userPreferences: [],
+  clarificationRound: 0,
+  contextPack: { datasets: DATASETS, relationships: EDGES },
+  databaseType: 'postgresql',
+  routing: null,
+};
 
 const purposes = (tracer: DataAgentTracer) => tracer.getTraces().map((t) => t.purpose);
 
@@ -401,5 +439,60 @@ describe('Router with the ambiguous date guard (#147)', () => {
     expect(purposes(tracer)).toEqual(['route', 'narrative']);
     expect(state.routing?.tier).toBe('simple');
     expect(state.routing).not.toHaveProperty('ambiguousDate');
+  });
+});
+
+describe('Planner with the ambiguous date guard (#853)', () => {
+  const analytical: Partial<RouterOutput> = { route: 'analytical', query: null };
+
+  it('an analytical plan over two date fields asks before any SQL is written; the assumption is the date the plan named', async () => {
+    const { state: pending, tracer, discoveryService } = run({ route: analytical });
+    const state = await pending;
+
+    expect(purposes(tracer)).toEqual(['route', 'plan_generation']);
+    expect(discoveryService.validateQuery).not.toHaveBeenCalled();
+    expect(state.plan).toMatchObject({ shouldClarify: true, confidenceLevel: 'low' });
+    expect(state.plan?.clarificationQuestions).toEqual([
+      { question: expect.stringContaining('Which date should the time grouping or filter use'), assumption: 'Use ship date (orders.ship_date).' },
+    ]);
+    // The store's opening date describes the store, not the orders
+    expect(state.routing?.ambiguousDate).toMatchObject({ checked: true, clarified: true, candidates: ['orders.order_date', 'orders.ship_date'] });
+  });
+
+  it('with the guard off the plan runs and nothing is recorded', async () => {
+    const { state: pending, tracer } = run({ route: analytical, enabled: false });
+    const state = await pending.catch(() => null);
+
+    expect(purposes(tracer).slice(0, 2)).toEqual(['route', 'plan_generation']);
+    expect(state?.routing ?? {}).not.toHaveProperty('ambiguousDate');
+    expect(state?.plan?.shouldClarify ?? false).toBe(false);
+  });
+
+  it('at the round limit the choice becomes an assumption of the plan', async () => {
+    const { checkPlanDates } = await import('../utils/plan-date');
+    const plan = planOutput() as any;
+    const found = checkPlanDates(plan, { question: 'Orders per month', datasets: DATASETS, relationships: EDGES, preferences: [] });
+    expect(found?.clarifications.map((c) => c.assumption)).toEqual(['Use ship date (orders.ship_date).']);
+
+    const llm = buildLlm(routerOutput(), plan);
+    const node = createPlannerNode(llm, jest.fn(), new DataAgentTracer('m', 'openai', 'test', undefined, jest.fn()), null, false, false, false, false, null, { ambiguousDate: true });
+    const update = await node({ ...PLANNER_STATE, clarificationRound: 3 } as any);
+    expect(update.plan).toMatchObject({ shouldClarify: false, ambiguities: [{ assumption: 'Use ship date (orders.ship_date).' }] });
+    expect(update.routing?.ambiguousDate).toMatchObject({ roundLimitReached: true, clarified: false, assumed: 'orders.ship_date' });
+  });
+
+  it('two facts with one date each are clear', async () => {
+    const { checkPlanDates } = await import('../utils/plan-date');
+    const fact = (name: string) => ({ name, yaml: `name: ${name}\nfields:\n  - name: ${name}_date\n    dimension: { is_time: true }\n` });
+    const step = { ...planOutput().steps[0], datasets: ['sales', 'returns'], measureDatasets: ['sales', 'returns'] };
+    const found = checkPlanDates({ ...planOutput(), steps: [step] } as any, { question: 'Sales and returns per month', datasets: [fact('sales'), fact('returns')], relationships: [], preferences: [] });
+    expect(found?.clarifications).toEqual([]);
+  });
+
+  it('a conversational or clarify route has nothing to check and says so', async () => {
+    const conversational = await run({ route: { route: 'conversational', query: null } }).state;
+    expect(conversational.routing?.ambiguousDate).toMatchObject({ checked: false, skippedReason: 'conversational' });
+    const clarify = await run({ route: { route: 'clarify', query: null, clarificationQuestions: [{ question: 'Which year?', assumption: '2026' }] } }).state;
+    expect(clarify.routing?.ambiguousDate).toMatchObject({ checked: false, skippedReason: 'clarify' });
   });
 });

@@ -16,7 +16,7 @@ import { JoinPathResolverService } from '../../../ontologies/join-paths/join-pat
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
 import type { GroundingCatalogDataset, OntologyMetric } from '../../../ontologies/neo-ontology.service';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
-import { DataAgentAgentService as AgentService } from '../agent.service';
+import { packState } from '../utils/pack-state';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
 import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
@@ -131,7 +131,7 @@ describe('business layer absent (BO.13, #538): no business block in the pack or 
 
   async function buildAll(question: string) {
     const pack = await service.buildContextPack(ONTOLOGY, question, [], [], { databaseType: 'postgresql' });
-    const semanticContext = (AgentService.prototype as any).semanticContextFromPack.call({}, pack);
+    const semanticContext = packState(pack).semanticContext;
     const details = pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml }));
     const router = buildRouterPrompt({
       databaseType: 'postgresql',
