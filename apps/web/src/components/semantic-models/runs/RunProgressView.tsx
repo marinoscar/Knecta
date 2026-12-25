@@ -1,91 +1,165 @@
 /**
- * Live progress of a run that is still going, reopened from a list or a page
- * (SMQ.14). It polls `GET /semantic-models/runs/:runId`; the SSE stream
- * is for the log only. Cancel asks first; the API stops the run and saves no model.
+ * The one view of a generation run (#822): step 3 of the wizard, the run page
+ * and Run report tab, and the dialog of a regeneration. `RunProgressCard`
+ * shows the run as `GET /semantic-models/runs/:runId` reads it, again and again
+ * until it ends; the "Activity" section under it is the only part the
+ * stream feeds. Stop asks first.
  */
-import { useState } from 'react';
-import { Box, Typography } from '@mui/material';
-import { useAuth } from '../../../contexts/AuthContext';
-import { mergeProgress, type RunProgressState, type RunWithStarter } from '../../../services/semanticModelRunProgress';
-import { isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
-import { CATCHES_UP, ConnectionNotice, ErrorBanner, StatusChip } from '../../../ui';
-import { CancelRunButton } from './CancelRunButton';
-import { RunOverview, type RunContext } from './RunOverview';
-import { sourcesOfRun, tablesOfRun, type ConnectionNameOf } from './runSources';
+import { useEffect, type ReactNode } from 'react';
+import { Alert, Box, Button } from '@mui/material';
+import { StopCircleOutlined as StopIcon } from '@mui/icons-material';
+import { useNotifications } from '../../../contexts/NotificationContext';
+import { runReportPathOf, type RunWithReport } from '../../../services/semanticModelRuns';
+import { CardSkeleton, ConnectionNotice, ErrorBanner } from '../../../ui';
+import { AgentLog } from '../AgentLog';
+import { failedCountWords, runTableWords } from '../queryEntries';
+import { HowAcrossIsFound, RelationshipsFound } from './RelationshipsFound';
+import { RunOverview } from './RunOverview';
+import { RunProgressCard } from './RunProgressCard';
+import { RunStatusLine } from './RunStatusLine';
+import { sourcesOfRun, type ConnectionNameOf } from './runSources';
+import { RUN_CONNECTION_LOST, isProgressLive, progressOfRun } from './runText';
 import { useCancelRun } from './useCancelRun';
-import { useFollowRun } from './useFollowRun';
-
-export { RUN_POLL_MS } from './useFollowRun';
+import { useFollowRun, type RunEnd } from './useFollowRun';
 
 export interface RunProgressViewProps {
-  run: RunWithReport;
+  /** One run for the life of the component: give it `key={runId}`. */
+  runId: string;
+  /** The run as it was read before; one that has ended is shown, not followed. */
+  run?: RunWithReport | null;
   /** Names of the connections; the database stands in for one that is not known. */
   nameOf?: ConnectionNameOf;
-  /** Called once with the run when it is no longer live (completed, failed or cancelled). */
-  onEnded: (run: RunWithReport) => void;
+  /** The live run, each time it is read. */
+  onRun?: (run: RunWithReport) => void;
+  /** Called once when the run ends (completed, failed, cancelled or deleted). */
+  onEnded?: (end: RunEnd) => void;
+  /** False where the page's own header has the chip and the times. */
+  statusLine?: boolean;
+  /** False in a dialog: only the card and its activity, not what the run covers. */
+  facts?: boolean;
+  /** Tell the end with a browser notification. */
+  notifies?: boolean;
+  /** Starts the run again; offered once it failed or was cancelled, never while it may still work. */
+  onStartAgain?: () => void;
+  /** More buttons once the run ended. */
+  endActions?: ReactNode;
 }
 
 const NO_NAMES: ConnectionNameOf = () => null;
 
-/** The size of the context of a run; from an older API its parts, or the one text of a run before the parts. */
-function contextOf(run: RunWithReport): RunContext {
-  if (run.contextSummary) return run.contextSummary;
-  if (run.contextParts?.length) return run.contextParts;
-  return run.instructions ? [{ kind: 'text' as const, text: run.instructions }] : [];
-}
-
-export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: RunProgressViewProps) {
-  const { user } = useAuth();
-  const [progress, setProgress] = useState<RunProgressState>(() => mergeProgress(null, initial.progress));
-  const followed = useFollowRun(initial.id, {
+export function RunProgressView({ runId, run: initial = null, nameOf = NO_NAMES, onRun, onEnded, statusLine = true, facts = true, notifies = false, onStartAgain, endActions }: RunProgressViewProps) {
+  const { notify } = useNotifications();
+  const tell = ({ outcome, semanticModelId, failedTables, durationMs, message }: RunEnd) => {
+    if (outcome === 'completed') {
+      notify({
+        title: semanticModelId ? 'Semantic Model Ready' : 'Model Generation Complete',
+        body: failedTables.length
+          ? `Generated with ${failedTables.length} table(s) skipped.`
+          : `Generated successfully${durationMs ? ` in ${Math.floor(durationMs / 1000)}s` : ''}.`,
+        module: 'semantic-models',
+        severity: failedTables.length ? 'warning' : 'success',
+        clickUrl: semanticModelId ? runReportPathOf(semanticModelId) : undefined,
+      });
+    } else if (outcome === 'failed') {
+      notify({ title: 'Model Generation Failed', body: message || 'An error occurred during generation.', module: 'semantic-models', severity: 'error' });
+    }
+  };
+  const { run, end, failing, lastSuccessAt, check, take } = useFollowRun(runId, {
     initial,
-    onRun: (next) => setProgress((p) => mergeProgress(p, next.progress)),
-    onEnded: (end) => {
-      if (!end.run) return;
-      const ended = end.run;
-      setProgress((p) => mergeProgress(p, ended.progress));
-      onEnded(ended);
+    onRun,
+    onEnded: (e) => {
+      if (notifies) tell(e);
+      onEnded?.(e);
     },
   });
-  const { end, failing } = followed;
-  const run = followed.run ?? initial;
-  const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
+  // Started just now: do not wait a poll for the first look
+  const unread = run === null;
+  useEffect(() => {
+    if (unread) void check();
+  }, [unread, check]);
 
-  const handleCancel = async () => {
-    const cancelled = await cancel(run.id);
-    if (cancelled) followed.take(cancelled);
+  const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
+  const progress = run ? progressOfRun(run) : null;
+  const live = progress !== null && isProgressLive(progress);
+  const stop = async () => {
+    const stopped = await cancel(runId, progress);
+    if (stopped === 'ended') await check();
+    else if (stopped) take(stopped);
   };
 
-  const starter = (run as RunWithStarter).createdByUserId;
+  const canStartAgain = Boolean(onStartAgain) && (end?.outcome === 'failed' || end?.outcome === 'cancelled');
+  const again = canStartAgain && (
+    <Button key="again" variant="contained" onClick={onStartAgain}>
+      Start again
+    </Button>
+  );
+  const actions: ReactNode[] = [
+    live && !end && progress.canCancel && canCancel && (
+      <Button key="stop" variant="outlined" color="error" startIcon={<StopIcon />} onClick={() => void stop()} disabled={cancelling} sx={{ width: { xs: '100%', sm: 'auto' } }}>
+        {cancelling ? 'Stopping…' : 'Stop the run'}
+      </Button>
+    ),
+    again,
+    end && endActions,
+  ].filter(Boolean);
+  const notice = failing && <ConnectionNotice>{RUN_CONNECTION_LOST}</ConnectionNotice>;
+  const failed = progress?.failedTables ?? [];
+  const several = facts && run !== null && sourcesOfRun(run).length > 1;
+
+  let card: ReactNode;
+  // Deleted: how it ended is not known, so its last state says nothing any more
+  if (end?.outcome === 'gone') {
+    card = (
+      <>
+        <ErrorBanner error={end.message} />
+        {endActions}
+      </>
+    );
+  } else if (!progress) {
+    card = (
+      <>
+        {notice}
+        <CardSkeleton rows={3} />
+      </>
+    );
+  } else {
+    card = (
+      <RunProgressCard progress={progress} notice={notice} lastUpdateAt={lastSuccessAt} canStartAgain={canStartAgain} actions={actions.length > 0 ? actions : undefined}>
+        {failed.length > 0 && (
+          <Alert severity="warning" sx={{ mt: 2.5, overflowWrap: 'anywhere' }}>
+            {`${failedCountWords(failed)} failed${live ? ' so far' : ''}: ${failed.map(runTableWords).join(', ')}`}
+          </Alert>
+        )}
+        {cancelError && (
+          <Alert severity="error" sx={{ mt: 2.5 }}>
+            {cancelError}
+          </Alert>
+        )}
+      </RunProgressCard>
+    );
+  }
+
+  const left = (
+    <Box sx={{ minWidth: 0 }}>
+      {card}
+      <AgentLog runId={runId} live={end === null && canCancel} onStreamEnded={check} />
+      {facts && run && end?.outcome !== 'gone' && <RunOverview run={run} nameOf={nameOf} />}
+    </Box>
+  );
   return (
-    <Box component="section" aria-labelledby="run-live-title">
-      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'flex-start', sm: 'center' }, gap: 1.5, mb: 2 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography id="run-live-title" variant="h6" component="h2">
-            This run is still going
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            This page follows it; you can leave and come back.
-          </Typography>
+    <Box>
+      {statusLine && progress && end?.outcome !== 'gone' && <RunStatusLine progress={progress} />}
+      {several ? (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
+          {left}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <RelationshipsFound relationships={progress?.relationships ?? []} />
+            <HowAcrossIsFound />
+          </Box>
         </Box>
-        <StatusChip status={run.status} />
-      </Box>
-      {failing && <ConnectionNotice>This does not stop the run. {CATCHES_UP}</ConnectionNotice>}
-      <ErrorBanner error={end?.outcome === 'gone' ? end.message : null} />
-      <RunOverview
-        name={run.name || 'Generation run'}
-        sources={sourcesOfRun(run)}
-        tables={tablesOfRun(run)}
-        nameOf={nameOf}
-        context={contextOf(run)}
-        // The run names who started it by id only (#646)
-        startedBy={user && starter === user.id ? user.displayName || user.email : null}
-        startedAt={new Date(run.startedAt ?? run.createdAt).getTime()}
-        progress={progress}
-        outcome={isRunLive(run.status) ? 'running' : run.status === 'completed' ? 'completed' : 'stopped'}
-      >
-        <CancelRunButton show={canCancel && !end} cancelling={cancelling} error={cancelError} onCancel={() => void handleCancel()} />
-      </RunOverview>
+      ) : (
+        left
+      )}
     </Box>
   );
 }

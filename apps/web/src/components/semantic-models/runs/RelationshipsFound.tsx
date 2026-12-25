@@ -15,7 +15,7 @@ import type { CheckedRelationship } from '../../../services/semanticModelRunProg
 import { ResponsiveList, useBreakpoint, type Column } from '../../../ui';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { CodeText, breakAtDots } from '../review/ReviewParts';
-import { endText, foundSentence } from './runPhases';
+import { endText, foundSentence } from './runText';
 
 /** Relationships inside a connection that show before "Show more". */
 export const INSIDE_SHOWN = 3;

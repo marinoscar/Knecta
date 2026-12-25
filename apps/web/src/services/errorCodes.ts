@@ -15,6 +15,9 @@ export const ANSWER_IN_PROGRESS = 'ANSWER_IN_PROGRESS';
 /** 409 on Stop for an answer that nothing writes (#817). */
 export const ANSWER_NOT_RUNNING = 'ANSWER_NOT_RUNNING';
 
+/** 409 on Stop for a generation run that has ended (#821). */
+export const RUN_ENDED = 'RUN_ENDED';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

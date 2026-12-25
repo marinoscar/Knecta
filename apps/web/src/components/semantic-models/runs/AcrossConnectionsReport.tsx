@@ -3,7 +3,7 @@ import { Box, Typography } from '@mui/material';
 import type { CrossSourceReport } from '../../../services/semanticModelRuns';
 import { crossSourceReason } from '../review/crossSourceProof';
 import { CodeText } from '../review/ReviewParts';
-import { endText, foundSentence } from './runPhases';
+import { endText, foundSentence } from './runText';
 import { n } from './runReport';
 
 /** Pairs listed; the rest are counted. */

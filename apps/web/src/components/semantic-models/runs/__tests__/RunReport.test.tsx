@@ -14,10 +14,11 @@ import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
 import { RunReportTab } from '../RunReportTab';
 import { RunReportView } from '../RunReportView';
 import type { RunSourceInfo } from '../../../../types';
-import { RunProgressView, RUN_POLL_MS } from '../RunProgressView';
+import { RunProgressView } from '../RunProgressView';
+import { RUN_POLL_MS } from '../useFollowRun';
 import { runSteps, runCost, formatDuration } from '../runReport';
 import type { RunWithReport } from '../../../../services/semanticModelRuns';
-import { ACROSS_REPORT, CLEAN_REPORT, FAILED_REPORT, WARNINGS_REPORT, run } from './fixtures';
+import { ACROSS_REPORT, CLEAN_REPORT, FAILED_REPORT, WARNINGS_REPORT, liveRun, run, stoppedRun } from './fixtures';
 
 const reader = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:read'] };
 const writer = { ...reader, permissions: [...reader.permissions, 'semantic_models:write', 'semantic_models:generate'] };
@@ -304,65 +305,88 @@ describe('RunProgressView (SMQ.14): reopen a running run', () => {
     vi.useRealTimers();
   });
 
-  const live = run({
-    status: 'executing',
-    report: null,
-    completedAt: null,
-    progress: { currentStepLabel: 'Describing Datasets', percentComplete: 40, completedTables: 5, totalTables: 13, tokensUsed: { prompt: 1200, completion: 300, total: 1500 } },
-  });
+  const live = liveRun({ tokensUsed: { prompt: 1200, completion: 300, total: 1500 } });
 
-  it('shows live progress by polling the run, never the stream, and ends when the run ends', async () => {
-    const calls: string[] = [];
-    let status: string = 'executing';
+  it('shows live progress by polling the run, and ends when the run ends', async () => {
+    let served = liveRun({ at: 'prove_relationships', percent: 75, steps: { prove_relationships: { done: 14, total: 61 } } });
     server.use(
-      http.get('*/api/semantic-models/runs/run-1', () => {
-        calls.push('get');
-        return HttpResponse.json({ data: { ...live, status, progress: { ...live.progress, percentComplete: 75, currentStepLabel: 'Proving Relationships' } } });
-      }),
-      http.post('*/api/semantic-models/runs/run-1/stream', () => {
-        calls.push('stream');
-        return HttpResponse.json({});
-      }),
+      http.get('*/api/semantic-models/runs/run-1', () => HttpResponse.json({ data: served })),
+      http.post('*/api/semantic-models/runs/run-1/stream', () => HttpResponse.json({}, { status: 500 })),
     );
     const onEnded = vi.fn();
-    render(<RunProgressView run={live} onEnded={onEnded} />, { wrapperOptions: { user: writer } });
-    expect(screen.getByText('Describing Datasets')).toBeInTheDocument();
-    expect(screen.getByText('40%')).toBeInTheDocument();
-    expect(screen.getByText('5 of 13')).toBeInTheDocument();
+    render(<RunProgressView runId="run-1" run={live} onEnded={onEnded} />, { wrapperOptions: { user: writer } });
+    expect(screen.getByRole('status')).toHaveTextContent('Step 2 of 6: Describe tables and fields');
+    expect(screen.getByText('31%')).toBeInTheDocument();
+    expect(screen.getByText('46 of 120, 2 failed')).toBeInTheDocument();
     expect(screen.getByText('1,200')).toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RUN_POLL_MS + 50);
     });
-    expect(await screen.findByText('Proving Relationships')).toBeInTheDocument();
+    expect(await screen.findByText('14 of 61')).toBeInTheDocument();
     expect(screen.getByText('75%')).toBeInTheDocument();
     expect(onEnded).not.toHaveBeenCalled();
 
-    status = 'completed';
+    served = run();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RUN_POLL_MS + 50);
     });
-    await waitFor(() => expect(onEnded).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' })));
-    expect(calls).not.toContain('stream');
+    await waitFor(() => expect(onEnded).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed', semanticModelId: 'model-1' })));
+    expect(onEnded).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels after asking and reports the run as cancelled', async () => {
+  const stop = async (answer: () => Response, endsRun = true) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let ended = false;
     server.use(
-      http.post('*/api/semantic-models/runs/run-1/cancel', () => HttpResponse.json({ data: { ...live, status: 'cancelled' } })),
-      http.get('*/api/semantic-models/runs/run-1', () => HttpResponse.json({ data: live })),
+      http.post('*/api/semantic-models/runs/run-1/cancel', () => {
+        ended = endsRun;
+        return answer();
+      }),
+      http.get('*/api/semantic-models/runs/run-1', () => HttpResponse.json({ data: ended ? run() : live })),
     );
     const onEnded = vi.fn();
-    render(<RunProgressView run={live} onEnded={onEnded} />, { wrapperOptions: { user: writer } });
-    await user.click(screen.getByRole('button', { name: 'Cancel run' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Cancel this run?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
-    await waitFor(() => expect(onEnded).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled' })));
+    const onStartAgain = vi.fn();
+    render(<RunProgressView runId="run-1" run={live} onEnded={onEnded} onStartAgain={onStartAgain} />, { wrapperOptions: { user: writer } });
+    expect(screen.queryByRole('button', { name: 'Start again' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Stop the run' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop this run?' });
+    expect(dialog).toHaveTextContent('The run stops and no model is saved. The work done so far is lost.');
+    await user.click(within(dialog).getByRole('button', { name: 'Stop the run' }));
+    return { user, onEnded, onStartAgain };
+  };
+
+  it('stops after asking, says what is kept and offers to start again', async () => {
+    const { user, onEnded, onStartAgain } = await stop(() => HttpResponse.json({ data: stoppedRun('cancelled') }, { status: 202 }));
+    await waitFor(() => expect(onEnded).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' })));
+    const card = await screen.findByRole('region', { name: 'Generation run' });
+    expect(card).toHaveTextContent('The run was cancelled');
+    expect(card).toHaveTextContent('No model was saved. The tables, the name and the context you chose are kept for the next try.');
+    expect(within(card).queryByRole('button', { name: 'Stop the run' })).not.toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: 'Start again' }));
+    expect(onStartAgain).toHaveBeenCalledTimes(1);
   });
 
-  it('offers no Cancel without semantic_models:generate', () => {
-    render(<RunProgressView run={live} onEnded={vi.fn()} />, { wrapperOptions: { user: reader } });
-    expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+  it('shows how a run ended that was over before Stop reached it (409 RUN_ENDED), with no error', async () => {
+    const { onEnded } = await stop(() => HttpResponse.json({ code: 'RUN_ENDED', message: 'The run has ended' }, { status: 409 }));
+    await waitFor(() => expect(onEnded).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed' })));
+    expect(screen.queryByText('The run has ended')).not.toBeInTheDocument();
+  });
+
+  it('says why Stop did not work, and goes on', async () => {
+    const { onEnded } = await stop(() => HttpResponse.json({ message: 'The server is busy' }, { status: 503 }), false);
+    // Next to the two failed tables
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(screen.getByRole('button', { name: 'Stop the run' })).toBeEnabled();
+    expect(onEnded).not.toHaveBeenCalled();
+  });
+
+  it('offers no Stop without semantic_models:generate, nor when the API says it cannot be stopped', () => {
+    const { unmount } = render(<RunProgressView runId="run-1" run={live} />, { wrapperOptions: { user: reader } });
+    expect(screen.queryByRole('button', { name: 'Stop the run' })).not.toBeInTheDocument();
+    unmount();
+    render(<RunProgressView runId="run-1" run={liveRun({ canCancel: false })} />, { wrapperOptions: { user: writer } });
+    expect(screen.queryByRole('button', { name: 'Stop the run' })).not.toBeInTheDocument();
   });
 });
 

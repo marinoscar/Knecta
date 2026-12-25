@@ -5,10 +5,9 @@ import { Alert, Box, Button, Step, StepLabel, Stepper } from '@mui/material';
 import { ApiError, createSemanticModelRun } from '../../../services/api';
 import { hasErrorStatus } from '../../../services/errorCodes';
 import { isTemporaryFailure } from '../../../services/http';
-import { getRun, retryRunState, selectionOfRetry, type RetryRun, type RunWithReport } from '../../../services/semanticModelRuns';
+import { getRun, retryRunState, runReportPathOf, selectionOfRetry, type RetryRun, type RunWithReport } from '../../../services/semanticModelRuns';
 import { CardSkeleton, ErrorBanner, PageHeader, useBreakpoint } from '../../../ui';
 import { runInProgressOf } from '../../../services/semanticModelRegeneration';
-import { runReportPathOf } from '../AgentLog';
 import { createContextDraft, draftOfText } from '../context/contextDraft';
 import { ChooseTablesStep } from './ChooseTablesStep';
 import { GenerateStep } from './GenerateStep';
@@ -210,7 +209,6 @@ function Wizard({ retry, openedRun, onRun }: WizardProps) {
         <GenerateStep
           picker={picker}
           modelName={modelName}
-          context={draft.parts}
           runId={runId}
           run={openedRun?.id === runId ? openedRun : null}
           isStarting={isStarting}
@@ -218,6 +216,7 @@ function Wizard({ retry, openedRun, onRun }: WizardProps) {
           onStart={() => void start()}
           onRetry={() => showRun(null)}
           onExit={exit}
+          onReady={(modelId) => navigate(runReportPathOf(modelId))}
           onBack={() => goTo(1)}
           onChangeTables={() => goTo(0)}
         />

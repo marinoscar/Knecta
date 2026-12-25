@@ -926,11 +926,54 @@ const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
   },
 });
 const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
-const SM_LIVE_RUN = smRun('r-live', 3, {
-  semanticModelId: null, name: 'General ledger', databaseName: 'gl', status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null,
-  progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
+// #822: the progress of a run as the API answers it. `counts` per step: [done, total]; the steps before `at` are done.
+const RUN_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'cross_source_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const runProgress = (at, percent, counts = {}, { across = false, ...over } = {}) => {
+  const keys = RUN_STEPS.filter((key) => across || key !== 'cross_source_relationships');
+  const index = keys.indexOf(at);
+  const stoppedState = over.status === 'failed' ? 'failed' : over.status === 'cancelled' ? 'waiting' : 'running';
+  return {
+    kind: 'generate', status: 'running', percent, stepIndex: index + 1, stepCount: keys.length,
+    steps: keys.map((key, i) => ({ key, state: i < index ? 'done' : i === index ? stoppedState : 'waiting', done: counts[key]?.[0] ?? null, total: counts[key]?.[1] ?? null, errorCode: i === index ? (over.errorCode ?? null) : null })),
+    startedAt: ago(12), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-2', name: 'María López' }, errorCode: null, canCancel: !over.status, canRetry: false,
+    failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 }, ...over,
+  };
+};
+/** A run without a model. */
+const smRunOnly = (id, minutes, over) => smRun(id, minutes, { semanticModelId: null, status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null, ...over });
+const RUN_COUNTS = { profile_tables: [120, 120], describe_datasets: [46, 120] };
+const SM_LIVE_RUN = smRunOnly('r-live', 12, {
+  name: 'Ventas y clientes', connectionId: 'c-1', selectedTables: Array.from({ length: 120 }, (_, i) => `SALES.T${i}`),
+  progress: runProgress('describe_datasets', 31, RUN_COUNTS, { failedTables: ['SALES.RETURNS_2019', 'SALES.LEGACY_ORDERS'] }),
 });
-const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
+/** A regeneration of m-1, found again when its page opens. */
+const SM_LIVE_REGENERATION = smRunOnly('r-regen', 3, {
+  semanticModelId: 'm-1', selectedTables: ['SALES.ORDERS', 'SALES.CUSTOMERS'],
+  progress: runProgress('prove_relationships', 62, { profile_tables: [2, 2], describe_datasets: [2, 2], prove_relationships: [5, 9] }, { kind: 'regenerate', startedAt: ago(3) }),
+});
+const SM_STOPPED_RUN = smRunOnly('r-stopped', 64, {
+  name: 'Inventario', status: 'failed', completedAt: ago(41),
+  progress: runProgress('prove_relationships', 58, { profile_tables: [120, 120], describe_datasets: [120, 120], prove_relationships: [14, 61] }, { status: 'failed', errorCode: 'interrupted', startedAt: ago(64), finishedAt: ago(41) }),
+});
+const SM_ALL_RUNS = [SM_LIVE_RUN, SM_LIVE_REGENERATION, SM_STOPPED_RUN, ...SM_RUNS];
+/** The answers of the run lists: the live ones only (`?status=executing`), or all. */
+const smRunList = (runs, q) => { const found = runs.filter((r) => !q.get('status') || r.status === q.get('status')); return { runs: found, total: found.length, page: 1, pageSize: 20 }; };
+/** The run answers while the page opens and fails two seconds later, until the page says so; then the next picture starts again. */
+let runReadSince = 0;
+const RUN_CONNECTION_LOST = {
+  mock: (method, p) => {
+    if (/\/semantic-models\/runs\/r-live\/stream$/.test(p)) return { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
+    if (method !== 'GET' || !/\/semantic-models\/runs\/r-live$/.test(p)) return undefined;
+    runReadSince ||= Date.now();
+    return Date.now() - runReadSince < 2000 ? undefined : { status: 503, json: { code: 'SERVICE_UNAVAILABLE', message: 'Service unavailable' } };
+  },
+  // Three failed polls: after 3, 6 and 12 seconds.
+  action: async (p) => {
+    await p.getByText('Connection lost.').waitFor({ timeout: 45000 });
+    runReadSince = 0;
+    await p.waitForTimeout(500);
+  },
+};
 // #641: the catalog of the wizard's table step (docs/ux/mocks/semantic-model-connections/01-choose-tables.png):
 // five connections, their databases and schemas, and the tables of a few of them.
 const catConnection = (id, name, dbType, databaseName, extra = {}) => ({ id, name, dbType, kind: dbType === 's3' ? 'files' : 'warehouse', databaseName, capabilities: { discovery: true }, lastTestedAt: ago(42), ...extra });
@@ -974,7 +1017,7 @@ function catalogTree(id, q) {
   const database = q.get('database');
   return database ? { database, schemas: Object.entries(tree[database] ?? {}).map(([name, tableCount]) => ({ name, tableCount })) } : { databases: Object.keys(tree).map((name) => ({ name })) };
 }
-// The run view (AgentLog) of a new run: still going, so Cancel shows.
+// The live log of a run: the collapsed Activity section under its card.
 const RUN_STREAM_EVENTS = [
   { type: 'run_start' },
   { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
@@ -1013,22 +1056,14 @@ const SM646_FOUND = [
   sm646Pair(true, 'passed', 'purchase_orders', 'store_code', 'stores', 'store_code', { sampledKeys: 214, matchedKeys: 214, matchRate: 1 }),
   SM646_REFUSED,
 ];
-/** Wizard step 3: the stream as far as the comparison between the two connections. */
-const SM646_EVENTS = [
-  { type: 'run_start' },
-  { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
-  { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' },
-  ...SM646_SELECTION.map((t, i) => ({ type: 'table_complete', tableName: `${t.schema}.${t.table}`, tableIndex: i, totalTables: SM646_SELECTION.length, datasetName: t.table.toLowerCase() })),
-  { type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' },
-  { type: 'step_start', step: 'cross_source_relationships', label: 'Relationships Across Connections' },
-  { type: 'progress', percentComplete: 72 },
-  ...SM646_FOUND.map((relationship) => ({ type: 'relationship_checked', relationship })),
-];
-const sm646Stream = (method, p) => (/\/semantic-models\/runs\/[^/]+\/stream$/.test(p) ? { status: 200, contentType: 'text/event-stream', body: SM646_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') } : undefined);
 const sm646Run = (over = {}) => smRun('r-646', 4, {
   connectionId: 'w-1', databaseName: 'ANALYTICS', selectedTables: SM646_SELECTION.map((t) => `${t.schema}.${t.table}`), selection: SM646_SELECTION, sources: SM646_SOURCES,
   contextSummary: { parts: 3, files: 2, characters: 328_400 }, contextParts: null, instructions: null, name: 'Ventas y operaciones', createdByUserId: me.id, ...over,
 });
+const SM646_LIVE = {
+  status: 'executing', report: null, completedAt: null, semanticModelId: null,
+  progress: runProgress('cross_source_relationships', 72, { profile_tables: [11, 11], describe_datasets: [11, 11], prove_relationships: [7, 7], cross_source_relationships: [3, 4] }, { across: true, startedAt: ago(4), tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND }),
+};
 const SM646_REPORT = {
   ...SM_REPORT,
   datasets: { selected: 11, generated: 10, failed: [{ table: 'public.order_status_history', sourceKey: 'operaciones', reasonCode: 'timeout', message: 'Timed out' }] },
@@ -1077,10 +1112,9 @@ const sm646Respond = (method, path) => {
     if (q.get('kind') === 'relationship' && !q.get('origin') && !q.get('check')) return sm646Page([...SM646_ACROSS, ...SM_RELATIONSHIPS], q);
   }
   if (/\/semantic-models\/m-1\/runs$/.test(p)) return [sm646Run({ report: SM646_REPORT, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
-  if (/\/semantic-models\/runs$/.test(p)) return { runs: [sm646Run({ status: 'executing', report: null, completedAt: null, semanticModelId: null }), ...SM_ALL_RUNS.slice(1)], total: 5, page: 1, pageSize: 20 };
-  if (/\/semantic-models\/runs\/r-646$/.test(p)) return sm646Run({
-    status: 'executing', report: null, completedAt: null, semanticModelId: null, promptTokens: null, completionTokens: null, llmCalls: null,
-    progress: { currentStep: 'cross_source_relationships', currentStepLabel: 'Relationships Across Connections', completedTables: 11, totalTables: 11, percentComplete: 72, failedTables: [], tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND },
+  if (/\/semantic-models\/runs$/.test(p)) return smRunList([sm646Run(SM646_LIVE), ...SM_ALL_RUNS.slice(2)], q);
+  if (/\/semantic-models\/runs\/(r-646|r-new)$/.test(p)) return sm646Run({
+    ...SM646_LIVE, promptTokens: null, completionTokens: null, llmCalls: null,
   });
   return undefined;
 };
@@ -2409,12 +2443,12 @@ async function wizardToContext(p, vp) {
   await p.evaluate(() => window.scrollTo(0, 0));
 }
 
-/** Start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
+/** Start a run from the wizard, as far as its card. */
 async function startWizardRun(p, vp) {
   await wizardToContext(p, vp);
   await p.getByRole('button', { name: /^Next(:|$)/ }).click();
   await p.getByRole('button', { name: 'Start Agent' }).click();
-  await p.getByRole('button', { name: 'Cancel run' }).waitFor();
+  await p.getByRole('button', { name: 'Stop the run' }).waitFor();
   await p.waitForTimeout(600);
 }
 
@@ -2596,7 +2630,7 @@ function respond(method, path) {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (p === '/users/password/generate') return { password: 'harbor-Violet-77-compass' };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
-    if (p === '/semantic-models/runs') return smRun('r-new', 0, { semanticModelId: null, status: 'pending', report: null, completedAt: null });
+    if (p === '/semantic-models/runs') return smRunOnly('r-new', 0);
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
@@ -2630,7 +2664,7 @@ function respond(method, path) {
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
-    [/^\/semantic-models\/runs$/, () => ({ runs: SM_ALL_RUNS, total: SM_ALL_RUNS.length, page: 1, pageSize: 20 })],
+    [/^\/semantic-models\/runs$/, () => smRunList(SM_ALL_RUNS, q)],
     [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
     [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
     [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
@@ -2774,7 +2808,7 @@ const SHOTS = [
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
-  { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
+  { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // #650: the models list with models over two and over four connections
   { name: 'semantic-models-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: sm650Respond },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light', 'dark'] },
@@ -2855,10 +2889,18 @@ const SHOTS = [
     action: async (p) => { await sma6Fill(p); await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
   },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
-  // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
+  // SMQ.14: the run report (mock 4), the Runs list, the wizard's table step with its search.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
-  { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  // #822: the one view of a run (docs/ux/mocks/long-running-work 01 to 03, 08): running, connection lost, stopped, and a regeneration found again on its model's page.
+  { name: 'semantic-model-run-running', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-connection-lost', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...RUN_CONNECTION_LOST },
+  { name: 'semantic-model-run-stopped', path: '/semantic-models/runs/r-stopped', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  {
+    name: 'semantic-model-regeneration-running', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500,
+    respond: (method, path) => (method === 'GET' && /\/semantic-models\/m-1\/runs$/.test(path.split('?')[0]) ? [SM_LIVE_REGENERATION, ...SM_RUNS] : undefined),
+    action: async (p) => { await p.getByRole('button', { name: 'See progress' }).click(); await p.getByRole('dialog').getByRole('button', { name: 'Stop the run' }).waitFor(); await p.waitForTimeout(600); },
+  },
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   // #641: the wizard. Choose tables (mock 01) over several connections, its tabs on a phone, the columns of a table, then name and context.
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToTables },
@@ -2883,10 +2925,8 @@ const SHOTS = [
   { name: 'semantic-model-wizard-context-empty', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToNameStep },
   { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
   { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
-  { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
-  // #646: a run over two connections: the wizard's step 3, the run page, the runs list, its report, and the review of what it found
-  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, mock: sm646Stream, action: startWizardRun },
-  { name: 'semantic-model-run-page-connections', path: '/semantic-models/runs/r-646', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
+  // #646: a run over two connections: the wizard's step 3, the runs list, its report, and the review of what it found
+  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
   { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
   { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
