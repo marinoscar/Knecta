@@ -167,7 +167,7 @@ export function informationPackIsEmpty(pack: ContextPack | null | undefined): bo
 
 /** The `no_matching_data` artifact of an information question whose pack is empty (DA3.1's refusal). */
 export function informationNoMatchingData(pack: ContextPack | null | undefined): CannotAnswerArtifact {
-  return noMatchingDataArtifact({ covered: [], missing: [], unresolved: [], ignored: 0 }, pack);
+  return noMatchingDataArtifact({ covered: [], missing: [], unresolved: [], reclassified: [], ignored: 0 }, pack);
 }
 
 /** Lineage of an information answer: the datasets described and the relationships among them; no rows. */

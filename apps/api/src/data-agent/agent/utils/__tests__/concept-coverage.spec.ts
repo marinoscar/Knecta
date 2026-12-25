@@ -8,6 +8,7 @@ import {
   conceptCoverageCaveats,
   conceptCoverageInfo,
   MAX_RELATED_DATASETS,
+  namesOnlyCalculation,
   NO_DATA_YET,
   NO_MATCHING_DATA,
   noMatchingDataArtifact,
@@ -284,5 +285,102 @@ describe('business concepts in coverage (BO.13)', () => {
     const r = checkConceptCoverage([c('vendors', 'entity')], pack());
     expect(r.noDataYet).toBeUndefined();
     expect(noMatchingDataArtifact(r, pack())).not.toHaveProperty('concepts');
+  });
+});
+
+describe('derived concepts (#852)', () => {
+  const AFE_QUESTION = 'For each AFE, compare current approved budget to actual gross cost, and show the 10 largest overruns';
+  const afePack = pack({
+    datasets: [
+      { name: 'afe', source: 'w.afe', description: 'Authorizations', yaml: 'name: afe\nfields:\n  - name: afe_id\n  - name: approved_budget\n    label: current approved budget\n', role: 'candidate', matchedFields: [], score: 1, reasons: ['retrieved'], trimmed: false },
+      { name: 'costs', source: 'w.costs', description: 'Costs', yaml: 'name: costs\nfields:\n  - name: gross_cost\n    label: actual gross cost\n', role: 'candidate', matchedFields: [], score: 1, reasons: ['retrieved'], trimmed: false },
+    ] as any,
+    metrics: [],
+  });
+  const derived = (phrase: string, derivedFrom: string[]): RequiredConcept => ({ phrase, kind: 'derived', mappedTo: null, derivedFrom });
+  const LISTED = [c('AFE', 'entity', 'afe'), c('current approved budget', 'measure', 'afe.approved_budget'), c('actual gross cost', 'measure', 'costs.gross_cost')];
+
+  it('is covered when the things it is computed from are', () => {
+    const r = checkConceptCoverage([...LISTED, derived('overruns', ['current approved budget', 'actual gross cost'])], afePack, AFE_QUESTION);
+    expect(r.missing).toEqual([]);
+    expect(r.covered.find((x) => x.phrase === 'overruns')).toMatchObject({ coveredBy: 'derived', object: null });
+    expect(conceptCoverageInfo(r)).toEqual({ checked: true, missing: [] });
+  });
+
+  it('takes a measure that only names a calculation as derived, and records it', () => {
+    const r = checkConceptCoverage([...LISTED, c('10 largest overruns', 'measure')], afePack, AFE_QUESTION);
+    expect(r.missing).toEqual([]);
+    expect(r.reclassified.map((x) => x.phrase)).toEqual(['10 largest overruns']);
+    expect(conceptCoverageInfo(r)).toEqual({ checked: true, missing: [], reclassified: 1 });
+  });
+
+  it('reports a missing input, not the derived concept', () => {
+    const r = checkConceptCoverage([...LISTED, derived('overruns', ['actual gross cost', 'insurance claims'])], afePack, AFE_QUESTION);
+    expect(r.missing.map((x) => x.phrase)).toEqual(['insurance claims']);
+    // Also when the input is a concept of the list: named once
+    const listed = checkConceptCoverage([c('budget', 'measure', 'afe.approved_budget'), c('insurance claims', 'measure'), derived('difference', ['insurance claims'])], afePack);
+    expect(listed.missing.map((x) => x.phrase)).toEqual(['insurance claims']);
+  });
+
+  it('accepts pack object names, another period of a covered measure, and a derived input', () => {
+    const r = checkConceptCoverage(
+      [derived('growth', ['costs.gross_cost', 'actual gross cost last year']), derived('rank', ['growth'])],
+      afePack,
+    );
+    expect(r.missing).toEqual([]);
+    expect(r.covered.map((x) => x.phrase)).toEqual(expect.arrayContaining(['growth', 'rank']));
+  });
+
+  it('two derived concepts that name each other end the check', () => {
+    expect(checkConceptCoverage([derived('variance', ['ratio']), derived('ratio', ['variance'])], afePack).missing).toEqual([]);
+    const r = checkConceptCoverage([derived('cost index', ['price spread']), derived('price spread', ['cost index'])], afePack);
+    expect(r.missing.map((x) => x.phrase)).toEqual(expect.arrayContaining(['cost index']));
+  });
+
+  it.each(['churn rate', 'injury rate', 'market share', 'headcount growth', 'proved reserves', 'safety incidents', 'working interest', 'name'])(
+    '"%s" names something the data may lack: still missing',
+    (phrase) => {
+      expect(namesOnlyCalculation(phrase)).toBe(false);
+      expect(checkConceptCoverage([c(phrase, 'measure')], afePack).missing.map((x) => x.phrase)).toEqual([phrase]);
+      // Called derived with nothing it is computed from: a measure
+      expect(checkConceptCoverage([derived(phrase, [])], afePack).missing.map((x) => x.phrase)).toEqual([phrase]);
+    },
+  );
+
+  it.each(['overruns', 'the variance', 'growth rate', 'average', 'top 10', 'percentage change', 'difference amount', 'smallest ratios'])(
+    '"%s" only names a calculation',
+    (phrase) => expect(namesOnlyCalculation(phrase)).toBe(true),
+  );
+
+  // The missing concept of each cannot_answer question of the built-in benchmark suite
+  it.each([
+    'average customer satisfaction score',
+    'website visitors',
+    'items returned',
+    'supplier profit margin',
+    'employee salary cost',
+    'loyalty program',
+    'payment method',
+  ])('"%s" is not taken for a calculation', (phrase) => {
+    expect(checkConceptCoverage([c(phrase, 'measure')], pack({ metrics: [] })).missing.map((x) => x.phrase)).toEqual([phrase]);
+  });
+
+  it('a calculation word the business model defines without data keeps its refusal', () => {
+    const variance = { name: 'Variance', displayName: 'Variance', description: 'x', synonyms: [], status: 'none', mapsTo: [] };
+    const r = checkConceptCoverage([c('variance', 'measure')], pack({ concepts: [variance] } as any));
+    expect(r.missing.map((x) => x.phrase)).toEqual(['variance']);
+    expect(r.noDataYet).toHaveLength(1);
+  });
+
+  it('counts unresolved concepts and states an unmatched filter as a caveat, without its words', () => {
+    const info = conceptCoverageInfo(checkConceptCoverage([c('Permian', 'filter_value'), c('color', 'attribute')], afePack));
+    expect(info).toEqual({ checked: true, missing: [], unresolved: 2, unresolvedFilters: 1 });
+    expect(conceptCoverageCaveats(info)).toEqual(['A filter in the question could not be matched to stored data.']);
+    expect(conceptCoverageCaveats({ checked: true, missing: [], unresolved: 1 })).toEqual([]);
+  });
+
+  it('states a second look that changed the outcome', () => {
+    expect(conceptCoverageCaveats({ checked: true, missing: [], retried: { phrases: 1, recovered: 1 } })).toHaveLength(1);
+    expect(conceptCoverageCaveats({ checked: true, missing: ['x'], retried: { phrases: 1, recovered: 0 } })).toEqual([]);
   });
 });

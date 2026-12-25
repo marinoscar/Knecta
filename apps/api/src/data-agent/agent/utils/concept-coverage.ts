@@ -50,7 +50,10 @@ export const MAX_RELATED_DATASETS = 5;
 /** Concept kinds whose absence makes a question unanswerable. */
 export const BLOCKING_CONCEPT_KINDS: ReadonlySet<RequiredConceptKind> = new Set(['measure', 'entity']);
 
-const CONCEPT_KINDS: ReadonlySet<string> = new Set(['measure', 'entity', 'attribute', 'filter_value']);
+const CONCEPT_KINDS: ReadonlySet<string> = new Set(['measure', 'entity', 'attribute', 'filter_value', 'derived']);
+
+/** Inputs kept per derived concept (#852). */
+const MAX_DERIVED_INPUTS = 10;
 
 /** Longest phrase kept (characters); longer ones are cut. */
 const MAX_PHRASE_LENGTH = 120;
@@ -58,13 +61,29 @@ const MAX_PHRASE_LENGTH = 120;
 /** Words too common in column names to identify an object on their own. */
 const GENERIC_WORDS = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
 
+/** Words that name a calculation over other data, never data of their own (#852). */
+const CALCULATION_WORDS = new Set(
+  tokenize(
+    'overrun underrun variance difference delta gap change growth increase decrease ratio share percentage percent rate ' +
+      'average median rank ranking top largest smallest biggest highest lowest',
+  ),
+);
+
+/** Words that only say which period a thing is measured in. */
+const PERIOD_WORDS = new Set(tokenize('last previous prior current same earlier ago period year quarter month week day'));
+
+const isNumber = (token: string): boolean => /^\d+$/.test(token);
+
 /** How a covered concept was covered. */
-export type ConceptCoverageSource = 'mapped' | 'term' | 'lexical_hit' | 'value_match' | 'concept';
+export type ConceptCoverageSource = 'mapped' | 'term' | 'lexical_hit' | 'value_match' | 'concept' | 'derived';
 
 export interface CoveredConcept extends RequiredConcept {
   coveredBy: ConceptCoverageSource;
-  /** The pack object that covers it (dataset, `dataset.field`, metric, or `dataset.field` of a value match). */
-  object: string;
+  /**
+   * The pack object that covers it (dataset, `dataset.field`, metric, or `dataset.field` of a value match);
+   * null for `derived`, which no single object holds.
+   */
+  object: string | null;
 }
 
 export interface ConceptCoverageResult {
@@ -78,6 +97,8 @@ export interface ConceptCoverageResult {
   noDataYet?: Array<{ phrase: string; concept: ContextPackConcept }>;
   /** Uncovered attributes and filter values: a plan ambiguity, not a refusal. */
   unresolved: RequiredConcept[];
+  /** Uncovered measures and entities that only name a calculation, taken as `derived` (#852); each is in `covered`. */
+  reclassified: RequiredConcept[];
   /** Concepts dropped as malformed or not taken from the question. */
   ignored: number;
 }
@@ -192,6 +213,31 @@ export function phraseMatchesTerm(phrase: string, term: string): boolean {
   return p.every((w) => t.has(w));
 }
 
+/**
+ * True when a phrase only names a calculation (#852): "overruns", "10 largest
+ * variances", "growth rate". Every content word is a calculation word, a
+ * generic word or a number, so nothing in it can be missing data. "churn rate"
+ * is not: "churn" names something the data may lack.
+ */
+export function namesOnlyCalculation(phrase: string): boolean {
+  const generic = (t: string) => GENERIC_WORDS.has(t) || t === 'amount' || isNumber(t);
+  return (
+    tokenize(phrase).some((t) => CALCULATION_WORDS.has(t)) &&
+    contentTokens(phrase).every((t) => CALCULATION_WORDS.has(t) || generic(t))
+  );
+}
+
+/** A phrase without its period words ("revenue last year" → "revenue"), or null when that leaves nothing that names a thing. */
+function withoutPeriod(phrase: string): string | null {
+  const rest = contentTokens(phrase).filter((t) => !PERIOD_WORDS.has(t) && !isNumber(t));
+  return rest.some((t) => !GENERIC_WORDS.has(t) && !CALCULATION_WORDS.has(t)) ? rest.join(' ') : null;
+}
+
+const namesOnlyPeriod = (phrase: string): boolean => {
+  const words = contentTokens(phrase);
+  return words.length > 0 && words.every((t) => PERIOD_WORDS.has(t) || isNumber(t));
+};
+
 /** True when a phrase names a business concept by name, display name or synonym (BO.13). */
 export function phraseMatchesConcept(phrase: string, concept: Pick<ContextPackConcept, 'name' | 'displayName' | 'synonyms'>): boolean {
   const terms = [concept.name, ...(concept.displayName ? [concept.displayName] : []), ...(concept.synonyms ?? [])];
@@ -234,11 +280,20 @@ export function normalizeRequiredConcepts(raw: unknown): { concepts: RequiredCon
     const key = `${c.kind}:${normalizeText(phrase)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    concepts.push({
-      phrase,
-      kind: c.kind as RequiredConceptKind,
-      mappedTo: typeof c.mappedTo === 'string' && c.mappedTo.trim() ? c.mappedTo.trim() : null,
-    });
+    const mappedTo = typeof c.mappedTo === 'string' && c.mappedTo.trim() ? c.mappedTo.trim() : null;
+    if (c.kind !== 'derived') {
+      concepts.push({ phrase, kind: c.kind as RequiredConceptKind, mappedTo });
+      continue;
+    }
+    const derivedFrom = [...new Set(strings(c.derivedFrom).map((d) => d.trim().slice(0, MAX_PHRASE_LENGTH)))]
+      .filter((d) => normalizeText(d) !== normalizeText(phrase))
+      .slice(0, MAX_DERIVED_INPUTS);
+    // "derived" with nothing it is computed from is believed only of a phrase that names a calculation and nothing else
+    concepts.push(
+      derivedFrom.length > 0 || namesOnlyCalculation(phrase)
+        ? { phrase, kind: 'derived', mappedTo, derivedFrom }
+        : { phrase, kind: 'measure', mappedTo },
+    );
   }
   return { concepts, ignored };
 }
@@ -251,10 +306,15 @@ export function normalizeRequiredConcepts(raw: unknown): { concepts: RequiredCon
  *   the pack (a name the pack does not hold counts as unmapped);
  * - its phrase names a dataset, field or metric of the pack by name, label or
  *   synonym, or names a retrieval hit whose source is `lexical` or `both`;
- * - it is a `filter_value` with an entry in the pack's `valueMatches`.
+ * - it is a `filter_value` with an entry in the pack's `valueMatches`;
+ * - it is `derived` and everything it is computed from is covered (#852).
  *
  * An uncovered measure or entity is `missing` (the question is unanswerable);
  * an uncovered attribute or filter value is `unresolved` (a plan ambiguity).
+ * A `derived` concept is never missing: an input the pack does not hold is
+ * reported in its place. A measure or entity that only names a calculation is
+ * taken as `derived` (`reclassified`), whatever the model called it, unless
+ * the business model defines it and has no data for it.
  *
  * With `question`, a concept that shares no word with the question is ignored:
  * phrases must be the user's words, so a concept the model made up never
@@ -275,7 +335,7 @@ export function checkConceptCoverage(
   options: ConceptCoverageOptions = {},
 ): ConceptCoverageResult {
   const { concepts, ignored: malformed } = normalizeRequiredConcepts(requiredConcepts);
-  const result: ConceptCoverageResult = { covered: [], missing: [], unresolved: [], ignored: malformed };
+  const result: ConceptCoverageResult = { covered: [], missing: [], unresolved: [], reclassified: [], ignored: malformed };
   const emptyPack: ContextPack = {
     datasets: [],
     metrics: [],
@@ -290,53 +350,75 @@ export function checkConceptCoverage(
   const packConcepts = p.concepts ?? [];
   const packDatasets = new Set((p.datasets ?? []).map((d) => d.name));
 
+  /** The pack object that holds a concept, or null. */
+  const cover = (concept: RequiredConcept): CoveredConcept | null => {
+    const mapped = resolveMappedTo(concept.mappedTo, index);
+    if (mapped) return { ...concept, coveredBy: 'mapped', object: mapped };
+    const term = index.objects.find((o) => o.terms.some((t) => phraseMatchesTerm(concept.phrase, t)));
+    if (term) return { ...concept, coveredBy: 'term', object: term.key };
+    const hit = lexicalHits.find((h) => phraseMatchesTerm(concept.phrase, h.field ?? h.node) || phraseMatchesTerm(concept.phrase, h.node));
+    if (hit) return { ...concept, coveredBy: 'lexical_hit', object: hit.node };
+    if (concept.kind === 'filter_value') {
+      const value = matchValue(concept, p);
+      if (value) return { ...concept, coveredBy: 'value_match', object: value };
+    }
+    // A business concept with data in the pack covers its synonyms too (BO.13)
+    const business = businessOf(concept);
+    const withData = business.find((c) => c.status !== 'none' && c.mapsTo.some((d) => packDatasets.has(d)));
+    if (withData) return { ...concept, coveredBy: 'concept', object: withData.mapsTo.find((d) => packDatasets.has(d))! };
+    if (options.definitionsOnly && business.length > 0) return { ...concept, coveredBy: 'concept', object: business[0].name };
+    return null;
+  };
+  const businessOf = (concept: RequiredConcept) => packConcepts.filter((c) => phraseMatchesConcept(concept.phrase, c));
+  const noDataOf = (concept: RequiredConcept) => businessOf(concept).find((c) => c.status === 'none');
+  const miss = (concept: RequiredConcept) => {
+    if (result.missing.some((m) => normalizeText(m.phrase) === normalizeText(concept.phrase))) return;
+    result.missing.push(concept);
+    const noData = noDataOf(concept);
+    if (noData) (result.noDataYet ??= []).push({ phrase: concept.phrase, concept: noData });
+  };
+
+  const derived: RequiredConcept[] = [];
   for (const concept of concepts) {
     if (questionTokens && !tokenize(concept.phrase).some((t) => questionTokens.has(t))) {
       result.ignored++;
       continue;
     }
-
-    const mapped = resolveMappedTo(concept.mappedTo, index);
-    if (mapped) {
-      result.covered.push({ ...concept, coveredBy: 'mapped', object: mapped });
-      continue;
-    }
-    const term = index.objects.find((o) => o.terms.some((t) => phraseMatchesTerm(concept.phrase, t)));
-    if (term) {
-      result.covered.push({ ...concept, coveredBy: 'term', object: term.key });
-      continue;
-    }
-    const hit = lexicalHits.find((h) => phraseMatchesTerm(concept.phrase, h.field ?? h.node) || phraseMatchesTerm(concept.phrase, h.node));
-    if (hit) {
-      result.covered.push({ ...concept, coveredBy: 'lexical_hit', object: hit.node });
-      continue;
-    }
-    if (concept.kind === 'filter_value') {
-      const value = matchValue(concept, p);
-      if (value) {
-        result.covered.push({ ...concept, coveredBy: 'value_match', object: value });
-        continue;
-      }
-    }
-    // A business concept with data in the pack covers its synonyms too (BO.13)
-    const business = packConcepts.filter((c) => phraseMatchesConcept(concept.phrase, c));
-    const withData = business.find((c) => c.status !== 'none' && c.mapsTo.some((d) => packDatasets.has(d)));
-    if (withData) {
-      result.covered.push({ ...concept, coveredBy: 'concept', object: withData.mapsTo.find((d) => packDatasets.has(d))! });
-      continue;
-    }
-    if (options.definitionsOnly && business.length > 0) {
-      result.covered.push({ ...concept, coveredBy: 'concept', object: business[0].name });
-      continue;
-    }
-    if (BLOCKING_CONCEPT_KINDS.has(concept.kind)) {
-      result.missing.push(concept);
-      const noData = business.find((c) => c.status === 'none');
-      if (noData) (result.noDataYet ??= []).push({ phrase: concept.phrase, concept: noData });
-    } else {
-      result.unresolved.push(concept);
-    }
+    const covered = cover(concept);
+    if (covered) result.covered.push(covered);
+    else if (concept.kind === 'derived') derived.push(concept);
+    else if (!BLOCKING_CONCEPT_KINDS.has(concept.kind)) result.unresolved.push(concept);
+    else if (namesOnlyCalculation(concept.phrase) && !noDataOf(concept)) {
+      result.reclassified.push(concept);
+      result.covered.push({ ...concept, kind: 'derived', derivedFrom: [], coveredBy: 'derived', object: null });
+    } else miss(concept);
   }
+
+  // ── Derived concepts (#852): each stands on what it is computed from ──
+  const names = (input: string, c: RequiredConcept) =>
+    normalizeText(input) === normalizeText(c.phrase) || phraseMatchesTerm(input, c.phrase);
+  /** True when the pack holds one input; records the input when nothing does. */
+  const holdsInput = (input: string, path: RequiredConcept[]): boolean => {
+    if (namesOnlyPeriod(input) || namesOnlyCalculation(input) || result.covered.some((c) => names(input, c))) return true;
+    const listed = derived.find((d) => names(input, d));
+    if (listed && !path.includes(listed)) return holds(listed, path);
+    // A filter value is never missing data, also as an input
+    if (result.unresolved.some((c) => c.kind === 'filter_value' && names(input, c))) return true;
+    const measure: RequiredConcept = { phrase: input, kind: 'measure', mappedTo: input };
+    const thing = withoutPeriod(input);
+    const covered = cover(measure) ?? (thing ? cover({ ...measure, phrase: thing, mappedTo: null }) : null);
+    if (covered) result.covered.push({ ...covered, phrase: input });
+    else miss({ ...measure, mappedTo: null });
+    return covered !== null;
+  };
+  const holds = (concept: RequiredConcept, path: RequiredConcept[]): boolean =>
+    // Every input is looked at, so that every missing one is named
+    (concept.derivedFrom ?? []).map((input) => holdsInput(input, [...path, concept])).every(Boolean);
+  for (const concept of derived) {
+    if (holds(concept, [])) result.covered.push({ ...concept, coveredBy: 'derived', object: null });
+  }
+  // An attribute that a calculation needs is reported as missing, not also as unresolved
+  result.unresolved = result.unresolved.filter((c) => !result.missing.some((m) => normalizeText(m.phrase) === normalizeText(c.phrase)));
   return result;
 }
 
@@ -345,7 +427,15 @@ export function checkConceptCoverage(
 /** `metadata.routing.conceptCoverage` of a check that ran. */
 export function conceptCoverageInfo(result: ConceptCoverageResult): ConceptCoverageInfo {
   const noDataYet = [...new Set((result.noDataYet ?? []).map((n) => n.concept.name))];
-  return { checked: true, missing: result.missing.map((c) => c.phrase), ...(noDataYet.length ? { noDataYet } : {}) };
+  const filters = result.unresolved.filter((c) => c.kind === 'filter_value').length;
+  return {
+    checked: true,
+    missing: result.missing.map((c) => c.phrase),
+    ...(noDataYet.length ? { noDataYet } : {}),
+    ...(result.unresolved.length ? { unresolved: result.unresolved.length } : {}),
+    ...(filters ? { unresolvedFilters: filters } : {}),
+    ...(result.reclassified.length ? { reclassified: result.reclassified.length } : {}),
+  };
 }
 
 /** The pack's best datasets, at most `MAX_RELATED_DATASETS` (candidates first, then by score). */
@@ -458,8 +548,16 @@ export function buildNoMatchingDataAnswer(
   };
 }
 
-/** A caveat when the coverage check could not run (nothing fails silently). */
+/** Caveats of the coverage check (nothing fails silently): it did not run, a filter matched nothing, or a second look changed the outcome (#852). */
 export function conceptCoverageCaveats(info: ConceptCoverageInfo | null | undefined): string[] {
-  if (!info || info.checked) return [];
-  return ['The check that the ontology holds every concept of the question did not run; the answer may use a related column instead.'];
+  if (!info) return [];
+  return [
+    ...(info.checked
+      ? []
+      : ['The check that the ontology holds every concept of the question did not run; the answer may use a related column instead.']),
+    ...(info.unresolvedFilters ? ['A filter in the question could not be matched to stored data.'] : []),
+    ...(info.retried?.recovered && info.missing.length === 0
+      ? ['Some of the data this question needs was found only on a second search of the ontology.']
+      : []),
+  ];
 }

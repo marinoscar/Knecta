@@ -486,6 +486,7 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | Key | Default | Issue | Effect |
 |-----|---------|-------|--------|
 | `guards.conceptCoverage.enabled` | `true` | DA3.1, #168 | Check that every concept the question names is covered before answering |
+| `guards.conceptCoverage.lookAgain.enabled` | `true` | #852 | Run grounding once more on the missing phrases before refusing |
 | `guards.ambiguousDate.enabled` | `true` | #147 | Ask which date field to use when several could apply |
 | `guards.emptyResultProbe.enabled` | `true` | DA3.2, #169 | On an empty result, probe the filters to say which one removed every row |
 | `guards.emptyResultProbe.maxFilters` | `4` (1-10) | DA3.2, #169 | Most filters the probe checks |
@@ -504,6 +505,7 @@ What each key does:
 | Key | When on | When off |
 |-----|---------|----------|
 | `conceptCoverage.enabled` | Router and Planner list the concepts of the question; a missing measure or entity ends in a code-written "cannot answer" with `missingConcepts`, and the model is told not to ask about missing data. No extra LLM call. Records `routing.conceptCoverage`. | Previous schemas and prompts, no check. |
+| `conceptCoverage.lookAgain.enabled` | When a measure or entity is missing, grounding runs once more on the missing phrases alone. If it finds them all, their datasets join the context pack and the Planner answers with it; if not, the refusal stands. One extra grounding pass, no extra LLM call unless the data is found. Records `routing.conceptCoverage.retried`. Has no effect while `conceptCoverage.enabled` is off. | A missing measure or entity is refused at once. |
 | `ambiguousDate.enabled` | A simple-tier question with a time grouping or filter and two or more candidate date fields (or two declared joins between the same datasets) gets one clarification. Records `routing.ambiguousDate`. | Today's behaviour, no `routing.ambiguousDate`. Also inactive when `fastPath.enabled` is off. |
 | `emptyResultProbe.enabled` | After an empty result, each literal filter (up to `maxFilters`) is run alone; one repair call may fix a literal that matches nothing. Adds warehouse queries and at most one LLM call. Reads `dataAgent.valueIndex.denyPatterns`: a denied field shows no values. | No probe. |
 | `emptyResultProbe.maxFilters` | Most filters probed per step, 1 to 10. | n/a |

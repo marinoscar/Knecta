@@ -1646,7 +1646,16 @@ export interface DataChatMessage {
       violations?: string[];
       fanOut?: string;
       /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
-      conceptCoverage?: { checked: boolean; missing: string[] };
+      conceptCoverage?: {
+        checked: boolean;
+        missing: string[];
+        /** Counts of the check (#852); absent when zero or on older messages. */
+        unresolved?: number;
+        unresolvedFilters?: number;
+        reclassified?: number;
+        /** The second look for the missing concepts; absent when there was none. */
+        retried?: { phrases: number; recovered: number; failed?: true };
+      };
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;

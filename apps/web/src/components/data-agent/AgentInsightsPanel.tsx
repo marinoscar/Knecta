@@ -36,6 +36,7 @@ import {
   extractJoinPlan,
   extractDiscovery,
   extractRouting,
+  describeEscalationReason,
   describeRouting,
   formatDuration,
   formatTokenCount,
@@ -709,7 +710,7 @@ function InsightsPanelBody({
                 </Box>
                 {routing.escalated && routing.escalationReason && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
-                    {routing.escalationReason}
+                    {describeEscalationReason(routing.escalationReason)}
                   </Typography>
                 )}
                 {!routing.escalated && routing.repairs > 0 && routing.violations?.length ? (
