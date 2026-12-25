@@ -260,6 +260,8 @@ docker inspect knecta-api --format '{{.HostConfig.Memory}}'
 # expect 1610612736 (1536M); 536870912 is the old 512M limit
 ```
 
+**Large data imports:** the thread that reads an import file has its own heap, 35% of the container limit (at least 512 MB, at most 4096 MB), one for a running import and one for a preview, besides the Node heap. A very large workbook can fail with `file_too_complex`, or the container can be killed (exit code 137): raise the memory limit of `api` in `compose.yml`, or split the file.
+
 **Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. Within a few minutes the ontology is marked `failed`; after the fix, open it and choose **Try again**.
 
 **Cause:** if `/opt/infra/apps/knecta` is tracked by git (an infrastructure repository), `update.sh` does not copy `compose.yml`. It only warns that the file differs.

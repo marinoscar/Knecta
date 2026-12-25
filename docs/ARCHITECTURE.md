@@ -528,7 +528,8 @@ Work runs inside the API process; there is no job queue or worker container.
 | Work | When | Location (`apps/api/src/`) |
 |---|---|---|
 | Ontology build, rebuild and value index | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
-| Semantic model generation runs, Data Agent answers, data imports | Inside their stream request | `semantic-models/`, `data-agent/`, `data-imports/` |
+| Semantic model generation runs, Data Agent answers | Inside their stream request | `semantic-models/`, `data-agent/` |
+| Data imports (the file is read in a worker thread) | After the request returns | `data-imports/` |
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Ontology Doctor schedule | Every 15 minutes, plus after a rebuild or model change | `ontologies/doctor/` |
 | Benchmarks, suite installs and component checks | After the request returns | `benchmarks/` |
@@ -548,7 +549,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-sweep.ts` | One timer, at start-up and every 30 s: asks each registered job type to end or resume its abandoned rows |
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 
-Ontology build and deletion run on it. Semantic model runs, answers and import runs register through `live-rows.ts` (#819): their work is still inside a request, and they only get the sign of life, the sweep and the shutdown. The other work in the table above has its own mechanics until it is moved.
+Ontology build and deletion and data import runs run on it. Semantic model runs, answers and import runs register through `live-rows.ts` (#819) for the sweep and the shutdown; the work of model runs and answers is still inside a request. The other work in the table above has its own mechanics until it is moved.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the files still to move; the list only gets shorter. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -574,7 +575,7 @@ To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(typ
 
 `JobSteps.view(row, { cancel, retry })` returns `JobProgressView` (response schema: `JobProgressSchema` in `common/jobs/job-progress.responses.ts`): `kind`, `status` (`queued`, `running`, `completed`, `partial`, `failed`, `stopped`, `cancelled`), `percent`, `stepIndex`, `stepCount`, `steps[]` (`key`, `state`, `done`, `total`, `errorCode`), `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (`{ id, name }`, never an email), `errorCode`, `canCancel` and `canRetry`. `canCancel` and `canRetry` say what the state of the job and its object allows, not what the reader may do: the route checks the permission, and so does the page before it shows a button. Steps hold keys, codes and counts only.
 
-No route returns this exact shape yet. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
+The data import run routes return it as `progress`, with a few more fields. The [`build`](API.md#the-build-object-ob4) and [`deletion`](API.md#the-deletion-object-744) objects of an ontology keep their own shapes and add `updatedAt`, `canCancel`, `canRetry` and, for `build`, `startedBy`.
 
 #### Adding a job
 

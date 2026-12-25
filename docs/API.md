@@ -2123,22 +2123,66 @@ Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/data-imports/upload` | `data_imports:write` | `multipart/form-data` with `file` (`.csv`, `.xlsx`, `.xls`, at most 100 MB) and optional `name`. Creates a `draft` import; 400 unsupported type, too large or no file |
-| GET | `/data-imports` | `data_imports:read` | `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
-| GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its `pending` or running run, or `null`; 404 unknown |
+| GET | `/data-imports` | `data_imports:read` | Each item with `liveRun`. `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
+| GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its live run, as `GET runs/:runId` returns it, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload |
-| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV |
+| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
 | DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
-| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`); 404 unknown import |
-| GET | `/data-imports/runs/:runId` | `data_imports:read` | Run status; `progress` is `{ phase, tablesDone, tablesTotal, rowsDone }`, with `code` on a failed run; 404 |
-| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 202 with the cancelled run; the work stops before its next table or phase. 409 `IMPORT_RUN_NOT_LIVE` when the run has ended |
+| POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 201 with the run, which starts at once in the background. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`); 404 unknown import |
+| GET | `/data-imports/runs/:runId` | `data_imports:read` | The run; poll it to follow it; 404 |
+| POST | `/data-imports/runs/:runId/cancel` | `data_imports:write` | 202 with the cancelled run; the work stops at once, also while the file is read. 409 `IMPORT_RUN_NOT_LIVE` when the run has ended |
 | DELETE | `/data-imports/runs/:runId` | `data_imports:delete` | 204; failed or cancelled runs only (400) |
-| POST | `/data-imports/runs/:runId/stream` | `data_imports:write` | Executes the run and streams SSE events. Closing the connection does not stop the import. 400 for a `completed`, `failed` or `cancelled` run, 409 `IMPORT_RUN_ALREADY_EXECUTING` when the run is already executing |
+| POST | `/data-imports/runs/:runId/stream` | `data_imports:read` | Optional SSE view of the run; starts nothing; 404 |
 
-The stream's `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted` (none of the tables could be converted), `cancelled` or `interrupted` ([details](specs/DATA_IMPORT.md#sse-streaming)).
+`progress` of a run is the job view (`kind: "import"`; steps `parsing`, `converting`, `uploading`, `connecting`) plus `rowsDone`. `liveRun` of an import has the same shape:
 
-A run that the API stopped working on (restart or crash), or whose stream was not requested within 10 minutes, ends `failed` with its import; `progress.code` is `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#interrupted-and-abandoned-runs-819)).
+```json
+{
+  "id": "r1r1r1r1-r1r1-r1r1-r1r1-r1r1r1r1r1r1",
+  "importId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "status": "converting",
+  "currentPhase": "converting",
+  "progress": {
+    "kind": "import",
+    "status": "running",
+    "percent": 65,
+    "stepIndex": 2,
+    "stepCount": 4,
+    "steps": [
+      { "key": "parsing", "state": "done", "done": 2, "total": 2, "errorCode": null },
+      { "key": "converting", "state": "running", "done": 1, "total": 2, "errorCode": null },
+      { "key": "uploading", "state": "waiting", "done": null, "total": null, "errorCode": null },
+      { "key": "connecting", "state": "waiting", "done": null, "total": null, "errorCode": null }
+    ],
+    "startedAt": "2026-02-23T10:02:00.000Z",
+    "finishedAt": null,
+    "updatedAt": "2026-02-23T10:02:09.000Z",
+    "startedBy": { "id": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1", "name": "Lucía Fernández" },
+    "errorCode": null,
+    "canCancel": true,
+    "canRetry": false,
+    "rowsDone": 4821,
+    "phase": "converting",
+    "tablesDone": 1,
+    "tablesTotal": 2
+  },
+  "config": {},
+  "errorMessage": null,
+  "startedAt": "2026-02-23T10:02:00.000Z",
+  "completedAt": null,
+  "createdByUserId": "u1u1u1u1-u1u1-u1u1-u1u1-u1u1u1u1u1u1",
+  "createdAt": "2026-02-23T10:02:00.000Z",
+  "updatedAt": "2026-02-23T10:02:09.000Z"
+}
+```
+
+`progress.phase`, `tablesDone`, `tablesTotal` and `code` are **deprecated**: use `steps` and `errorCode`.
+
+The stream sends `progress` (the run, first and after each change), `phase_start`, `phase_complete`, `table_start`, `table_complete`, `table_error` (only from the process doing the import), and ends with `run_complete` or `run_error`. `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted`, `file_too_complex`, `file_reader_stopped`, `cancelled`, `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#sse-streaming)).
+
+A run that the API stopped working on (restart or crash) ends `failed` with its import and the code `interrupted`; a `pending` run of an earlier version that never started ends `abandoned` ([details](specs/DATA_IMPORT.md#interrupted-and-abandoned-runs-819)).
 
 ---
 
