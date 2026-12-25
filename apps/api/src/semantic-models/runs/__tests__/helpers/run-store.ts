@@ -50,7 +50,7 @@ export interface AgentCall {
 }
 
 /** One started run whose graph is `work`. */
-export async function startedRun(work: (call: AgentCall) => Promise<unknown>, data: Partial<NewRun['data']> = {}) {
+export async function startedRun(work: (call: AgentCall) => Promise<unknown>, data: Partial<NewRun['data']> = {}, options: Pick<NewRun, 'partOfJob'> = {}) {
   const store = runStore();
   let progress = NO_PROGRESS;
   let emit: (event: object) => void = () => undefined;
@@ -70,6 +70,7 @@ export async function startedRun(work: (call: AgentCall) => Promise<unknown>, da
   const jobs = new SemanticRunJobs(store.prisma, agent as any);
   const service = new SemanticModelsService(store.prisma, undefined, undefined, undefined, jobs);
   const started = await jobs.start({
+    ...options,
     userId: 'u1',
     severalConnections: false,
     auditMeta: {},

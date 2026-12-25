@@ -507,6 +507,7 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
+| AI usage | `apps/api/src/ai-usage/` | One usage row per chat model call, attached where `LlmService` builds the model, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
@@ -1839,7 +1840,7 @@ Feature specs in `docs/specs/`:
 | Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md) |
 | Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
 | Data Agent | [DATA_AGENT](specs/DATA_AGENT.md), [DATA_AGENT_CHARTS](specs/DATA_AGENT_CHARTS.md), [DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md), [BENCHMARKS](specs/BENCHMARKS.md) |
-| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
+| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [AI-USAGE](specs/AI-USAGE.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
 
 ---
 

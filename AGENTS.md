@@ -828,6 +828,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
 - `data_agent_answer_reviews` - One review per assistant message (root cause, expected outcome, datasets and concepts, corrected SQL, note, `keep_traces`; cascade with message, chat and ontology)
 - `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion or draft call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values; a dataset query draft's trace holds the request, history and query); traces of Data Agent messages are deleted after `dataAgent.diagnostics.retentionDays`, those of suggestions and drafts (`semantic_model_id`) after `semanticModel.traces.retentionDays`; those of generation runs are kept with their run
+- `ai_usage_events` - AI usage ledger: one row per model call (UTC day, person, feature, `chat` or `embedding`, provider, model, five token counts and their total, `counts_toward_cap`, `estimated`, type and id of what it worked on, with no foreign key; never content; the person is set null when deleted)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress with steps and counts; `heartbeat_at` and `claim_token` of the process running it, #819)
@@ -867,6 +868,16 @@ Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work t
 - **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
 - **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
 - **Polling a `GET` is the source of truth** for progress; a stream is optional.
+
+## AI usage rules
+
+Read `docs/specs/AI-USAGE.md` ("How usage is counted") before adding or changing code that calls a model (`apps/api/src/ai-usage/`, epic #984). `apps/api/test/architecture/ai-usage-ledger.spec.ts` enforces the first three.
+
+- **A chat model is built only in `apps/api/src/llm/`**, where the recorder is attached: one row of `ai_usage_events` per call.
+- **Only `AiUsageRecorder` writes a usage row.** It never fails the model call.
+- **Work that calls a model says who and what**: `startAiUsage` at the top of the work (inside the function given to `JobRunner.start`, with `checkEachCall: true`), `withAiUsageDefault` in code that several features share. List a new caller in the test.
+- **Benchmark work is recorded as `benchmarks`** and never counts toward a cap.
+- **Ids, codes, counts and times only** in a usage row, its logs and its audit: never a prompt, an answer, a question, SQL or a value. Tokens only, never a cost.
 
 ## MCP and OAuth rules
 

@@ -34,6 +34,7 @@
  */
 import { Injectable, Logger } from '@nestjs/common';
 import type { BenchmarkTrial } from '@prisma/client';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DataAgentService } from '../../data-agent/data-agent.service';
 import { DataAgentAgentService } from '../../data-agent/agent/agent.service';
@@ -86,7 +87,8 @@ export interface TrialSuiteTarget {
 }
 
 export interface TrialRunContext {
-  benchmark: { id: string; suiteKey: string; settingsSnapshot?: unknown };
+  /** `userId`: who started the benchmark; the usage of the trial is recorded in their name (#989). */
+  benchmark: { id: string; suiteKey: string; userId?: string | null; settingsSnapshot?: unknown };
   arm: BenchmarkArm;
   question: BenchmarkQuestion;
   /** `config.trialTimeoutSeconds` in milliseconds; a deep_research arm's own `trialTimeoutSeconds` (DRD.2). */
@@ -196,6 +198,13 @@ export class TrialExecutor {
   ) {}
 
   async run(trial: Pick<BenchmarkTrial, 'id' | 'questionId' | 'armRef' | 'trialIndex'>, ctx: TrialRunContext): Promise<TrialExecutionResult> {
+    return startAiUsage(
+      { userId: ctx.benchmark.userId ?? null, feature: 'benchmarks', countsTowardCap: false, sourceType: 'benchmark', sourceId: ctx.benchmark.id },
+      () => this.runTrial(trial, ctx),
+    );
+  }
+
+  private async runTrial(trial: Pick<BenchmarkTrial, 'id' | 'questionId' | 'armRef' | 'trialIndex'>, ctx: TrialRunContext): Promise<TrialExecutionResult> {
     const { question, arm, benchmark } = ctx;
     const asked = questionText(question, ctx.hints);
     const startedAtDate = new Date();

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { abandoned } from '../../common/jobs/job-claim';
@@ -219,11 +220,15 @@ export class SuiteJobs {
    * Runs the operation in the background. `work` ends the job itself, with what
    * becomes true on the install row (`endSuiteJob`); `failed` does it for work
    * that threw, unless the job had to stop: then whoever takes it over does.
+   * `userId` started it: the model calls of the work are recorded in their name, as a benchmark's (#989).
    */
-  start(key: string, job: SuiteJob, work: (job: SuiteJob) => Promise<void>, failed: (error: unknown) => Promise<void>): void {
+  start(key: string, userId: string, job: SuiteJob, work: (job: SuiteJob) => Promise<void>, failed: (error: unknown) => Promise<void>): void {
     const run = this.runner.start(this.type.name, job, async () => {
       try {
-        await work(job);
+        await startAiUsage(
+          { userId, feature: 'benchmarks', countsTowardCap: false, sourceType: 'benchmark_suite_job', sourceId: job.id },
+          () => work(job),
+        );
       } catch (error) {
         if (job.stopReason) throw error;
         // What came after the end, such as the audit row: the operation itself succeeded

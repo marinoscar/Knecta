@@ -10,6 +10,7 @@ import { interruptSteps, isFinished, JOB_STARTER_SELECT, resumeSteps, type JobOu
 import { ago } from '../../common/jobs/job-timing';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ContextExceedsModelWindowError } from '../context/context-window';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
@@ -149,7 +150,12 @@ export class SynonymJobsService {
       }),
       onWriteError: (error) => this.logger.warn(`Progress of synonym job ${id} not written (${errorKind(error)})`),
     });
-    this.jobs.start(SYNONYM_JOB, job, () => this.run(job, work, req, userId));
+    this.jobs.start(SYNONYM_JOB, job, () =>
+      startAiUsage(
+        { userId, feature: 'semantic_model_suggestions', sourceType: 'semantic_model_suggestion_job', sourceId: id, checkEachCall: true },
+        () => this.run(job, work, req, userId),
+      ),
+    );
     return { jobId: id, progress: toProgress(row) };
   }
 
