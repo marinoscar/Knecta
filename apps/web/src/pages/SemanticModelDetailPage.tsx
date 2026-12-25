@@ -310,6 +310,11 @@ export default function SemanticModelDetailPage() {
     failedTables,
     sources: model?.sources,
     onFinished: () => void refresh(),
+    onEndedInBackground: (title, { outcome, message }) => {
+      if (outcome === 'completed') setSnackbar({ open: true, message: `${title}: done. The model is up to date.`, severity: 'success' });
+      else if (outcome === 'cancelled') setSnackbar({ open: true, message: `${title}: the run was cancelled. The model was not changed.`, severity: 'warning' });
+      else setSnackbar({ open: true, message: `${title}: ${message}`, severity: 'error' });
+    },
   });
 
   const openChanges = useCallback(() => setDriftOpen(true), []);
@@ -488,6 +493,7 @@ export default function SemanticModelDetailPage() {
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      {regeneration.status}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
       <Tabs

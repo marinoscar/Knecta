@@ -1,8 +1,8 @@
 /**
- * The run view of a regeneration (SMQ.16): the existing AgentLog streams
- * `POST /semantic-models/runs/:runId/stream`; when the run ends the dialog
- * reads the run and shows its merge report (`RegenerationSummary`). Closing
- * before the end leaves the run working on the server.
+ * The run view of a regeneration (SMQ.16): AgentLog follows the run, by
+ * its stream and by polling (#816); when it ends the dialog reads the run and
+ * shows its merge report (`RegenerationSummary`). Closing before the end leaves
+ * the run working on the server: the model page then shows `RegenerationStatus`.
  */
 import { useCallback, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
@@ -15,8 +15,8 @@ import { RegenerationSummary } from './RegenerationSummary';
 export interface RegenerationRunDialogProps {
   runId: string | null;
   title: string;
-  /** Closed: reload the model, whether or not the run ended. */
-  onClose: () => void;
+  /** Closed; `ended` is false while the run still works. */
+  onClose: (ended: boolean) => void;
 }
 
 export function RegenerationRunDialog({ runId, title, onClose }: RegenerationRunDialogProps) {
@@ -40,7 +40,7 @@ export function RegenerationRunDialog({ runId, title, onClose }: RegenerationRun
     setEnded(null);
     setReport(null);
     setReportError(null);
-    onClose();
+    onClose(ended !== null);
   };
 
   if (!runId) return null;

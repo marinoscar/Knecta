@@ -3154,7 +3154,11 @@ Going back and forth keeps the name, description and context.
 
 #### Step 3: Generate
 
-The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunFollow`: the stream of `AgentLog` feeding `RunOverview`). If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help.
+The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunFollow`: `AgentLog` feeding `RunOverview` from its stream and the [polled run](#following-a-run-816)), which says that the page can be left.
+
+**The address holds the run** (`?run=<id>`, #816). A reload, or coming back to that address, reads the run and shows the same one at step 3; no new run is created. A completed run with a model goes to that model's **Run report** tab instead. A run that cannot be read shows the error with **Try again**. **Retry** in the run view is offered only for a run that ended `failed` or `cancelled`; it goes back to the start button and clears `?run`.
+
+If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help.
 
 **Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), the model name, the description and the context. Both read the run with `GET /semantic-models/runs/:runId`, so its `contextParts` come back as parts and files stay files (the list itself carries no parts). It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
 
@@ -3164,7 +3168,7 @@ The model name and the number of tables per connection, then **Start Agent**, wh
 
 #### Run view over connections (#646)
 
-`RunOverview` (`components/semantic-models/runs/`) is the live view of a run, the same in step 3 of the wizard (fed by the stream) and on the [run page](#reopening-a-run-smq14) (fed by polling).
+`RunOverview` (`components/semantic-models/runs/`) is the live view of a run, the same in step 3 of the wizard (fed by the stream and by polling) and on the [run page](#reopening-a-run-smq14) (fed by polling).
 
 - **Summary**: the model name; tables (and in how many connections or databases); the context size in estimated tokens (characters ÷ 4) and files, never its text; who started it (the run page names only the signed-in user); elapsed time; tokens; and the tables of each connection.
 - **Progress**: percent, the current step, the failed tables, **Cancel run**, and the phases as Done, In progress, Waiting or Stopped. With several sources they include **Relationships inside each connection** and the separate step **Relationships across connections**, each with what was checked (proved, not proven, not added).
@@ -3205,12 +3209,23 @@ File: `apps/web/src/components/semantic-models/AgentLog.tsx`
 - Success/error final state
 - Failed tables summary
 
+#### Following a run (#816)
+
+The polled run (`GET /semantic-models/runs/:runId`, `useFollowRun`) decides whether a run is live and how it ended. The stream adds log lines and may tell the end sooner; the end is handled once, whichever comes first.
+
+- **Interval:** every 3 seconds (`RUN_POLL_MS`), every 15 seconds while the stream is open (`STREAMING_POLL_MS`). The run is also read as soon as the stream closes.
+- **Not an error:** a failed connect or read, a stream that ends with no `run_complete`, `run_error` or `run_cancelled`, and a 409 `RUN_ALREADY_EXECUTING` leave the run shown from the polls. After 3 failed polls in a row the connection notice shows (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work").
+- **A run still `pending`** after the stream closed means the start request did not arrive: the view posts the stream again. Only one request can claim a run, so this starts no second one.
+- **The API refuses to start the run** (another answer that is not temporary, not 404): "The run could not be started: …" while the run is `pending`.
+- **The end:** `completed`, `failed` or `cancelled` from the run; a 404 says the run was deleted.
+- **Retry** shows only for a `failed` or `cancelled` run, where the caller offers one.
+
 **SSE Connection:**
 ```typescript
-// Use fetch() + ReadableStream for SSE with POST + auth
-const response = await fetch(`/api/semantic-models/runs/${runId}/stream`, {
+// fetch() + ReadableStream for SSE with POST; fetchWithSession adds auth and refreshes on 401
+const response = await fetchWithSession(api, `/semantic-models/runs/${runId}/stream`, {
   method: 'POST',
-  headers: { Authorization: `Bearer ${token}` },
+  signal: abortController.signal,
 });
 
 const reader = response.body.getReader();
@@ -3282,7 +3297,7 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 #### Reopening a run (SMQ.14)
 
-- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
+- **Runs list** (`SemanticModelsPage`, Runs tab): the **Connections** column and **Tables** count come from the run's own `sources` and `selection` (names are looked up in the catalog, with `connections:read`, only for a response without `sources`). While the tab is open and a listed run is live, the list is read again every 3 seconds, without a loading state; repeated failures show the connection notice. Every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
 - **Run page**: a run that is still going shows `RunProgressView`, which renders the [run view](#run-view-over-connections-646). It polls `GET /semantic-models/runs/:runId` every 3 seconds (`RUN_POLL_MS`) and never calls the SSE stream, which starts the run. A failed poll keeps the last state and, after 3 in a row, shows the connection notice (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"); a run deleted meanwhile (404) ends the polling with a message. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run shows its report here with **Retry**.
 - **Cancel** (run view, run page): `POST /semantic-models/runs/:runId/cancel` after a confirmation ("Cancel this run?"); needs `semantic_models:generate`.
 
@@ -3348,7 +3363,8 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 - **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (no length limit) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
 - **Tables by source** (#647, `modelSources.ts`). With one source a table is sent as `"schema.table"`; with several as `{ sourceKey, schema, table }`, and the dialog names each table with its connection. A table of a source that covers every database, with a database reported for it, is sent as `{ connectionId, database, schema, table }`, which the API allows only with `connections:read`. **Keep the model up to date** and the failed tables of the dialog say which connection each one is on.
 - **Links that add tables** (`?addTables=<schema.table>`, used by the Ontology Doctor; #648). With several sources the link also has `&source=<key>`, and `&database=<name>` when that source covers several databases. When the source or database cannot be told, the page opens **Schema changes** instead.
-- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` streams `POST /semantic-models/runs/:runId/stream` (new optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Closing before the end says the run keeps working on the server; closing reloads the model and the counts.
+- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` [follows the run](#following-a-run-816), streaming `POST /semantic-models/runs/:runId/stream` and polling it (optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Before the end the dialog says the run keeps working on the server and its button is **Hide**. Closing after the end reloads the model and the counts.
+- **Status card** (`RegenerationStatus`, #816): after the dialog is closed while the run works, the model page shows a card with the status, the title and current step, the percentage and **See progress** (opens the dialog again); it polls the run every 3 seconds. When the run ends, the card goes, the model is reloaded and a snackbar says how it ended. The card lives in the page's state: it is gone after a reload or after leaving the page.
 - **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab renders the same component for a regeneration run.
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
   - **Several sources** (#647). One group per connection, each with its own verdict and lists; **Add the new tables** and **Regenerate** stand above the groups, because one run can take tables and datasets of all of them. A group whose source is `unavailable` reads "This connection could not be checked, so its changes are not known." and a `partial` one "Only part of this connection was checked."; only a `checked` group reads "No changes found.". The headline reads "Could not check any of the connections" or "part of the model was not checked". Datasets whose source cannot be told are under **Connection not known**. With one source the dialog is as above.

@@ -2,33 +2,42 @@
  * One regeneration flow for the model page (SMQ.16): `start(target)` opens
  * the confirm dialog; confirming creates the run (`POST
  * /semantic-models/:id/runs` with `If-Match`) and opens the run view; closing
- * the run view reloads the model. Every entry point (Datasets tab, failed
+ * the run view after the run ended reloads the model, and closing it before
+ * shows the run's status on the page until it ends (#816). Every entry point (Datasets tab, failed
  * tables, schema changes) calls the same `start`.
  */
 import { useCallback, useState, type ReactNode } from 'react';
 import type { SemanticModelSource } from '../../../types';
 import { createRegenerationRun, type OutstandingFailedTable, type RegenerationRequest } from '../../../services/semanticModelRegeneration';
 import { RegenerateDialog, regenerationTitle, type RegenerationTarget } from './RegenerateDialog';
+import type { RunEnd } from '../runs/useFollowRun';
 import { RegenerationRunDialog } from './RegenerationRunDialog';
+import { RegenerationStatus } from './RegenerationStatus';
 
 export interface RegenerationFlowOptions {
   modelId: string;
   modelVersion: number;
   failedTables: OutstandingFailedTable[];
   sources?: readonly SemanticModelSource[];
-  /** After the run view closes: reload the model and its counts. */
+  /** The run ended and its view is closed: reload the model and its counts. */
   onFinished: () => void;
+  /** A run whose view was closed before ended: say how. */
+  onEndedInBackground?: (title: string, end: RunEnd) => void;
 }
 
 export interface RegenerationFlow {
   start: (target: RegenerationTarget) => void;
   /** The dialogs; render once. */
   dialogs: ReactNode;
+  /** The run whose view was closed while it worked; null when there is none. */
+  status: ReactNode;
 }
 
-export function useRegenerationFlow({ modelId, modelVersion, failedTables, sources, onFinished }: RegenerationFlowOptions): RegenerationFlow {
+export function useRegenerationFlow({ modelId, modelVersion, failedTables, sources, onFinished, onEndedInBackground }: RegenerationFlowOptions): RegenerationFlow {
   const [target, setTarget] = useState<RegenerationTarget | null>(null);
   const [run, setRun] = useState<{ id: string; title: string } | null>(null);
+  /** The run is followed on the page, not in its view. */
+  const [hidden, setHidden] = useState(false);
 
   const start = useCallback((t: RegenerationTarget) => setTarget(t), []);
 
@@ -38,6 +47,7 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
       const title = target ? regenerationTitle(target, sources, failedTables) : 'Regenerating';
       setTarget(null);
       setRun({ id: created.id, title });
+      setHidden(false);
     },
     [modelId, modelVersion, target, sources, failedTables],
   );
@@ -46,14 +56,28 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
     <>
       <RegenerateDialog modelId={modelId} target={target} failedTables={failedTables} sources={sources} onClose={() => setTarget(null)} onConfirm={confirm} />
       <RegenerationRunDialog
-        runId={run?.id ?? null}
+        runId={hidden ? null : (run?.id ?? null)}
         title={run?.title ?? ''}
-        onClose={() => {
+        onClose={(ended) => {
+          if (!ended) return setHidden(true);
           setRun(null);
           onFinished();
         }}
       />
     </>
   );
-  return { start, dialogs };
+  const status = run && hidden && (
+    <RegenerationStatus
+      key={run.id}
+      runId={run.id}
+      title={run.title}
+      onOpen={() => setHidden(false)}
+      onEnded={(end) => {
+        setRun(null);
+        onFinished();
+        onEndedInBackground?.(run.title, end);
+      }}
+    />
+  );
+  return { start, dialogs, status };
 }
