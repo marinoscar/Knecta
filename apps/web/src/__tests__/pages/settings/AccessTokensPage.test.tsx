@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
 import type { PersonalAccessToken } from '../../../types/pat';
 
@@ -75,6 +77,40 @@ describe('AccessTokensPage', () => {
       screen.getByText('Create tokens to call the Knecta API from scripts, the CLI or CI. A token has your full permissions.'),
     ).toBeInTheDocument();
     await screen.findByRole('table', { name: 'Access tokens' });
+  });
+
+  describe('the link to the API reference (#808)', () => {
+    const answered = vi.fn();
+    const status = (answer: () => Response) =>
+      server.use(
+        http.get('*/api/api-docs/status', () => {
+          answered();
+          return answer();
+        }),
+      );
+    const link = () => screen.queryByRole('link', { name: 'Open the API reference' });
+
+    it('shows it, in a new tab, while the reference is on', async () => {
+      status(() => HttpResponse.json({ data: { enabled: true } }));
+      render(<AccessTokensPage />);
+      const shown = await screen.findByRole('link', { name: 'Open the API reference' });
+      expect(shown).toHaveAttribute('href', '/api/docs');
+      expect(shown).toHaveAttribute('target', '_blank');
+      expect(shown).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    it.each([
+      ['the reference is off', () => HttpResponse.json({ data: { enabled: false } })],
+      ['the status call fails', () => HttpResponse.json({ message: 'Boom' }, { status: 500 })],
+    ])('shows no link and no error when %s', async (_case, answer) => {
+      status(answer);
+      render(<AccessTokensPage />);
+      await screen.findByRole('table', { name: 'Access tokens' });
+      await waitFor(() => expect(answered).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(link()).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 
   it('lists each token with its status, prefix and last use', async () => {

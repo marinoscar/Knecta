@@ -47,6 +47,7 @@ const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
 const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
+const ApiReferenceSettingsPage = lazy(() => import('./pages/admin/ApiReferenceSettingsPage'));
 const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
 const DeepResearchSettingsPage = lazy(() => import('./pages/admin/DeepResearchSettingsPage'));
 const OntologyDoctorSettingsPage = lazy(() => import('./pages/admin/OntologyDoctorSettingsPage'));
@@ -155,6 +156,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
                   <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
+                  <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>

@@ -3,6 +3,7 @@
 // route guard read this array, so a card's `permission` is the page's guard:
 // the hub never shows a card whose page would deny the viewer.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
+import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
 import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
@@ -151,6 +152,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Switch features on or off for everyone.',
         Icon: FlagOutlinedIcon,
         path: '/admin/settings/feature-flags',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'API reference',
+        description: 'Show or hide the documentation of the API.',
+        Icon: ApiOutlinedIcon,
+        path: '/admin/settings/api-reference',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
       {
