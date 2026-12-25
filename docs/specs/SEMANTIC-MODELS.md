@@ -26,7 +26,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 - **AI-Powered Discovery**: LangGraph-based agent explores database schemas, tables, columns, and relationships
 - **Data-Driven Relationship Discovery**: Three-tier discovery pipeline: (1) explicit FK constraints from database catalogs, (2) programmatic naming heuristic analysis with type compatibility checking, and (3) value overlap validation via sample-based SQL queries. Includes automatic many-to-many junction table detection. The LLM reviews pre-validated candidates rather than discovering relationships from scratch.
-- **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
+- **Background runs**: a run starts with the request that creates it and works on the server; the screens poll its steps and counts, and an optional stream adds a live log ([Background runs](#background-runs-821))
 - **Multi-Provider LLM Support**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex and Databricks, configured as [LLM providers](#llm-provider-configuration)
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
@@ -49,7 +49,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ## Architecture
 
-The feature follows a sophisticated agent-based architecture with real-time SSE streaming:
+A run is a background job of the API. The web app polls it; the stream only shows it.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -68,15 +68,17 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Backend Layer                         │
 │  NestJS + Fastify + TypeScript                              │
 │                                                               │
-│  AgentStreamController (SSE via Fastify hijack)             │
-│         ↓                                                    │
+│  SemanticModelsController (starts the run, serves polls)    │
+│         ↓                                                   │
+│  SemanticRunJobs (background job, common/jobs/)             │
+│         ↓                                                   │
 │  LangGraph StateGraph (see Agent Graph Flow)                │
 │    ├─ Programmatic Discovery (DiscoveryService)            │
 │    └─ OSI Model Generation                                  │
 │         ↓                                                    │
 │  Discovery Service (schema introspection)                   │
 │         ↓                                                    │
-│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)                        │
+│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)        │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼

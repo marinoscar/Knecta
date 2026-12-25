@@ -710,7 +710,7 @@ const PlanStepSchema = z.object({
 
 **Add new section after Guidelines** (after line 47, before the final template string closing):
 
-```typescript
+````typescript
 ## Visualization Guidance
 
 You MUST include a visualization step (with chartType set) when any of these conditions apply:
@@ -822,7 +822,7 @@ Is it a ranking/top N? → bar (horizontal layout)
   "layout": "horizontal"
 }
 ```
-```
+````
 
 **Update existing strategy description** (around line 42):
 

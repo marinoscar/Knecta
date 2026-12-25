@@ -269,7 +269,7 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 
 **`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
 
-`install`, `restore` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
+`install`, `restore`, `uninstall` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
 
 ### Data Agent diagnostics
 

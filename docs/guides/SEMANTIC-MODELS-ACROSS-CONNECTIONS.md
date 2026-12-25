@@ -58,7 +58,7 @@ The context is kept with the model. Change it later with the model's **Context**
 
 ## 3. Generate
 
-Press **Start Agent**. The run shows relationships **inside each connection** and **across connections** separately, and **Relationships found so far**.
+Press **Start Agent**. The run shows relationships **inside each connection** and **across connections** separately, and **Relationships found so far**. The run works on the server: you can leave the page and come back, and **Stop the run** ends it.
 
 <img src="../ux/screenshots/web-semantic-model-run-connections-desktop-dark.png" alt="A running generation with progress per step and the relationships found so far, across connections and within one" width="100%">
 
