@@ -31,11 +31,13 @@ const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
   Prisma.sql`(${USED_VERIFIED_QUERY_SQL} OR ${isOneOf(verifiedMessageIds)})`;
 
 export interface AnswersScope {
-  /** Null means every ontology. */
+  /** Null means every ontology that is not being deleted. */
   ontologyId: string | null;
   filters?: AnswersFilters;
   /** Every answer of one chat. */
   chatId?: string;
+  /** Only these answers. */
+  messageIds?: readonly string[];
   /** `filters.rating` as message ids. */
   rating?: RatingScope;
   /** The answers with an active verified query; needed with `filters.verified`. */
@@ -43,8 +45,13 @@ export interface AnswersScope {
 }
 
 /** `FROM ... WHERE ...` of the finished answers in scope: never a benchmark chat or an answer still being written. */
-export function answersScopeSql({ ontologyId, filters = {}, chatId, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
+export function answersScopeSql({ ontologyId, filters = {}, chatId, messageIds, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
   const extra: Prisma.Sql[] = [];
+  if (ontologyId === null) {
+    // A deletion removes its chats step by step: half of them would be a wrong figure
+    extra.push(Prisma.sql`c.ontology_id NOT IN (SELECT o.id FROM ontologies o WHERE o.status = 'deleting')`);
+  }
+  if (messageIds) extra.push(isOneOf(messageIds));
   if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
   if (filters.verified) {
     const verified = isVerifiedSql(verifiedMessageIds);

@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)) and the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -133,11 +133,11 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 | Not audited (counts only) | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
-| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Planned (ANS.3) |
-| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Planned (ANS.3) |
+| `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Built (ANS.3) |
+| `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
-The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`.
+The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
 **List** (`.../answers`)
 
@@ -192,12 +192,20 @@ The `/diagnostics` routes do not apply the window.
 
 One row per answer, newest first. Columns, in order:
 
-`asked_at` (UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model`, `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
+`asked_at` (ISO 8601, UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model`, `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
 
-- The all-ontologies file adds `ontology_id` and `ontology`.
+- The all-ontologies file adds `ontology_id` and `ontology`. It leaves out ontologies that are being deleted.
+- The ontology's download takes the list filters without paging; the all-ontologies download takes `from` and `to` only.
 - At most 10,000 rows. The response headers say the count, the total and whether it was cut.
-- Excel (`.xlsx`) or CSV (UTF-8). A text cell is never read as a formula.
+- A value that was not recorded is an empty cell.
+- Excel (`.xlsx`, the default) or CSV (UTF-8 with a byte order mark, CRLF). A text is never read as a formula: a string cell in Excel, a leading `'` in CSV.
+- An Excel cell holds 32,767 characters; a longer text is cut with a note. The CSV file has it whole.
 - Left out: comments, SQL, answer text, review notes and cost.
+- File names: `answers-ontology-<ontologyId>.<format>` and `answers-all.<format>`.
+- One count of 10 downloads per user per minute for both routes and the diagnostics export of an ontology.
+- No request budget: no warehouse or model is reached.
+
+**Known limits:** building the largest Excel file blocks the API process for about 1 second; 10,000 answers in one single chat are slow to build (about 25 seconds).
 
 ## How Insights counts
 
