@@ -181,7 +181,8 @@ A new feature that calls a model adds its code here.
 - **Unit:** tokens. Every token type counts: input, cached input, output, reasoning and embeddings.
 - **Day:** a UTC day. The count starts again at 12:00 AM UTC.
 - **Effective cap:** the person's own cap; without one, the default cap; without that, no limit.
-- **Check:** before every model call. A call is never cut off halfway, so a person can pass their cap by the size of one call (or of the calls already running at the same moment).
+- **Check, interactive work:** once, when the work starts: an answer, a Deep research answer, a suggestion, a draft, a provider test. Work that started always finishes, so a person can pass their cap by the size of one answer.
+- **Check, work in the background:** when the job starts, and again before each of its model calls. A model call is never cut off halfway.
 - **A refused call uses no tokens** and writes no usage row.
 - **Benchmarks** are never refused and never counted. They keep their own spend limit (`budgetUsd`, [`BENCHMARKS.md`](BENCHMARKS.md)).
 - **Administrators** have no exemption.
@@ -236,6 +237,7 @@ All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-M
 | `GET /api/ai-usage/users?from&to&feature&model&page&pageSize` | `ai_usage:read` | A page of people: calls, token types, total, today's use, the effective cap and its state |
 | `GET /api/ai-usage/export?from&to&userId&feature&model&detail&format` | `ai_usage:read` | A file. `detail`: `daily`, `daily_feature_model` or `calls`. `format`: `csv` or `json` |
 | `GET /api/ai-usage/me?from&to` | signed in | The caller's own summary and budget |
+| `GET /api/ai-usage/users/:userId/budget` | `ai_usage:read` | One person's budget, in the same shape as `me/budget` |
 | `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
 | `PATCH /api/users/:id` | `users:write` | Existing route; it gains `dailyTokenCap` (a whole number from 1,000 to 2,000,000,000, or null) |
 
