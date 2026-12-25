@@ -207,7 +207,7 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Get the status of the value index',
     description:
-      'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. Never returns the stored values. Requires ontologies:read.',
+      'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field, `hasRange` says whether the dates it covers are stored and `rangeRefreshedAt` when they were read. Never returns the stored values or dates. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Value index status' })
@@ -222,7 +222,7 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Refresh the value index',
     description:
-      'Starts a background build that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
+      'Starts a background build that reads the distinct values of low-cardinality text fields, and the earliest and latest date of each time field, from the warehouse (read-only) and stores them for the Data Agent. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 202, description: 'Build started' })
