@@ -657,11 +657,14 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 /**
  * The investigation of a sub-question (epic #844, #858;
  * docs/specs/DATA_AGENT_RESEARCH.md section 11). `mode`: `pipeline` answers it
- * in one pass, `tools` lets the agent search again and probe. The limits are
- * per sub-question: tool calls together, `probe_sql` calls, rows of one probe.
+ * in one pass, `tools` lets the agent search again and probe. `tools` is the
+ * default since #970; `pipeline` remains selectable and is the fallback (no
+ * tool-calling model, or a sub-question over several connections). The limits
+ * are per sub-question: tool calls together, `probe_sql` calls, rows of one
+ * probe.
  */
 export const investigationSettingsSchema = z.object({
-  mode: z.enum(['pipeline', 'tools']).default('pipeline'),
+  mode: z.enum(['pipeline', 'tools']).default('tools'),
   maxToolCallsPerSubQuestion: z.number().int().min(4).max(60).default(24),
   maxProbesPerSubQuestion: z.number().int().min(0).max(30).default(10),
   probeRowCap: z.number().int().min(10).max(500).default(100),

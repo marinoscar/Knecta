@@ -215,7 +215,8 @@ export interface ResearchSettings {
 
 /**
  * How a sub-question is investigated (#858): in one pass (`pipeline`), or with
- * the agent searching again and probing (`tools`), and its limits per sub-question.
+ * the agent searching again and probing (`tools`, the default since #970), and its
+ * limits per sub-question.
  */
 export interface ResearchInvestigationSettings {
   mode: 'pipeline' | 'tools';
