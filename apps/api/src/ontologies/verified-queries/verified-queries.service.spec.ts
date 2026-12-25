@@ -1,6 +1,7 @@
 import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { VerifiedQueriesService } from './verified-queries.service';
 import { OntologiesService } from '../ontologies.service';
+import { recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
 import { fakeGraphFence } from '../../../test/helpers/graph-fence';
 
 const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
@@ -99,6 +100,18 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       expect(discovery.validateQuery).not.toHaveBeenCalled();
       expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
+  });
+
+  it('the embedding of a new or changed question is recorded for the caller (#990)', async () => {
+    const { embeddings, rows } = recordingEmbeddings();
+    service = new VerifiedQueriesService(prisma, embeddings, discovery);
+    const sql = 'SELECT region, SUM(amount) FROM sales GROUP BY region';
+    await service.create(ONTOLOGY, { question: 'Revenue by region', sql }, USER);
+    prisma.dataAgentVerifiedQuery.findFirst.mockResolvedValue({ id: 'vq-1', ontologyId: ONTOLOGY, question: 'Revenue by region', sql, notes: null, status: 'active', sourceKey: null });
+    await service.update(ONTOLOGY, 'vq-1', { question: 'Sales by region' }, 'user-2');
+    await service.update(ONTOLOGY, 'vq-1', { notes: 'net' }, 'user-2');
+    const theirs = { kind: 'embedding', feature: 'verified_queries', sourceType: 'ontology', sourceId: ONTOLOGY, countsTowardCap: true };
+    expect(rows).toEqual([expect.objectContaining({ ...theirs, userId: USER }), expect.objectContaining({ ...theirs, userId: 'user-2' })]);
   });
 
   describe('create', () => {

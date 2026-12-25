@@ -20,6 +20,7 @@ import {
 import { fillStore } from '../../test/helpers/business-concept-reads.fake';
 import { installBusinessStore } from '../../test/helpers/business-store.fake';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
+import { currentAiUsage } from '../ai-usage/ai-usage-context';
 import {
   makeBusinessLayer,
   SAMPLE_CONCEPTS,
@@ -226,6 +227,17 @@ describe('MCP concept tools (BO.14)', () => {
   });
 
   describe('get_concept', () => {
+    it('runs as the person the client acts for: a stale layer is embedded again (#990)', async () => {
+      let context: unknown;
+      businessRead.getConcept.mockImplementationOnce(async (_id: string, name: string) => {
+        context = currentAiUsage();
+        return describeConcept(layer, findConcept(layer, name));
+      });
+      const auth = makeMcpAuth();
+      await register(auth).get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Order' }, {});
+      expect(context).toEqual({ userId: auth.userId, feature: 'ontology_build', sourceType: 'ontology', sourceId: ONTOLOGY_ID });
+    });
+
     it('returns the concept with sentences, hierarchy, identifiers, rules and status', async () => {
       const result = await register().get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Order' }, {});
       expect(businessRead.getConcept).toHaveBeenCalledWith(ONTOLOGY_ID, 'Order');
