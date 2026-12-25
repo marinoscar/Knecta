@@ -43,6 +43,7 @@ type RawRequest = IncomingMessage & { cookies?: Record<string, string> };
 const COOKIE_NAME = /^[A-Za-z0-9._-]{1,1024}$/;
 
 const responses = new WeakMap<object, OAuthStateCookieResponse>();
+const cleared = new WeakSet<object>();
 
 /** Cookies of a request by name. Values are left as sent. */
 export function parseCookieHeader(header: string | undefined): Record<string, string> {
@@ -104,6 +105,7 @@ export function prepareOAuthStateCookies(
     },
     clearCookie(name) {
       checkName(name);
+      cleared.add(rawRequest);
       write(`${name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; ${attributes}`);
     },
   };
@@ -115,6 +117,16 @@ export function prepareOAuthStateCookies(
 /** The state cookie response prepared for a request, if a guard prepared one. */
 export function oauthStateCookieResponseFor(request: object): OAuthStateCookieResponse | undefined {
   return responses.get(request);
+}
+
+/**
+ * Whether a callback had the state of a sign-in this browser started. Both
+ * strategies clear a state cookie on a callback at one moment only: when the
+ * `state` of the callback names it. So this says what they decided; it never
+ * decides anything.
+ */
+export function oauthStateWasAccepted(rawRequest: object): boolean {
+  return cleared.has(rawRequest);
 }
 
 /**
