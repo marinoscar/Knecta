@@ -80,7 +80,7 @@ describe('untested connections', () => {
   const untested: FakeConnection = { ...WAREHOUSE, lastTestedAt: null };
   const WARNING = 'A run needs a tested connection.';
 
-  it('warns in "Selected" and tests from there', async () => {
+  it('warns in the selection and tests from there', async () => {
     const log = serveCatalog({ connections: [untested] });
     renderWizard();
     await openWarehouse();
@@ -128,7 +128,7 @@ describe('estimate', () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: listed } } }], columnsPerCall: options.columnsPerCall });
     renderWizard({ permissions: options.permissions });
     fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: /^Select all \d+ matches$|^Select the match$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
     await waitFor(() => expect(selectedCount()).not.toBe('0 tables'));
     await review();
   }
@@ -158,7 +158,7 @@ describe('estimate', () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: [{ name: 'a', columns: 80 }, 'b'] } } }] });
     renderWizard();
     fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select all 2 matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
     await waitFor(() => expect(selectedCount()).toBe('2 tables'));
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('more than 80'));
@@ -197,7 +197,7 @@ describe('estimate', () => {
     server.use(http.get('*/api/system-settings', () => fail(500)));
     renderWizard();
     fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select the match' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
     await waitFor(() => expect(selectedCount()).toBe('1 table'));
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('about 100'));

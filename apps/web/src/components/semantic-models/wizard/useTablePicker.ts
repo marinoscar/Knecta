@@ -5,18 +5,13 @@ import { createConnection, getDataImports, testExistingConnection } from '../../
 import {
   catalogErrorMessage,
   dbTypeLabel,
-  resolveCatalogTables,
   type CatalogConnection,
-  type CatalogFilter,
-  type CatalogPartial,
-  type CatalogSort,
   type CatalogTable,
-  type CatalogTableType,
 } from '../../../services/catalog';
 import type { CreateConnectionPayload, TableReference } from '../../../types';
 import { useDebounced } from '../tables';
 import { useCatalogTree, type DatabaseLevel } from './useCatalogTree';
-import { useTableSearch } from './useTableSearch';
+import { useSchemaChoice, type Notice } from './useSchemaChoice';
 import { tableKey, useTableSelection } from './useTableSelection';
 
 /** Longer than elsewhere: the catalog takes 120 requests a minute. */
@@ -111,18 +106,14 @@ export function useTablePicker(initial: readonly TableReference[]) {
   }, []);
 
   const [typed, setTyped] = useState('');
-  const [notice, setNotice] = useState<{ severity: 'info' | 'success' | 'warning' | 'error'; text: string; undo?: boolean } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const go = (next: Place) => {
     cancelOpening();
     setTyped('');
     setNotice(null);
     setPlace(next);
   };
-  const openDatabase = (connectionId: string, database: string) => {
-    // TP.4 (#894) lists the tables by schema
-    tree.open(connectionId, database);
-    go({ screen: 'tables', connectionId, database });
-  };
+  const openDatabase = (connectionId: string, database: string) => go({ screen: 'tables', connectionId, database });
   /** Its tables when there is one database, else its databases. */
   const land = (connectionId: string, level: DatabaseLevel) => {
     const sole = soleDatabase(level);
@@ -171,26 +162,10 @@ export function useTablePicker(initial: readonly TableReference[]) {
   // An emptied box counts at once, so another database never starts with the search of the last one
   const settled = useDebounced(typed.trim(), CATALOG_SEARCH_DELAY_MS);
   const q = typed.trim() ? settled : '';
-  const [type, setType] = useState<CatalogTableType | undefined>(undefined);
-  const [sort, setSort] = useState<CatalogSort>('name');
-  const filter: CatalogFilter | null =
-    place.screen === 'tables' ? { connectionIds: [place.connectionId], database: place.database, ...(q ? { q } : {}), ...(type ? { type } : {}) } : null;
-
-  // A page belongs to one filter and sort: any other starts at its first page
-  const listKey = JSON.stringify([filter, sort]);
-  const [paged, setPaged] = useState({ key: '', page: 1 });
-  const page = paged.key === listKey ? paged.page : 1;
-  const search = useTableSearch(filter, sort, page);
   const settling = typed.trim() !== q;
 
-  const { learn } = selection;
-  useEffect(() => {
-    if (search.data) learn(search.data.items.map((t) => ({ ...referenceOf(t), columnCount: t.columnCount })));
-  }, [search.data, learn]);
-
   // ------------------------------------------------------------ selecting
-  const [resolving, setResolving] = useState(false);
-
+  const schemas = useSchemaChoice(selection, setNotice, nameOf);
   const toggle = (t: CatalogTable) => {
     const key = tableKey(referenceOf(t));
     if (selection.tables.has(key)) {
@@ -201,27 +176,8 @@ export function useTablePicker(initial: readonly TableReference[]) {
     const refused = selection.add([{ ...referenceOf(t), columnCount: t.columnCount }]);
     setNotice(refused ? { severity: 'warning', text: refused } : null);
   };
-  const selectAll = async () => {
-    if (!filter) return;
-    setResolving(true);
-    setNotice(null);
-    try {
-      const found = await resolveCatalogTables(filter);
-      const refused = selection.add(found.items);
-      const count = found.items.length;
-      const matching = `${count.toLocaleString('en-US')} matching ${count === 1 ? 'table is' : 'tables are'} selected`;
-      if (refused) setNotice({ severity: 'warning', text: refused });
-      else if (found.partial.length > 0)
-        setNotice({ severity: 'warning', text: `${matching}, but not every table could be read: ${partialNames(found.partial)}.` });
-      else setNotice({ severity: 'success', text: `${matching}.` });
-    } catch (err) {
-      setNotice({ severity: 'error', text: catalogErrorMessage(err) });
-    } finally {
-      setResolving(false);
-    }
-  };
-  const partialNames = (partial: CatalogPartial[]) => partial.map((p) => nameOf(p.connectionId)).join(', ');
   const clear = () => {
+    schemas.dropPending();
     selection.clear();
     setNotice({ severity: 'info', text: 'The selection is empty.', undo: true });
   };
@@ -247,8 +203,8 @@ export function useTablePicker(initial: readonly TableReference[]) {
     tree, selection, typeLabelOf, connectionOf, nameOf,
     needsTest, tests, test, canTest, addConnection, canAddConnection: hasPermission('connections:write'),
     place, opening, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, hasOneDatabase,
-    typed, setTyped, q, type, setType, sort, setSort, page, setPage: (p: number) => setPaged({ key: listKey, page: p }), search, settling,
-    notice, setNotice, resolving, toggle, selectAll, clear, undoClear,
+    typed, setTyped, q, settling,
+    notice, setNotice, toggle, schemas, clear, undoClear,
     unusable, canContinue, dataImportId,
   };
 }

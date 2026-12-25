@@ -4,4 +4,3 @@ export { ColumnPreviewDrawer, type ColumnPreviewProps } from './ColumnPreviewDra
 export { TableList, type TableListItem, type TableListProps } from './TableList';
 export { TablePager, rangeOf, type TablePagerProps } from './TablePager';
 export { SEARCH_DELAY_MS, TableSearchField, useDebounced } from './TableSearchField';
-export { TableTypeFilter } from './TableTypeFilter';

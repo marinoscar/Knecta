@@ -2147,20 +2147,23 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
-/** #893: from the Sources screen to the tables of one database, and ticks some of them. */
-async function wizardPick(p, source, database, tables) {
+/** #893, #894: from the Sources screen to the tables of one database, and ticks some of one schema. */
+async function wizardPick(p, source, database, schema, tables) {
   await p.getByRole('button', { name: new RegExp(`^${source}, `) }).click();
   await p.getByRole('button', { name: new RegExp(`^${database}(,|$)`) }).click();
-  for (const name of tables) await p.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
+  const group = p.getByRole('group', { name: schema, exact: true });
+  const header = group.getByRole('heading').getByRole('button');
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+  for (const name of tables) await group.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
 }
 const wizardToSources = (p) => p.getByRole('button', { name: /^All sources/ }).click();
 const wizardReview = (p) => p.getByRole('button', { name: /Review the selection$/ }).click();
 
 /** #641: the wizard's first step with tables of two connections ticked, on those of the second. */
 async function wizardToTables(p) {
-  await wizardPick(p, 'Operaciones', 'erp', ['purchase_orders', 'order_status_history']);
+  await wizardPick(p, 'Operaciones', 'erp', 'public', ['purchase_orders', 'order_status_history']);
   await wizardToSources(p);
-  await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS']);
+  await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', 'SALES', ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS']);
   await p.waitForTimeout(500);
 }
 
@@ -2655,7 +2658,7 @@ const SHOTS = [
     mock: (method, pathname) => (pathname.endsWith('/catalog/tables') ? { status: 200, json: { data: { ...catalogTables(new URLSearchParams('q=order&connectionIds=w-1')), partial: [{ connectionId: 'w-1', reason: 'timeout' }] } } }
       : pathname.endsWith('/catalog/connections') ? { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } } : undefined),
     action: async (p) => {
-      await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', ['ORDERS', 'ORDER_LINES']);
+      await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', 'SALES', ['ORDERS', 'ORDER_LINES']);
       await p.waitForTimeout(600);
     },
   },
