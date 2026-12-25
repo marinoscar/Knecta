@@ -178,7 +178,7 @@ apps/api/src/benchmarks/packs/knecta-scale/
 
 ### 4.5 Your ontology (BM.20, #257)
 
-Implementation: `apps/api/src/benchmarks/own-ontology/` (`ontology-suite.ts`, `own-ontology-suite.service.ts`, `read-only-query.ts`).
+Implementation: `apps/api/src/benchmarks/own-ontology/` (`ontology-suite.ts`, `own-ontology-suite.service.ts`, `read-only-query.ts`). The [Adventure Works example](../../examples/adventure-works/README.md) builds such a suite from nothing.
 
 - **Suite key** `ontology:<ontologyId>`. Questions: the ontology's active verified queries (question and SQL), question id = verified query id, category `verified` (not a pack category). **Version**: `vq:` plus the first 32 hex characters of a SHA-256 over the selected queries (id, question, SQL), sorted by id; `semantics_state` is `own`; the semantics fingerprint hashes the key, the version, the current semantic model and the ontology's verified queries, with no data fingerprint (nothing is copied).
 - **Listing.** `GET /api/benchmarks/suites` appends, for a caller who also has `ontologies:read`, each `ready` ontology that is not a built-in suite's (kind `ontology`), with its active verified query count; it is `available` from **5** (`MIN_VERIFIED_QUERIES`); otherwise `state` is `too_few_verified_queries` (the Benchmarks page says how to add more) or `ontology_out_of_date`. `?kind=built_in|ontology` narrows the list.

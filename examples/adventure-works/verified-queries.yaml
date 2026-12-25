@@ -286,6 +286,8 @@ queries:
       SELECT SUM(actual_sales) / NULLIF(SUM(quota_amount), 0) AS quota_attainment_rate
       FROM salesperson_quota_performance
       WHERE quota_start_date >= DATE '2013-01-01' AND quota_start_date < DATE '2014-01-01'
+
+  # Quota performance, no date
   - id: aw40
     question: "Which quota start date had the lowest quota attainment rate?"
     sql: |
