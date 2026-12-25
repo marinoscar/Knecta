@@ -984,7 +984,7 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 `/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
 
-![The New semantic model wizard browsing the tables of several connections](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 *The catalog as the New semantic model wizard shows it.*
 
 **What a table listing gives**

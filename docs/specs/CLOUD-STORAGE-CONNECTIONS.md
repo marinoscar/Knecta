@@ -1054,8 +1054,8 @@ This is identical to the permission matrix for relational database connections. 
 
 The Semantic Model agent works with cloud storage connections through the existing `DiscoveryService` interface. The agent calls the same service methods regardless of the underlying connection type.
 
-![The New semantic model wizard with tables from warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*The wizard's table browser: an S3 connection appears in the tree, and its tables have the type Files.*
+![The New semantic model wizard with one card per source, warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-sources-desktop-dark.png)
+*The wizard's sources: an S3 connection is a source like the warehouses.*
 
 ### Full Flow
 

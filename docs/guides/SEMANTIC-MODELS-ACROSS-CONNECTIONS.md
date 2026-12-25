@@ -28,7 +28,7 @@ Open **New semantic model**. The first step, **Choose tables**, has three screen
 2. **Databases.** The databases of that connection. This screen is skipped when there is only one.
 3. **Tables.** The schemas of the database as groups that open and close. Tick tables.
 
-<img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="Choose tables: connections on the left, a table list in the middle and the selected tables of several connections on the right" width="100%">
+<img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="Choose tables: the tables of one database grouped by schema, the selected tables on the right and the bar with Next" width="100%">
 
 - **Select all** takes every table of a schema, or every match of a search, on every page.
 - To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
