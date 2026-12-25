@@ -24,6 +24,8 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AddEmailDto } from './dto/add-email.dto';
 import { AllowlistQueryDto } from './dto/allowlist-query.dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiData } from '../openapi/response-schema';
+import { AllowlistEntrySchema, AllowlistPageSchema } from './allowlist.responses';
 
 @ApiTag('ALLOWLIST')
 @Controller('allowlist')
@@ -39,7 +41,7 @@ export class AllowlistController {
   @ApiQuery({ name: 'status', required: false, enum: ['all', 'pending', 'claimed'] })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['email', 'addedAt', 'claimedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated allowlist' })
+  @ApiData(AllowlistPageSchema, { description: 'Paginated allowlist' })
   async listAllowedEmails(@Query() query: AllowlistQueryDto) {
     return this.allowlistService.listAllowedEmails(query);
   }
@@ -47,7 +49,7 @@ export class AllowlistController {
   @Post()
   @Auth({ permissions: [PERMISSIONS.ALLOWLIST_WRITE] })
   @ApiOperation({ summary: 'Add an email to the allowlist' })
-  @ApiResponse({ status: 201, description: 'Email added to allowlist' })
+  @ApiData(AllowlistEntrySchema, { status: 201, description: 'Email added to allowlist' })
   @ApiResponse({ status: 409, description: 'Email already in allowlist' })
   async addEmail(
     @Body() dto: AddEmailDto,

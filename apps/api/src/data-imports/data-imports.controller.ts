@@ -35,6 +35,8 @@ import {
   CreateImportRunDto,
 } from './dto';
 import { ApiTag } from '../openapi/api-tags';
+import { ApiBareData } from '../openapi/response-schema';
+import { DataImportDetailSchema, DataImportPageSchema, DataImportRunPageSchema, DataImportRunSchema, DataImportSchema, ImportParseResultSchema, SheetPreviewSchema } from './data-imports.responses';
 
 @ApiTag('DATA_IMPORTS')
 @Controller('data-imports')
@@ -60,7 +62,7 @@ export class DataImportsController {
     },
   })
   @ApiOperation({ summary: 'Upload a CSV or Excel file', description: 'Creates a data import from the file.' })
-  @ApiResponse({ status: 201, description: 'Import created' })
+  @ApiBareData(DataImportSchema, { status: 201, description: 'Import created' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size' })
   async upload(
     @Req() req: FastifyRequest,
@@ -96,7 +98,7 @@ export class DataImportsController {
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
   @ApiOperation({ summary: 'Create an import run' })
-  @ApiResponse({ status: 201, description: 'Run created' })
+  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   @ApiResponse({ status: 409, description: 'Import is already running' })
@@ -112,7 +114,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
   @ApiOperation({ summary: 'Get an import run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Run found' })
+  @ApiBareData(DataImportRunSchema, { description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(@Param('runId', ParseUUIDPipe) runId: string) {
     const run = await this.service.getRun(runId);
@@ -123,7 +125,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
   @ApiOperation({ summary: 'Cancel an import run', description: 'Only an active or pending run.' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Run cancelled' })
+  @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run cancelled' })
   @ApiResponse({ status: 400, description: 'Run cannot be cancelled in its current state' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async cancelRun(@Param('runId', ParseUUIDPipe) runId: string) {
@@ -164,7 +166,7 @@ export class DataImportsController {
     enum: ['name', 'createdAt', 'status', 'sourceFileType'],
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of data imports' })
+  @ApiBareData(DataImportPageSchema, { description: 'Paginated list of data imports' })
   async list(@Query() query: ImportQueryDto) {
     const result = await this.service.list(query);
     return { data: result };
@@ -178,7 +180,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
   @ApiOperation({ summary: 'Get a data import' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Import found' })
+  @ApiBareData(DataImportDetailSchema, { description: 'Import found' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     const item = await this.service.getById(id);
@@ -189,7 +191,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
   @ApiOperation({ summary: 'Get the detected structure of a file' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Parse result' })
+  @ApiBareData(ImportParseResultSchema.nullable(), { description: 'Parse result' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   async getPreview(@Param('id', ParseUUIDPipe) id: string) {
     const result = await this.service.getPreview(id);
@@ -200,7 +202,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
   @ApiOperation({ summary: 'Preview rows of an Excel sheet and range' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Sheet preview data' })
+  @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   async getSheetPreview(
@@ -215,7 +217,7 @@ export class DataImportsController {
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_WRITE] })
   @ApiOperation({ summary: 'Update the name or parsing settings of a data import' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Import updated' })
+  @ApiBareData(DataImportSchema, { description: 'Import updated' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   async update(
@@ -244,7 +246,7 @@ export class DataImportsController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
-  @ApiResponse({ status: 200, description: 'Paginated list of runs' })
+  @ApiBareData(DataImportRunPageSchema, { description: 'Paginated list of runs' })
   @ApiResponse({ status: 404, description: 'Import not found' })
   async listRuns(
     @Param('id', ParseUUIDPipe) id: string,

@@ -20,8 +20,9 @@ import {
   UpdateSystemSettingsDto,
   PatchSystemSettingsDto,
 } from '../dto/update-system-settings.dto';
-import { SystemSettingsResponseDto } from '../dto/system-settings-response.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { ApiData } from '../../openapi/response-schema';
+import { SystemSettingsSchema } from '../settings.responses';
 
 @ApiTag('SYSTEM_SETTINGS')
 @Controller('system-settings')
@@ -31,11 +32,7 @@ export class SystemSettingsController {
   @Get()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_READ] })
   @ApiOperation({ summary: 'Get the system settings' })
-  @ApiResponse({
-    status: 200,
-    description: 'System settings',
-    type: SystemSettingsResponseDto,
-  })
+  @ApiData(SystemSettingsSchema, { description: 'System settings' })
   async getSettings() {
     return this.systemSettingsService.getSettings();
   }
@@ -43,11 +40,7 @@ export class SystemSettingsController {
   @Put()
   @Auth({ permissions: [PERMISSIONS.SYSTEM_SETTINGS_WRITE] })
   @ApiOperation({ summary: 'Replace the system settings' })
-  @ApiResponse({
-    status: 200,
-    description: 'Updated settings',
-    type: SystemSettingsResponseDto,
-  })
+  @ApiData(SystemSettingsSchema, { description: 'Updated settings' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   async replaceSettings(
     @Body() dto: UpdateSystemSettingsDto,
@@ -64,11 +57,7 @@ export class SystemSettingsController {
     description: 'Expected version for optimistic concurrency',
     required: false,
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Updated settings',
-    type: SystemSettingsResponseDto,
-  })
+  @ApiData(SystemSettingsSchema, { description: 'Updated settings' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   @ApiResponse({ status: 409, description: 'Version conflict' })
   async patchSettings(
