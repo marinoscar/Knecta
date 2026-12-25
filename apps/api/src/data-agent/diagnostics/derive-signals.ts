@@ -130,14 +130,14 @@ const fallback = (name: DiagnosticFallbackName) => name;
  * - `result_truncated`: `stepResults[].sqlResult.truncated`; Deep research:
  *   `research.report.findings[].truncated`.
  * - `guard_fired`: `routing.conceptCoverage`, `routing.ambiguousDate`,
- *   `stepResults[].emptyResultProbe`, `requirements`, `answerCheck`,
+ *   `stepResults[].emptyResultProbe`, `periodCoverage.overlap`, `requirements`, `answerCheck`,
  *   `guards.metricConformance` and `stepResults[].metricRepair`,
  *   `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]`.
  * - `check_inconclusive`: `verificationReport.status`, `evidence.checks[]`
  *   (and each finding's), `guards.metricConformance.checked`,
  *   `guards.sourceChanges.checked`, `guards.datasetsOnly.checked`,
  *   `routing.conceptCoverage.checked`, `requirements.checked[]`,
- *   `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource`,
+ *   `stepResults[].emptyResultProbe.outcome`, `periodCoverage.overlap`, `joinPlan.steps[].joinCheckSource`,
  *   `research.corroboration[]`.
  * - `clarification_asked`: the `clarification_needed` status or
  *   `clarificationQuestions`.
@@ -243,6 +243,9 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     if (rec(r.emptyResultProbe)) out.add('guard_fired', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('emptyResultProbe') });
     if (rec(r.metricRepair)) out.add('guard_fired', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('metricConformance') });
   }
+  // Period coverage (#855): the overlap only, never a date
+  const period = rec(m.periodCoverage);
+  if (period?.overlap === 'none' || period?.overlap === 'partial') out.add('guard_fired', { name: guard('periodCoverage') });
   const requirements = rec(m.requirements);
   const requirementChecks = list(requirements?.checked).map(rec);
   const unmet = requirementChecks.filter((c) => c?.outcome === 'unmet').length;
@@ -292,6 +295,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     { name: guard('requirementsCheck') },
     requirementChecks.filter((c) => c?.outcome === 'inconclusive').length,
   );
+  if (period?.overlap === 'inconclusive') out.add('check_inconclusive', { name: guard('periodCoverage') });
   for (const r of stepResults) {
     if (rec(r.emptyResultProbe)?.outcome === 'inconclusive') {
       out.add('check_inconclusive', { phase: 'executor', stepId: stepIdOf(r.stepId), name: guard('emptyResultProbe') });

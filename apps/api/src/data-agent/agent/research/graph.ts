@@ -2,7 +2,8 @@ import { Logger } from '@nestjs/common';
 import { isSourceRefusal } from '../utils/source-routing';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
-import type { CannotAnswerArtifact } from '../types';
+import type { CannotAnswerArtifact, PeriodCoverage } from '../types';
+import { combineCoverage, coverageOfSteps, noDataStatement } from '../utils/period-coverage';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { PriceOverride } from '../../../llm/pricing';
 import type { GroundingOptions } from '../../../ontologies/grounding/grounding.types';
@@ -109,6 +110,8 @@ export interface ResearchGraphInput {
   ontologyDatasetNames: string[];
   conversationContext?: string;
   clarificationRound?: number;
+  /** The UTC date of the run (#855), the same for every sub-question. */
+  today?: string;
 }
 
 export type ResearchRunOutcome = 'report' | 'clarification' | 'cannot_answer' | 'failed';
@@ -132,6 +135,8 @@ export interface ResearchRunResult {
   executedQueries: ExecutedQuery[];
   clarificationQuestions?: ResearchClarificationQuestion[];
   cannotAnswer?: CannotAnswerArtifact;
+  /** Period coverage of the answered findings (#855); null when no query asked for a period. */
+  periodCoverage?: PeriodCoverage | null;
   /** The answer text when no report was written (`cannot_answer` without a brief). */
   answer?: string;
   error?: string;
@@ -210,6 +215,22 @@ export function collectExecutedQueries(findingsRaw: ResearchFindingRaw[], corrob
     .map(({ q }) => q);
 }
 
+/**
+ * The period coverage of a run (#855): that of the queries behind its answered
+ * findings, each filter with its sub-question. A result joined from earlier
+ * findings (DuckDB) has no period of its own: theirs count.
+ */
+export function coverageOfFindings(findingsRaw: ResearchFindingRaw[]): PeriodCoverage | null {
+  return combineCoverage(
+    findingsRaw
+      .filter((raw) => raw.outcome === 'answered' && raw.combine?.mode !== 'duckdb')
+      .map((raw) => {
+        const coverage = coverageOfSteps(raw.stepResults);
+        return coverage && { ...coverage, filters: coverage.filters.map((f) => ({ ...f, subQuestionId: raw.subQuestionId })) };
+      }),
+  );
+}
+
 /** The text of a refusal at scope when there is no brief to report on (an empty business layer). */
 function refusalText(cannotAnswer: CannotAnswerArtifact | undefined): string {
   const detail = cannotAnswer?.detail?.trim();
@@ -276,6 +297,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
         userPreferences: input.userPreferences,
         clarificationRound: input.clarificationRound ?? 0,
+        ...(input.today ? { today: input.today } : {}),
         ...(deps.signal ? { signal: deps.signal } : {}),
       });
       addTokens(tokensUsed, scope.tokensUsed);
@@ -382,6 +404,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         userPreferences: input.userPreferences,
         ontologyDatasetNames: input.ontologyDatasetNames,
         ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
+        ...(input.today ? { today: input.today } : {}),
       });
       const research = investigated.research;
       for (const raw of research.findingsRaw) addTokens(tokensUsed, raw.tokensUsed);
@@ -407,9 +430,12 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       }
 
       // ── 5 Report: always written (one attempt, outside the caps) ──
+      const periodCoverage = coverageOfFindings(research.findingsRaw);
+      const noDataText = noDataStatement(periodCoverage);
       const report = await reportFn({
         question: input.question,
         brief: research.brief,
+        ...(noDataText ? { noDataText } : {}),
         findings: corroborated.findings,
         findingsRaw: research.findingsRaw,
         stop: stoppedBy,
@@ -443,6 +469,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         stoppedBy,
         executedQueries,
         ...(cannotAnswer ? { cannotAnswer } : {}),
+        periodCoverage,
         budget,
         tokensUsed,
         durationMs,

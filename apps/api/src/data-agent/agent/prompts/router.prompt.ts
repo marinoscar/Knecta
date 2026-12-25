@@ -4,7 +4,7 @@ import { buildClarificationSection, buildRequiredConceptsSection } from './clari
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
 import { AMBIGUOUS_DATE_RULE } from './ambiguous-date.prompt';
-import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE } from './output-rules.prompt';
+import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE, todaySection } from './output-rules.prompt';
 import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './planner.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { VerifiedExample } from '../../../ontologies/verified-queries/verified-query.types';
@@ -32,6 +32,8 @@ export interface RouterPromptInput {
   previousTurn: TurnSummary | null;
   conversationContext: string;
   webSearchEnabled?: boolean;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** SQL dialect label: object stores are queried through DuckDB. */
@@ -103,6 +105,7 @@ export function buildRouterPrompt(input: RouterPromptInput): string {
 
   return (
     buildRouterInstructions(input.databaseType, input.clarificationRound) +
+    (input.today ? `\n${todaySection(input.today)}` : '') +
     buildPlannerFollowUpSection(input.previousTurn) +
     `\n${webSearch}${preferencesSection}
 ## Available Datasets

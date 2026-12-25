@@ -13,6 +13,7 @@
  * markers of the concept tools), so text inside a definition is never an
  * instruction.
  */
+import { todaySection } from '../../prompts/output-rules.prompt';
 import { wrapAsData } from '../tools/concept-tool-format';
 import type { ConceptStatus } from '../types';
 
@@ -41,6 +42,8 @@ export interface ScopePromptInput {
   preferences: Array<{ key: string; value: string }>;
   maxConceptToolCalls: number;
   maxSubQuestions: number;
+  /** The UTC date of the run (#855). */
+  today?: string;
 }
 
 /** Longest definition of a starting concept in the prompt (characters). */
@@ -124,7 +127,7 @@ ${preferencesSection(input.preferences)}${conversationSection(input.conversation
 
 ## Rules for the brief
 
-${SHARED_RULES(input.maxSubQuestions)}`;
+${SHARED_RULES(input.maxSubQuestions)}${input.today ? `\n${todaySection(input.today)}` : ''}`;
 }
 
 /** System prompt of the structured call that writes the brief (purpose `research_brief`). */
@@ -152,7 +155,7 @@ ${preferencesSection(input.preferences)}${conversationSection(input.conversation
 
 ## Rules
 
-${SHARED_RULES(input.maxSubQuestions)}`;
+${SHARED_RULES(input.maxSubQuestions)}${input.today ? `\n${todaySection(input.today)}` : ''}`;
 }
 
 /** The user message of the brief call: the question and what the tools returned (wrapped data). */

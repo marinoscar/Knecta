@@ -71,6 +71,7 @@ export const DIAGNOSTIC_GUARD_NAMES = [
   'conceptCoverage',
   'ambiguousDate',
   'emptyResultProbe',
+  'periodCoverage',
   'requirementsCheck',
   'answerNumbers',
   'metricConformance',

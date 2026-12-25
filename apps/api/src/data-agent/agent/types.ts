@@ -284,6 +284,8 @@ export interface StepResult {
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
   /** Empty-result probe (DA3.2): set when the query returned no rows and its filters were probed. */
   emptyResultProbe?: EmptyResultProbeInfo;
+  /** Period coverage (#855): the period the query asks for and the one the data covers. Absent without a date filter. */
+  periodCoverage?: PeriodCoverage;
   /**
    * Closest ontology names given to the repair call (DA3.5) when the dry run
    * failed on an unknown table or column; empty when none was similar enough.
@@ -706,6 +708,8 @@ export interface DataAgentMessageMetadata {
   routing?: RoutingInfo;
   /** Requirements check (DA3.3); absent when the guard is off. */
   requirements?: RequirementsReport;
+  /** Period coverage (#855); absent when the guard is off or no query filtered on a date. Its dates are warehouse values. */
+  periodCoverage?: PeriodCoverage;
   /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
   answerCheck?: AnswerCheckMetadata;
   /**
@@ -836,6 +840,51 @@ export interface EmptyResultProbeInfo {
   repairedSql?: string;
   /** Warehouse time of the probe and evidence queries and of the query not kept. */
   probeMs: number;
+  /**
+   * The dates a date column with an unmatched filter holds (#855), from the
+   * probe's own `MIN` and `MAX`; a placeholder end is null. Message metadata
+   * only, never logged.
+   */
+  ranges?: Array<{ column: string; min: string | null; max: string | null }>;
+}
+
+// ─── Period coverage (#855) ───
+
+/**
+ * - `none`: the data has nothing for the requested period
+ * - `partial`: the data covers a part of it
+ * - `full`: the data covers it
+ * - `inconclusive`: it could not be told; never a pass
+ */
+export type PeriodOverlap = 'none' | 'partial' | 'full' | 'inconclusive';
+
+/**
+ * Why a period could not be checked: the condition cannot be evaluated in
+ * code; no range is known; the known range is older than the data; an end of
+ * the range is a placeholder date; the condition allows no day at all.
+ */
+export type PeriodInconclusiveReason = 'not_evaluated' | 'range_unknown' | 'range_outdated' | 'implausible_range' | 'empty_period';
+
+/** The filter of a query on one time field. Dates are ISO days, both ends included; null is an open or unknown end. */
+export interface PeriodFilter {
+  dataset: string;
+  field: string;
+  requested: { from: string | null; to: string | null };
+  covered: { min: string | null; max: string | null };
+  overlap: PeriodOverlap;
+  reason?: PeriodInconclusiveReason;
+  /** The day the covered range was read, when that was before today. */
+  readOn?: string;
+  /** Deep research: the sub-question whose query has the filter. */
+  subQuestionId?: string;
+}
+
+/** `metadata.periodCoverage`. The dates of a range are warehouse values: message metadata, prompts and the answer only, never a log or audit row. */
+export interface PeriodCoverage {
+  overlap: PeriodOverlap;
+  filters: PeriodFilter[];
+  /** Set when the statement has a date condition that belongs to no filter above. */
+  reason?: PeriodInconclusiveReason;
 }
 
 // ─── Concept coverage (DA3.1, epic #166) ───
