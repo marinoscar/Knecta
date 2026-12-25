@@ -856,6 +856,23 @@ describe('McpToolsService', () => {
       expect(partial.structuredContent).not.toHaveProperty('reason');
     });
 
+    it('does not say no_data_for_period for a filter the question did not ask for (#962)', async () => {
+      const stated = { dataset: 'orders', field: 'order_date', requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: '2026-05-31' }, overlap: 'none' };
+      const reply = (filters: object[]) => async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'No rows.', metadata: { periodCoverage: { overlap: 'none', filters } } });
+      };
+      agent.executeAgent.mockImplementation(reply([{ ...stated, assumed: true }]));
+      const assumed = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Which customers underperform?' }, {});
+      expect(assumed.structuredContent).toMatchObject({ status: 'complete' });
+      expect(assumed.structuredContent).not.toHaveProperty('reason');
+
+      // With a stated filter beside an assumed one, the stated one is the period reported
+      const other = { ...stated, requested: { from: '2027-01-01', to: '2027-03-31' } };
+      agent.executeAgent.mockImplementation(reply([{ ...other, assumed: true }, stated]));
+      const both = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue last quarter?' }, {});
+      expect(both.structuredContent).toMatchObject({ status: 'cannot_answer', reason: 'no_data_for_period', details: { requested: stated.requested } });
+    });
+
     it('carries the read_only reason of a request to change data (DA6.12)', async () => {
       const content = 'I can only read data. I cannot change, add or delete anything in the warehouse.';
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {

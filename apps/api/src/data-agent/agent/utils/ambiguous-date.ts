@@ -135,18 +135,28 @@ function firstClause(text: string | null | undefined): string {
 
 // ─── Time intent ───
 
-const TIME_INTENT = [
-  // Grouping: "per month", "by quarter", "each year", "every week"
+/** Grouping: "per month", "by quarter", "each year", "every week". Exported for the period detector (#962), which strips a grain from a quote. */
+export const TIME_GROUPING = [
   /\b(?:per|by|each|every|a|an)\s+(?:calendar\s+|fiscal\s+)?(?:day|week|weekday|month|quarter|year|hour)s?\b/i,
   /\b(?:daily|weekly|monthly|quarterly|yearly|annual(?:ly)?|hourly|weekdays?|weekends?|day of (?:the )?(?:week|month)|over time|trends?|trending|seasonal(?:ity)?|time series|year[- ]over[- ]year|month[- ]over[- ]month|yoy|ytd|mtd|qtd|year to date|month to date|quarter to date)\b/i,
   /\b(?:months?|quarters?|years?|weeks?)\b/i,
-  // Filters: a year, an ISO date, a month name, a quarter, a relative window
+];
+
+/** Filters: a year, an ISO date, a month name, a quarter, a relative window. */
+const TIME_WINDOW = [
   /\b(?:19|20)\d{2}\b/,
   /\b(?:january|february|march|april|june|july|august|september|october|november|december|jan|feb|apr|jun|jul|aug|sept?|oct|nov|dec)\b/i,
   /\bq[1-4]\b/i,
   /\b(?:last|past|previous|this|next|current|recent|coming)\s+(?:\d+\s+)?(?:days?|weeks?|months?|quarters?|years?|hours?)\b/i,
   /\b(?:yesterday|today|tonight|recently)\b/i,
 ];
+
+const TIME_INTENT = [...TIME_GROUPING, ...TIME_WINDOW];
+
+/** True when the text names a window of time (a year, a month, a quarter, a relative period), not only a grain (#962). */
+export function namesTimeWindow(text: string): boolean {
+  return TIME_WINDOW.some((re) => re.test(text ?? ''));
+}
 
 /** True when the question groups or filters by time. */
 export function hasTimeIntent(question: string): boolean {
@@ -222,7 +232,8 @@ function parseDataset(name: string, text: string): DatasetInfo {
   return info;
 }
 
-const TECHNICAL = /^_|(?:^|_)(?:created|updated|modified|inserted|loaded|ingested|deleted|synced|refreshed|etl|dw|audit|load|last_modified|last_updated)(?:_|$)/i;
+/** A technical audit column (`created_at`, `loaded_at`, ...): not a business date. */
+export const TECHNICAL = /^_|(?:^|_)(?:created|updated|modified|inserted|loaded|ingested|deleted|synced|refreshed|etl|dw|audit|load|last_modified|last_updated)(?:_|$)/i;
 
 // ─── Candidates and cues ───
 

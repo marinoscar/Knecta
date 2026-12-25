@@ -3,6 +3,7 @@ import { isSourceRefusal } from '../utils/source-routing';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import type { CannotAnswerArtifact, PeriodCoverage } from '../types';
+import type { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import { combineCoverage, coverageOfSteps, noDataStatement } from '../utils/period-coverage';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { PriceOverride } from '../../../llm/pricing';
@@ -93,7 +94,7 @@ export interface ResearchGraphDeps {
   limits: ResearchLimits;
   business: ResearchBusinessServices;
   /** The grounding service (Locate). */
-  grounding: LocateDeps['grounding'];
+  grounding: LocateDeps['grounding'] & Partial<Pick<GroundingService, 'loadConceptTimeRanges'>>;
   groundingSettings?: GroundingOptions;
   /** "Answer now": aborting it stops the loop and what is in flight; the report is written from what exists. */
   signal?: AbortSignal;
@@ -298,6 +299,10 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         slices: deps.business.slices,
         search: deps.business.search,
         limits: { maxConceptToolCalls: limits.maxConceptToolCalls, maxSubQuestions: limits.maxSubQuestions },
+        // #962: what "recent" is, from the stored date ranges; read in code, never in a scope prompt
+        ...(deps.grounding.loadConceptTimeRanges
+          ? { timeRanges: (names: string[]) => deps.grounding.loadConceptTimeRanges!(ontologyId, names) }
+          : {}),
       });
     const scope = await scopeFn({
       question: input.question,

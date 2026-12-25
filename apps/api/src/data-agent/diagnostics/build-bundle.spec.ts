@@ -252,3 +252,44 @@ describe('how a clarification was settled (#961)', () => {
     expect(() => DiagnosticBundleSchema.parse({ ...bundle, research: older })).not.toThrow();
   });
 });
+
+describe('a period the question does not name (#962)', () => {
+  const input = () => {
+    const base = researchInput();
+    const metadata = base.message.metadata as Record<string, any>;
+    metadata.research.scope = { periodDropped: true };
+    metadata.research.brief = { ...metadata.research.brief, timeScope: null, periodSource: 'none' };
+    return base;
+  };
+
+  it('is in the bundle and its Markdown, full and shareable', () => {
+    const full = buildBundle(input());
+    for (const bundle of [full, redactBundle(full, { sensitiveValues: [] }), redactBundle(full, { sensitiveValues: null })]) {
+      expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+      expect(bundle.research).toMatchObject({ periodDropped: true, periodSource: 'none' });
+      const markdown = renderBundleMarkdown(bundle);
+      expect(markdown).toContain('Period dropped: the question names no period');
+      expect(markdown).toContain('Period source: none');
+    }
+  });
+
+  it('is false and null, with no line, for a run without it, and an older bundle without the fields still parses', () => {
+    const bundle = buildBundle(researchInput());
+    expect(bundle.research).toMatchObject({ periodDropped: false, periodSource: null });
+    expect(renderBundleMarkdown(bundle)).not.toMatch(/Period dropped|Period source/);
+    const { periodDropped: _a, periodSource: _b, ...older } = bundle.research!;
+    expect(() => DiagnosticBundleSchema.parse({ ...bundle, research: older })).not.toThrow();
+  });
+
+  it('marks an assumed filter of the period coverage', () => {
+    const base = researchInput();
+    (base.message.metadata as Record<string, any>).periodCoverage = {
+      overlap: 'none',
+      filters: [{ dataset: 'orders', field: 'order_date', requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: '2026-05-31' }, overlap: 'none', assumed: true }],
+    };
+    const bundle = redactBundle(buildBundle(base), { sensitiveValues: [] });
+    expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+    expect(bundle.checks.guards.periodCoverage!.filters[0].assumed).toBe(true);
+    expect(renderBundleMarkdown(bundle)).toContain('(period not named in the question)');
+  });
+});

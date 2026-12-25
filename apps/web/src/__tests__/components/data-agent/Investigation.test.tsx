@@ -42,6 +42,7 @@ describe('the steps in the activity log', () => {
     ['a probe with no result', 'probe_done', { rowCount: null }, ['Checked a sample', 'no result']],
     ['accepted', 'submit_checked', { accepted: true }, ['Statement accepted', undefined]],
     ['rejected', 'submit_checked', { accepted: false, code: 'join_not_declared' }, ['Statement not accepted', 'join not declared']],
+    ['refusal for a period the question did not name', 'submit_checked', { accepted: false, code: 'period_not_asked' }, ['Statement not accepted', 'the question names no period, so all the data is used']],
     ['rejected with an unknown code', 'submit_checked', { accepted: false, code: 'toString' }, ['Statement not accepted', undefined]],
     ['no detail at all', 'retrieve_done', undefined, ['Looked for more data', undefined]],
   ])('%s', (_name, kind, detail, expected) => {
@@ -59,7 +60,7 @@ describe('the steps in the activity log', () => {
   it('has words for every code of the spec, and never shows a code', () => {
     const codes = [
       'not_read_only', 'not_a_dataset', 'cross_connection', 'join_not_declared', 'join_not_checked', 'fan_out', 'metric_adapted', 'dry_run_failed',
-      'execution_failed', 'empty_filter', 'look_again_first', 'limit_reached', 'too_generic', 'no_tool_call', 'tool_budget_exhausted',
+      'execution_failed', 'empty_filter', 'look_again_first', 'period_not_asked', 'limit_reached', 'too_generic', 'no_tool_call', 'tool_budget_exhausted',
     ];
     expect(Object.keys(INVESTIGATION_CODE_TEXT).sort()).toEqual([...codes].sort());
     for (const text of Object.values(INVESTIGATION_CODE_TEXT)) expect(text).not.toMatch(/_/);

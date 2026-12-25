@@ -371,6 +371,21 @@ export class GroundingService {
     return this.businessTermsReader.loadMappingFields(ontologyId, names);
   }
 
+  /**
+   * The stored date ranges of the time fields of the datasets the named
+   * concepts map to (#962; the same ranges as `ContextPack.timeRanges`, #854).
+   * Empty when the value index is off or nothing is stored. The ranges are
+   * warehouse values: never logged.
+   */
+  async loadConceptTimeRanges(ontologyId: string, names: string[]): Promise<FieldTimeRange[]> {
+    if (!this.valueIndexReadService || names.length === 0 || !(await this.valueIndexEnabled())) return [];
+    const mapped = await this.loadConceptMappingFields(ontologyId, names);
+    const datasets = [...new Set([...mapped.values()].flatMap((list) => list.map((m) => m.dataset)))];
+    if (datasets.length === 0) return [];
+    const timeFields = timeFieldsOf(await this.getCatalog(ontologyId), datasets);
+    return timeFields.length > 0 ? this.valueIndexReadService.timeRanges(ontologyId, timeFields, true) : [];
+  }
+
   private async assemblePack(
     ontologyId: string,
     question: string,

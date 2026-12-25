@@ -1045,7 +1045,7 @@ export class McpToolsService {
     }
     // #855: the query ran, but the data has nothing for the period. Never a zero to read as a result
     const noPeriod = !cannotAnswer && metadata.periodCoverage?.overlap === 'none'
-      ? metadata.periodCoverage.filters.find((f) => f.overlap === 'none')
+      ? metadata.periodCoverage.filters.find((f) => f.overlap === 'none' && !f.assumed)
       : undefined;
     if (noPeriod) {
       structured.status = 'cannot_answer';

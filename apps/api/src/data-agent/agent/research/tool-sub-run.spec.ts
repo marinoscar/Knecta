@@ -75,6 +75,9 @@ function setup(
     start?: ContextPack; found?: ContextPack; limits?: Partial<ResearchLimits>; calls?: number; signal?: AbortSignal; modelState?: ToolModelState;
     withoutReasoning?: Turn[] | null; noTools?: boolean; rows?: unknown[][]; subQuestion?: ResearchSubQuestion; guards?: Record<string, unknown>;
     sourceChanges?: { check: jest.Mock };
+    /** #962: where the brief's time scope comes from, and what the investigate node passes for it. */
+    periodSource?: 'none' | 'data';
+    periodFromQuestion?: boolean;
   } = {},
 ) {
   const prompts: BaseMessage[][] = [];
@@ -132,7 +135,8 @@ function setup(
       signal: budget.deadlineSignal(),
       run: { chatId: 'c1', messageId: 'm1', userId: 'u1', userPreferences: [], ontologyDatasetNames: [], today: '2026-05-10' },
       grounding: grounding as never,
-      brief: { interpretation: 'Suppliers by shipments', population: null, timeScope: null },
+      brief: { interpretation: 'Suppliers by shipments', population: null, timeScope: null, ...(over.periodSource ? { periodSource: over.periodSource } : {}) },
+      ...(over.periodFromQuestion === undefined ? {} : { periodFromQuestion: over.periodFromQuestion }),
       connection: { connectionId: CONN, databaseName: 'shop', databaseType: 'postgresql' },
       ...(over.modelState ? { modelState: over.modelState } : {}),
     });
@@ -411,3 +415,33 @@ describe('runSubQuestionWithTools (#859)', () => {
   });
 });
 
+
+describe('the period of the question in the investigation loop (#962, #855)', () => {
+  const noPeriodData = (): Call => ({ name: 'submit', args: { cannotAnswer: { reason: 'no_data_for_period', missing: [] }, measures: [], assumptions: [] } });
+  const ALL = 'SELECT COUNT(*) AS shipments FROM public.shipments';
+
+  it.each([
+    ['the brief says no period was named', { periodSource: 'none' as const }],
+    ['the brief read "recent" from the data', { periodSource: 'data' as const }],
+    ['the caller says so', { periodFromQuestion: false }],
+  ])('refuses no_data_for_period when %s, and takes the statement over all the data', async (_name, over) => {
+    const t = setup([[retrieve()], [noPeriodData()], [submit(ALL, { measures: [] })]], over);
+    const r = await t.run();
+
+    expect(r.investigation?.rejected).toEqual([{ code: 'period_not_asked' }]);
+    expect(t.toolTexts().join('\n')).toContain('The question names no period');
+    expect(r.cannotAnswer).toBeNull();
+    expect(r.querySpecs[0].fullSql).toBe(ALL);
+  });
+
+  it.each([
+    ['nothing is said about the period', {}],
+    ['the question states it', { periodFromQuestion: true }],
+  ])('a stated period with no data still ends no_data_for_period (%s)', async (_name, over) => {
+    const t = setup([[retrieve()], [noPeriodData()]], over);
+    const r = await t.run();
+
+    expect(r.investigation?.rejected).toEqual([]);
+    expect(r.cannotAnswer).toMatchObject({ reason: 'no_data_for_period' });
+  });
+});

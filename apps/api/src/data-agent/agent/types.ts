@@ -901,6 +901,11 @@ export interface PeriodFilter {
   readOn?: string;
   /** Deep research: the sub-question whose query has the filter. */
   subQuestionId?: string;
+  /**
+   * The question states no period (#962): the filter is the agent's own. Such
+   * a filter with no data is a caveat, never the refusal `no_data_for_period`.
+   */
+  assumed?: true;
 }
 
 /** `metadata.periodCoverage`. The dates of a range are warehouse values: message metadata, prompts and the answer only, never a log or audit row. */

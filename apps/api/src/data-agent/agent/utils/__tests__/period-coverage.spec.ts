@@ -1,6 +1,9 @@
 /** Period coverage (#855): the period a query asks for against the dates the data has. */
 import type { FieldTimeRange } from '../../../../ontologies/value-index/value-index.types';
 import {
+  asAssumedPeriod,
+  assumedPeriodCaveats,
+  noDataSentences,
   checkPeriodCoverage,
   combineCoverage,
   coverageOfSteps,
@@ -267,5 +270,42 @@ describe('hasNoData', () => {
     expect(hasNoData(sql, ['name', 'revenue'], [['A', 0], ['B', 3]], ['name'])).toBe(false);
     expect(hasNoData(sql, ['name'], [['A']], ['name'])).toBe(false);
     expect(hasNoData(sql, ['name', 'open'], [['A', false]], ['name'])).toBe(false);
+  });
+});
+
+describe('a period the question did not state (#962)', () => {
+  const none = () => check(LAST_QUARTER, { noData: true })!;
+  const stated = 'There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31.';
+
+  it('marks every filter assumed, keeps the comparison, and leaves null and the original alone', () => {
+    const original = none();
+    const assumed = asAssumedPeriod(original);
+    expect(assumed.overlap).toBe('none');
+    expect(assumed.filters).toEqual(original.filters.map((f) => ({ ...f, assumed: true })));
+    expect(original.filters[0]).not.toHaveProperty('assumed');
+    expect(asAssumedPeriod(null)).toBeNull();
+  });
+
+  it('says it as a caveat, never as "there is no data for the period"', () => {
+    const assumed = asAssumedPeriod(none());
+    const sentence =
+      'A query filtered on 2026-07-01 to 2026-09-30, a period the question did not name, and the data has nothing for it. The data for orders covers 2023-01-02 to 2026-05-31.';
+    expect(noDataSentences(assumed)).toEqual([]);
+    expect(noDataStatement(assumed)).toBeNull();
+    expect(assumedPeriodCaveats(assumed)).toEqual([sentence]);
+    expect(periodCoverageCaveats(assumed, true)).toContain(sentence);
+    expect(periodCoverageCaveats(assumed, true).join(' ')).not.toContain('There is no data for');
+  });
+
+  it('a stated period is unchanged', () => {
+    expect(noDataStatement(none())).toBe(stated);
+    expect(assumedPeriodCaveats(none())).toEqual([]);
+  });
+
+  it('combined with a stated one, only the stated filter is a "no data" sentence', () => {
+    const other = asAssumedPeriod(check("order_date >= DATE '2027-01-01'", { noData: true })!);
+    const combined = combineCoverage([none(), other])!;
+    expect(noDataStatement(combined)).toBe(stated);
+    expect(assumedPeriodCaveats(combined)).toHaveLength(1);
   });
 });

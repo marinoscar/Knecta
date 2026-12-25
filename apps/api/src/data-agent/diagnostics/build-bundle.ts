@@ -973,6 +973,7 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
                 subQuestionId: str(f.subQuestionId),
                 overlap: str(f.overlap),
                 reason: str(f.reason),
+                ...(f.assumed === true ? { assumed: true } : {}),
                 requested: ends(rec(f.requested)?.from, rec(f.requested)?.to),
                 covered: ends(rec(f.covered)?.min, rec(f.covered)?.max),
               })),
@@ -1039,6 +1040,8 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
   return {
     scopeOutcome: str(research.scopeOutcome),
     clarificationResolved: str(rec(research.scope)?.clarificationResolved),
+    periodDropped: rec(research.scope)?.periodDropped === true,
+    periodSource: str(rec(research.brief)?.periodSource),
     brief: brief
       ? {
           interpretation: text(brief.interpretation),

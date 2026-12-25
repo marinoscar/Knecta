@@ -21,6 +21,12 @@ export const SQL_OUTPUT_RULE =
   'Handle NULLs explicitly, use DATE_TRUNC for time groupings, alias every output column, and order the rows as a reader expects (time ascending for trends, value descending for rankings).';
 
 /**
+ * For a question that names no period (#962): the model adds none. A period the
+ * question states is still counted from today and never moved.
+ */
+export const NO_PERIOD_RULE = 'When the question names no period, do not add one: use all the data, and say that no period was applied.';
+
+/**
  * What "today" is and how a relative period is counted (#855), stated once
  * for every prompt that reads a date from the question. `today` is the UTC
  * date of the run (`utcDay`), never read inside a prompt builder. It changes
@@ -30,7 +36,8 @@ export function todayLine(today: string): string {
   return (
     `Today is ${today} (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. ` +
     'A month or quarter named without a year is the most recent one that has ended, counted from today. ' +
-    'Never move a period to match the data.'
+    'Never move a period to match the data. ' +
+    NO_PERIOD_RULE
   );
 }
 

@@ -71,7 +71,9 @@ describe('today in the prompts', () => {
   it('says what today is and that a period never moves', () => {
     expect(LINE).toBe(
       'Today is 2026-10-08 (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. ' +
-        'A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data.',
+        'A month or quarter named without a year is the most recent one that has ended, counted from today. Never move a period to match the data. ' +
+        // #962
+        'When the question names no period, do not add one: use all the data, and say that no period was applied.',
     );
   });
 

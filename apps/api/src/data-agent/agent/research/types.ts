@@ -83,6 +83,14 @@ export interface ResearchBrief {
   /** What is counted, with the rules that define it. */
   population: string | null;
   timeScope: string | null;
+  /**
+   * Where `timeScope` comes from, when not from the question (#962). `none`:
+   * the question names no period, `timeScope` is null and all the data is
+   * used. `data`: the question asks for what is recent without a date, and
+   * code read it as the last complete month the stored ranges cover. Absent:
+   * the question states a period (also on briefs from before #962).
+   */
+  periodSource?: 'none' | 'data';
   subQuestions: ResearchSubQuestion[];
   /** Concepts the question needs that are defined with nothing mapped (status `none`). */
   noData: string[];
@@ -548,11 +556,13 @@ export interface MessageResearchMetadata {
    * when the concept tools could not run at all (#848); `clarificationResolved`
    * when a clarification was settled without asking again (#961): the reply
    * picked an option, named its position or proceeded (matched in code), or
-   * repeated readings were answered on the first.
+   * repeated readings were answered on the first; `periodDropped` when code
+   * removed a period the model added to a question that names none (#962).
    */
   scope?: {
     toolsUnavailable?: ConceptToolsUnavailable;
     clarificationResolved?: 'option' | 'ordinal' | 'proceed' | 'repeated';
+    periodDropped?: true;
   };
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;

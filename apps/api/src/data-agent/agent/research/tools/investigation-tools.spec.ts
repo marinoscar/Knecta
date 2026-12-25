@@ -450,6 +450,42 @@ describe('submit (#859)', () => {
     expect(t.service.executeQuery).not.toHaveBeenCalled();
   });
 
+  describe('the period of a statement (#962, #855)', () => {
+    const SQL = "SELECT COUNT(*) AS n FROM public.orders WHERE order_date >= DATE '2026-07-01' AND order_date < DATE '2026-10-01'";
+    const timed = () =>
+      pack([], {
+        datasets: [
+          packDataset('orders', {
+            yaml: 'name: orders\nfields:\n  - name: order_date\n    expression:\n      dialects:\n        - { dialect: ANSI_SQL, expression: order_date }\n    ai_context: { data_type: date }\n',
+          }),
+        ],
+        timeRanges: [{ dataset: 'orders', field: 'order_date', min: '2023-01-02', max: '2026-05-31', refreshedAt: '2026-12-25T01:00:00.000Z' }],
+      });
+    const run = async (options: Partial<SubmitOptions>) => {
+      const t = submitSetup({ service: { executeQuery: jest.fn().mockResolvedValue({ data: { columns: ['n'], rows: [[0]], rowCount: 1, truncated: false } }) } }, options);
+      t.workingPack.pack = timed();
+      expect(await t.submit({ sql: SQL, measures: [], assumptions: [] })).toEqual({ accepted: true });
+      return t.accepted[0] as Extract<AcceptedSubmit, { kind: 'statement' }>;
+    };
+
+    it('marks the coverage as assumed when the question names no period', async () => {
+      const accepted = await run({ periodFromQuestion: false });
+      expect(accepted.periodCoverage).toMatchObject({ overlap: 'none', filters: [{ overlap: 'none', assumed: true }] });
+    });
+
+    it('leaves it as it was for a stated period', async () => {
+      const accepted = await run({});
+      expect(accepted.periodCoverage).toMatchObject({ overlap: 'none', filters: [{ overlap: 'none' }] });
+      expect(accepted.periodCoverage!.filters[0]).not.toHaveProperty('assumed');
+    });
+
+    it('other reasons to refuse are not affected', async () => {
+      const t = submitSetup({}, { periodFromQuestion: false });
+      await t.retrieve.invoke({ query: 'returned goods' });
+      expect(await t.submit({ measures: [], assumptions: [], cannotAnswer: { reason: 'no_matching_data', missing: ['returns'] } })).toEqual({ accepted: true });
+    });
+  });
+
   it('counts toward the calls of the sub-question, and does nothing over them', async () => {
     const t = submitSetup({ maxCalls: 1, service: { executeQuery: jest.fn().mockResolvedValue(ONE) } });
     await t.run('SELECT COUNT(*) AS n FROM public.orders');

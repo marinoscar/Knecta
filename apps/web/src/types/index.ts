@@ -341,6 +341,8 @@ export interface PeriodCoverage {
     /** The day the covered dates were read, when that was before the answer. */
     readOn?: string;
     subQuestionId?: string;
+    /** The question states no period (#962): the filter is the agent's own, and no data for it is a caveat, never a refusal. */
+    assumed?: true;
   }>;
   reason?: string;
 }
@@ -1415,6 +1417,12 @@ export interface ResearchBrief {
   concepts: ResearchBriefConcept[];
   population: string | null;
   timeScope: string | null;
+  /**
+   * Where `timeScope` comes from, when not from the question (#962). `none`: the question names no period and all
+   * the data is used. `data`: the question asks for what is recent, read as the last complete month the data covers.
+   * Absent: the question states a period (also on older briefs).
+   */
+  periodSource?: 'none' | 'data';
   subQuestions: ResearchSubQuestion[];
   /** Concepts with no data mapped yet. */
   noData: string[];
@@ -1583,8 +1591,16 @@ export interface MessageResearchMetadata {
   /** Per sub-question, what the investigation loop did (#859); absent on older messages. */
   subQuestions?: Array<{ subQuestionId: string; investigation?: ResearchInvestigation }>;
   scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
-  /** Present when the concept tools could not run (#848). */
-  scope?: { toolsUnavailable: { code: 'tools_not_supported' | 'model_error' } };
+  /**
+   * Details of the scope stage, when one applies: `toolsUnavailable` when the concept tools could not run (#848);
+   * `clarificationResolved` when a clarification was settled without asking again (#961); `periodDropped` when code
+   * removed a period the model added to a question that names none (#962).
+   */
+  scope?: {
+    toolsUnavailable?: { code: 'tools_not_supported' | 'model_error' };
+    clarificationResolved?: 'option' | 'ordinal' | 'proceed' | 'repeated';
+    periodDropped?: true;
+  };
   budget?: ResearchBudgetSnapshot;
 }
 

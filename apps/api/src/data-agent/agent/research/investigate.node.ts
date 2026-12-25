@@ -36,6 +36,7 @@ import type {
   ResearchSubQuestion,
 } from './types';
 import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.prompt';
+import { briefPeriodNote } from './prompts/investigate.prompt';
 
 /**
  * Research investigate stage (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -525,6 +526,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           ...(input.today ? { today: input.today } : {}),
         },
         conversationContext: input.conversationContext,
+        // #962: a period the question did not state is the agent's own
+        ...(brief.periodSource ? { periodFromQuestion: false } : {}),
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
         ...(readsAgain ? { dependencyContext: buildDependencyTopics(deps_.map((f) => ({ subQuestionId: f.subQuestionId, text: f.subQuestion.text }))) } : {}),
         ...(deps.graph.sources ? { carriedDatasets: datasetsBehind(sq) } : {}),
@@ -543,7 +546,13 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           modelState: toolModel,
         });
       } else {
-        result = await runSubQuestion(sq, loc, subRunDeps);
+        // The pipeline sees the sub-question only: what code decided about the period goes into its context
+        const periodNote = briefPeriodNote(brief);
+        result = await runSubQuestion(
+          sq,
+          loc,
+          periodNote ? { ...subRunDeps, conversationContext: [subRunDeps.conversationContext ?? '', periodNote].filter((t) => t.trim()).join('\n\n') } : subRunDeps,
+        );
         if (withTools) result = { ...result, investigation: pipelineInvestigation({ crossSource: 'pipeline' }) };
       }
       const investigated = result.investigation?.mode === 'tools';

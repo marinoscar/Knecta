@@ -485,6 +485,23 @@ describe('GroundingService with the value index (DA2.14)', () => {
     const RANGE = { dataset: 'orders', field: 'order_date', min: '2024-01-07', max: '2026-05-31', refreshedAt: '2026-12-01T10:00:00.000Z' };
     const buildPack = () => service.buildContextPack(ONTOLOGY, 'orders by status', [], [], { maxDatasets: 1 });
 
+    it('loadConceptTimeRanges reads the ranges of the time fields of the datasets the concepts map to (#962)', async () => {
+      valueIndexRead.timeRanges.mockResolvedValue([RANGE]);
+      const mapped = jest.spyOn(service, 'loadConceptMappingFields').mockResolvedValue(new Map([['Order', [{ dataset: 'orders' } as never]]]));
+
+      expect(await service.loadConceptTimeRanges(ONTOLOGY, ['Order'])).toEqual([RANGE]);
+      expect(valueIndexRead.timeRanges).toHaveBeenCalledWith(ONTOLOGY, [{ dataset: 'orders', field: 'order_date' }], true);
+
+      valueIndexRead.timeRanges.mockClear();
+      mapped.mockResolvedValue(new Map());
+      expect(await service.loadConceptTimeRanges(ONTOLOGY, ['Order'])).toEqual([]);
+      expect(await service.loadConceptTimeRanges(ONTOLOGY, [])).toEqual([]);
+      mapped.mockResolvedValue(new Map([['Order', [{ dataset: 'orders' } as never]]]));
+      valueIndex.getSettings.mockResolvedValue({ enabled: false });
+      expect(await service.loadConceptTimeRanges(ONTOLOGY, ['Order'])).toEqual([]);
+      expect(valueIndexRead.timeRanges).not.toHaveBeenCalled();
+    });
+
     it('the pack carries the range of the time fields of its datasets, the decisions their count, the log no date', async () => {
       valueIndexRead.timeRanges.mockResolvedValue([RANGE]);
       const logged: string[] = [];

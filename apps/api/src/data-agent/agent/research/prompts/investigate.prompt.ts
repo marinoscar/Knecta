@@ -11,7 +11,7 @@ import type { ResearchBrief, ResearchSubQuestion } from '../types';
 
 export interface InvestigatePromptInput {
   subQuestion: Pick<ResearchSubQuestion, 'text' | 'purpose'>;
-  brief: Pick<ResearchBrief, 'interpretation' | 'population' | 'timeScope'>;
+  brief: Pick<ResearchBrief, 'interpretation' | 'population' | 'timeScope' | 'periodSource'>;
   pack: ContextPack;
   /** Connection type the statements run on. */
   databaseType: string;
@@ -36,6 +36,24 @@ export const INVESTIGATION_RULES = [
 
 /** Sent once after a turn that calls no tool. */
 export const CALL_A_TOOL = 'Call a tool. Only `submit` ends your work: text alone is not an answer.';
+
+/** The question names no period (#962): said where the time scope stands, so that no sub-question gets a window. */
+export const NO_PERIOD_INVESTIGATE_LINE =
+  'Time scope: none. The question names no period: use all the data and add no date filter, even when the sub-question names one.';
+
+/** After a time scope that code read from the dates the data covers (#962). */
+export const DATA_PERIOD_INVESTIGATE_NOTE = 'The question asks for what is recent without a date; this is the last complete month the data covers. Use it as written.';
+
+/** What code decided about the period, for a sub-run that does not see the brief (the pipeline); empty when the question states its period. */
+export function briefPeriodNote(brief: Pick<ResearchBrief, 'timeScope' | 'periodSource'>): string {
+  return brief.periodSource ? timeScopeLine({ ...brief, interpretation: '', population: null }).trim() : '';
+}
+
+function timeScopeLine(brief: InvestigatePromptInput['brief']): string {
+  if (brief.periodSource === 'none') return `${NO_PERIOD_INVESTIGATE_LINE}\n`;
+  if (!brief.timeScope) return '';
+  return `Time scope: ${brief.timeScope}\n${brief.periodSource === 'data' ? `${DATA_PERIOD_INVESTIGATE_NOTE}\n` : ''}`;
+}
 
 export function buildInvestigatePrompt(input: InvestigatePromptInput): string {
   const { subQuestion, brief } = input;
@@ -63,7 +81,7 @@ ${section('Context of the research question', input.conversationContext)}${secti
 ## Research question as understood
 
 ${brief.interpretation}
-${brief.population ? `Population: ${brief.population}\n` : ''}${brief.timeScope ? `Time scope: ${brief.timeScope}\n` : ''}
+${brief.population ? `Population: ${brief.population}\n` : ''}${timeScopeLine(brief)}
 ## Your sub-question
 
 ${subQuestion.text}

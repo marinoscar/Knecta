@@ -528,6 +528,8 @@ const ChecksSchema = z.object({
             subQuestionId: strOrNull,
             overlap: strOrNull,
             reason: strOrNull,
+            /** The question states no period: the filter is the agent's own (#962). Absent on older bundles. */
+            assumed: z.boolean().optional(),
             requested: TextOrNull,
             covered: TextOrNull,
           }),
@@ -561,6 +563,10 @@ const ResearchSchema = z
     scopeOutcome: strOrNull,
     /** How a clarification was settled without asking again (#961): `option`, `ordinal`, `proceed` or `repeated`. Absent on older bundles. */
     clarificationResolved: strOrNull.optional(),
+    /** Code removed a period the model added to a question that names none (#962). Absent on older bundles. */
+    periodDropped: z.boolean().optional(),
+    /** Where the brief's time scope comes from when not from the question (#962): `none` or `data`; null when the question states it. Absent on older bundles. */
+    periodSource: strOrNull.optional(),
     brief: z
       .object({
         interpretation: TextOrNull,
