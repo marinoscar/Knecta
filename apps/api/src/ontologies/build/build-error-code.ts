@@ -1,3 +1,5 @@
+import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
+
 /**
  * Reason codes of an ontology build step (OB.4, #694). A code is derived from
  * the class or the code of the error; its message is never read, stored or
@@ -11,6 +13,8 @@ export const BUILD_ERROR_CODES = [
   'invalid_model',
   'interrupted',
   'internal',
+  /** The person who started the build reached their daily cap (#991); a retry goes on from here. */
+  TOKEN_BUDGET_EXCEEDED,
 ] as const;
 export type BuildErrorCode = (typeof BUILD_ERROR_CODES)[number];
 
@@ -52,6 +56,7 @@ function graphCode(code: string): BuildErrorCode | null {
 
 /** The code this one error shows on its own; null when it says nothing. */
 function ownCode(error: ErrorShape, embedding: boolean): BuildErrorCode | null {
+  if (error instanceof TokenBudgetExceededException) return TOKEN_BUDGET_EXCEEDED;
   const code = typeof error.code === 'string' ? error.code : '';
   const names = [error.name, (error as object).constructor?.name].filter((n): n is string => typeof n === 'string');
 

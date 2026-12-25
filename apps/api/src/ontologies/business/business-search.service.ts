@@ -1,7 +1,8 @@
 import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
-import { startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -199,9 +200,21 @@ export class BusinessSearchService {
     }
   }
 
-  /** `search` for a person's request: its embedding call is theirs (#990). */
+  /**
+   * `search` for a person's request: its embedding call is theirs (#990). At
+   * their daily cap (#991) the search makes no call and answers from lexical
+   * matching, as without an embedding provider: it is never refused.
+   */
   async searchFor(userId: string, ontologyId: string, query: BusinessSearchQuery): Promise<BusinessSearchResponse> {
-    return startAiUsage(searchUsage(ontologyId, userId), () => this.search(ontologyId, query));
+    const usage = searchUsage(ontologyId, userId);
+    const overBudget = await assertAiBudget(usage).then(
+      () => undefined,
+      (error): QueryEmbedding => {
+        if (error instanceof TokenBudgetExceededException) return { vector: null, degraded: 'budget_exceeded' };
+        throw error;
+      },
+    );
+    return startAiUsage({ ...usage, countOnly: true }, () => this.search(ontologyId, query, overBudget));
   }
 
   /** `queryEmbedding`: the embedding of `query.q` from `embedQuery`; without it the search makes its own call. */

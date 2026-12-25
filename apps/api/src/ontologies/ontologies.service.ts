@@ -11,7 +11,7 @@ import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
-import { startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
+import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -244,6 +244,7 @@ export class OntologiesService {
    * build that throws does not leave the row in `creating`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
+    await assertAiBudget({ userId, feature: 'ontology_build' });
     const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
     return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
   }
@@ -710,6 +711,7 @@ export class OntologiesService {
 
   /** `rebuild` without the wait (#696): the checks and the claim are done, and the ontology comes back `creating`. */
   async rebuildInBackground(id: string, userId: string) {
+    await assertAiBudget(buildUsage(id, userId));
     const job = await this.claimBuild(id, userId, 'rebuild');
     return this.startJob(job);
   }
@@ -721,6 +723,7 @@ export class OntologiesService {
    * `ready` and usable. Audited as `ontology.build_retried`.
    */
   async retryBuild(id: string, userId: string) {
+    await assertAiBudget(buildUsage(id, userId));
     const job = await this.claimBuild(id, userId, 'retry');
     return this.startJob(job);
   }
