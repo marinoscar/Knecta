@@ -73,6 +73,18 @@ export interface ValueFieldCandidate {
    * query result, read through the query; `database`, `schema` and `table` are empty.
    */
   query?: boolean;
+  /** #854: a time field, read for its earliest and latest value only, never for its values. */
+  rangeOnly?: true;
+}
+
+/** The dates a time field covers in the warehouse (#854), as `time-range.ts` spells them. Never logged. */
+export interface FieldTimeRange {
+  dataset: string;
+  field: string;
+  min: string;
+  max: string;
+  /** When it was read (ISO timestamp, UTC). */
+  refreshedAt: string;
 }
 
 export interface SkippedField {
@@ -103,5 +115,9 @@ export interface ValueIndexStatus {
     distinctCount: number | null;
     reasonSkipped: string | null;
     refreshedAt: string;
+    /** #854: whether the dates a time field covers are stored; the dates themselves are never returned. */
+    hasRange: boolean;
+    /** When they were read; null when the last build did not read them. Set with `hasRange: false`: the column holds no date. */
+    rangeRefreshedAt: string | null;
   }>;
 }
