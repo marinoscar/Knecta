@@ -2079,7 +2079,7 @@ Frame content order: **header** (`frameHeader(title)` = bold petrol "Knecta", di
 | `tableRow` | `(columns: string[], widths: number[]): void` | one padded row; width falls back to 20 |
 | `blank` | `(): void` | an empty line |
 | `step` | `(number: number, message: string): void` | dim `[n]` and an info message |
-| `printServiceUrls` | `(includeOtel?: boolean): void` | `Field` rows for App, API, Swagger, Health (and Uptrace), URLs in the info colour |
+| `printServiceUrls` | `(includeOtel?: boolean): void` | `Field` rows for App, API, API reference, Health (and Uptrace), labels padded to 13 so the URLs line up, URLs in the info colour |
 | `maskPassword` | `(password?: string): string` | first 2 characters plus up to 8 `*`; `(empty)` if none |
 | `boxLines` | `(lines: Array<string \| null>, inner: number, paddingX?: number): string[]` | box lines |
 | `frameHeader` | `(title: string): string` | the header line |

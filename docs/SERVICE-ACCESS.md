@@ -9,7 +9,7 @@ This document is the single reference for accessing all service UIs in this proj
 1. [Quick Reference](#quick-reference)
 2. [Starting the Services](#starting-the-services)
 3. [Application (Main UI)](#application-main-ui)
-4. [Swagger UI (API Documentation)](#swagger-ui-api-documentation)
+4. [API Reference](#api-reference)
 5. [PgAdmin (PostgreSQL Browser)](#pgadmin-postgresql-browser)
 6. [Neo4j Browser (Graph Database)](#neo4j-browser-graph-database)
 7. [Uptrace (Observability)](#uptrace-observability)
@@ -23,7 +23,7 @@ This document is the single reference for accessing all service UIs in this proj
 | Service | Dev URL | Credentials | Availability |
 |---------|---------|-------------|--------------|
 | Application | http://localhost:8319 | Google, Microsoft or email and password | Always |
-| Swagger UI | http://localhost:8319/api/docs | Personal access token (or web session) for calls | Always |
+| API reference | http://localhost:8319/api/docs | Personal access token (or web session) for calls | Always |
 | PgAdmin | http://localhost:5050 | No login (desktop mode) | Dev only |
 | Neo4j Browser | http://localhost:7474 | `neo4j` / `changeme123` | Dev only |
 | Uptrace | http://localhost:14318 | `admin@localhost` / `admin` | Dev + OTEL only |
@@ -75,7 +75,7 @@ The first user to sign in with the email matching `INITIAL_ADMIN_EMAIL` (from `.
 
 ---
 
-## Swagger UI (API Documentation)
+## API Reference
 
 | Environment | URL |
 |-------------|-----|
@@ -83,7 +83,7 @@ The first user to sign in with the email matching `INITIAL_ADMIN_EMAIL` (from `.
 | OpenAPI JSON | http://localhost:8319/api/openapi.json |
 | Production | https://myserver.com/api/docs |
 
-The page is open to read. Calling a protected operation needs a credential. Click **Authorize** (the padlock icon at the top of the page). There are two schemes:
+The page is open to read, unless an administrator has switched it off. Calling a protected operation needs a credential. Enter it under **Authentication**. There are two schemes:
 
 | Scheme | Value | Use it for |
 |--------|-------|------------|
@@ -92,11 +92,13 @@ The page is open to read. Calling a protected operation needs a credential. Clic
 
 Enter the value **without** `Bearer`. The scheme adds it. Each operation lists the schemes it accepts and the permissions it needs.
 
+To try a call, open an operation, click **Test**, then **Send**. What you enter stays in the page's memory only and is gone after a reload. The page uses no outside service, proxy, telemetry or AI feature.
+
 ### Personal access token (recommended)
 
 1. Sign in to the web application and open **Settings** > **Access tokens** (`/settings/tokens`).
 2. Create a token and copy it. It is shown only once.
-3. Click **Authorize** and paste it into `personal-access-token`.
+3. On the API reference, paste it under **Authentication**. `personal-access-token` is preselected.
 
 In a `curl` call, you write the `Bearer` yourself:
 
@@ -110,10 +112,10 @@ The introduction on the page lists the operations a token cannot call. See [API.
 
 Use this when you need the `web-session` scheme, or cannot create a token. A web session access token expires after 15 minutes (configurable via `JWT_ACCESS_TTL_MINUTES`).
 
-1. Call `POST /api/auth/device/code` in Swagger (this endpoint is public). Note the `deviceCode`, `userCode` and `verificationUri` from the response.
+1. Call `POST /api/auth/device/code` in the API reference (this endpoint is public). Note the `deviceCode`, `userCode` and `verificationUri` from the response.
 2. Open the `verificationUri` in your browser and sign in. Enter the `userCode` to approve the device.
 3. Poll `POST /api/auth/device/token` with the `deviceCode` until you receive an `accessToken`.
-4. Click **Authorize** and paste the `accessToken` into `web-session`, without `Bearer`.
+4. Under **Authentication**, select `web-session` and paste the `accessToken`, without `Bearer`.
 
 ### Web session: copy from the browser
 
@@ -122,7 +124,7 @@ If you are already signed in to the web application:
 1. Open DevTools (F12) and go to the **Network** tab.
 2. Find any request to `/api/...` and inspect its request headers.
 3. Copy the value of the `Authorization` header **after** `Bearer `.
-4. Paste it into `web-session`.
+4. Under **Authentication**, select `web-session` and paste it.
 
 This gives you only the remaining lifetime of that token.
 
@@ -217,12 +219,12 @@ Set `OTEL_ENABLED=true` in `.env` to enable telemetry from the API. When using t
 
 ## Production Access
 
-In production (`base.compose.yml` with `prod.compose.yml`), only the **Application** and **Swagger UI** are published. Those two files publish no other service port. Adding `otel.compose.yml` publishes the Uptrace and collector ports on the host, so protect them with a firewall.
+In production (`base.compose.yml` with `prod.compose.yml`), only the **Application** and the **API reference** are published. Those two files publish no other service port. Adding `otel.compose.yml` publishes the Uptrace and collector ports on the host, so protect them with a firewall.
 
 | Service | Production URL |
 |---------|---------------|
 | Application | https://myserver.com |
-| Swagger UI | https://myserver.com/api/docs |
+| API reference | https://myserver.com/api/docs |
 | PgAdmin | Not in production stack |
 | Neo4j Browser | Not published (see below) |
 | Uptrace | Port 14318, only with `otel.compose.yml` |

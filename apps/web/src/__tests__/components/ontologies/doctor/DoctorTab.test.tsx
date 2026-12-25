@@ -3,7 +3,7 @@
  * paging, permissions, the tab's badge and the address of its state.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { configure, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -129,9 +129,6 @@ async function expectNoMoreReads() {
 }
 
 const verdict = () => screen.findByRole('region', { name: 'Verdict' });
-
-// These tests render the whole ontology page. A wait ends as soon as its element is there.
-configure({ asyncUtilTimeout: 5000 });
 
 // The first render of the page in a file costs seconds on a busy machine. It is
 // paid here, so that it does not fall into the wait of whichever test is first.

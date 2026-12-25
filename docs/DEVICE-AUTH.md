@@ -48,10 +48,10 @@ Waiting for authorization...
 ✓ Authorized successfully!
 ```
 
-### Swagger UI / API Documentation
+### API Reference
 Interactive API documentation tools that need authenticated requests.
 
-**Example:** Testing protected endpoints in Swagger UI without complex OAuth redirects.
+**Example:** Testing protected endpoints on the API reference page without complex OAuth redirects.
 
 ### Mobile Applications
 Native mobile apps that want to provide a web-based authorization flow without handling OAuth redirects directly.
@@ -623,16 +623,16 @@ if __name__ == '__main__':
 
 ---
 
-### Swagger UI Integration
+### API Reference Page
 
-For Swagger UI, a [personal access token](API.md#personal-access-tokens) is simpler: create one under **Settings → Access tokens** and paste it into the `personal-access-token` scheme. To use device flow instead:
+On the API reference (`/api/docs`), a [personal access token](API.md#personal-access-tokens) is simpler: create one under **Settings → Access tokens** and enter it under **Authentication**, where `personal-access-token` is preselected. To use device flow instead:
 
-1. **Request Device Code:** Call `POST /api/auth/device/code` from Swagger UI
+1. **Request Device Code:** Call `POST /api/auth/device/code` from the API reference
 2. **Copy User Code:** Note the `userCode` from the response
 3. **Authorize in Browser:** Open the `verificationUriComplete` URL
 4. **Enter Code:** Input the user code on the activation page
 5. **Poll for Token:** Call `POST /api/auth/device/token` with the `deviceCode`
-6. **Use Token:** Click "Authorize" in Swagger UI and paste the `accessToken` into `web-session`, without `Bearer`
+6. **Use Token:** Under **Authentication**, select `web-session` and paste the `accessToken`, without `Bearer`
 
 ---
 

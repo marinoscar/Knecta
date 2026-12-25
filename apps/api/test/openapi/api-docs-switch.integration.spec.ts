@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { DEFAULT_SYSTEM_SETTINGS } from '../../src/common/types/settings.types';
 import { ApiDocsService } from '../../src/openapi/api-docs.service';
+import { REFERENCE_ASSETS } from '../../src/openapi/reference-page';
 import { setupApiDocs } from '../../src/openapi/setup-api-docs';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockViewerUser } from '../helpers/auth-mock.helper';
@@ -13,27 +14,25 @@ import { resetPrismaMock } from '../mocks/prisma.mock';
 const SERVED: [string, RegExp][] = [
   ['/api/docs', /text\/html/],
   ['/api/docs/', /text\/html/],
-  ['/api/docs/index.html', /text\/html/],
   ['/api/docs?x=1', /text\/html/],
-  ['/api/docs/swagger-ui-init.js', /javascript/],
-  ['/api/docs/docs/swagger-ui-init.js', /javascript/],
-  ['/api/docs/swagger-ui-bundle.js', /javascript/],
-  ['/api/docs/swagger-ui.css', /text\/css/],
-  ['/api/docs/docs/swagger-ui.css', /text\/css/],
+  [REFERENCE_ASSETS.bundle, /javascript/],
+  [REFERENCE_ASSETS.init, /javascript/],
+  [REFERENCE_ASSETS.styles, /text\/css/],
   ['/api/openapi.json', /application\/json/],
   ['/api/docs-yaml', /text\/yaml/],
   // Encoded spellings the router decodes
   ['/api/%64ocs', /text\/html/],
-  ['/api/d%6Fcs/swagger-ui.css', /text\/css/],
+  [REFERENCE_ASSETS.styles.replace('docs', 'd%6Fcs'), /text\/css/],
   ['/%61pi/openapi%2Ejson', /application\/json/],
 ];
 
+const STYLES = REFERENCE_ASSETS.styles.replace('/api/docs', '');
 /** Addresses that may or may not exist while on, and must be 404 while off. */
 const VARIANTS = [
   '/api/docs-json', '/api/openapi.yaml', '/api/openapi.json/', '/api/docs-yaml/',
-  '//api/docs', '/api//docs', '/api/docs//', '/api/docs//swagger-ui.css', '/api//openapi.json',
-  '/api/./docs', '/api/x/../docs', '/api/docs/../openapi.json', '/api/docs/%2e%2e/docs/swagger-ui.css',
-  '/api/docs%2Fswagger-ui.css', '/api%2Fdocs', '/API/docs', '/api/docs;x', '/api/docs#x', '/api/%2564ocs',
+  '//api/docs', '/api//docs', '/api/docs//', `/api/docs/${STYLES}`, '/api//openapi.json',
+  '/api/./docs', '/api/x/../docs', '/api/docs/../openapi.json', `/api/docs/%2e%2e/docs${STYLES}`,
+  `/api/docs%2F${STYLES.slice(1)}`, '/api%2Fdocs', '/API/docs', '/api/docs;x', '/api/docs#x', '/api/%2564ocs',
 ];
 
 describe('API reference switch (#808)', () => {
@@ -114,6 +113,13 @@ describe('API reference switch (#808)', () => {
       expect(get.type).toMatch(type);
       expect((await send(path, 'HEAD')).status).toBe(200);
     });
+
+    it.each(['/api/docs/swagger-ui.css', '/api/docs/swagger-ui-init.js', '/api/docs/assets/', '/api/docs/assets/vendor.json'])(
+      'serves nothing else under the page: %s',
+      async (path) => {
+        await expectNotFound(path);
+      },
+    );
   });
 
   describe('off', () => {
@@ -154,10 +160,12 @@ describe('API reference switch (#808)', () => {
     it('covers every route the setup registered', async () => {
       const documented = routes.filter((r) => /docs|openapi/i.test(r.url) && r.url !== '/api/api-docs/status');
       expect(documented.map((r) => r.url)).toEqual(
-        expect.arrayContaining(['/api/docs', '/api/docs/*', '/api/openapi.json', '/api/docs-yaml']),
+        expect.arrayContaining([
+          '/api/docs', '/api/docs/', ...Object.values(REFERENCE_ASSETS), '/api/openapi.json', '/api/docs-yaml',
+        ]),
       );
       for (const { method, url } of documented) {
-        const res = await send(url.replace('*', 'swagger-ui.css'), method);
+        const res = await send(url, method);
         expect([method, url, res.status]).toEqual([method, url, 404]);
       }
     });
@@ -169,7 +177,7 @@ describe('API reference switch (#808)', () => {
 
   it('answers 404 when the setting cannot be read, then recovers', async () => {
     context.prismaMock.systemSettings.findUnique.mockRejectedValue(new Error('db down'));
-    for (const path of ['/api/docs', '/api/docs/swagger-ui.css', '/api/openapi.json']) {
+    for (const path of ['/api/docs', REFERENCE_ASSETS.bundle, '/api/openapi.json']) {
       expect((await expectNotFound(path)).body).not.toContain('db down');
     }
     context.prismaMock.systemSettings.findUnique.mockImplementation(async () => row());

@@ -1231,7 +1231,7 @@ If-Match: 1
 
 #### GET /api-docs/status
 
-Whether the API reference is switched on. Any signed-in user. The setting is `apiDocs.enabled` (see "Swagger/OpenAPI Documentation").
+Whether the API reference is switched on. Any signed-in user. The setting is `apiDocs.enabled` (see "API reference page and OpenAPI document").
 
 **Response:**
 
@@ -5156,17 +5156,26 @@ Routes limited in the API process today include `POST /api/auth/login` (10 per c
 
 ---
 
-## Swagger/OpenAPI Documentation
+## API reference page and OpenAPI document
 
-- **Page (Swagger UI):** http://localhost:8319/api/docs
+- **API reference:** http://localhost:8319/api/docs
 - **Machine-readable document:** http://localhost:8319/api/openapi.json
 
-The page lets you browse the endpoints, see request schemas and try calls. Click **Authorize** and use one of two bearer schemes:
+The page lets you browse the endpoints, see request schemas and try calls. Knecta serves the page and its files itself. It uses no outside service, proxy, telemetry or AI feature, so the browser talks to Knecta only.
+
+To try a call:
+
+1. Under **Authentication**, enter your token without `Bearer`. `personal-access-token` is preselected.
+2. Open an operation, click **Test**, then **Send**.
+
+The token stays in the page's memory only. It is gone after a reload.
+
+There are two bearer schemes:
 
 - `personal-access-token` (recommended): a `pat_...` token from **Settings → Access tokens**.
 - `web-session`: the short-lived access token (JWT) of a signed-in session. Only the operations that refuse a personal access token need it.
 
-Enter the value without `Bearer`; the scheme adds it.
+In both, enter the value without `Bearer`; the scheme adds it.
 
 Each operation lists the schemes it accepts. An operation that needs permissions lists them in its text (**Required permissions**) and in `x-required-permissions`. Both come from `@Auth`. Public operations have no scheme. The introduction shows how to create and use a token and lists the web-session-only operations. `apps/api/test/openapi/openapi-credentials.spec.ts` compares all of this with the real guards.
 
@@ -5182,7 +5191,7 @@ DTO class names must be unique across the API: two classes with the same name sh
 
 Response schemas are still incomplete ([#810](https://github.com/marinoscar/knecta/issues/810)).
 
-The system setting `apiDocs.enabled` (default on) switches this: while it is off, the page and the document answer 404.
+The system setting `apiDocs.enabled` (default on) switches this: while it is off, the page, its files and the document answer 404.
 
 ---
 

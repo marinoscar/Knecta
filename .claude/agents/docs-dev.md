@@ -242,7 +242,7 @@ Brief description of the project.
 5. Access application
    - UI: http://localhost:8319
    - API: http://localhost:8319/api
-   - Swagger: http://localhost:8319/api/docs
+   - API reference: http://localhost:8319/api/docs
 
 ## Development
 

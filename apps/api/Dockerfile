@@ -53,6 +53,8 @@ RUN npm run build && node scripts/verify-benchmark-packs.js
 # deps already holds node_modules, package*.json, prisma/ and scripts/.
 FROM deps AS production
 COPY --from=build /app/dist ./dist
+# The browser file of the API reference (/api/docs), read from here at start
+COPY vendor ./vendor
 # Build-time source commit (the git commit is the version). Declared last so a
 # new commit never invalidates the cached npm install layers above.
 ARG GIT_SHA=""
