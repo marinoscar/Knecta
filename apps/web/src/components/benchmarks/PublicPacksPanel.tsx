@@ -46,7 +46,7 @@ export function PublicPacksPanel({ canInstall, succeed, fail, onInstalled }: Pub
     void load();
   }, [load]);
 
-  const live = packs?.some((p) => p.state === 'installing') ?? false;
+  const live = packs?.some((p) => p.state === 'installing' || p.state === 'uninstalling') ?? false;
   const { failing } = usePolling(() => load(true), { active: live, intervalMs: BENCHMARKS_POLL_MS });
 
   const install = async (key: string, sampleSize: number | null) => {

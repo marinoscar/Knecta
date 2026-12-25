@@ -72,6 +72,8 @@ export function suiteStateChip(state: BenchmarkSuiteState): { status: string; la
       return { status: 'running', label: 'Reloading data' };
     case 'restoring':
       return { status: 'running', label: 'Restoring' };
+    case 'uninstalling':
+      return { status: 'running', label: 'Uninstalling' };
     case 'failed':
       return { status: 'failed', label: 'Install failed' };
     case 'modified':

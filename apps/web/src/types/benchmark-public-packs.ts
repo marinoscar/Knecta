@@ -36,7 +36,7 @@ export interface PublicPackSuppliedFile {
   path: string;
 }
 
-export type PublicPackState = 'not_installed' | 'installing' | 'ready' | 'failed';
+export type PublicPackState = 'not_installed' | 'installing' | 'uninstalling' | 'ready' | 'failed';
 
 export interface PublicPack {
   key: string;

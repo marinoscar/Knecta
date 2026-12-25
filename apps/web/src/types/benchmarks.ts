@@ -21,7 +21,7 @@ export type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict };
 // Shapes copied from apps/api/src/benchmarks/suites/suite-install.service.ts.
 
 /** The status of a suite's install row (`benchmark_suite_installs.status`). */
-export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading';
+export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading' | 'uninstalling';
 
 /**
  * A suite's state as the API reports it: not installed, an operation under
@@ -30,7 +30,7 @@ export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'r
 export type BenchmarkSuiteState = 'not_installed' | BenchmarkSuiteInstallStatus | 'factory' | 'modified';
 
 /** Install, reload and restore run in the background: poll while one of these. */
-export const SUITE_BUSY_STATES: readonly BenchmarkSuiteState[] = ['installing', 'reloading', 'restoring'];
+export const SUITE_BUSY_STATES: readonly BenchmarkSuiteState[] = ['installing', 'reloading', 'restoring', 'uninstalling'];
 
 export interface BenchmarkSuiteCounts {
   questions: number;
@@ -75,7 +75,7 @@ export interface BenchmarkSuiteInstall {
 }
 
 /** State of a suite's generated-semantics variant (BM.19, spec §4.3). */
-export type BenchmarkGeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
+export type BenchmarkGeneratedStatus = 'none' | 'generating' | 'uninstalling' | 'ready' | 'failed';
 
 /**
  * The `generated` block of a suite install (BM.19): the semantic model made by
@@ -151,10 +151,7 @@ export interface BenchmarkGeneratedSemantics {
 export type BenchmarkGenerateSemanticsResponse = BenchmarkGeneratedSemantics & { reused: boolean };
 
 /** `DELETE /api/benchmarks/suites/:key/generated`. */
-export interface BenchmarkRemoveGeneratedResponse {
-  key: string;
-  removed: boolean;
-}
+export type BenchmarkRemoveGeneratedResponse = BenchmarkGeneratedSemantics;
 
 /** One entry of `GET /api/benchmarks/suites`. */
 export interface BenchmarkSuite {

@@ -36,6 +36,8 @@ function stateChip(state: PublicPackState): { status: string; label: string } {
   switch (state) {
     case 'installing':
       return { status: 'running', label: 'Installing' };
+    case 'uninstalling':
+      return { status: 'running', label: 'Uninstalling' };
     case 'ready':
       return { status: 'ready', label: 'Installed' };
     case 'failed':

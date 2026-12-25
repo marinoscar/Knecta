@@ -86,6 +86,10 @@ const PROGRESS: Partial<Record<BenchmarkSuiteState, { title: string; body: strin
     title: 'Restoring factory settings',
     body: 'Putting back the semantic model and verified examples, reloading the data, rebuilding the ontology and the value index.',
   },
+  uninstalling: {
+    title: 'Uninstalling',
+    body: 'Deleting the ontology, the semantic model, the connection and the database of the suite. Benchmark results stay.',
+  },
 };
 
 /** Installing, reloading or restoring: an indeterminate bar (the API reports no steps). */

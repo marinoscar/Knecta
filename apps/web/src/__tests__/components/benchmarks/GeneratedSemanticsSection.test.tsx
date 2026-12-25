@@ -223,14 +223,14 @@ describe('GeneratedSemanticsSection', () => {
   it('Delete asks through useConfirm, then removes the variant', async () => {
     const user = userEvent.setup();
     vi.mocked(getGeneratedSemantics).mockResolvedValueOnce(ready).mockResolvedValue(variant());
-    vi.mocked(removeGeneratedSemantics).mockResolvedValue({ key: 'knecta-fixture', removed: true });
+    vi.mocked(removeGeneratedSemantics).mockResolvedValue(variant({ status: 'uninstalling' }));
     show();
     await user.click(await screen.findByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Deletes the generated semantic model and its ontology/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Delete generated semantics' }));
     await waitFor(() => expect(removeGeneratedSemantics).toHaveBeenCalledWith('knecta-fixture'), WAIT);
-    expect(await screen.findByText('Generated semantics deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('Deleting the generated semantics.')).toBeInTheDocument();
     expect(await screen.findByText('Not generated')).toBeInTheDocument();
   });
 

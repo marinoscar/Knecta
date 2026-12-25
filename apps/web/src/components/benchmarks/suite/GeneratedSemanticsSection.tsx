@@ -21,7 +21,7 @@ import { CATCHES_UP, ConnectionNotice, ErrorBanner, ListSkeleton, StatusChip, st
 import { formatShare, formatStarted, formatUsdSmall } from '../format';
 
 /** The variant's state as one word: `stale` is a ready variant made with other settings. */
-export type GeneratedVariantState = 'none' | 'generating' | 'ready' | 'stale' | 'failed';
+export type GeneratedVariantState = 'none' | 'generating' | 'uninstalling' | 'ready' | 'stale' | 'failed';
 
 export function generatedVariantState(g: Pick<BenchmarkGeneratedSemantics, 'status' | 'stale'>): GeneratedVariantState {
   if (g.status === 'ready') return g.stale ? 'stale' : 'ready';
@@ -31,6 +31,7 @@ export function generatedVariantState(g: Pick<BenchmarkGeneratedSemantics, 'stat
 const CHIP: Record<GeneratedVariantState, { status: string; label: string }> = {
   none: { status: 'draft', label: 'Not generated' },
   generating: { status: 'generating', label: 'Generating' },
+  uninstalling: { status: 'running', label: 'Deleting' },
   ready: { status: 'ready', label: 'Ready' },
   stale: { status: 'partial', label: 'Stale' },
   failed: { status: 'failed', label: 'Failed' },
@@ -145,7 +146,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
 
   const state = data ? generatedVariantState(data) : null;
 
-  const { failing } = usePolling(() => load(true), { active: state === 'generating', intervalMs: BENCHMARKS_POLL_MS });
+  const { failing } = usePolling(() => load(true), { active: state === 'generating' || state === 'uninstalling', intervalMs: BENCHMARKS_POLL_MS });
 
   const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
@@ -206,7 +207,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
     setWorking('delete');
     try {
       await removeGeneratedSemantics(suiteKey);
-      if (mounted.current) setNotice('Generated semantics deleted.');
+      if (mounted.current) setNotice('Deleting the generated semantics.');
       onChanged?.();
     } catch (err) {
       if (mounted.current) setActionError(errorText(err, 'Could not delete the generated semantics'));
@@ -218,14 +219,17 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
 
   // ─── Actions ──────────────────────────────────────────────────────────────
   const generating = state === 'generating';
+  const deleting = state === 'uninstalling';
   const generateLabel = state === 'none' ? 'Generate' : 'Regenerate';
   /** Why Generate cannot run now; null when it can. */
   const generateBlocked = !canWriteOntology
     ? 'Generating builds an ontology as you: it needs the ontologies:write permission.'
     : generating
       ? 'A generation is under way.'
-      : blocked;
-  const deleteBlocked = generating ? 'Wait for the generation to end.' : blocked;
+      : deleting
+        ? 'Wait for the deletion to end.'
+        : blocked;
+  const deleteBlocked = generating ? 'Wait for the generation to end.' : deleting ? 'The deletion is under way.' : blocked;
   const showDelete = canRun && !!state && state !== 'none';
 
   const chip = state ? CHIP[state] : null;
@@ -307,6 +311,12 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
             <Alert severity="info" role="status">
               Generating the semantic model and its ontology. This section updates every 5 seconds.
               <LinearProgress aria-label="Generating the semantic model" sx={{ mt: 1 }} />
+            </Alert>
+          )}
+          {deleting && (
+            <Alert severity="info" role="status">
+              Deleting the generated semantic model and its ontology. This section updates every 5 seconds.
+              <LinearProgress aria-label="Deleting the generated semantics" sx={{ mt: 1 }} />
             </Alert>
           )}
           {state === 'stale' && (
