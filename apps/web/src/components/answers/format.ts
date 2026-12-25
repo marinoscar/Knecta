@@ -3,7 +3,7 @@
 import type { AnswerFeedbackReason } from '../../types';
 import type { AnswerSummary } from '../../types/answers';
 import type { DiagnosticsOutcome, DiagnosticsRating } from '../../types/diagnostics';
-import { formatLatency, formatStarted } from '../benchmarks/format';
+import { formatDay, formatLatency, formatStarted } from '../benchmarks/format';
 
 /** What a value that the answer did not store reads as; never 0. */
 export const NOT_RECORDED = 'Not recorded';
@@ -36,6 +36,13 @@ export const tokensText = (total: number | null | undefined): string => (total =
 
 /** "24 Dec, 03:16 PM". */
 export const timeText = (iso: string): string => formatStarted(iso) ?? '—';
+
+/** "24 Dec 2026, 3:16 PM". */
+export function dateTimeText(iso: string): string {
+  const day = formatDay(iso);
+  if (!day) return '—';
+  return `${day}, ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(iso))}`;
+}
 
 /** 75 of 96 → "78%"; null when nothing was rated. */
 export const percentText = (part: number, whole: number): string | null => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : null);

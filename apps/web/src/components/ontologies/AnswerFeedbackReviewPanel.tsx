@@ -15,14 +15,17 @@ import {
 } from '@mui/material';
 import {
   FactCheckOutlined as RecordIcon,
+  OpenInNew as OpenIcon,
   RateReviewOutlined as ReviewIcon,
   ThumbDownOutlined as ThumbDownIcon,
   ThumbUpOutlined as ThumbUpIcon,
   Verified as VerifiedIcon,
 } from '@mui/icons-material';
+import { Link as RouterLink } from 'react-router-dom';
 import { createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
 import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus, AnswerReview } from '../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../ui';
+import { ontologyAnswerPath } from '../answers/paths';
 import { FEEDBACK_REASONS } from '../data-agent/AnswerFeedback';
 import { AnswerReviewDialog } from './AnswerReviewDialog';
 import { AnswerReviewSummary } from './AnswerReviewSummary';
@@ -195,6 +198,9 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
     const busy = busyId === item.id;
     return (
       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <Button component={RouterLink} to={ontologyAnswerPath(ontologyId, item.messageId)} size="small" startIcon={<OpenIcon />} sx={{ minHeight: { xs: 44, sm: 32 } }}>
+          Open the answer
+        </Button>
         <Button size="small" startIcon={<RecordIcon />} disabled={busy} aria-busy={openingId === item.id || undefined} onClick={() => void openRecord(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
           {item.review ? 'Edit review' : 'Record the correct answer'}
         </Button>

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import type { Ref } from 'react';
-import { Box, Typography, IconButton, Fade, Snackbar, Alert, Button, useTheme } from '@mui/material';
+import { Box, Typography, IconButton, Fade, Button, useTheme } from '@mui/material';
 import { KeyboardArrowDown as ArrowDownIcon, TravelExplore as ResearchIcon } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
 import { ChatHeader, ShowChatListButton } from './ChatHeader';
@@ -13,9 +13,8 @@ import { ResearchRunPanel, type AnswerNowState } from './ResearchRunPanel';
 import { canInvestigateFurther, isResearchMessage, questionBefore } from './researchView';
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { usePermissions } from '../../hooks/usePermissions';
-import { createVerifiedQuery } from '../../services/api';
 import { ConnectionNotice } from '../../ui';
-import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
+import { useSaveVerifiedQuery } from './useSaveVerifiedQuery';
 import { savableSqlOf, questionFor } from './verifiedQuery';
 import { clarifiedQuestion } from './clarificationReply';
 
@@ -110,8 +109,7 @@ export function ChatView({
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
   const feedbackChatId = chat && !isBenchmarkChat && hasPermission('data_agent:write') ? chat.id : undefined;
-  const [verifyTarget, setVerifyTarget] = useState<{ messageId: string; initial: VerifiedQueryFormValues } | null>(null);
-  const [verifiedNotice, setVerifiedNotice] = useState(false);
+  const saveVerified = useSaveVerifiedQuery({ ontologyId: chat?.ontologyId, semanticModelId: chat?.ontology?.semanticModelId });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
@@ -336,11 +334,7 @@ export function ChatView({
                         if (!canVerify || !chat) return undefined;
                         const sql = savableSqlOf(message);
                         if (!sql) return undefined;
-                        return () =>
-                          setVerifyTarget({
-                            messageId: message.id,
-                            initial: { question: questionFor(messages, index), sql, notes: '' },
-                          });
+                        return () => saveVerified.open({ messageId: message.id, question: questionFor(messages, index), sql });
                       })()}
                       onClarificationAnswer={(response) => {
                         const originalQuestion = clarifiedQuestion(messages, index);
@@ -442,33 +436,7 @@ export function ChatView({
         </Box>
       )}
 
-      {chat && (
-        <VerifiedQueryDialog
-          open={verifyTarget !== null}
-          title="Save as verified query"
-          submitLabel="Save as verified"
-          initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
-          onClose={() => setVerifyTarget(null)}
-          semanticModelId={chat.ontology?.semanticModelId}
-          onSubmit={async (values) => {
-            await createVerifiedQuery(chat.ontologyId, {
-              question: values.question,
-              sql: values.sql,
-              notes: values.notes || null,
-              sourceMessageId: verifyTarget?.messageId ?? null,
-              ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
-            });
-            setVerifyTarget(null);
-            setVerifiedNotice(true);
-          }}
-        />
-      )}
-
-      <Snackbar open={verifiedNotice} autoHideDuration={4000} onClose={() => setVerifiedNotice(false)}>
-        <Alert severity="success" variant="filled" onClose={() => setVerifiedNotice(false)} sx={{ width: '100%' }}>
-          Saved as a verified query for this ontology
-        </Alert>
-      </Snackbar>
+      {saveVerified.element}
     </Box>
   );
 }

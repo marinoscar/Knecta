@@ -18,7 +18,6 @@ vi.mock('../../../services/answers', () => ({
 }));
 vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn() }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
-const paths = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../../../components/answers/paths', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../components/answers/paths')>()),
   get ANSWER_PAGE_ENABLED() {
@@ -106,7 +105,6 @@ async function choose(user: ReturnType<typeof userEvent.setup>, filter: string, 
 
 beforeEach(() => {
   vi.clearAllMocks();
-  paths.enabled = false;
   vi.mocked(getOntologies).mockResolvedValue({ items: [{ id: 'o1', name: 'Ventas' }, { id: 'o2', name: 'Vieja', status: 'deleting' }] } as Awaited<ReturnType<typeof getOntologies>>);
   vi.mocked(getUsers).mockResolvedValue({ items: [{ id: JAVIER, displayName: null, providerDisplayName: 'Javier Castillo', email: 'javier@example.com' }] } as unknown as Awaited<ReturnType<typeof getUsers>>);
   vi.mocked(getOntologyAnswers).mockResolvedValue(list());
@@ -248,12 +246,7 @@ describe('the columns', () => {
     expect(cell('Verified').textContent).toBe(text);
   });
 
-  it('hides Open until the answer page exists', async () => {
-    await cells(row());
-    expect(screen.queryByRole('link', { name: /^Open/ })).not.toBeInTheDocument();
-  });
-  it('links Open to the answer page once it exists', async () => {
-    paths.enabled = true;
+  it('links Open to the answer page, and says that opening is recorded', async () => {
     const cell = await cells(row());
     expect(within(cell('Open')).getByRole('link')).toHaveAttribute('href', '/admin/settings/answers/o1/m1');
     expect(screen.getByText('Opening an answer is recorded in the audit log.')).toBeInTheDocument();
