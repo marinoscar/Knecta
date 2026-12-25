@@ -18,6 +18,7 @@ export const INVESTIGATION_CODE_TEXT: Record<string, string> = {
   execution_failed: 'query failed',
   empty_filter: 'a filter matches no rows',
   look_again_first: 'one more search is needed before giving up',
+  period_not_asked: 'the question names no period, so all the data is used',
   limit_reached: 'limit reached',
   too_generic: 'search too general',
   no_tool_call: 'the model did not take a step',
