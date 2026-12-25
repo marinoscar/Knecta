@@ -1283,6 +1283,22 @@ describe('DataAgentAgentService', () => {
         expect(complete.metadata.followUps).toEqual(metadata.followUps);
       });
 
+      it('names the fields as the business model does; the labels stand when it cannot be read (#856)', async () => {
+        const attributeDisplayNames = jest.fn().mockResolvedValueOnce(new Map([['dataset1.region_name', 'Sales area']])).mockRejectedValueOnce(new Error('down'));
+        const withBusiness = new DataAgentAgentService(
+          mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+          mockDiscoveryService, mockSandboxService, mockDataAgentService, undefined, { attributeDisplayNames, getLayerVersion: jest.fn().mockResolvedValue(1) } as any,
+        );
+        const compare = async () => {
+          mockDataAgentService.updateAssistantMessage.mockClear();
+          await withBusiness.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+          return (mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).followUps.find((f: any) => f.kind === 'compare').text;
+        };
+        expect(await compare()).toBe('Net revenue by sales area for 2023');
+        expect(await compare()).toBe('Net revenue by region name for 2023');
+        expect(attributeDisplayNames).toHaveBeenCalledWith(expect.any(String), ['Dataset1']);
+      });
+
       it('stores no followUps when dataAgent.suggestions.enabled is off', async () => {
         const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { suggestions: { enabled: false } } }) };
         const withSettings = new DataAgentAgentService(

@@ -27,6 +27,7 @@ import { getSharedChat } from '../services/api';
 import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, MessageResearchMetadata } from '../types';
 import { verificationMessageDisplay } from '../components/data-agent/verificationStatus';
 import { answeringSteps, datasetQueryRefusalText, sourceRefusalOf } from '../components/data-agent/answerSources';
+import { unansweredReasonText } from '../components/data-agent/researchView';
 import { VerificationChecks } from '../components/data-agent/VerificationChecks';
 
 // Helper to format duration in ms
@@ -713,7 +714,7 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               {typeof metadata.cannotAnswer === 'object' &&
               metadata.cannotAnswer !== null &&
               'reason' in metadata.cannotAnswer
-                ? datasetQueryRefusalText(metadata.cannotAnswer) ?? sourceRefusalOf(metadata.cannotAnswer.reason)?.title ?? metadata.cannotAnswer.reason
+                ? datasetQueryRefusalText(metadata.cannotAnswer) ?? sourceRefusalOf(metadata.cannotAnswer.reason)?.title ?? unansweredReasonText(metadata.cannotAnswer.reason)
                 : 'The agent was unable to fully answer this question.'}
             </Typography>
           </Box>

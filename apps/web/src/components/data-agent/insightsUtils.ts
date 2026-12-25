@@ -51,8 +51,8 @@ export function visiblePhaseDetails<T extends { phase: string; status: string }>
 /** How the fast path routed a message (DA2.13); absent on older messages. */
 export interface RoutingData {
   fastPath: boolean;
-  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
+  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request' | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | 'write_request';
   escalated: boolean;
   escalationReason?: string | null;
   repairs: number;
@@ -86,6 +86,7 @@ export function describeRouting(routing: RoutingData): string {
     simple: 'Simple (one query)',
     analytical: 'Analytical (multi-step)',
     information: 'Information (no query)',
+    write_request: 'Request to change data (refused)',
   };
   if (routing.tier === 'information') {
     // Answered from the context pack's definitions (DA3.6); no SQL ran

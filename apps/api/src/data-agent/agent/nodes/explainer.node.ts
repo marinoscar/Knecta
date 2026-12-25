@@ -28,6 +28,7 @@ import {
   informationNoMatchingData,
   informationPackIsEmpty,
 } from '../utils/information';
+import { READ_ONLY, READ_ONLY_ANSWER } from '../utils/write-request';
 import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numbers';
 import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
 
@@ -184,6 +185,24 @@ export function createExplainerNode(
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
         emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Write request (DA6.12): one sentence written in code, no LLM call and nothing else
+      if (state.cannotAnswer?.reason === READ_ONLY) {
+        const output: ExplainerOutput = {
+          narrative: READ_ONLY_ANSWER,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: [],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: output.narrative });
         emit({ type: 'phase_complete', phase: 'explainer' });
         return {
           explainerOutput: output,
