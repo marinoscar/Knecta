@@ -96,7 +96,7 @@ describe('DataImportDetailPage with a live run', () => {
   });
 
   it('keeps the tables of the last import on the page while it runs again', async () => {
-    const outputTables = [{ tableName: 'ventas_norte', outputPath: 'x', rowCount: 5, columnCount: 2, outputSizeBytes: 10, columns: [] }] as unknown as DataImport['outputTables'];
+    const outputTables: DataImport['outputTables'] = [{ tableName: 'ventas_norte', s3Key: 'x', rowCount: 5, sizeBytes: 10, columns: [] }];
     setRun(buildRun(), { outputTables });
     render(<DataImportDetailPage />);
 
