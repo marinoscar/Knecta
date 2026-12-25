@@ -101,6 +101,14 @@ describe('RequireSettingsCard', () => {
       expect(screen.getByText('hub at /admin/settings')).toBeInTheDocument();
     });
 
+    it('opens Token budgets with system_settings:read only', () => {
+      const { unmount } = renderAt('/admin/settings/token-budgets', withPermissions('system_settings:read'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/token-budgets')).toBeInTheDocument();
+      unmount();
+      renderAt('/admin/settings/token-budgets', withPermissions('users:write'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('home at /')).toBeInTheDocument();
+    });
+
     it('denies a viewer without users:read the users page', () => {
       renderAt('/admin/settings/users', withPermissions('user_settings:read'), ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('home at /')).toBeInTheDocument();

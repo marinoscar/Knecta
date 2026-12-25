@@ -803,6 +803,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
+| AI | Token budgets | Daily token caps and how long usage is kept | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
@@ -860,7 +861,7 @@ Frames that wrap it (all in `pages/`):
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
 | `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers, Diagnostics | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
-| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Interface | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig }` |
 
 A card page is tiny:
 
@@ -968,7 +969,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
 | `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
-| `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | |
+| `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | The row menu's "Set daily token cap" opens `DailyTokenCapDialog` |
 | `/admin/settings/allowlist` | `AllowlistPage` | `RequireSettingsCard` | |
 | `/admin/settings/authentication` | `AuthenticationPage` | `RequireSettingsCard` | sign-in methods, password rules, first administrator |
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
@@ -986,6 +987,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
 | `/admin/settings/diagnostics` | `DiagnosticsPage` | `RequireSettingsCard` | The answers of one ontology, row downloads and export (§9.7k); ontology, filters and page live in the address |
+| `/admin/settings/token-budgets` | `TokenBudgetsPage` | `RequireSettingsCard` | The default daily token cap, the warning level and how long usage is kept (`docs/specs/AI-USAGE.md`) |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
@@ -2468,6 +2470,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-add-user-sso` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-add-user-password` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-users-token-cap` | `/admin/settings/users` ("Set daily token cap" of one person) | desktop, phone | dark |
 | `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light, dark |
 | `admin-llm-provider-checks` | `/admin/settings/llm-providers` (the checks of a last test open) | desktop, phone | dark |
@@ -2483,6 +2486,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
 | `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
+| `admin-token-budgets` | `/admin/settings/token-budgets` (full page) | desktop, phone | light, dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
 | `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |
@@ -2799,7 +2803,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

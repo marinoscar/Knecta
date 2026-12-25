@@ -14,6 +14,7 @@ import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
+import SpeedOutlinedIcon from '@mui/icons-material/SpeedOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TroubleshootOutlinedIcon from '@mui/icons-material/TroubleshootOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
@@ -141,6 +142,13 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         path: '/admin/settings/diagnostics',
         // `data_agent:diagnostics` is what GET /api/ontologies/:id/diagnostics and its downloads enforce.
         permission: 'data_agent:diagnostics',
+      },
+      {
+        title: 'Token budgets',
+        description: 'Daily token caps and how long usage is kept',
+        Icon: SpeedOutlinedIcon,
+        path: '/admin/settings/token-budgets',
+        permission: 'system_settings:read',
       },
     ],
   },
