@@ -1,0 +1,12 @@
+{
+  "package": "@scalar/api-reference",
+  "version": "1.89.0",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/@scalar/api-reference/-/api-reference-1.89.0.tgz",
+  "integrity": "sha512-XhE2ze3fQqcJpnBb9BHLjePo5B8lqVRuFuS9Z6/bKBOK4toMwD8ifqPw+yfIK8P5htlOoG23rBTPYNl5SHL3rA==",
+  "sha256": {
+    "standalone.js": "022dce79c4b43771ac3cc1e2e258c6c6267eab683aaa00369e9a358aa7ba1ecd",
+    "LICENSE": "380cd0a6ad700e1f821f2a509f0dd9ff835041cee2d43daf5dedc1adb2bcc620",
+    "THIRD_PARTY_NOTICES": "ae08970b63db13d7e105bcf90c79093ae6c0736ca811248476b29e4cffe48c11"
+  }
+}

@@ -659,7 +659,7 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 
 ### API reference (`apiDocs`, #808)
 
-The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) switches the API reference: the Swagger UI page and the OpenAPI document. An administrator changes it at Administration > API reference (`/admin/settings/api-reference`).
+The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) switches the API reference: the page at `/api/docs` with its files, and the OpenAPI document. An administrator changes it at Administration > API reference (`/admin/settings/api-reference`).
 
 | Key | Default | Type | Effect |
 |-----|---------|------|--------|

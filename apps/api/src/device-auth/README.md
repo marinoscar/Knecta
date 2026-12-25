@@ -1,6 +1,6 @@
 # Device Authorization Flow (RFC 8628)
 
-This module implements the OAuth 2.0 Device Authorization Grant (RFC 8628), enabling secure authentication for devices with limited input capabilities such as CLI tools, Swagger UI, smart TVs, and IoT devices.
+This module implements the OAuth 2.0 Device Authorization Grant (RFC 8628), enabling secure authentication for devices with limited input capabilities such as CLI tools, the API reference page, smart TVs, and IoT devices.
 
 ## Overview
 

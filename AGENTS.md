@@ -242,7 +242,7 @@ Screenshots, UI checks and E2E tests run a real, headful browser. A headless bro
 ## Architecture Principles
 
 1. **Separation of Concerns**: UI handles presentation only; API handles all business logic and authorization
-2. **Same-Origin Hosting**: UI at `/`, API at `/api`, Swagger at `/api/docs`
+2. **Same-Origin Hosting**: UI at `/`, API at `/api`, API reference at `/api/docs`
 3. **Security by Default**: All API endpoints require authentication unless explicitly public
 4. **API-First**: All business logic resides in the API layer
 
@@ -338,13 +338,13 @@ cd apps/api && npm run prisma:migrate
 
 **Local:**
 - **Application**: http://localhost:8319 (via Nginx)
-- **Swagger UI**: http://localhost:8319/api/docs
+- **API reference**: http://localhost:8319/api/docs
 - **Neo4j Browser**: http://localhost:7474 (direct, dev only)
 - **Uptrace**: http://localhost:14318 (when otel stack running)
 
 **VPS (via wildcard reverse proxy):**
 - **Application**: https://knecta.dev.marin.cr
-- **Swagger UI**: https://knecta.dev.marin.cr/api/docs
+- **API reference**: https://knecta.dev.marin.cr/api/docs
 
 ## VPS Deployment with HTTPS
 
@@ -607,7 +607,7 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
-- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
 - `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics` (`data_agent:read`)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)

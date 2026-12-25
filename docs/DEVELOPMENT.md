@@ -21,7 +21,7 @@ This document provides essential information for developers working on this proj
 - **ORM**: Prisma with PostgreSQL
 - **Authentication**: Passport.js (Google and Microsoft OAuth, both optional) and optional email and password sign-in
 - **Validation**: Zod schemas with nestjs-zod
-- **Documentation**: Swagger/OpenAPI
+- **Documentation**: OpenAPI (`@nestjs/swagger`), shown in the API reference at `/api/docs`
 
 ### Key Difference: Fastify vs Express
 
@@ -102,7 +102,7 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 5. **Access the application**
    - Frontend: http://localhost:8319
    - API: http://localhost:8319/api
-   - Swagger: http://localhost:8319/api/docs
+   - API reference: http://localhost:8319/api/docs
 
 ### First Login
 
@@ -614,9 +614,23 @@ const response = await request(app.getHttpServer())
 1. Create DTO with Zod schema
 2. Add controller method with `@Auth()` (guards, and the credentials and permissions shown in the API reference), or `@Public()`
 3. Implement service method with business logic
-4. Add Swagger decorators for documentation. Tag with `@ApiTag('KEY')` from `apps/api/src/openapi/api-tags.ts`, never `@ApiTags`. Start the summary with a verb and leave permissions out of it. A handler that refuses a personal access token itself takes `@ApiWebSession()` above `@Auth()`. Never add a bare `@ApiBearerAuth()`. A route guarded by `JwtAuthGuard` alone takes `ApiSignedIn()`, or `ApiWebSession()` when it refuses a personal access token (`apps/api/src/openapi/api-credentials.ts`)
+4. Add `@nestjs/swagger` decorators for documentation. Tag with `@ApiTag('KEY')` from `apps/api/src/openapi/api-tags.ts`, never `@ApiTags`. Start the summary with a verb and leave permissions out of it. A handler that refuses a personal access token itself takes `@ApiWebSession()` above `@Auth()`. Never add a bare `@ApiBearerAuth()`. A route guarded by `JwtAuthGuard` alone takes `ApiSignedIn()`, or `ApiWebSession()` when it refuses a personal access token (`apps/api/src/openapi/api-credentials.ts`)
 5. Write tests (unit + integration)
 6. Update API.md documentation
+
+### The API Reference Page
+
+The page at `/api/docs` is Scalar API Reference. The API serves it itself (`apps/api/src/openapi/reference-page.ts`): the settings of the page, the colours and the content security policy are in that file.
+
+The browser file is vendored in `apps/api/vendor/scalar-api-reference`, at the version in `vendor.json`. The npm package is not a dependency, because it needs Node 22 and only one file is served. Never edit the vendored files by hand. Use the script:
+
+```bash
+cd apps/api
+node scripts/update-api-reference.js          # check the files against vendor.json
+node scripts/update-api-reference.js 1.89.0   # download that exact version and replace them
+```
+
+It exits with 1 on any problem. After an update, run the API tests and look at `/api/docs` in a headful browser (never headless; under `xvfb-run -a` on a machine without a desktop). Check both the light and the dark theme, **Test** and **Send** on an operation, and that the page makes no request to another origin and reports no content security policy error.
 
 ### Adding New Guards
 

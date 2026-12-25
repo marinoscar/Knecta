@@ -524,7 +524,7 @@ After running `app start`:
 |---------|-----|
 | Application | http://localhost:8319 |
 | API | http://localhost:8319/api |
-| Swagger UI | http://localhost:8319/api/docs |
+| API reference | http://localhost:8319/api/docs |
 | API Health | http://localhost:8319/api/health/live |
 | Uptrace (with --otel) | http://localhost:14318 |
 
