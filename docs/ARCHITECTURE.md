@@ -527,7 +527,7 @@ Work runs inside the API process; there is no job queue or worker container.
 
 | Work | When | Location (`apps/api/src/`) |
 |---|---|---|
-| Ontology build, rebuild and value index | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
+| Ontology build, rebuild and value index refresh (progress and outcome stored in PostgreSQL) | After the request returns | `ontologies/build/`, `ontologies/value-index/` |
 | Semantic model generation runs, Data Agent answers, data imports | Inside their stream request | `semantic-models/`, `data-agent/`, `data-imports/` |
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Ontology Doctor schedule | Every 15 minutes, plus after a rebuild or model change | `ontologies/doctor/` |
