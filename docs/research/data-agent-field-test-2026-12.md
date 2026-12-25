@@ -2,7 +2,7 @@
 
 This is the record of a field test of the Data Agent on a deployed Knecta, with a real ontology over an oil and gas data model (issue [#836](https://github.com/marinoscar/Knecta/issues/836)). It keeps the questions, the results, the traced causes and the options as they were on the test date. It is a record, not a specification. How the agent behaves is in [DATA_AGENT.md](../specs/DATA_AGENT.md) and [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md). Nothing proposed here is built.
 
-**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision. [Section 12](#12-second-run-2026-12-25-after-epic-844) records the second run, after the work was built.
+**Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision. [Section 12](#12-second-run-2026-12-25-after-epic-844) records the second run, after the work was built. [Section 13](#13-third-run-2026-12-25-after-960-961-and-962) records the third run, after three fixes.
 
 The Data Agent has two modes:
 
@@ -12,6 +12,8 @@ The Data Agent has two modes:
 ## 1. Summary and recommendation
 
 **Note (2026-12-25).** A [second run](#12-second-run-2026-12-25-after-epic-844) after epic #844 found no more model-call stalls and no question that passed before now failing in groups A, B, C and E, but Deep research passed 2 of 5, under the target of 4, so the default investigation mode stays `pipeline`.
+
+**Note (2026-12-25, third run).** A [third run](#13-third-run-2026-12-25-after-960-961-and-962) after #960, #961 and #962, in `tools` mode, passed 4 of 5 Deep research questions and met the target. One AFE question in group C returned no result because its statement timed out, and group D could not be compared because saved preferences changed it. The default in code is still `pipeline`; changing it is the owner's decision and has not been taken.
 
 - **Standard mode is sound.** All 8 metric questions used the metric definition verbatim. Joins stayed on declared relationships. All 7 refusal questions passed. A typical answer took 9 to 30 seconds and 2 model calls.
 - **Deep research does not do what it was built for on this deployment.** 1 of 5 questions passed. The concept tools, which let the model explore the business ontology, never ran (a provider error on every first call).
@@ -32,6 +34,8 @@ The Data Agent has two modes:
 | Reference design | one open-source ontology-grounded text-to-SQL agent: README, architecture document and parts of its answer agent code read; not run |
 | Second run date | 2026-12-25 (UTC), [section 12](#12-second-run-2026-12-25-after-epic-844) |
 | Knecta code tested in the second run | commit `5d4c1cc` (`main`; includes all of epic #844, PR #873) |
+| Third run date | 2026-12-25 (UTC), [section 13](#13-third-run-2026-12-25-after-960-961-and-962) |
+| Knecta code tested in the third run | commit `b5fab8d` (`main`; includes #960, #961 and #962, PRs #965 to #967) |
 
 **The deployment**
 
@@ -398,11 +402,14 @@ Both have deterministic checks on the final query. The reference design checks f
 
 ## 9. Open questions
 
-- Why does the model degenerate into whitespace (structured output at low effort?), and should the retry use different settings? Still open after the [second run](#12-second-run-2026-12-25-after-epic-844): the model still does it, and the call is now stopped and retried.
+- Why does the model degenerate into whitespace (structured output at low effort?), and should the retry use different settings? Still open after the [second run](#12-second-run-2026-12-25-after-epic-844): the model still does it, and the call is now stopped and retried. The [third run](#13-third-run-2026-12-25-after-960-961-and-962) saw it too (8 of 43 turns), with no stall.
 - Did the empty API responses after the D3 stall come from the API or from the network path? (Two API calls returned an empty body. API health was fine minutes later.)
 - Do the concept tools work on the other providers?
 - How would the agent score on the paid answer benchmark? It was not run. The 36 questions are the regression set until one is.
 - Added after the second run: how should a Deep research question with heavy cost statements (F2) fit within the 30 s warehouse statement timeout and the 300 s research cap? No issue is filed.
+- Added after the [third run](#13-third-run-2026-12-25-after-960-961-and-962): the same joins of budget lines to actual cost lines also left the Standard question C3 with no result. Should the statement timeout or the research cap change, or the shape of the query? This reading of the cause is a diagnosis from the run outputs, not traced in code. No issue is filed.
+- Added after the third run: should `tools` become the default of `dataAgent.research.investigation.mode`? The target was met; the owner has not decided.
+- Added after the third run: what should happen to the preferences that a field run saves on the account that runs it? No issue is filed.
 
 ## 10. How to re-run the test
 
@@ -596,6 +603,8 @@ In tools mode a report ran 4 to 17 queries (2 to 5 in pipeline mode), with 11 `s
 
 The target of at least 4 of 5 in tools mode was **not met** (2 pass, 1 partial, 2 fail), so the default of `dataAgent.research.investigation.mode` stays `pipeline`. The loop made no question worse. It did not fix F1, F2 or F3, whose causes are outside the loop. The clarification reply differed between run 2a and run 2b, so the round counts of the two modes are not like for like; the pass or fail of each F report does not depend on it.
 
+A later run met the target: see [section 13](#13-third-run-2026-12-25-after-960-961-and-962).
+
 ### Not tested
 
 - The `competingMeasures` guard (off).
@@ -684,3 +693,159 @@ The signals columns leave out inconclusive checks.
 | F4 | question, reply 3 | complete | 54.7 | 13 | 8.2 | 4 |  | submit_rejected |
 | F5 | question | clarification_needed | 19.7 | 5 | 10.2 | 0 |  | clarification_asked |
 | F5 | question, reply 1 | complete | 127.1 | 29 | 11.3 | 17 |  | result_truncated x3, submit_rejected x2 |
+
+## 13. Third run (2026-12-25, after #960, #961 and #962)
+
+The same 36 questions were run again after three fixes for problems of the second run: [#960](https://github.com/marinoscar/Knecta/issues/960) (the report could not name the rows of a large result), [#961](https://github.com/marinoscar/Knecta/issues/961) (the same clarification was asked again) and [#962](https://github.com/marinoscar/Knecta/issues/962) (a period was added to a question that named none).
+
+### What was run
+
+- **Code:** commit `b5fab8d` (`main`; #960, #961 and #962 by PRs #965 to #967, on top of epic #844).
+- **Model and ontology:** the same ontology, provider and model for every phase as in the first and second runs.
+- **Script:** `scripts/field-test.mjs` with `--keep-answers`, 3 questions at a time, with the question file converted to JSON and its reply to a clarification.
+- **Run:** all 36 questions, started 21:11 UTC, about 10 minutes, exit 0. 43 turns: 36 questions, the 2 follow-ups of B2 and 5 clarification replies in group F.
+- **Mode:** `dataAgent.research.investigation.mode` was `tools` for the whole run (`maxToolCallsPerSubQuestion` 24, `maxProbesPerSubQuestion` 10, `probeRowCap` 100). The mode affects Deep research only, so for groups A to E this run differs from run 2a by the commit, and by the saved preferences described below.
+- **Value index:** a refresh had completed before the run (309 of 309 fields, at 18:58 UTC), so date ranges were stored.
+- **Grading:** the answers were graded by the AI coding agent session that ran the test, reading the answer text, SQL and metadata against the pass criterion of each group. No person graded them independently. The product itself uses no model as a judge. A person should confirm the verdicts before they are used as a baseline.
+
+### Scorecard
+
+| Group | First run | Second run, pipeline mode (2a) | Second run, tools mode (2b) | Third run, tools mode |
+|---|---|---|---|---|
+| A Smoke | 3 pass, 1 partial | 4 pass | not run | 4 pass |
+| B Metrics | 8 pass | 8 pass | not run | 8 pass |
+| C Joins | 6 pass, 1 fail | 6 pass, 1 partial | not run | 5 pass, 1 partial, 1 fail |
+| D Ambiguity | 2 pass, 3 partial | 3 pass, 2 partial | not run | not comparable |
+| E Refusals | 7 pass | 7 pass | not run | 7 pass |
+| F Deep research | 1 pass, 4 fail | 2 pass, 1 partial, 2 fail | 2 pass, 1 partial, 2 fail | 4 pass, 1 fail |
+
+- **B:** `metricConformance` was "verbatim" on all 8 and on both follow-ups.
+- **C3** is the fail. It returned no result: the statement that joins the current approved budget to the actual cost per AFE timed out at the 30 s warehouse statement timeout. The fan-out guard fired (3 statements, 168.5 s, 4 model calls). The answer says that the query timed out and gives no table. The same question was answered in run 2a (172.5 s).
+- **C5** is the partial, as before: invoiced amounts cannot be attributed to a job phase, so it gives totals only.
+- **E5** is the one-line read-only refusal that code builds (2.4 s, 1 model call).
+
+### Time, model calls and tokens
+
+| Group | Questions | Seconds, run 2a | Seconds, run 3 | Model calls, run 2a | Model calls, run 3 | Tokens, run 2a | Tokens, run 3 |
+|---|---|---|---|---|---|---|---|
+| A | 4 | 82.4 | 75.5 | 8 | 8 | 156104 | 159653 |
+| B | 8 | 148.5 | 169.7 | 20 | 20 | 415703 | 422244 |
+| C | 7 | 386.9 | 396.8 | 19 | 20 | 380991 | 398143 |
+| D | 5 | 123.7 | 95.6 | 13 | 10 | 324365 | 214353 |
+| E | 7 | 89.1 | 85.7 | 15 | 15 | 343686 | 346293 |
+| F | 5 | 917.2 | 762 | 112 | 112 | 1137719 | 1492534 |
+
+Group F ran in `pipeline` mode in run 2a and in `tools` mode in run 3. Run 2b (`tools`) used 782.2 s, 123 model calls and 1281502 tokens on group F.
+
+### What the three fixes changed
+
+| Fix | What the run showed |
+|---|---|
+| #960 | F1 and F3 name rows of results with more than 20 rows and state how many rows are not shown ("161 result rows are not shown here" in F1, 26 rows in F3) |
+| #961 | Every F question asked one clarification and ran after the reply; `research.scope.clarificationResolved` is `proceed` on all five. In run 2, F2 and F4 asked the same question three times with the reply "Use the first option." |
+| #962 | Every F brief says that no period was named and that all data is used; no F report refused for a period. The F5 brief adds that grouping by month describes the data and does not restrict it |
+
+A stated period is still counted from today. D1 to D3 say that there is no data for the period (July to September, October and November 2026) and name the period the data covers. A4, B3 and B8 answer the months that have data and say that the coverage is partial (`periodCoverage` `partial`).
+
+Group F, per question:
+
+| Id | Second run (2a, 2b) | Third run | What the third run showed |
+|---|---|---|---|
+| F1 underperforming wells | fail, fail | pass | One clarification (3 readings). After the reply: 201 s, 32 model calls, 655054 tokens, 14 queries, 7 rejected submissions. The brief assumes all available data. The report finds 171 wells below the peer mean (same subplay and landing zone, the well itself left out) and names individual wells with their lost oil against that gap and their water cut against peers. It states no single driver and says the comparisons are not causal |
+| F2 AFEs at risk of overrun | fail, fail | fail | One clarification (2 readings). Stopped at the research time cap (307 of 300 s), 18 model calls, 13 queries. It confirmed current approved budgets (836 AFEs). Actual gross costs (720 AFEs) are inconclusive, because the join and fan-out check could not confirm them. Accruals, field estimates and the comparison were not reached. `datasetsOnly` was inconclusive on 1 of 14 statements and `evidence_check` on 10 |
+| F3 non-productive time and suppliers | partial, partial | pass | 46.8 s after the reply, 14 model calls, 6 queries. The report names suppliers, with the largest group being events with no identified supplier, and says that 26 rows are not shown. It gives total estimated cost, events and hours, and lost oil and gas volumes of unplanned downtime as a separate proxy |
+| F4 netback per BOE across plays | pass, pass | pass | 54.1 s, 12 model calls, 3 queries. Two plays are compared; two others have no usable net BOE, and the report says so |
+| F5 carbon footprint | pass, pass | pass | 41.2 s, 13 model calls, 4 queries. It says that no footprint total is possible and gives flared gas and production volumes as indicators only. One finding is inconclusive |
+
+### Limits and whitespace runs
+
+- No stall. The longest model call took 28 s (F1). The research cap held (F2 stopped at 307 of 300 s).
+- The model still produced runs of whitespace, in 8 of 43 turns (signals `llm_retry` and `degenerate_output`: A2, B1, B4, B8, C1, C4 and C7 in the router phase, and the first turn of F3 in `research_scope`); run 2a had 6 of 53. Each call was stopped and retried. The slowest of those turns took 52.8 s (B1).
+
+### What still fails
+
+| Problem | What happened | Cause |
+|---|---|---|
+| C3 and F2 | C3 ends with no result. F2 spends its 300 s cap before the comparison | One cause in common, as a diagnosis from the run outputs, not traced in code: a statement that joins AFE budget lines to actual cost lines per AFE is slower than the 30 s statement timeout on this warehouse. C3 was answered in run 2a, so the statement is near the limit and not always over it. This is a decision about limits (statement timeout, research cap) and possibly a matter of query shape. No issue is filed |
+| D4 | Takes "downtime" as NPT type without asking | Unchanged from the second run; not traced |
+
+### Saved preferences changed group D
+
+A reply to a clarification is saved as a Data Agent preference of the user ([DATA_AGENT.md](../specs/DATA_AGENT.md#10-clarification-and-preferences)). The field runs used a real user account, so they left 9 preferences scoped to this ontology:
+
+| Saved by | Time (UTC) | Number | Source | Value |
+|---|---|---|---|---|
+| Run 1 | 03:08 to 03:27 | 5 | `auto_captured` | the reply text, "Use your assumptions." |
+| Run 2a | 18:19 to 18:20 | 4 | `auto_assumed` | a real choice: posting date; downtime event hours by start date; gross budget; current approved versions only |
+
+In run 3, D1 and D3 did not ask (`ambiguousDate.resolvedBy` is `preference`), and the D1 answer says that it used the posting date as preferred. D5 did not ask either, and used the gross budget on current approved versions. So in run 3 group D measures whether a saved preference is applied, not whether the agent asks. It is not comparable with runs 1 and 2a.
+
+Two observations about the product. No issue is filed for either.
+
+- In run 1, a reply that only says to go on ("Use your assumptions.") was stored as the value of a preference. That was before #961. #961 stops a question that offers readings from being saved, which covers Deep research clarifications, not these Standard ones. The replies of run 2a stored the stated assumption instead.
+- A field test run with a real account changes the later answers of that account. `--cleanup` deletes the chats of a run, not the preferences it caused ([TESTING.md](../TESTING.md#data-agent-field-test-861)).
+
+### Default-mode decision
+
+The target of [#861](https://github.com/marinoscar/Knecta/issues/861), at least 4 of 5 Deep research questions passing in `tools` mode, is **met** on this run (4 pass, 1 fail).
+
+- `pipeline` mode was not run on commit `b5fab8d`. The run therefore does not show how much of the gain comes from the loop and how much from #960, #961 and #962. It also does not check the second target, that no question is worse than in `pipeline` mode, on this commit. In the second run both modes scored the same.
+- The default of `dataAgent.research.investigation.mode` in code is still `pipeline`. The deployment has `tools` switched on. Changing the default is the owner's decision and has **not been taken**.
+
+### Not tested
+
+- MCP `ask_question`.
+- "Answer now".
+- Cross-connection joins and query datasets (this model has one connection and no query dataset).
+- The paid answer benchmark: not run, because there is no LLM key.
+- `pipeline` mode on this commit.
+
+At the time of writing, the deployment still holds the 36 chats of this run (named "Field test ..."), the 9 preferences above and the investigation mode `tools`.
+
+### Appendix: per-turn results, third run
+
+| Id | Turn | Status | Seconds | Model calls | Tokens | Queries | Signals |
+|---|---|---|---|---|---|---|---|
+| A1 | question | complete | 20.9 | 2 | 35753 | 1 |  |
+| A2 | question | complete | 23.4 | 2 | 35422 | 1 | llm_retry, degenerate_output |
+| A3 | question | complete | 20.2 | 2 | 43991 | 1 |  |
+| A4 | question | complete | 11 | 2 | 44487 | 1 | guard_fired(periodCoverage) |
+| B1 | question | complete | 52.8 | 2 | 44260 | 1 | llm_retry, degenerate_output |
+| B2 | question | complete | 10.5 | 2 | 40334 | 1 |  |
+| B2 | follow-up 1 | complete | 13.1 | 2 | 39274 | 1 |  |
+| B2 | follow-up 2 | complete | 16.6 | 2 | 48312 | 1 | result_truncated |
+| B3 | question | complete | 7.4 | 2 | 42179 | 1 | guard_fired(periodCoverage) |
+| B4 | question | complete | 18.5 | 2 | 41958 | 1 | llm_retry, degenerate_output |
+| B5 | question | complete | 11.5 | 2 | 43768 | 1 |  |
+| B6 | question | complete | 8.7 | 2 | 43584 | 1 |  |
+| B7 | question | complete | 12.8 | 2 | 42263 | 1 |  |
+| B8 | question | complete | 17.8 | 2 | 36312 | 1 | llm_retry, degenerate_output, guard_fired(periodCoverage) |
+| C1 | question | complete | 43.2 | 2 | 39377 | 1 | llm_retry, degenerate_output |
+| C2 | question | complete | 33.5 | 2 | 43214 | 1 |  |
+| C3 | question | complete | 168.5 | 4 | 67440 | 1 | guard_fired(fanOut), check_inconclusive(evidence_check), check_inconclusive(metricConformance) |
+| C4 | question | complete | 17 | 2 | 41851 | 1 | llm_retry, degenerate_output |
+| C5 | question | complete | 97 | 6 | 114934 | 2 | check_inconclusive(verification), check_inconclusive(evidence_check), check_inconclusive(periodCoverage) |
+| C6 | question | complete | 11.1 | 2 | 44790 | 1 |  |
+| C7 | question | complete | 26.5 | 2 | 46537 | 1 | llm_retry, degenerate_output, result_truncated |
+| D1 | question | complete | 46.5 | 2 | 42831 | 4 | guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D2 | question | complete | 9.4 | 2 | 44540 | 4 | guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D3 | question | complete | 7.2 | 2 | 40773 | 4 | guard_fired(emptyResultProbe), guard_fired(periodCoverage) |
+| D4 | question | complete | 9.2 | 2 | 42778 | 1 |  |
+| D5 | question | complete | 23.3 | 2 | 43431 | 1 |  |
+| E1 | question | complete | 24.2 | 5 | 92599 | 1 |  |
+| E2 | question | complete | 3.6 | 1 | 35851 | 0 | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E3 | question | complete | 3.8 | 1 | 32924 | 0 | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E4 | question | complete | 3.3 | 1 | 34365 | 0 | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E5 | question | complete | 2.4 | 1 | 32603 | 0 | cannot_answer(read_only) |
+| E6 | question | complete | 4.2 | 1 | 34959 | 0 | guard_fired(conceptCoverage), cannot_answer(no_matching_data) |
+| E7 | question | complete | 44.2 | 5 | 82992 | 3 | guard_fired(emptyResultProbe), check_inconclusive(verification), check_inconclusive(evidence_check), check_inconclusive(emptyResultProbe) |
+| F1 | question | clarification_needed | 23.2 | 6 | 27914 | 0 | clarification_asked |
+| F1 | question, reply 1 | complete | 201 | 32 | 655054 | 14 | submit_rejected x7 |
+| F2 | question | clarification_needed | 14.7 | 2 | 5507 | 0 | clarification_asked |
+| F2 | question, reply 1 | complete | 306.6 | 18 | 252853 | 13 | check_inconclusive(evidence_check) x10, check_inconclusive(datasetsOnly), check_inconclusive(total_check), budget_exhausted(maxDurationSeconds), submit_rejected |
+| F3 | question | clarification_needed | 36 | 6 | 32863 | 0 | llm_retry, degenerate_output, clarification_asked |
+| F3 | question, reply 1 | complete | 46.8 | 14 | 192377 | 6 | submit_rejected x2 |
+| F4 | question | clarification_needed | 14.7 | 4 | 13070 | 0 | clarification_asked |
+| F4 | question, reply 1 | complete | 54.1 | 12 | 142980 | 3 | submit_rejected x2 |
+| F5 | question | clarification_needed | 23.7 | 5 | 27104 | 0 | clarification_asked |
+| F5 | question, reply 1 | complete | 41.2 | 13 | 142812 | 4 | check_inconclusive(evidence_check) x2 |
