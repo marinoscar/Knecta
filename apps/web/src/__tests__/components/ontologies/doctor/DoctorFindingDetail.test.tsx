@@ -4,7 +4,7 @@
  * check-up ends while the page is open.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { configure, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -120,9 +120,6 @@ function show(f: DoctorFindingDetailResponse) {
 const article = () => screen.findByRole('article');
 const region = (name: string) => screen.getByRole('region', { name });
 const steps = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('li[data-step]')];
-
-// These tests render the whole ontology page. A wait ends as soon as its element is there.
-configure({ asyncUtilTimeout: 5000 });
 
 // The first render of the page in a file costs seconds on a busy machine. It is
 // paid here, so that it does not fall into the wait of whichever test is first.
