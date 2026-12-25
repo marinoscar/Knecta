@@ -182,13 +182,27 @@ describe('CatalogService (#640)', () => {
   });
 
   describe('databases and schemas', () => {
-    it('lists no databases when the connection has one set', async () => {
+    it.each([
+      ['q', { q: 'ord' }],
+      ['a schema', { schema: 'public' }],
+    ])('reads only the saved database, and lists none, in a search for %s without a database', async (_label, input) => {
       rows[0].databaseName = 'db';
+      discovery.worlds.set(C1, { db: { public: [table('orders')] }, other: { public: [table('orders')] } });
 
-      await service.listTables(search({ q: 'ord' }));
-      await expect(service.tree(C1, { refresh: false })).resolves.toEqual({ databases: [{ name: 'db' }] });
+      const page = await service.listTables(search(input));
+      await service.resolveTables(filter(input));
 
-      expect(discovery.calls).not.toContain(`databases ${C1}`);
+      expect(page.items.map((i) => [i.database, i.name])).toEqual([['db', 'orders']]);
+      expect(discovery.calls).toEqual([`schemas ${C1} db`, `tables ${C1} db public`]);
+    });
+
+    it('reads every database in a search without a database when none is saved', async () => {
+      discovery.worlds.set(C1, { db: { public: [table('orders')] }, other: { public: [table('orders')] } });
+
+      const page = await service.listTables(search({ q: 'ord' }));
+
+      expect(page.items.map((i) => i.database)).toEqual(['db', 'other']);
+      expect(discovery.calls.filter((c) => c.startsWith('databases'))).toEqual([`databases ${C1}`]);
     });
 
     it('lists every database when none is set', async () => {
@@ -196,6 +210,7 @@ describe('CatalogService (#640)', () => {
 
       await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
         databases: [{ name: 'db' }, { name: 'other' }],
+        listing: { status: 'complete' },
       });
       const page = await service.listTables(search({ q: 'a' }));
       expect(page.items.map((i) => [i.database, i.name])).toEqual([['db', 'a']]);
@@ -219,20 +234,31 @@ describe('CatalogService (#640)', () => {
 
       expect(page.items.map((i) => [i.database, i.schema, i.name])).toEqual([['ANALYTICS', 'PUBLIC', 'ORDERS']]);
       expect(discovery.calls).toContain(`schemas ${C1} ANALYTICS`);
-      await expect(service.tree(C1, { refresh: false })).resolves.toEqual({ databases: [{ name: 'ANALYTICS' }] });
+      await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
+        databases: [{ name: 'ANALYTICS', default: true }, { name: 'OTHER' }],
+        listing: { status: 'complete' },
+      });
     });
 
-    it.each([{ database: 'nope' }, { schema: 'nope' }])('gives no matches, not a failure, in a search for %j', async (input) => {
-      const page = await service.listTables(search(input));
-
-      expect(page).toMatchObject({ items: [], total: 0, partial: [] });
+    it('gives no matches, not a failure, in a search for an unknown schema', async () => {
+      expect(await service.listTables(search({ schema: 'nope' }))).toMatchObject({ items: [], total: 0, partial: [] });
     });
 
-    it('answers 404 DATABASE_NOT_FOUND in the tree', async () => {
-      const { status, body } = await httpError(service.tree(C1, { database: 'nope', refresh: false }));
+    const COLUMNS = { connectionId: C1, schema: 'public', table: 'orders' };
+    it.each<[string, () => Promise<unknown>]>([
+      ['the tree', () => service.tree(C1, { database: 'nope', refresh: false })],
+      ['a search', () => service.listTables(search({ database: 'nope' }))],
+      ['resolve', () => service.resolveTables(filter({ database: 'nope' }))],
+      ['the columns', () => service.listColumns({ ...COLUMNS, database: 'nope' })],
+    ])('answers 404 DATABASE_NOT_FOUND in %s, with and without a saved database', async (_label, send) => {
+      for (const saved of [null, 'db']) {
+        rows[0].databaseName = saved;
+        const { status, body } = await httpError(send());
 
-      expect(status).toBe(404);
-      expect(body.code).toBe('DATABASE_NOT_FOUND');
+        expect(status).toBe(404);
+        expect(body.code).toBe('DATABASE_NOT_FOUND');
+      }
+      expect(discovery.calls.filter((c) => !c.startsWith('databases'))).toEqual([]);
     });
 
     it('counts the tables of each schema and names why one is not counted', async () => {
@@ -254,6 +280,122 @@ describe('CatalogService (#640)', () => {
 
       expect(status).toBe(503);
       expect(body).toMatchObject({ code: 'CATALOG_UNAVAILABLE', details: { reason: 'timeout' } });
+    });
+
+    describe('a connection with a saved database (#892)', () => {
+      beforeEach(() => {
+        rows[0].databaseName = 'produccion';
+        discovery.worlds.set(C1, {
+          inventario: { public: [table('productos')] },
+          produccion: { public: [table('ordenes')] },
+          ventas: { public: [table('facturas'), table('clientes')] },
+        });
+      });
+
+      it('lists every database, the saved one marked as the default', async () => {
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
+          databases: [{ name: 'inventario' }, { name: 'produccion', default: true }, { name: 'ventas' }],
+          listing: { status: 'complete' },
+        });
+      });
+
+      it('reads another database in the tree, a search, resolve and the columns, also in another letter case', async () => {
+        for (const database of ['ventas', 'VENTAS']) {
+          await expect(service.tree(C1, { database, refresh: false })).resolves.toEqual({
+            database: 'ventas',
+            schemas: [{ name: 'public', tableCount: 2 }],
+          });
+          expect((await service.listTables(search({ database, q: 'fact' }))).items).toMatchObject([{ database: 'ventas', name: 'facturas' }]);
+          expect((await service.resolveTables(filter({ database }))).items.map((t) => [t.database, t.table])).toEqual([
+            ['ventas', 'clientes'],
+            ['ventas', 'facturas'],
+          ]);
+          await service.listColumns({ connectionId: C1, database, schema: 'public', table: 'facturas' });
+        }
+
+        expect(discovery.calls.filter((c) => c.startsWith('columns'))).toEqual(Array(2).fill(`columns ${C1} ventas public facturas`));
+        expect(discovery.calls.filter((c) => c.includes('produccion'))).toEqual([]);
+      });
+
+      it.each<[string, Fault, string]>([
+        ['a missing permission', new Error('permission denied for table pg_database'), 'permission_denied'],
+        ['a failure', new Error('boom'), 'discovery_failed'],
+        ['the time limit', 'hang', 'timeout'],
+      ])('answers the saved database alone when the listing ends with %s', async (_label, fault, reason) => {
+        discovery.faults.set(`databases ${C1}`, fault);
+
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
+          databases: [{ name: 'produccion', default: true }],
+          listing: { status: 'saved_only', reason },
+        });
+      });
+
+      it('still reads the saved database when the databases cannot be listed', async () => {
+        discovery.faults.set(`databases ${C1}`, new Error('boom'));
+
+        await expect(service.tree(C1, { database: 'produccion', refresh: false })).resolves.toMatchObject({ schemas: [{ tableCount: 1 }] });
+        await expect(service.tree(C1, { database: 'Produccion', refresh: false })).resolves.toMatchObject({ database: 'produccion' });
+        expect(await service.listTables(search({ database: 'produccion' }))).toMatchObject({ total: 1, partial: [] });
+        await service.listColumns({ connectionId: C1, database: 'produccion', schema: 'public', table: 'ordenes' });
+        expect(discovery.calls).toContain(`columns ${C1} produccion public ordenes`);
+      });
+
+      it('does not wait for the listing to read the saved database', async () => {
+        discovery.faults.set(`databases ${C1}`, 'hang');
+
+        expect(await service.listTables(search({ database: 'produccion' }))).toMatchObject({ total: 1, partial: [] });
+      });
+
+      it('does not say that another database is missing when the databases cannot be listed', async () => {
+        discovery.faults.set(`databases ${C1}`, new Error('boom'));
+
+        const { status, body } = await httpError(service.tree(C1, { database: 'ventas', refresh: false }));
+        expect([status, body.code, body.details]).toEqual([503, 'CATALOG_UNAVAILABLE', { reason: 'discovery_failed' }]);
+        expect(await service.listTables(search({ database: 'ventas' }))).toMatchObject({
+          total: 0,
+          partial: [{ connectionId: C1, reason: 'discovery_failed' }],
+        });
+      });
+
+      it('has the saved database in its place in the answer when the listing does not hold it', async () => {
+        rows[0].databaseName = 'nomina';
+
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
+          databases: [{ name: 'inventario' }, { name: 'nomina', default: true }, { name: 'produccion' }, { name: 'ventas' }],
+          listing: { status: 'complete' },
+        });
+      });
+
+      it('takes two databases that differ in letter case for two', async () => {
+        rows[0].databaseName = 'Ventas';
+        discovery.worlds.set(C1, { Ventas: { public: [table('a')] }, ventas: { public: [table('b')] } });
+
+        expect(((await service.tree(C1, { refresh: false })) as any).databases).toEqual([{ name: 'Ventas', default: true }, { name: 'ventas' }]);
+        expect((await service.listTables(search({ database: 'ventas' }))).items.map((i) => i.name)).toEqual(['b']);
+        expect((await service.listTables(search({ q: 'a' }))).items.map((i) => i.database)).toEqual(['Ventas']);
+      });
+
+      it('gives tableCountEstimate of the saved database only, whatever was browsed', async () => {
+        await service.tree(C1, { refresh: false });
+        await service.tree(C1, { database: 'ventas', refresh: false });
+        expect((await service.listConnections({}))[0]).not.toHaveProperty('tableCountEstimate');
+
+        await service.tree(C1, { database: 'produccion', refresh: false });
+        expect((await service.listConnections({}))[0].tableCountEstimate).toBe(1);
+      });
+
+      it('searches several connections for a database that one of them has', async () => {
+        const several = { connectionIds: [C1, C2], database: 'ventas' };
+        expect(await service.listTables(search(several))).toMatchObject({ total: 2, partial: [] });
+
+        // None has it: unknown. One that cannot say: not known to be unknown
+        expect((await httpError(service.listTables(search({ ...several, database: 'nope' })))).status).toBe(404);
+        discovery.faults.set(`* ${C3}`, new Error('boom'));
+        expect(await service.listTables(search({ connectionIds: [C1, C3], database: 'nope' }))).toMatchObject({
+          total: 0,
+          partial: [{ connectionId: C3, reason: 'discovery_failed' }],
+        });
+      });
     });
 
     it('reads again with refresh and not without it', async () => {

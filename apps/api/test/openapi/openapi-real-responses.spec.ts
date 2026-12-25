@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
@@ -84,6 +85,38 @@ describe('Real responses match the API reference', () => {
     it('unknown connection', async () => {
       db.dataConnection.findUnique.mockResolvedValue(null);
       await matches('get', '/api/connections/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('catalog', () => {
+    const PATH = '/api/catalog/connections/{id}/tree';
+    let discovery: DiscoveryService;
+
+    beforeEach(() => {
+      discovery = context.module.get(DiscoveryService, { strict: false });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'ventas', updatedAt: new Date() })]);
+      jest.spyOn(discovery, 'listDatabases').mockResolvedValue({ data: [{ name: 'inventario' }, { name: 'ventas' }] });
+      jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'ventas' }] });
+      jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: [] });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('databases, all of them or the saved one alone', async () => {
+      const all = await matches('get', PATH, 200, { params: { id: ID } });
+      expect(all.data).toEqual({ databases: [{ name: 'inventario' }, { name: 'ventas', default: true }], listing: { status: 'complete' } });
+
+      jest.spyOn(discovery, 'listDatabases').mockRejectedValue(new Error('permission denied'));
+      const refresh = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?refresh=true`).set(authHeader(admin.accessToken));
+      expect(refresh.body.data.listing).toEqual({ status: 'saved_only', reason: 'permission_denied' });
+      expect(schemas.problems('get', PATH, 200, refresh.body)).toEqual([]);
+    });
+
+    it('schemas of a database, and an unknown one', async () => {
+      for (const [name, status] of [['inventario', 200], ['nope', 404]] as const) {
+        const response = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?database=${name}`).set(authHeader(admin.accessToken));
+        expect(response.status).toBe(status);
+        expect(schemas.problems('get', PATH, status, response.body)).toEqual([]);
+      }
     });
   });
 

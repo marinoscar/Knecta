@@ -97,6 +97,18 @@ describe('settings routes', () => {
     expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
   });
 
+  it('routes /connections/new to the New connection page, for who may write connections (#895)', async () => {
+    await visit('/connections/new', { ...mockUser, permissions: ['connections:read', 'connections:write'] });
+    expect(await screen.findByRole('form', { name: 'New connection' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('refuses /connections/new without connections:write', async () => {
+    await visit('/connections/new', { ...mockUser, permissions: ['connections:read'] });
+    expect(await screen.findByText(/You do not have permission to add connections/)).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'New connection' })).not.toBeInTheDocument();
+  });
+
   it('routes /settings to the settings hub', async () => {
     await visit('/settings', mockUser);
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();

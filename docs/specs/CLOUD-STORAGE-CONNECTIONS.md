@@ -82,8 +82,9 @@ The feature integrates a new execution layer (DuckDB) between the backend and cl
 │  React + Material UI + TypeScript                                   │
 │                                                                     │
 │  ConnectionsPage → useConnections hook → API client                 │
-│  ConnectionDialog (type-specific fields for S3 / Azure Blob)        │
-│  NewSemanticModelWizard (one connection tree for all types)         │
+│  ConnectionForm (type-specific fields for S3 / Azure Blob)          │
+│  NewConnectionPage (create), ConnectionDialog (edit)                │
+│  NewSemanticModelWizard (the same screens for all types)            │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │ HTTPS (Nginx)
                                ▼
@@ -121,7 +122,7 @@ The feature integrates a new execution layer (DuckDB) between the backend and cl
 
 #### Frontend
 - **Page**: `ConnectionsPage.tsx` — renders cloud storage types in existing table with new color-coded chips
-- **Dialog**: `ConnectionDialog.tsx` — type-specific form fields for S3 and Azure Blob (region, bucket, container, auth method, endpoint URL)
+- **Form**: `ConnectionForm.tsx` — type-specific fields for S3 and Azure Blob (region, bucket, container, auth method, endpoint URL), shown by `NewConnectionPage.tsx` (create) and `ConnectionDialog.tsx` (edit)
 - **Hook**: `useConnections.ts` — unchanged; cloud types surface as additional `DatabaseType` values
 - **Types**: `types/index.ts` — `DatabaseType` union extended with `'s3'` and `'azure_blob'`
 - **API Client**: `services/api.ts` — unchanged; same endpoint structure
@@ -1053,17 +1054,17 @@ This is identical to the permission matrix for relational database connections. 
 
 The Semantic Model agent works with cloud storage connections through the existing `DiscoveryService` interface. The agent calls the same service methods regardless of the underlying connection type.
 
-![The New semantic model wizard with tables from warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*The wizard's table browser: an S3 connection appears in the tree, and its tables have the type Files.*
+![The New semantic model wizard with one card per source, warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-sources-desktop-dark.png)
+*The wizard's sources: an S3 connection is a source like the warehouses.*
 
 ### Full Flow
 
 ```
 1. User opens the "New semantic model" wizard
-2. Choose tables: opens an S3 or Azure Blob connection in the tree
-                                GET /api/catalog/connections/:id/tree
+2. Choose tables: picks an S3 or Azure Blob source, then its bucket or container
+   (skipped when there is one)  GET /api/catalog/connections/:id/tree
                                 → buckets / containers, then folders (`_root` reads "Top folder")
-3. Searches or picks a folder and ticks Parquet files and partitioned folders (type "Files")
+3. Opens a folder, or searches, and ticks Parquet files and partitioned folders
                                 GET /api/catalog/tables
 4. Name and context
 5. Generate:                    POST /api/semantic-models/runs (with `selection`)
@@ -1435,11 +1436,14 @@ export function getDiscoveryDriver(dbType: string): DiscoveryDriver {
 
 ## Frontend Components
 
-### 1. ConnectionDialog Changes
+### 1. Adding a connection
 
-File: `apps/web/src/components/connections/ConnectionDialog.tsx`
+1. Press **New connection** on the Connections page (it opens `/connections/new`).
+2. Choose **Amazon S3** or **Azure Blob Storage** as the **Database Type**.
+3. Fill the fields below. There is no port, database name or SSL field.
+4. Press **Test connection**, then **Save**.
 
-The dialog is extended with two new type-specific field sections. The structure follows the same conditional rendering pattern used for Databricks and Snowflake.
+`ConnectionForm` holds the fields; the edit dialog (`ConnectionDialog`) shows the same ones.
 
 **Fields and labels:**
 
@@ -1503,7 +1507,7 @@ The table columns, pagination, search, and action buttons require no changes.
 
 ### 3. Semantic Model Wizard
 
-The wizard has no labels per connection type: it shows `s3` and `azure_blob` under the **Files** chip, and their tables with type **Files**. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
+The wizard treats `s3` and `azure_blob` like other sources: their cards count buckets, and their folders are listed as schemas. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
 
 ---
 
@@ -1576,10 +1580,10 @@ apps/web/
     │   └── index.ts                        # DatabaseType: added 's3', 'azure_blob'
     ├── pages/
     │   ├── ConnectionsPage.tsx             # DB_TYPE_CONFIG: added s3, azure_blob entries
-    │   └── NewSemanticModelPage.tsx        # Cloud storage sources under the Files chip
+    │   └── NewSemanticModelPage.tsx        # Cloud storage sources among the other sources
     └── components/
         └── connections/
-            └── ConnectionDialog.tsx        # S3 + Azure Blob type-specific fields, label overrides
+            └── ConnectionForm.tsx          # S3 + Azure Blob type-specific fields, label overrides
 ```
 
 ### Backend Test Files (New)
@@ -1799,16 +1803,16 @@ cd apps/api && npm test -- --config ./test/jest.config.js connections.integratio
 
 ### Frontend Tests
 
-File: `apps/web/src/__tests__/pages/ConnectionsPage.test.tsx`
+Files: `apps/web/src/__tests__/pages/ConnectionsPage.test.tsx` (table rows) and `apps/web/src/__tests__/components/connections/ConnectionForm.test.tsx` (form fields).
 
-Additional test cases for cloud storage type rendering:
+Test cases for cloud storage types:
 
 **Connections Table (Cloud Types)**
 - ✅ Renders "Amazon S3" chip with warning color for S3 connection
 - ✅ Renders "Azure Blob" chip for Azure Blob connection
 - ✅ Shows `username` (Access Key ID) in the connection row for S3
 
-**ConnectionDialog (S3)**
+**ConnectionForm (S3)**
 - ✅ Renders "Region" field when S3 type is selected
 - ✅ Renders "Access Key ID" label for username field
 - ✅ Renders "Secret Access Key" label for password field
@@ -1817,7 +1821,7 @@ Additional test cases for cloud storage type rendering:
 - ✅ Does not render SSL toggle for S3 type
 - ✅ Port auto-fills to 443 when S3 type is selected
 
-**ConnectionDialog (Azure Blob)**
+**ConnectionForm (Azure Blob)**
 - ✅ Renders "Authentication Method" select with "Account Key" and "SAS Token" options
 - ✅ Renders "Account URL" label for host field
 - ✅ Renders "Account Name" label for username field
@@ -1828,7 +1832,7 @@ Additional test cases for cloud storage type rendering:
 
 **Run:**
 ```bash
-cd apps/web && npm test -- ConnectionsPage
+cd apps/web && npm test -- ConnectionsPage ConnectionForm
 ```
 
 ---

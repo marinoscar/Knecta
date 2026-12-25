@@ -3,7 +3,7 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { useConnections } from '../../hooks/useConnections';
-import type { DataConnection, CreateConnectionPayload, UpdateConnectionPayload, TestConnectionPayload } from '../../types';
+import type { DataConnection, UpdateConnectionPayload, TestConnectionPayload } from '../../types';
 
 describe('useConnections', () => {
   beforeEach(() => {
@@ -27,7 +27,6 @@ describe('useConnections', () => {
       const { result } = renderHook(() => useConnections());
 
       expect(typeof result.current.fetchConnections).toBe('function');
-      expect(typeof result.current.createConnection).toBe('function');
       expect(typeof result.current.updateConnection).toBe('function');
       expect(typeof result.current.deleteConnection).toBe('function');
       expect(typeof result.current.testConnection).toBe('function');
@@ -179,96 +178,6 @@ describe('useConnections', () => {
       expect(result.current.pageSize).toBe(10);
       expect(result.current.total).toBe(50);
       expect(result.current.totalPages).toBe(5);
-    });
-  });
-
-  describe('createConnection', () => {
-    it('should create a connection successfully', async () => {
-      const { result } = renderHook(() => useConnections());
-
-      const newConnection: CreateConnectionPayload = {
-        name: 'New Connection',
-        description: 'New test connection',
-        dbType: 'mysql',
-        host: 'localhost',
-        port: 3306,
-        databaseName: 'mydb',
-        username: 'root',
-        password: 'password',
-        useSsl: false,
-      };
-
-      await act(async () => {
-        await result.current.createConnection(newConnection);
-      });
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      // Should refresh the list after creation
-      expect(result.current.connections).toHaveLength(1);
-      expect(result.current.error).toBeNull();
-    });
-
-    it('should handle creation errors', async () => {
-      server.use(
-        http.post('*/api/connections', () => {
-          return new HttpResponse(null, { status: 400 });
-        }),
-      );
-
-      const { result } = renderHook(() => useConnections());
-
-      const newConnection: CreateConnectionPayload = {
-        name: 'Invalid Connection',
-        dbType: 'postgresql',
-        host: '',
-        port: 0,
-      };
-
-      // The error is thrown, so we need to catch it
-      let errorThrown = false;
-      await act(async () => {
-        try {
-          await result.current.createConnection(newConnection);
-        } catch (err) {
-          errorThrown = true;
-        }
-      });
-
-      expect(errorThrown).toBe(true);
-      expect(result.current.error).toBeTruthy();
-    });
-
-    it('should refresh connections list after successful creation', async () => {
-      const { result } = renderHook(() => useConnections());
-
-      // First fetch to populate the list
-      await act(async () => {
-        await result.current.fetchConnections();
-      });
-
-      expect(result.current.connections).toHaveLength(1);
-
-      // Create a new connection
-      const newConnection: CreateConnectionPayload = {
-        name: 'Another Connection',
-        dbType: 'postgresql',
-        host: 'localhost',
-        port: 5432,
-      };
-
-      await act(async () => {
-        await result.current.createConnection(newConnection);
-      });
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      // List should be refreshed (even if it's still 1 item due to mock)
-      expect(result.current.connections).toHaveLength(1);
     });
   });
 

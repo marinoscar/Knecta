@@ -61,7 +61,8 @@ The feature follows a clean layered architecture with complete separation of con
 │  React + Material UI + TypeScript                           │
 │                                                               │
 │  ConnectionsPage → useConnections hook → API client         │
-│  ConnectionDialog (create/edit form)                        │
+│  NewConnectionPage (create), ConnectionDialog (edit)        │
+│         └── both render ConnectionForm                      │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
                              ▼
@@ -90,7 +91,9 @@ The feature follows a clean layered architecture with complete separation of con
 
 #### Frontend
 - **Page**: `ConnectionsPage.tsx` - UI layout, table, search, filters, pagination
-- **Dialog**: `ConnectionDialog.tsx` - Create/edit form with type-specific fields
+- **Page**: `NewConnectionPage.tsx` (`/connections/new`) - The only way to create a connection
+- **Form**: `ConnectionForm.tsx` - Fields, checks and test, with type-specific fields
+- **Dialog**: `ConnectionDialog.tsx` - `ConnectionForm` in a dialog, to edit a connection
 - **Hook**: `useConnections.ts` - State management and API integration
 - **Types**: `types/index.ts` - TypeScript interfaces for type safety
 - **API Client**: `services/api.ts` - HTTP request functions
@@ -186,7 +189,7 @@ model DataConnection {
 | `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake, s3, azure_blob) |
 | `host` | String | Yes | Hostname or IP address (max 255 chars) |
 | `port` | Integer | Yes | Port number (1-65535) |
-| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional: empty means no database is fixed (see "Schema discovery without a database") |
+| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional, and a default, not a limit (see "Schema discovery without a database") |
 | `username` | String | No | Authentication username (max 255 chars) |
 | `encryptedCredential` | String | No | AES-256-GCM encrypted password/token |
 | `useSsl` | Boolean | Yes | Enable SSL/TLS (default: false) |
@@ -923,21 +926,33 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 
 ### Schema discovery without a database
 
-`databaseName` is optional. When it is empty, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+`databaseName` is optional. With or without it, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+
+**The saved database is a default, not a limit.** Tables of every database the login can read can be browsed and used in a semantic model. To limit what a connection may read, limit its login in the warehouse: for example revoke `CONNECT` on a PostgreSQL database, or `USAGE` on a Snowflake one. A bucket or container set in the options of an S3 or Azure Blob connection is a limit: the connection lists that one only.
+
+A semantic model keeps, per source, the database its tables were picked from. Everything that reads the source afterwards opens that database, not the saved one:
+
+| Type | What decides the database | Saved database used for |
+|---|---|---|
+| PostgreSQL | A session of its own per database | The connection test, and a call that names no database |
+| Snowflake | The session's current database, and three-part names in the SQL a driver builds | The same |
+| S3, Azure Blob | The bucket or container in every file address and view | The same |
+
+This holds for discovery, profiling, relationship proofs, metric dry runs, the value index, the Ontology Doctor and the queries of the Data Agent.
 
 - **PostgreSQL** must open a session on some database. Without `databaseName`, the connection test and the database list connect to the login's default database; if that one does not exist or the login may not connect to it, they try `postgres` before failing. The test reports the database it used. Agent SQL never uses this fallback.
 - **Listing tables (PostgreSQL)** is one query for the names, types and row estimates of a schema, whatever the number of tables. A partitioned table's estimate is the sum of its leaf partitions. A view, or a table that has never been analysed, has no estimate: `rowCountEstimate` is left out, never negative.
 
 ### Troubleshooting: the table step is empty for a Snowflake database
 
-The connection tree of the new semantic model wizard and its table list say what is missing:
+Step 1 of the new semantic model wizard says what is missing, on the Databases and Tables screens:
 
 | Message (start) | Cause |
 |---|---|
-| No schema is visible | The connection's role lacks `USAGE` on the schemas |
-| No tables here / The connection's role can read no table here | The role lacks `SELECT` on the tables and views, or there are none |
+| No database is visible | The connection's role can read no database |
+| No tables here. The connection's role can read no table here | The role lacks `USAGE` on the schemas or `SELECT` on the tables and views, or there are none |
 
-A level that fails to load shows the error with **Try again**.
+A database or schema that cannot be read says why and offers **Try again**.
 
 Grant the connection's role read access. Replace the names in angle brackets. Run only the lines for the object types you use.
 
@@ -969,7 +984,7 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 `/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
 
-![The New semantic model wizard browsing the tables of several connections](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
+![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 *The catalog as the New semantic model wizard shows it.*
 
 **What a table listing gives**
@@ -979,6 +994,19 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 | PostgreSQL | Yes, where known | Yes: columns the login has a privilege on | Yes |
 | Snowflake | Tables only | No | Yes |
 | S3, Azure Blob | No | No | No |
+
+**Which databases are read**
+
+| Question | Databases |
+|---|---|
+| The tree route, and any route with a `database` | Every one the login can read. The saved one is marked `default` |
+| Search with no `database` (the wizard's search in every source) | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
+| `tableCountEstimate` | Same as a search with no `database` |
+
+- A named database is matched in the listing: exactly, or else ignoring case. PostgreSQL, S3 and Azure Blob can hold two that differ only in letter case.
+- The saved database, written as it is saved, is read without the listing. It works when the databases cannot be listed. Snowflake is the exception: its listing is always asked, to get the stored letter case.
+- When the databases cannot be listed, the tree answers the saved one alone with `listing: { status: "saved_only", reason }`, or 503 when none is saved.
+- A search over several connections for a named database is 404 `DATABASE_NOT_FOUND` only when every connection was listed and none has it.
 
 A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
 
@@ -1034,6 +1062,8 @@ File: `apps/web/src/pages/ConnectionsPage.tsx`
 - Database type chips with color coding
 - Status chips: Untested (gray), Connected (green), Failed (red)
 - Action buttons: Test, Edit, Delete
+- **New connection** (in the header and the empty state, with `connections:write`) opens `/connections/new`
+- **Edit** opens `ConnectionDialog`
 - Permission-aware UI (buttons hidden if no permission)
 
 **State Management:**
@@ -1069,119 +1099,55 @@ const DB_TYPE_CONFIG: Record<DatabaseType, { label: string; color: ... }> = {
 
 ---
 
-### 2. ConnectionDialog
+### 2. New connection page
+
+File: `apps/web/src/pages/NewConnectionPage.tsx`, route `/connections/new`
+
+The only way to create a connection. It needs `connections:write`. Without it the page says so.
+
+1. Press **New connection** on the Connections page. In the New semantic model wizard it is the last card of the sources.
+2. Fill the form. The fields depend on **Database Type**.
+3. Press **Test connection** (with `connections:test`). Nothing is stored.
+4. Press **Save**.
+
+After **Save**, where you land depends on where you came from:
+
+| Came from | Back link and **Cancel** go to | Primary button | After saving |
+|---|---|---|---|
+| The Connections page, or the address | Connections | **Save** | `/connections?connection=<id>`, with the new connection marked |
+| The New semantic model wizard | The wizard | **Save and choose tables** | The wizard, on the new connection's databases, or on its tables when it has one |
+
+From the wizard, the page says that the selection is kept, with its number of tables and sources. The wizard's draft stays in memory, never in browser storage, so a full page reload loses it. A saved connection is tested before the wizard opens it. A failed test, or a type that cannot list tables, lands on the sources, where its card says why.
+
+### 3. ConnectionForm
+
+File: `apps/web/src/components/connections/ConnectionForm.tsx`
+
+The fields, checks and test of a connection. `NewConnectionPage` and `ConnectionDialog` render it.
+
+| Database type | Fields, after **Connection Name**, **Description** and **Database Type** |
+|---|---|
+| PostgreSQL, MySQL | Host, Port, Database Name, Username, Password, Use SSL, Schema |
+| SQL Server | Host, Port, Database Name, Username, Password, Use SSL, Instance Name, Encrypt Connection, Trust Server Certificate |
+| Databricks | Host, Port, Database Name, Username (not with OAuth M2M), Access Token or Client Secret, Use SSL, Authentication Method, OAuth Client ID (OAuth M2M), HTTP Path |
+| Snowflake | Account Identifier, Authentication Method, Database Name, Warehouse, Role, Schema, Username, Password or Private Key (PEM) with its passphrase |
+| Amazon S3, Azure Blob | See [CLOUD-STORAGE-CONNECTIONS.md](CLOUD-STORAGE-CONNECTIONS.md#frontend-components) |
+
+**Database Name** is optional. For PostgreSQL and Snowflake it is the database that opens by default; every database the login can read is offered either way. A note above the fields asks for a read-only role.
+
+**Port auto-fill:** when the type changes, the port follows it unless you have edited the port (PostgreSQL 5432, MySQL 3306, SQL Server 1433, Databricks, Snowflake and cloud storage 443).
+
+**Test result:** shown under the fields, with the latency on success.
+
+### 4. ConnectionDialog
 
 File: `apps/web/src/components/connections/ConnectionDialog.tsx`
 
-**Purpose:** Create or edit connection configuration
-
-**Type-Specific Fields:**
-
-The dialog dynamically shows/hides fields based on `dbType`:
-
-```typescript
-// All types
-<TextField label="Connection Name" required />
-<TextField label="Description" multiline />
-<Select label="Database Type" required />
-<TextField label="Host" required />
-<TextField label="Port" type="number" required />
-<TextField label="Database Name" />
-<TextField label="Username" />
-<TextField label="Password" type="password" />
-<Switch label="Use SSL" />
-
-// Databricks only
-{dbType === 'databricks' && (
-  <TextField label="HTTP Path" required helperText="e.g., /sql/1.0/warehouses/abc123" />
-)}
-
-// Snowflake only
-{dbType === 'snowflake' && (
-  <>
-    <TextField label="Account" required helperText="e.g., xy12345.us-east-1" />
-    <TextField label="Warehouse" />
-    <TextField label="Role" />
-    <TextField label="Schema" />
-  </>
-)}
-
-// SQL Server only
-{dbType === 'sqlserver' && (
-  <>
-    <TextField label="Instance Name" />
-    <Switch label="Encrypt Connection" />
-    <Switch label="Trust Server Certificate" />
-  </>
-)}
-
-// S3 and Azure Blob have their own fields: see CLOUD-STORAGE-CONNECTIONS.md
-
-// PostgreSQL / MySQL only
-{(dbType === 'postgresql' || dbType === 'mysql') && (
-  <TextField label="Schema" />
-)}
-```
-
-**Port Auto-Fill:**
-
-When database type changes, port auto-fills unless user manually edited it:
-
-```typescript
-const DEFAULT_PORTS: Record<DatabaseType, number> = {
-  postgresql: 5432,
-  mysql: 3306,
-  sqlserver: 1433,
-  databricks: 443,
-  snowflake: 443,
-  s3: 443,
-  azure_blob: 443,
-};
-
-const handleDbTypeChange = (newType: DatabaseType) => {
-  setDbType(newType);
-  if (!portManuallySet) {
-    setPort(DEFAULT_PORTS[newType]); // Auto-fill
-  }
-};
-```
-
-**Test Connection:**
-
-"Test Connection" button validates config without saving:
-
-```typescript
-const handleTest = async () => {
-  setIsTesting(true);
-  try {
-    const data: TestConnectionPayload = {
-      dbType, host, port, databaseName, username, password, useSsl, options: buildOptions(),
-    };
-    const result = await onTestNew(data);
-    setTestResult(result);
-  } catch (err) {
-    setTestResult({ success: false, message: err.message, latencyMs: 0 });
-  } finally {
-    setIsTesting(false);
-  }
-};
-```
-
-Result shown in Alert:
-- Success: Green alert with message and latency (e.g., "Connection successful (145ms)")
-- Failure: Red alert with error message
-
-**Edit Mode:**
-
-When `connection` prop is provided:
-- Form pre-fills with existing values
-- Password field shows helper text: "Leave blank to keep existing"
-- Empty password preserves credential
-- Submit button says "Save Changes" instead of "Create"
+Edits an existing connection; it never creates one. The fields are pre-filled. **Password** shows "Leave blank to keep existing", and an empty field keeps the stored credential. An emptied description, database name or user name is cleared. The buttons are **Test Connection**, **Cancel** and **Save Changes**.
 
 ---
 
-### 3. useConnections Hook
+### 5. useConnections Hook
 
 File: `apps/web/src/hooks/useConnections.ts`
 
@@ -2037,18 +2003,24 @@ apps/web/
 └── src/
     ├── components/
     │   └── connections/
-    │       └── ConnectionDialog.tsx           # Create/edit dialog
+    │       ├── ConnectionForm.tsx             # Fields, checks and test
+    │       └── ConnectionDialog.tsx           # Edit dialog
     ├── hooks/
     │   └── useConnections.ts                  # State + API integration hook
     ├── pages/
-    │   └── ConnectionsPage.tsx                # Main page
+    │   ├── ConnectionsPage.tsx                # Main page
+    │   └── NewConnectionPage.tsx              # /connections/new
     ├── services/
     │   └── api.ts                             # API functions (modified)
     ├── types/
     │   └── index.ts                           # TypeScript types (modified)
     └── __tests__/
+        ├── components/connections/
+        │   ├── ConnectionForm.test.tsx        # Fields per type
+        │   └── ConnectionDialog.test.tsx      # Editing
         └── pages/
-            └── ConnectionsPage.test.tsx       # Frontend tests
+            ├── ConnectionsPage.test.tsx       # List page
+            └── NewConnectionPage.test.tsx     # Creating a connection
 ```
 
 ### Configuration Files (Modified)
@@ -2175,7 +2147,7 @@ File: `apps/web/src/__tests__/pages/ConnectionsPage.test.tsx`
 - ✅ Shows filtered empty state message
 
 **Permissions**
-- ✅ Shows "Add Connection" button with write permission
+- ✅ Shows "New connection" button with write permission
 
 **Search and Filters**
 - ✅ Renders search input
@@ -2184,7 +2156,8 @@ File: `apps/web/src/__tests__/pages/ConnectionsPage.test.tsx`
 
 **Actions**
 - ✅ Shows test, edit, delete buttons
-- ✅ Opens dialog on "Add Connection" click
+- ✅ "New connection" opens the page, with no dialog
+- ✅ Edits a connection in the dialog
 
 **Error Handling**
 - ✅ Displays error message when fetch fails

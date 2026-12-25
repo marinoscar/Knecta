@@ -5,6 +5,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { MAX_RUN_CONNECTIONS, MAX_RUN_TABLES } from '../../../services/catalog';
 import type { TableReference } from '../../../types';
+import { databaseKey } from './useCatalogTree';
 
 export interface SelectedTable extends TableReference {
   /** Undefined when the source does not report it, or the table comes from a retried run. */
@@ -20,7 +21,7 @@ export interface TableSelection {
   tables: ReadonlyMap<string, SelectedTable>;
   /** Connections of the chosen tables, in the order they were first chosen. */
   connectionIds: string[];
-  /** Chosen tables per schema (`schemaKey`) and per connection (its id). */
+  /** Chosen tables per schema (`schemaKey`), per database (`databaseKey`) and per connection (its id). */
   counts: ReadonlyMap<string, number>;
   /** Adds tables, all or none: the words of the limit it would pass, or null. */
   add: (tables: readonly SelectedTable[]) => string | null;
@@ -88,7 +89,7 @@ export function useTableSelection(initial: readonly TableReference[] = []): Tabl
     const ids = new Set<string>();
     for (const t of tables.values()) {
       ids.add(t.connectionId);
-      for (const key of [t.connectionId, schemaKey(t.connectionId, t.database, t.schema)]) perKey.set(key, (perKey.get(key) ?? 0) + 1);
+      for (const key of [t.connectionId, databaseKey(t.connectionId, t.database), schemaKey(t.connectionId, t.database, t.schema)]) perKey.set(key, (perKey.get(key) ?? 0) + 1);
     }
     return { connectionIds: [...ids], counts: perKey };
   }, [tables]);

@@ -135,7 +135,10 @@ describe('Catalog (Integration)', () => {
     it('gives the tree, the tables, the selection and the columns', async () => {
       const c = connection();
 
-      expect((await get(`/api/catalog/connections/${c.id}/tree`).expect(200)).body.data).toEqual({ databases: [{ name: 'db' }] });
+      expect((await get(`/api/catalog/connections/${c.id}/tree`).expect(200)).body.data).toEqual({
+        databases: [{ name: 'db', default: true }, { name: 'other' }],
+        listing: { status: 'complete' },
+      });
       expect((await get(`/api/catalog/connections/${c.id}/tree?database=db`).expect(200)).body.data).toEqual({
         database: 'db',
         schemas: [{ name: 'public', tableCount: 2 }],
@@ -172,6 +175,26 @@ describe('Catalog (Integration)', () => {
       expect(spies.columns).toHaveBeenCalledWith(c.id, 'db', 'public', 'orders');
     });
 
+    it('reads a database other than the saved one', async () => {
+      const { id } = connection();
+
+      expect((await get(`/api/catalog/connections/${id}/tree?database=other`).expect(200)).body.data.database).toBe('other');
+      expect((await get(tablesUrl([id], 'database=other&q=orders')).expect(200)).body.data.items).toMatchObject([{ database: 'other' }]);
+      await get(`/api/catalog/tables/columns?connectionId=${id}&database=other&schema=public&table=orders`).expect(200);
+      expect(spies.columns).toHaveBeenCalledWith(id, 'other', 'public', 'orders');
+    });
+
+    it('gives the saved database alone, with the reason and not the text of the driver, when the databases cannot be listed', async () => {
+      spies.databases.mockRejectedValue(new Error(DRIVER_TEXT));
+
+      const res = await get(`/api/catalog/connections/${connection().id}/tree`).expect(200);
+
+      expect(res.body.data).toEqual({
+        databases: [{ name: 'db', default: true }],
+        listing: { status: 'saved_only', reason: 'discovery_failed' },
+      });
+    });
+
     it('returns one list over two connections and names the one that failed', async () => {
       const a = connection({ name: 'A' });
       const b = connection({ name: 'B' });
@@ -197,10 +220,17 @@ describe('Catalog (Integration)', () => {
       await (body ? post(url, body) : request(context.app.getHttpServer())[method](url).set(authHeader(token))).expect(404);
     });
 
-    it('is 404 DATABASE_NOT_FOUND for a database the connection does not have', async () => {
-      const res = await get(`/api/catalog/connections/${connection().id}/tree?database=nope`).expect(404);
+    it('is 404 DATABASE_NOT_FOUND on every route for a database the login cannot read', async () => {
+      const { id } = connection();
+      const answers = [
+        await get(`/api/catalog/connections/${id}/tree?database=nope`),
+        await get(tablesUrl([id], 'database=nope')),
+        await post('/api/catalog/tables/resolve', { filter: { connectionIds: [id], database: 'nope' } }),
+        await get(`/api/catalog/tables/columns?connectionId=${id}&database=nope&schema=public&table=orders`),
+      ];
 
-      expect(res.body.code).toBe('DATABASE_NOT_FOUND');
+      expect(answers.map((res) => [res.status, res.body.code])).toEqual(Array(4).fill([404, 'DATABASE_NOT_FOUND']));
+      expect(spies.columns).not.toHaveBeenCalled();
     });
 
     it.each(ROUTES.slice(1))('is 422 SOURCE_NOT_DISCOVERABLE on %s for mysql', async (_name, route) => {

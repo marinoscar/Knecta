@@ -6,7 +6,15 @@ export const CatalogDatabasesSchema = component(
   z.object({
     databases: z.array(z.object({
       name: z.string(),
-    })),
+      default: z.literal(true).optional().describe('Only on the database saved on the connection.'),
+    })).describe('In name order.'),
+    listing: z.union([
+      z.object({ status: z.literal('complete') }),
+      z.object({
+        status: z.literal('saved_only'),
+        reason: z.enum(['permission_denied', 'discovery_failed', 'timeout']),
+      }),
+    ]).describe('`saved_only`: the databases could not be listed, for the reason given, and `databases` holds the saved one alone.'),
   }),
 );
 

@@ -142,3 +142,9 @@ Phone. The selected tables in a sheet above the bottom bar.
 Phone. The New connection page in one column. The image shows it down to the database name; the rest of the form, the test result and the buttons are further down.
 
 ![16-phone-new-connection](16-phone-new-connection.png)
+
+## What was built (2026-12-25)
+
+Not a mock: the product at 900 × 790 on a throwaway server with sample data, from the sources to the finished model. The first connection has `produccion` saved, and the run reads `ventas`. A stub stood in for the AI model, so the picture shows that the flow works, not the quality of a generated model.
+
+![proof-tablet](proof-tablet.png)
