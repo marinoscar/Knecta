@@ -24,6 +24,8 @@ import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
 export const ADMIN_HUB_PATH = '/admin/settings';
+/** Tokens by person; a person's page is `/users/:userId` under it. */
+export const AI_USAGE_PATH = '/admin/settings/ai-usage';
 export const ADMIN_HUB_TITLE = 'Administration';
 export const ADMIN_HUB_SUBTITLE = 'Users, access, AI providers and platform settings.';
 
@@ -148,7 +150,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         title: 'AI usage',
         description: 'Tokens by person, feature, model and token type',
         Icon: BarChartOutlinedIcon,
-        path: '/admin/settings/ai-usage',
+        path: AI_USAGE_PATH,
         // `ai_usage:read` is what GET /api/ai-usage/summary, /users and /export enforce.
         permission: 'ai_usage:read',
       },

@@ -22,11 +22,11 @@ import { UsagePanel } from '../../components/ai-usage/UsagePanel';
 import { changeText, perCallText } from '../../components/ai-usage/UsageTiles';
 import { useUsageExport } from '../../components/ai-usage/useUsageExport';
 import { usageErrorText, useUsageSummary } from '../../components/ai-usage/useUsageSummary';
+import { AI_USAGE_PATH } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { ApiError } from '../../services/http';
 import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../../ui';
 import { formatTimeUntil } from '../../utils/timeUntil';
-import { AI_USAGE_PATH } from './AiUsagePage';
 
 export default function AiUsagePersonPage() {
   const { userId = '' } = useParams();

@@ -21,3 +21,8 @@ export function formatTokens(n: number): string {
 export function formatTokensAxis(n: number): string {
   return formatTokens(n).replace('.0', '');
 }
+
+/** Every digit, with thousands separators: "2,000,000". */
+export function formatTokensFull(n: number): string {
+  return n.toLocaleString('en-US');
+}

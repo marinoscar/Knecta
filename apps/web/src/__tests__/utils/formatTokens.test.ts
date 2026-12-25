@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatTokens, formatTokensAxis } from '../../utils/formatTokens';
+import { formatTokens, formatTokensAxis, formatTokensFull } from '../../utils/formatTokens';
 
 describe('formatTokens', () => {
   it.each([
@@ -20,5 +20,9 @@ describe('formatTokens', () => {
 
   it('leaves an empty decimal out on an axis', () => {
     expect([0, 500_000, 1_500_000, 2_000_000].map(formatTokensAxis)).toEqual(['0', '500K', '1.5M', '2M']);
+  });
+
+  it('shows every digit in full', () => {
+    expect([0, 950, 2_000_000].map(formatTokensFull)).toEqual(['0', '950', '2,000,000']);
   });
 });

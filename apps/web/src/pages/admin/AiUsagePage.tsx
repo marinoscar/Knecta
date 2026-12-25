@@ -23,15 +23,13 @@ import { useUsageExport } from '../../components/ai-usage/useUsageExport';
 import { usageErrorText, useUsageSummary } from '../../components/ai-usage/useUsageSummary';
 import { settingsCard } from '../../components/settings/registry';
 import { SettingsPage } from '../../components/settings/SettingsPage';
-import { ADMIN_SECTIONS } from '../../config/adminSections';
+import { ADMIN_SECTIONS, AI_USAGE_PATH } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getMyBudget, getUsageUsers } from '../../services/aiUsage';
 import { getUsers } from '../../services/api';
 import type { UsageSummary, UsageUserRow, UsageUsersPage } from '../../types/aiUsage';
 import { CardSkeleton, EmptyState, ErrorBanner, ListSkeleton } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
-
-export const AI_USAGE_PATH = '/admin/settings/ai-usage';
 
 /** The one row of "By person" when a person is chosen: the list route has no such filter. */
 function personRow({ person, totals }: UsageSummary): UsageUserRow[] {
