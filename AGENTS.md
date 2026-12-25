@@ -635,17 +635,17 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 ### Data Imports
 - `POST /api/data-imports/upload` - Upload CSV/Excel file
 - `GET /api/data-imports` - List imports (paginated)
-- `GET /api/data-imports/:id` - Get import by ID
+- `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its pending or running run, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
 - `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
-- `POST /api/data-imports/runs` - Create import run
+- `POST /api/data-imports/runs` - Create import run (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status
-- `POST /api/data-imports/runs/:runId/cancel` - Cancel run
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: `{ phase, tablesDone, tablesTotal, rowsDone }`, `code` when failed, e.g. `no_table_converted`)
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel run (202; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
-- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import)
+- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import; closing it does not stop the import; a second stream is 409 `IMPORT_RUN_ALREADY_EXECUTING`)
 
 ### OAuth and MCP (hosted AI clients)
 Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
