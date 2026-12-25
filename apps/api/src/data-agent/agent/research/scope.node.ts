@@ -25,6 +25,7 @@ import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/co
 import { noDataYetSentence } from '../utils/result-caveats';
 import { ResearchBudgetStopError } from './budget';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
+import { placeholderToNull } from '../utils/placeholder-text';
 import { cut } from './tools/concept-tool-format';
 import {
   STARTING_DEFINITION_MAX_CHARS,
@@ -391,7 +392,7 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
     interpretation: raw.interpretation?.trim() || ctx.question,
     concepts,
     population: raw.population ?? null,
-    timeScope: raw.timeScope ?? null,
+    timeScope: placeholderToNull(raw.timeScope),
     subQuestions,
     noData,
     assumptions,

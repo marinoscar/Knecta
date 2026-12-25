@@ -5,6 +5,7 @@ import {
   MESSAGE_TEXT_MAX_CHARS,
 } from '../conversation-context';
 import { TURN_SUMMARY_SQL_MAX_CHARS, TurnSummary } from '../turn-summary';
+import { buildSqlBuilderFollowUpSection } from '../../prompts/follow-up.prompt';
 
 function summary(n: number, sql: string[], overrides: Partial<TurnSummary> = {}): TurnSummary {
   return {
@@ -51,6 +52,44 @@ describe('buildConversationContext', () => {
     expect(ctx.text).toContain('Time window: window_2');
     expect(ctx.text).toContain('Metric definition: revenue = SUM(amount)');
     expect(ctx.text).toContain('User: question 2');
+  });
+
+  describe('a time window stored as a placeholder (#952)', () => {
+    const storedSummary = (timeWindow: string) => ({ turnSummary: summary(1, ['SELECT 1'], { timeWindow }) });
+    // Older messages without a turn summary: rebuilt from the plan, or from the lineage alone
+    const olderPlan = (timeWindow: string) => ({
+      plan: { complexity: 'simple', metrics: [], filters: [], timeWindow, grain: '', ambiguities: [], steps: [{ id: 1, datasets: ['t'] }] },
+    });
+    const olderLineage = (timeWindow: string) => ({ dataLineage: { datasets: ['t'], joins: [], timeWindow, filters: [], grain: '', rowCount: 1 } });
+    const contextOf = (metadata: unknown) =>
+      buildConversationContext([
+        { role: 'user', content: 'q', status: 'complete' },
+        { role: 'assistant', content: 'a', status: 'complete', metadata },
+      ]);
+
+    describe.each([
+      ['stored summary', storedSummary],
+      ['plan', olderPlan],
+      ['lineage', olderLineage],
+    ])('%s', (_name, metadataOf) => {
+      it.each(['null', 'NULL', ',', '/', 'None', 'n/a', ''])('%j is "none" for the next question', (text) => {
+        const ctx = contextOf(metadataOf(text));
+        expect(ctx.text).toContain('Time window: none\n');
+        expect(ctx.previousTurn!.timeWindow).toBeNull();
+        const followUp = buildSqlBuilderFollowUpSection({ followUpOf: 'previous' }, { ...ctx.previousTurn!, sql: ['SELECT 1'] });
+        expect(followUp).toContain('Previous time window: none\n');
+      });
+
+      it('a real period is kept', () => {
+        expect(contextOf(metadataOf('Q3 2025')).text).toContain('Time window: Q3 2025\n');
+      });
+    });
+
+    it('does not change the stored message', () => {
+      const metadata = storedSummary('null');
+      contextOf(metadata);
+      expect(metadata.turnSummary.timeWindow).toBe('null');
+    });
   });
 
   it('keeps at most the last 3 data turns', () => {

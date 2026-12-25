@@ -259,6 +259,19 @@ function setup(options: {
 const REVENUE_QUESTION = 'How did net revenue change from 2023 to 2024 in each region of our stores, by order date?';
 
 describe('research scope node (DA4.9)', () => {
+  it.each([
+    ['null', null],
+    [',', null],
+    ['Q3 2025', 'Q3 2025'],
+  ])('the time scope %j is %j in the brief (#952)', async (timeScope, expected) => {
+    const { node } = setup({
+      starting: ['Region', 'LineAmount'],
+      turns: [new AIMessage('ready')],
+      brief: brief({ timeScope, subQuestions: [{ id: 'sq1', text: 'Net revenue per region', purpose: 'Answer', dependsOn: [], concepts: ['LineAmount', 'Region'] }] }),
+    });
+    expect((await node({ question: 'Net revenue per region' })).brief!.timeScope).toBe(expected);
+  });
+
   it('writes a brief with three sub-questions, statuses and definitions from the read service', async () => {
     const { node, model, events } = setup({
       starting: ['Region', 'Order', 'OrderLine', 'LineAmount', 'OrderDate', 'OrderStatus'],

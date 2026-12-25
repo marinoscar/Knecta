@@ -16,6 +16,7 @@ import type {
   StepResult,
   TrackedToolCall,
 } from '../types';
+import { placeholderToNull } from '../utils/placeholder-text';
 
 /** Maximum characters kept of each executed SQL statement. */
 export const TURN_SUMMARY_SQL_MAX_CHARS = 4000;
@@ -186,14 +187,15 @@ function definitionsFor(
  * present, else one rebuilt from older metadata (`plan`, `joinPlan`,
  * `stepResults`, `dataLineage`, and the executed SQL from `toolCalls`).
  * Returns null when the message holds no data turn; the caller then uses the
- * message text only.
+ * message text only. The time window of an older message can hold a
+ * placeholder ("null", ","): it is read as none (#952).
  */
 export function turnSummaryFromMetadata(metadata: unknown, question: string): TurnSummary | null {
   if (!metadata || typeof metadata !== 'object') return null;
   const meta = metadata as Record<string, any>;
 
   const stored = meta.turnSummary;
-  if (isTurnSummary(stored)) return stored;
+  if (isTurnSummary(stored)) return { ...stored, timeWindow: placeholderToNull(stored.timeWindow) };
 
   try {
     const stepResults: StepResult[] = Array.isArray(meta.stepResults) ? meta.stepResults : [];
@@ -205,8 +207,7 @@ export function turnSummaryFromMetadata(metadata: unknown, question: string): Tu
       stepResults,
       dataLineage: meta.dataLineage && typeof meta.dataLineage === 'object' ? meta.dataLineage : null,
     });
-    if (summary) summary.derived = true;
-    return summary;
+    return summary ? { ...summary, timeWindow: placeholderToNull(summary.timeWindow), derived: true } : null;
   } catch {
     return null;
   }

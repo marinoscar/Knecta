@@ -25,6 +25,7 @@ import { buildPlannerInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
+import { placeholderToNull } from '../utils/placeholder-text';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -302,6 +303,8 @@ export function createPlannerNode(
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           const parsed = response.parsed as PlanArtifact | null | undefined;
           if (parsed && Array.isArray(parsed.steps)) {
+            // The one place a plan is accepted: a placeholder ("null", ",") is no time window (#952)
+            parsed.timeWindow = placeholderToNull(parsed.timeWindow);
             result = parsed;
           } else {
             lastFailure = 'structured output produced no plan';

@@ -21,6 +21,7 @@ import { informationNoMatchingData, informationPackIsEmpty } from '../utils/info
 import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
 import { isWriteRequest, readOnlyArtifact } from '../utils/write-request';
+import { placeholderToNull } from '../utils/placeholder-text';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -159,7 +160,7 @@ function otherDatasetNames(state: DataAgentStateType): string[] {
   return (state.ontologyDatasetNames ?? []).filter((n) => !inPack.has(n));
 }
 
-/** Normalize a structured query: arrays present, strings trimmed. */
+/** Normalize a structured query: arrays present, strings trimmed, no placeholder time window (#952). */
 export function normalizeRouterQuery(q: RouterQuery): RouterQuery {
   const list = (v: unknown): string[] =>
     Array.isArray(v) ? [...new Set(v.map((x) => String(x).trim()).filter(Boolean))] : [];
@@ -174,7 +175,7 @@ export function normalizeRouterQuery(q: RouterQuery): RouterQuery {
     reconcileSql: q.reconcileSql && q.reconcileSql.trim() ? q.reconcileSql.trim() : null,
     chart: q.chart ?? null,
     assumptions: list(q.assumptions),
-    timeWindow: q.timeWindow ?? null,
+    timeWindow: placeholderToNull(q.timeWindow),
     filters: list(q.filters),
   };
 }
@@ -214,7 +215,7 @@ export function planFromRouterQuery(
     intent: output.intent,
     metrics: [],
     dimensions: [...query.groupByColumns],
-    timeWindow: query.timeWindow ?? null,
+    timeWindow: placeholderToNull(query.timeWindow),
     filters: [...(query.filters ?? [])],
     grain: query.groupByColumns.length > 0 ? `per ${query.groupByColumns.join(', ')}` : 'total',
     ambiguities: [
