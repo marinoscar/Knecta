@@ -1134,7 +1134,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 ### Adding a New API Endpoint
 1. Create controller method with decorators for auth/RBAC
 2. Add service method with business logic
-3. Update OpenAPI annotations (tag with `@ApiTag`; see `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
+3. Update OpenAPI annotations (tag with `@ApiTag`, add a response schema; see `docs/DEVELOPMENT.md`, "Adding New API Endpoints")
 4. Add unit + integration tests
 5. Update API.md if needed
 
