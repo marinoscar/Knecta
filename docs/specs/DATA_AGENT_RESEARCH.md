@@ -83,7 +83,7 @@ flowchart TD
 | Stage | Input | Output | Model call or code | Caps |
 |---|---|---|---|---|
 | 0 Starting concepts | Question, ontology | Top entity concepts with definitions and the attributes the question matched | Code. `BusinessSearchService.search` for entities and for value types: one embedding call, no chat model | 10 entities, 3 attributes each |
-| 1 Scope | Question, conversation context, preferences, business model summary (domains with counts), starting concepts | `ResearchBrief`, stored at `metadata.research.brief`, event `research_brief` | Model: a bounded tool loop over the concept tools (section 4), then one structured call. Code afterwards: drops anything no tool returned (`brief.dropped`), sets each concept's `status`, `definition` and `source` from the read service (`deriveStatus`), synthesizes a sub-question if there is none, ends with `cannotAnswer` if no measure or entity concept has data | `maxConceptToolCalls` tool calls, 6 model turns, `maxSubQuestions` sub-questions |
+| 1 Scope | Question, conversation context, preferences, business model summary (domains with counts), starting concepts | `ResearchBrief`, stored at `metadata.research.brief`, event `research_brief` | Model: a bounded tool loop over the concept tools (section 4), then one structured call. Code afterwards: drops anything no tool returned (`brief.dropped`), sets each concept's `status`, `definition` and `source` from the read service (`deriveStatus`), synthesizes a sub-question if there is none, keeps a time scope only when the question names a period (#962), ends with `cannotAnswer` if no measure or entity concept has data | `maxConceptToolCalls` tool calls, 6 model turns, `maxSubQuestions` sub-questions |
 | 2 Locate | One sub-question, its concepts, datasets of findings it depends on | `LocatedSubQuestion`: concepts, mappings, datasets, metrics, join status, warnings; stored at `metadata.research.located[]` | Code only. `GroundingService.buildContextPackForSubQuestion` (one embedding call, no chat model) adds the datasets each concept maps to (reason `concept:<name>`) | none of its own |
 | 3 Investigate | Located sub-question, findings it depends on | Raw finding: query specs, step results, verification report, routing, caveats, `cannotAnswer` | Model: the Standard Router, SQL Builder and repair calls inside the sub-run. Code: validation, execution, verification, row cap | `maxQueries`, `maxLlmCalls`, `maxParallel`, `intermediateRowCap`, one repair per query |
 | 3a Combine | A dependent sub-question and its dependencies' results | A finding computed from earlier findings | Push down first: the sub-run's prompt receives the dependencies' SQL as CTEs. DuckDB only when a dependency was produced by DuckDB or push-down failed validation twice: one model-written statement over `finding_<id>` tables of complete rows (#345) | `intermediateRowCap`; a truncated input makes the sub-question `not_answerable` with reason `input_truncated` |
@@ -107,6 +107,7 @@ createResearchScopeNode({
   slices,       // BusinessSlicesService (summary, overview, neighbourhood, hierarchy)
   search,       // BusinessSearchService (search)
   limits: { maxConceptToolCalls, maxSubQuestions },  // from dataAgent.research, read once per run
+  timeRanges?,  // GroundingService.loadConceptTimeRanges: stored date ranges, read in code for "recent" (#962)
 }) => (input: { question, searchText?, clarificationReply?, conversationContext?, userPreferences?, clarificationRound?, chosenReading?, chosenHow?, shownOptions?, signal? }) => Promise<ResearchScopeResult>
 
 interface ResearchScopeResult {
@@ -116,6 +117,7 @@ interface ResearchScopeResult {
   clarificationQuestions?: Array<{ question: string; assumption: string; options: Array<{ label: string; interpretation: string }> }>;
   caveats: string[];                      // exploration cut at a cap, starting search failed, sub-questions cut, repeated readings
   clarificationResolved?: 'option' | 'ordinal' | 'proceed' | 'repeated'; // a clarification settled without asking again (#961)
+  periodDropped?: true;                   // code removed a period the model added (#962)
   error?: string;                         // outcome failed
   toolsUnavailable?: { code: 'tools_not_supported' | 'model_error' };  // no concept tool could run (#848)
   toolCalls: ConceptToolCallRecord[];     // names and outcomes only
@@ -157,6 +159,24 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 - **A free-text reply** matches nothing and is passed as before. The model may return alternatives, and new readings are asked once more. When every returned label was already shown in this chain of clarifications (compared without case, punctuation or "(selected)"), code does not ask: it goes on with the first returned reading, adds it to `assumptions` as "Read as: ..." and adds the caveat "Your reply did not pick one of the readings, so the first was used." (`repeated`).
 
 `clarificationResolved` is stored at `metadata.research.scope.clarificationResolved`, and the diagnostics bundle holds it at `research.clarificationResolved`. Standard mode is unchanged.
+
+#### A period only when the question names one (#962)
+
+A question that names no period is answered over all the data, and says so. Both scope prompts carry the rule (`NO_PERIOD_SCOPE_RULE`): state a period only when the question states one; for "recent", "latest" or "current" leave `timeScope` null. Code then checks the brief (`applyQuestionPeriod`; `utils/question-period.ts`, no model call).
+
+| The question | `brief.periodSource` | `brief.timeScope` and assumptions |
+|---|---|---|
+| States a period: a year, a month, a quarter, a relative period such as "last quarter" | absent | The model's, unchanged |
+| Names none. "To date" and "so far" are this case | `none` | `timeScope` is null. Code removes assumption lines that state a window and adds "No period was named, so all available data is used." |
+| Only says recent, recently, lately, latest, most recent, current, currently or now, and dates are stored | `data` | The last complete month the data covers. The assumption says so: "Latest was read as June 2026, the last complete month the data covers." (with the question's word) |
+| The same, with no usable stored date | `none` | `timeScope` is null. The assumption says that the word could not be read as a period and that all available data is used |
+
+- **What counts as stated.** The time intent of the ambiguous-date guard (`hasTimeIntent`), which also includes a time grouping ("per month", "trend"): code changes nothing then. The question, the original question and the reply of a clarification are read. A window of time named in the conversation context or a saved preference counts too, so a follow-up keeps its period. "Current month" and "last 30 days" are relative periods, counted from today.
+- **The stored dates** are those of the time fields (#854) of the datasets the measure concepts map to, else of every concept of the brief. They are read in code, never put in a scope prompt and never logged. A month that has not ended is never used. Audit columns such as `created_at` count only when no other time field has a range.
+- `periodDropped: true` is set only when code removed something. It is stored at `metadata.research.scope.periodDropped`. The diagnostics bundle holds it at `research.periodDropped`, and `brief.periodSource` at `research.periodSource`.
+- **The sub-runs.** With a `periodSource`, the investigation prompt says what was decided. With `none`: "use all the data and add no date filter". With `data`: the month, to be used as written. A pipeline sub-run gets the same lines in its conversation context. A date filter of such a run is marked `assumed` ([Periods without data](#periods-without-data-855)).
+
+A period the question states, a relative one included, is not touched: it is counted from today, never moved to match the data, and with no data for it the answer says so and names the period the data covers. Standard mode has only the prompt sentence ([DATA_AGENT.md](DATA_AGENT.md#period-coverage-855)).
 
 **When the tools cannot run (#848).** The loop uses its own client, built for function tools (`LlmService.getToolCallingModel`; `LLM-PROVIDERS.md`, "Tool-calling calls"), because newer OpenAI models refuse function tools with a reasoning effort in Chat Completions.
 
@@ -475,6 +495,8 @@ When a finding is shown in part, the prompt also has the section "Rules for a re
 
 The scope prompts hold today's date, so a sub-question's period is counted from today. Each sub-run checks the period of its queries as in Standard mode. A sub-question whose period has no data, or only a part, carries the sentence as a caveat of its finding; its status does not change, because the query ran and the result is what the data has. When every answered sub-question has nothing for its period, the report starts with "There is no data for ... The data for ... covers ...", written in code, also when the rows writer wrote the report. A result joined from other findings is judged by those findings. The run suggests no other period.
 
+All of this is for a period the question states. When it names none (`brief.periodSource` is `none` or `data`, #962), every filter is marked `assumed`. A filter with no data is then a caveat of its finding ("A query filtered on ..., a period the question did not name, and the data has nothing for it. ..."). The report does not start with "There is no data for ...", and no sub-question can be refused with `no_data_for_period`.
+
 ### Several connections (#649)
 
 A model with several connections is answered in Deep research too. The rules of [DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections) apply inside each sub-run: split by code, one validated read-only query per connection, a combine step only on the keys of a declared usable relationship, and `intermediateRowCap` for each input. There is **no split into one sub-question per connection**: a sub-question that needs two connections reads both and joins them inside its own sub-run.
@@ -515,7 +537,7 @@ The graph sends the stages' events; `executeAgent` sends `message_start`, `disco
 | clarification | the question and its options (Markdown) | `clarification_needed` | `clarificationQuestions` (`{ question, assumption, options: [{ label, interpretation }] }`), `research` |
 | failed | a sentence that no data was queried | `failed` | `error: 'research_failed'`, `research`; event `message_error` with `code: 'research_failed'` |
 
-`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `scope.toolsUnavailable` (only when the concept tools could not run, #848), `scope.clarificationResolved` (only when a clarification was settled without asking again, #961) and the budget `snapshot()`. Never result rows: they stay in graph state. Each `located[]` entry holds its `decisions` (`metadata.research.located[].decisions`, #543), absent on older messages; the diagnostics bundle shows them as `research.subQuestions[].decisions` (null when absent). The whole-question pack's decisions are in `metadata.discovery.decisions`. They change no prompt or retrieval and are not sent on research events; the owner's final `message_complete` event carries them with the stored metadata.
+`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `scope.toolsUnavailable` (only when the concept tools could not run, #848), `scope.clarificationResolved` (only when a clarification was settled without asking again, #961), `scope.periodDropped` (only when code removed a period, #962) and the budget `snapshot()`. Never result rows: they stay in graph state. Each `located[]` entry holds its `decisions` (`metadata.research.located[].decisions`, #543), absent on older messages; the diagnostics bundle shows them as `research.subQuestions[].decisions` (null when absent). The whole-question pack's decisions are in `metadata.discovery.decisions`. They change no prompt or retrieval and are not sent on research events; the owner's final `message_complete` event carries them with the stored metadata.
 
 **Follow-ups.** `turnSummary` comes from the report (`buildResearchTurnSummary`): the datasets, relationships, metrics and filters of the findings' evidence and their SQL, the primary finding first, its grain, time window and result shape, and the report's assumptions. A Standard question after a research answer keeps its context. Null when no finding ran a statement. The automatic preference capture of Standard mode (step 7) is not applied to a research run.
 
@@ -650,6 +672,7 @@ interface ResearchBrief {
   }>;
   population: string | null;                    // what is counted, with the rules that define it
   timeScope: string | null;                     // a placeholder ("null", ",") is read as null (#952; DATA_AGENT.md, section 8)
+  periodSource?: 'none' | 'data';               // set by code when the question states no period (#962)
   subQuestions: Array<{
     id: string;                                 // 'sq1', 'sq2', ... assigned by code
     text: string;                               // answerable by one query in principle
@@ -741,6 +764,7 @@ interface MessageResearchMetadata {
   scope?: {
     toolsUnavailable?: { code: 'tools_not_supported' | 'model_error' };          // the concept tools could not run (#848)
     clarificationResolved?: 'option' | 'ordinal' | 'proceed' | 'repeated';       // a clarification settled without asking again (#961)
+    periodDropped?: true;                                                        // code removed a period the model added (#962)
   };
   limits: { maxSubQuestions: number; maxQueries: number; maxLlmCalls: number; maxConceptToolCalls: number; maxDurationSeconds: number; budgetUsd: number; intermediateRowCap: number; investigation?: { mode: 'pipeline' | 'tools'; maxToolCallsPerSubQuestion: number; maxProbesPerSubQuestion: number; probeRowCap: number } };  // the values this run used
 }
@@ -1121,7 +1145,7 @@ Scope, Locate and the brief are unchanged. The loop replaces what runs **inside*
 
 `pipeline` is also the fallback. When the tool-calling model is unavailable (`toolsUnavailable`), the sub-question runs through `runSubQuestion`, the run records `investigation.fallback: 'pipeline'` with the caveat "The agent could not search again on this model; each sub-question was answered in one pass.", and the diagnostics signal `fallback_taken` has the name `investigation_pipeline`. Standard mode, MCP's default mode and the benchmark control arm never use the loop. A sub-question never asks the user: that rule is unchanged.
 
-The loop uses a tool-calling model under its own phase key, `research_investigate` (`agentConfigs.dataAgent.<provider>.phases.research_investigate`; the default reasoning effort is the provider's). The system prompt holds, stable text first and the pack last: the sub-question and its purpose, the brief's interpretation, population and time scope, today's date, the output rules of Standard mode, the results of the sub-questions it depends on, the rules below, and the starting working pack (the pack Locate built). The rules, as written in the prompt:
+The loop uses a tool-calling model under its own phase key, `research_investigate` (`agentConfigs.dataAgent.<provider>.phases.research_investigate`; the default reasoning effort is the provider's). The system prompt holds, stable text first and the pack last: the sub-question and its purpose, the brief's interpretation, population and time scope (with `periodSource`, what code decided about the period, #962), today's date, the output rules of Standard mode, the results of the sub-questions it depends on, the rules below, and the starting working pack (the pack Locate built). The rules, as written in the prompt:
 
 1. "Use only datasets, fields, metrics and joins shown to you by `retrieve` or in the starting context. If something you need is not shown, call `retrieve` with other words. Never guess a table, a column or a join."
 2. "A metric shown with a definition is used exactly as defined."
@@ -1240,7 +1264,7 @@ In this order, stopping at the first failure. Each guard follows its own `dataAg
 | 6 | Dry run | `dry_run_failed` and the reduced database error | `runValidatedQuery`, no model repair |
 | 7 | Execution with the result row cap | `execution_failed` and the reduced database error | The row cap of the sub-question (500, or `intermediateRowCap` when another depends on it) |
 | 8 | Empty-result probe | `empty_filter` and the columns | `runEmptyResultProbe` with no repair. Returned once per sub-question, as the Standard probe sends a query back once; the same finding again is accepted and stays as the check's outcome and caveat |
-| 9 | Period coverage (DA6.11, #855) | nothing | It never rejects: it records `metadata.periodCoverage` and adds its statement or caveat. A date filter with no data for the requested period (`overlap: 'none'`) is not returned as `empty_filter` by check 8, so the model is never asked to move the period |
+| 9 | Period coverage (DA6.11, #855) | nothing | It never rejects: it records `metadata.periodCoverage` and adds its statement or caveat. A date filter with no data for the requested period (`overlap: 'none'`) is not returned as `empty_filter` by check 8, so the model is never asked to move the period. When the question states no period, the filters are recorded as `assumed` (#962) |
 
 The accepted statement also gets the requirements check (what code can read from the text: "The loop as built"), and the source changes guard applies to `submit` as to a pipeline sub-run (a needed element reported broken ends the sub-question `not_answerable` with `source_changed`).
 
@@ -1254,6 +1278,13 @@ The accepted statement also gets the requirements check (what code can read from
 | `failed` | `no_tool_call`, or an error as in a pipeline sub-run |
 
 **A refusal needs a second look.** `cannotAnswer` with no `retrieve` beyond the starting pack is refused by code with `look_again_first`, once; a second identical refusal is accepted.
+
+**A refusal for a period nobody asked for (#962).** When the question states no period, `cannotAnswer` with `no_data_for_period` is refused by code with `period_not_asked`, every time. The message tells the model to remove the date filter and submit a statement over all the data. For a period the question states, the refusal is accepted as before.
+
+| A refused `cannotAnswer` | Code |
+|---|---|
+| No `retrieve` beyond the starting pack (once) | `look_again_first` |
+| `no_data_for_period`, and the question states no period | `period_not_asked` |
 
 ### Evidence and records
 
@@ -1285,6 +1316,7 @@ The accepted statement also gets the requirements check (what code can read from
 | Prompt injection through result rows | Rows are wrapped as data and the prompt says so (rule 6); the tools are read-only, take no URL or path, and every statement passes the checks in code |
 | Value exposure | Probe rows reach the model and the LLM trace under the same rule as value-index values: the ontology's access rules, traces treated as sensitive (section 9). Rows are not stored in the record or message metadata by a probe. Never in a log line or an audit row. A probe hides every output column that comes from a field matching the value index's deny patterns (`dataAgent.valueIndex.denyPatterns`), by derivation, as the dataset query test does; a column whose origin cannot be read is hidden while the statement reads a dataset with such a field |
 | A refusal given too early | `look_again_first` |
+| A refusal for a period the question does not state | `period_not_asked` |
 | A provider that cannot call tools | The `pipeline` fallback, recorded and shown as a caveat |
 
 No paid answer benchmark covers the loop: it was not run (the owner provides no LLM key). The proof is unit, graph and offline tests, then the field re-run on the deployment (DA6.17, #861): [second run](../research/data-agent-field-test-2026-12.md#12-second-run-2026-12-25-after-epic-844) (2026-12-25), which missed the target, so the default stays `pipeline`.
