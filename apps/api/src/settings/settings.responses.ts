@@ -134,6 +134,12 @@ export const SystemSettingsSchema = component(
       guards: z.object({
         conceptCoverage: z.object({
           enabled: z.boolean(),
+          lookAgain: z.object({
+            enabled: z.boolean(),
+          }),
+        }),
+        competingMeasures: z.object({
+          enabled: z.boolean(),
         }),
         ambiguousDate: z.object({
           enabled: z.boolean(),
