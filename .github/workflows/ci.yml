@@ -275,6 +275,23 @@ jobs:
         env:
           BENCHMARK_SUITE_IT: '1'
 
+      # Every long-running process over real API processes: a dropped
+      # connection, a SIGKILL and a restart, and two processes at once (#832).
+      # It empties its database, so it has its own; `prisma migrate deploy`
+      # creates it.
+      - name: Apply migrations to the long-running database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: long_running_it
+
+      - name: Run the long-running work test
+        run: npx jest --config ./test/jest.config.js -w 1 'long-running\.pg'
+        working-directory: apps/api
+        env:
+          LONG_RUNNING_IT_DATABASE: long_running_it
+          BENCHMARK_DB_NAME: knecta_benchmark_long_running
+
   # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
   # checks, the query test, proofs, the readers of a model, queries over two
   # connections (DuckDB), the Data Agent's executor and the datasets-only

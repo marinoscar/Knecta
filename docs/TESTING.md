@@ -19,8 +19,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 13. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
 14. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
 15. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-16. [Test Configuration](#test-configuration)
-17. [Best Practices](#best-practices)
+16. [Long-running Work](#long-running-work)
+17. [Test Configuration](#test-configuration)
+18. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1334,6 +1335,53 @@ DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
   npx jest --config ./test/jest.config.js driver-names.pg
 ```
+
+## Long-running Work
+
+`apps/api/test/long-running/` proves that work that takes a while does not depend on the request or the browser that started it, and that a restart leaves nothing "running" for ever (#832, epic #812). One table of processes (`processes.ts`) and the same cases over every row (`long-running.pg.integration.spec.ts`).
+
+The API processes are real (`src/main.ts`, over HTTP) on a real PostgreSQL and Neo4j. The chat model, the embeddings and the object storage are fakes (`api-process.ts`); the warehouse is a database the test creates on the same PostgreSQL. No provider is called and no token is spent. Each process has one place where the fake can hold the work in its middle.
+
+| Case | What it does | What it proves |
+|------|--------------|----------------|
+| Dropped connection | Starts the work, destroys the client socket (and the progress stream, where there is one), lets the work go on | The work runs to its normal end, and polling `GET` reports it |
+| Restart | Holds the work, sends `SIGKILL` (no shutdown code runs, no claim is released), moves the stored heartbeats 3 minutes back, starts a new process and runs its sweep | A deletion and a benchmark run are resumed and completed; all other work ends `interrupted` |
+| Start again | Starts the same work after the restart | Nothing stale refuses it |
+| Two processes | A second process starts on the same database and sweeps while the work is live | A live job is never ended by another process |
+
+| Process | After a restart | Held at |
+|---------|-----------------|---------|
+| Ontology create, rebuild, build retry | interrupted | embeddings |
+| Ontology deletion | resumed | graph deletion |
+| Ontology Doctor check-up | interrupted | first stage |
+| Value index refresh | interrupted | column statistics |
+| Semantic model generation and regeneration | interrupted | model call |
+| Bulk synonym suggestions | interrupted | model call |
+| Semantic model deletion | resumed | last step |
+| Data import | interrupted | upload of a table |
+| Data Agent answer, Standard and Deep research | interrupted | model call |
+| Benchmark run | resumed (the trial in flight is an error, `interrupted`) | model call |
+| Benchmark suite install and uninstall | interrupted | loading or dropping the data |
+| Benchmark generated semantics, component checks, public pack install | interrupted | model call, embeddings, gold SQL check |
+
+Cases that do not apply are listed as skipped tests with their reason: a deletion is not started again (it finishes and its object is gone); the benchmark runner has no two-process case (it assumes one API process, see `docs/specs/BENCHMARKS.md`, "One at a time"; several replicas are #801); semantic model validate and import, schema drift, relationship and metric recheck and the dataset query test are one request that stores no running state.
+
+```bash
+# A database of its own: the test EMPTIES it. migrate deploy creates it.
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=long_running_it npm run prisma:migrate
+LONG_RUNNING_IT_DATABASE=long_running_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  NEO4J_PASSWORD=... BENCHMARK_DB_NAME=knecta_benchmark_long_running \
+  npx jest --config ./test/jest.config.js -w 1 'long-running\.pg'
+```
+
+The PostgreSQL user must be able to create databases and roles. It takes about 3 minutes. CI runs it in "Benchmarks End to End (fake model)". The output ends with one line per process and the result of each case. The logs of every API process are in `knecta-long-running-*` in the temporary directory.
+
+A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
+
+### Browser part
+
+<!-- #832 point 2: the browser checks are described here. -->
 
 ## Test Configuration
 
