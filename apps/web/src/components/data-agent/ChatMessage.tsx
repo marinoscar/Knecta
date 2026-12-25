@@ -420,7 +420,7 @@ function MessageBody({
         )}
 
         {/* Stopped by the person while the answer was being written */}
-        {message.interrupted && (
+        {(message.interrupted || message.status === 'cancelled') && (
           <Typography
             variant="caption"
             color="text.secondary"
