@@ -1443,7 +1443,7 @@ The application is served same-origin through Nginx:
 
 - Frontend: `http://localhost:8319/`
 - API: `http://localhost:8319/api`
-- Swagger: `http://localhost:8319/api/docs`
+- API reference: `http://localhost:8319/api/docs`
 
 CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 
@@ -1458,8 +1458,25 @@ CORS is still enabled in the API (`apps/api/src/oauth/oauth-cors.ts`):
 The system setting `apiDocs.enabled` (default on) switches the API reference.
 
 - While it is on, anyone who can reach the server can read the page (`/api/docs`) and the OpenAPI document (`/api/openapi.json`, `/api/docs-yaml`) without signing in.
-- While it is off, these addresses answer 404, the same as an unknown address. A setting that cannot be read also means off.
+- While it is off, these addresses and the page's files (`/api/docs/assets/...`) answer 404, the same as an unknown address. A setting that cannot be read also means off.
 - The switch hides documentation only. No route or permission changes.
+
+### API reference page (#809)
+
+The page at `/api/docs` is Scalar API Reference. The API serves the page and its files; the browser file is vendored (see [DEVELOPMENT.md](DEVELOPMENT.md#the-api-reference-page)).
+
+- It uses no CDN, outside service, proxy, telemetry or AI feature. The browser talks to Knecta only.
+- A token entered on the page stays in the page's memory only. It is not written to browser storage and is gone after a reload.
+
+The API sends this content security policy with the page:
+
+```
+default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';
+frame-ancestors 'none'
+```
+
+Scripts come from the page's own origin only. No inline script and no `eval` is allowed. The one exception is inline styles (`style-src 'unsafe-inline'`): the vendored browser file needs them, because it adds style elements, one of them without a nonce, and style attributes.
 
 ### Environment Secrets
 
