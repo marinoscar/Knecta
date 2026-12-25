@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -7,15 +6,16 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { validate } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { VerifiedQueriesService } from './verified-queries.service';
 import {
   CreateVerifiedQueryDto,
@@ -150,10 +150,7 @@ export class VerifiedQueriesController {
     // The body is optional, so it is parsed here
     @Body() body?: unknown,
   ) {
-    const parsed = validateVerifiedQuerySchema.safeParse(body ?? {});
-    if (!parsed.success) {
-      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
-    }
-    return this.service.validate(id, queryId, userId, parsed.data.sourceKey);
+    const input = validate(body ?? {}, validateVerifiedQuerySchema);
+    return this.service.validate(id, queryId, userId, input.sourceKey);
   }
 }

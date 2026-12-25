@@ -6,7 +6,6 @@ import {
   Param,
   Query,
   Body,
-  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -21,6 +20,7 @@ import { AllowlistService } from './allowlist.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { AddEmailDto } from './dto/add-email.dto';
 import { AllowlistQueryDto } from './dto/allowlist-query.dto';
 import { ApiTag } from '../openapi/api-tags';

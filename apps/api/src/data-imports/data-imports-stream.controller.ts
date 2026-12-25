@@ -2,7 +2,6 @@ import {
   Controller,
   Post,
   Param,
-  ParseUUIDPipe,
   Res,
   Logger,
   ConflictException,
@@ -12,6 +11,7 @@ import { ApiExcludeController, ApiOperation, ApiParam, ApiResponse } from '@nest
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { DataImportsService } from './data-imports.service';
 import { DataImportStreamEvent } from './data-imports.types';
 

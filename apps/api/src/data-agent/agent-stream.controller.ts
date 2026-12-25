@@ -6,7 +6,6 @@ import {
   Logger,
   HttpCode,
   HttpStatus,
-  ParseUUIDPipe,
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
@@ -15,6 +14,7 @@ import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';

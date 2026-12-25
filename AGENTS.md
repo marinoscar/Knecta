@@ -248,6 +248,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 - **Tag:** one `@ApiTag('KEY')` from the table `apps/api/src/openapi/api-tags.ts`; a new area gets its tag and group there.
 - **Summary:** short, starting with a verb, without permissions.
 - **Request:** a Zod DTO for the body, and for a `@Query()` or `@Param()` taken as a whole object.
+- **UUID in the path:** `ParseUUIDPipe` from `apps/api/src/common/pipes/parse-uuid.pipe.ts`, never Nest's: its 400 names the parameter.
 - **Success:** a schema in the module's `*.responses.ts` with `ApiData`, `ApiBareData`, `ApiNoData`, `ApiRawJson` or `ApiDownload` (`apps/api/src/openapi/response-schema.ts`); a `204` or a redirect needs none.
 - **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
 - **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.

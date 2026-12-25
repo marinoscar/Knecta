@@ -7,12 +7,10 @@ import {
   Param,
   Query,
   Body,
-  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
   Headers,
   Res,
-  BadRequestException,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
@@ -23,12 +21,14 @@ import {
   ApiHeader,
   ApiBody,
 } from '@nestjs/swagger';
+import { validate } from 'nestjs-zod';
 
 import { SemanticModelsService } from './semantic-models.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
@@ -396,11 +396,8 @@ export class SemanticModelsController {
     // The body is optional (no body validates the stored model), so it is parsed here
     @Body() body?: unknown,
   ) {
-    const parsed = validateStoredModelSchema.safeParse(body ?? {});
-    if (!parsed.success) {
-      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
-    }
-    return this.interchange.validate(id, parsed.data);
+    const input = validate(body ?? {}, validateStoredModelSchema);
+    return this.interchange.validate(id, input);
   }
 
   @Get(':id/runs')

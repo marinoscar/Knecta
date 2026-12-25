@@ -9,7 +9,6 @@ import {
   Query,
   Req,
   BadRequestException,
-  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -53,6 +52,7 @@ import {
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiBareData, ApiNoData } from '../../openapi/response-schema';
 import { DownloadUrlSchema, StartedUploadSchema, StorageObjectPageSchema, StorageObjectSchema, UploadStatusSchema } from '../storage.responses';
+import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 
 @ApiTag('FILES')
 @Controller('storage/objects')
