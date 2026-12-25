@@ -699,6 +699,29 @@ describe('OntologiesPage', () => {
       await advance(POLL_MS * 3);
       expect(calls).toBe(3);
     });
+  
+    it('keeps the rows and shows the notice, not an error, after 3 failed polls (#814)', async () => {
+      let down = false;
+      let calls = 0;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return down ? HttpResponse.json({ message: 'down' }, { status: 500 }) : list(creating); }));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('27%')).toBeInTheDocument();
+      down = true;
+
+      for (const [n, wait] of [POLL_MS, POLL_MS * 2, POLL_MS * 4].entries()) {
+        expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+        await advance(wait);
+        await waitFor(() => expect(calls).toBe(n + 2));
+      }
+      expect((await screen.findByText('Connection lost.')).closest('[role="status"]')).toHaveTextContent('This does not stop what runs.');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('down')).not.toBeInTheDocument();
+      expect(screen.getByText('27%')).toBeInTheDocument();
+
+      down = false;
+      await advance(15_000);
+      await waitFor(() => expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument());
+    });
   });
 
   describe('Deletion (#751)', () => {

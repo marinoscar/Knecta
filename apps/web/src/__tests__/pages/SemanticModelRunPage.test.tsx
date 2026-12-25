@@ -4,12 +4,14 @@
  * and a run that saved no model shows its report with Retry (name and
  * instructions kept).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render, mockUser } from '../utils/test-utils';
+import * as runs from '../../services/semanticModelRuns';
+import { RUN_POLL_MS } from '../../components/semantic-models/runs/RunProgressView';
 import SemanticModelRunPage from '../../pages/SemanticModelRunPage';
 import { FAILED_REPORT, run } from '../../components/semantic-models/runs/__tests__/fixtures';
 
@@ -84,5 +86,60 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     serveRun(run({ status: 'cancelled', semanticModelId: null, report: null }));
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
     expect(await screen.findByText('This run was cancelled')).toBeInTheDocument();
+  });
+});
+
+describe('SemanticModelRunPage when a poll fails (#814)', () => {
+  const live = run({ status: 'executing', report: null, completedAt: null, progress: { currentStepLabel: 'Profiling Tables', percentComplete: 20 } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const gone = Object.assign(new Error('Not found'), { status: 404 });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const open = async () => {
+    const read = vi.spyOn(runs, 'getRun').mockResolvedValue(live as never);
+    render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
+    await advance(0);
+    expect(screen.getByText('Profiling Tables')).toBeInTheDocument();
+    read.mockClear();
+    return read;
+  };
+
+  it('keeps the progress, shows the notice and no error after 3 failures, and clears it', async () => {
+    const read = await open();
+    read.mockRejectedValue(new Error('down'));
+    await advance(RUN_POLL_MS);
+    await advance(RUN_POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(RUN_POLL_MS * 4);
+
+    expect(screen.getByText('Connection lost.').closest('[role="status"]')).toHaveTextContent('This does not stop the run.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/down/)).not.toBeInTheDocument();
+    expect(screen.getByText('Profiling Tables')).toBeInTheDocument();
+
+    read.mockResolvedValue(live as never);
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+  });
+
+  it('says that the run was deleted and stops asking', async () => {
+    const read = await open();
+    read.mockRejectedValue(gone);
+    await advance(RUN_POLL_MS);
+    expect(screen.getByRole('alert')).toHaveTextContent('This run was deleted while it was open here.');
+
+    await advance(60_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

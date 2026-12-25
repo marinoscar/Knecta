@@ -1335,3 +1335,79 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
   });
 });
+
+describe('OntologyDetailPage when a poll fails (#814)', () => {
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const building: Ontology = { ...mockReadyOntology, status: 'creating', build: ontologyBuild() };
+  const deleting: Ontology = { ...mockReadyOntology, status: 'deleting', build: ontologyBuild({ status: 'completed' }), deletion: ontologyDeletion() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockBusinessLayer();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const open = async (first: Ontology) => {
+    vi.mocked(getOntology).mockResolvedValue(first);
+    render(
+      <MemoryRouter>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole('heading', { name: 'Test Ontology' });
+    await advance(0);
+  };
+  const lose = async () => {
+    vi.mocked(getOntology).mockRejectedValue(Object.assign(new Error('down'), { status: 503 }));
+    await advance(POLL_MS);
+    await advance(POLL_MS * 2);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await advance(POLL_MS * 4);
+  };
+  const notice = () => screen.getByText('Connection lost.').closest('[role="status"]');
+
+  it.each([
+    ['a build', building, 'Ontology build', 'This does not stop the build.'],
+    ['a deletion', deleting, 'Ontology deletion', 'This does not stop the deletion.'],
+  ] as const)('shows the notice in the card of %s, with the time of the last update, and clears it', async (_name, first, card, sentence) => {
+    await open(first);
+    await lose();
+
+    const region = screen.getByRole('region', { name: card });
+    expect(region).toContainElement(screen.getByText('Connection lost.'));
+    expect(notice()).toHaveTextContent(sentence);
+    expect(region).toHaveTextContent(/last update at \d{2}:\d{2}:\d{2}/);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+
+    vi.mocked(getOntology).mockResolvedValue(first);
+    await advance(15_000);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    expect(region).not.toHaveTextContent('last update at');
+  });
+
+  it('shows the notice for a build that has no record', async () => {
+    await open(mockCreatingOntology);
+    await lose();
+    expect(notice()).toHaveTextContent('This does not stop the build.');
+  });
+
+  it('tells an ontology that is gone as an error and stops asking, with no notice', async () => {
+    await open(building);
+    vi.mocked(getOntology).mockRejectedValue(Object.assign(new Error('Ontology not found'), { status: 404 }));
+    await advance(POLL_MS);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Ontology not found');
+    expect(screen.queryByRole('region', { name: 'Ontology build' })).not.toBeInTheDocument();
+    const reads = vi.mocked(getOntology).mock.calls.length;
+    await advance(60_000);
+    expect(getOntology).toHaveBeenCalledTimes(reads);
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});

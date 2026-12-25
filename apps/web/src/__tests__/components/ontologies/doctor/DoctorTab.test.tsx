@@ -775,3 +775,43 @@ describe('a check-up over several connections (#648)', () => {
     expect(modelReads).toBe(0);
   });
 });
+
+describe('Doctor tab when a poll fails (#814)', () => {
+  const live = { runId: 'run-2', tier: 'quick' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'catalog', done: 1, total: 4 }, startedAt: null };
+  let status: number;
+
+  beforeEach(() => {
+    status = 200;
+    state = overview({ live });
+    server.use(
+      http.get('*/api/ontologies/:id/doctor', () => {
+        overviewReads += 1;
+        return status === 200 ? HttpResponse.json({ data: state }) : HttpResponse.json({ message: status === 404 ? 'Ontology not found' : 'down' }, { status });
+      }),
+    );
+  });
+
+  it('keeps the check-up on screen and shows the notice, not an error, then clears it', async () => {
+    renderTab();
+    await verdict();
+    status = 500;
+
+    const lost = await screen.findByText('Connection lost.');
+    expect(lost.closest('[role="status"]')).toHaveTextContent('This does not stop the check-up.');
+    expect(screen.queryByText('down')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Verdict' })).toBeInTheDocument();
+
+    status = 200;
+    await waitFor(() => expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument());
+  });
+
+  it('tells a deleted ontology as an error and stops polling', async () => {
+    renderTab();
+    await verdict();
+    status = 404;
+
+    expect(await screen.findByText('Ontology not found')).toBeInTheDocument();
+    expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
+    await expectNoMoreReads();
+  });
+});

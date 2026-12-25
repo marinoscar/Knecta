@@ -47,6 +47,8 @@ export function usePolling(fn: () => unknown, { active, intervalMs = POLL_MS }: 
   /** Raised when polling stops, so an answer that arrives later is not counted. */
   const round = useRef(0);
   const inFlight = useRef(false);
+  /** The tab showed again during a call: ask once more as soon as it settles. */
+  const due = useRef(false);
   const failures = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
 
@@ -67,7 +69,10 @@ export function usePolling(fn: () => unknown, { active, intervalMs = POLL_MS }: 
       if (worked) setState({ failing: false, lastSuccessAt: Date.now() });
       else if (failures.current === POLL_FAILING_AFTER) setState((s) => ({ ...s, failing: true }));
     }
-    planRef.current();
+    if (due.current) {
+      due.current = false;
+      void call();
+    } else planRef.current();
   }, []);
 
   /** Sets the timer of the next call, in place of the one that is set. */
@@ -86,12 +91,14 @@ export function usePolling(fn: () => unknown, { active, intervalMs = POLL_MS }: 
     failures.current = 0;
     setState({ failing: false, lastSuccessAt: Date.now() });
     const onVisibility = () => {
+      due.current = !document.hidden && inFlight.current;
       if (document.hidden) clearTimeout(timer.current);
       else void call();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       started.current = false;
+      due.current = false;
       round.current += 1;
       clearTimeout(timer.current);
       document.removeEventListener('visibilitychange', onVisibility);
