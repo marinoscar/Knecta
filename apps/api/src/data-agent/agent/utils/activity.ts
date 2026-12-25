@@ -31,6 +31,10 @@ export const ACTIVITY_KINDS = [
   'data_located',
   'combine_started',
   'corroboration_checked',
+  // Investigation loop of a sub-question (#859, section 11)
+  'retrieve_done',
+  'probe_done',
+  'submit_checked',
 ] as const;
 
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -321,6 +325,7 @@ const STEP_LABELS: Record<string, string> = {
   explainer: 'writing the answer',
   research_scope: 'scoping the research',
   research_reflect: 'reviewing the findings',
+  research_investigate: 'investigating a sub-question',
   research_combine: 'combining the findings',
   research_report: 'writing the report',
   research_outside_context: 'looking for outside context',

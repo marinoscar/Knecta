@@ -28,7 +28,9 @@ import { answerHasNoData, coverageOfSteps, periodCoverageCaveats } from '../util
 import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
-import type { ResearchStop, ResearchSubQuestion } from './types';
+import type { ResearchStop, ResearchSubQuestion, SubQuestionInvestigation } from './types';
+import type { ToolCallRecord } from './tools';
+import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { LlmTimeoutFailure } from '../utils/activity';
 import { queryDatasetFields } from '../utils/dataset-queries';
@@ -128,6 +130,12 @@ export interface SubRunResult {
    * appends them to `metadata.executedQueries`. Never logged.
    */
   executedQueries: ExecutedQuery[];
+  /** What the investigation did (#859); absent for a run in mode `pipeline`. */
+  investigation?: SubQuestionInvestigation;
+  /** The context pack the loop ended with (#859): the starting one and what `retrieve` added. */
+  pack?: ContextPack;
+  /** The tool calls of the loop in run order; those before the accepted submit are no part of the answer. In memory only. */
+  exploration?: ToolCallRecord[];
 }
 
 /** A sub-question whose rows were there when the run was stopped (#847); corroboration makes the finding `inconclusive`. */
@@ -272,12 +280,13 @@ export async function runSubQuestion(
 }
 
 /** Marks a sub-run whose model call timed out (DA5.1). */
-function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => LlmTimeoutFailure | null }, id: string): SubRunResult {
+export function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => LlmTimeoutFailure | null }, id: string): SubRunResult {
   const timedOut = typeof tracer?.timeoutFailure === 'function' ? tracer.timeoutFailure(id) : null;
   return timedOut ? { ...result, timedOut } : result;
 }
 
-function assemble(
+/** The result of a sub-run from its state; the investigation loop (#859) hands over a state of the same shape. */
+export function assemble(
   s: Partial<DataAgentStateType>,
   error: string | null,
   stoppedBy: ResearchStop | null,

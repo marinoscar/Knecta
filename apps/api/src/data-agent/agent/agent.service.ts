@@ -459,6 +459,12 @@ export class DataAgentAgentService {
             'research_scope',
             this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
           ),
+          research_investigate: await this.llmService.getToolCallingModel(
+            provider,
+            providerConfig,
+            'research_investigate',
+            this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
+          ),
         },
         phaseInfo,
         webSearchTool,
@@ -1262,6 +1268,7 @@ export class DataAgentAgentService {
   /** `metadata.research` of a run (never result rows). */
   private researchMetadata(run: ResearchRunResult, limits: ResearchLimits): MessageResearchMetadata {
     const { maxParallel: _maxParallel, ...stored } = limits;
+    const subQuestions = run.findingsRaw.flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []));
     return {
       brief: run.brief,
       located: run.located,
@@ -1273,6 +1280,7 @@ export class DataAgentAgentService {
       scopeOutcome: run.scope.outcome,
       ...(run.scope.toolsUnavailable ? { scope: { toolsUnavailable: run.scope.toolsUnavailable } } : {}),
       budget: run.budget.snapshot(),
+      ...(subQuestions.length ? { subQuestions } : {}),
     };
   }
 

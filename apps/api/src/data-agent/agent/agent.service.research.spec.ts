@@ -257,7 +257,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const scope = { ...runResult().scope, toolsUnavailable: { code: 'tools_not_supported' } };
     invoke.mockResolvedValueOnce(runResult({ scope }));
     await run('deep_research');
-    expect(researchDeps.graph.toolModels).toEqual({ research_scope: toolModel });
+    expect(researchDeps.graph.toolModels).toEqual({ research_scope: toolModel, research_investigate: toolModel });
     // The tool client has the run's output limit too (#845)
     expect(toolModelCalls.mock.calls.at(-1)![3]).toMatchObject({ maxRetries: 0, maxOutputTokens: 16000 });
     const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
@@ -267,6 +267,27 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       phase: 'research_scope',
       name: 'concept_tools_unavailable',
     });
+  });
+
+  it('stores how each sub-question was investigated, by counts and codes (#859)', async () => {
+    const investigation = { mode: 'tools', toolCalls: 4, retrieves: 1, probes: 1, submits: 2, rejected: [{ code: 'join_not_declared' }] };
+    const pipeline = { mode: 'pipeline', toolCalls: 0, retrieves: 0, probes: 0, submits: 0, rejected: [], fallback: 'pipeline' };
+    const raw = { subQuestionId: 'sq1', findingId: 'f1', outcome: 'answered' };
+    invoke.mockResolvedValueOnce(
+      runResult({ findingsRaw: [{ ...raw, investigation, exploration: [{ tool: 'probe_sql', sql: 'SELECT 1' }] }, { ...raw, subQuestionId: 'sq2', investigation: pipeline }, { ...raw, subQuestionId: 'sq3' }] }),
+    );
+    await run('deep_research');
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.research.subQuestions).toEqual([
+      { subQuestionId: 'sq1', investigation },
+      { subQuestionId: 'sq2', investigation: pipeline },
+    ]);
+    expect(metadata.diagnostics.signals).toEqual(
+      expect.arrayContaining([
+        { code: 'submit_rejected', phase: 'research_investigate' },
+        { code: 'fallback_taken', phase: 'research_investigate', name: 'investigation_pipeline' },
+      ]),
+    );
   });
 
   it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {

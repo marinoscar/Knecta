@@ -515,6 +515,8 @@ export type DataAgentPhase =
   | 'research_scope'
   /** Deep research only (DA4.11, #344): the reflection after each sub-run or batch (`research/reflect.node.ts`). */
   | 'research_reflect'
+  /** Deep research only (#859): the retrieve, probe and submit loop of a sub-question (`research/tool-sub-run.ts`). */
+  | 'research_investigate'
   /** Deep research only (DA4.14, #347): the report call and its one rewrite (`research/report.node.ts`); the explainer phase model. */
   | 'research_report'
   /** Deep research only (DA4.14, #347): the separate outside-context call, web search on (`research/report.node.ts`); the explainer phase model. */
