@@ -24,6 +24,7 @@ import type {
   VerificationReport,
 } from '../types';
 import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '../utils/result-caveats';
+import { answerHasNoData, coverageOfSteps, periodCoverageCaveats } from '../utils/period-coverage';
 import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
@@ -69,6 +70,8 @@ export interface SubRunDeps {
     userId: string;
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
+    /** The UTC date of the run (#855). */
+    today?: string;
   };
   /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
@@ -235,6 +238,7 @@ export async function runSubQuestion(
         ontologyDatasetNames: deps.run.ontologyDatasetNames,
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
+        ...(deps.run.today ? { today: deps.run.today } : {}),
       }),
     )) as DataAgentStateType;
   } catch (err) {
@@ -278,6 +282,8 @@ function assemble(
   ];
   const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null), ...metricConformanceCaveats(verificationReport?.metricConformance, stepResults)];
   for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
+  // #855: no data, or a part, for the period of the sub-question. Its status does not change
+  caveats.push(...periodCoverageCaveats(coverageOfSteps(stepResults), answerHasNoData(stepResults, s.querySpecs)));
   caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null));
   if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');
   return {

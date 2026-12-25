@@ -18,6 +18,7 @@ import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConf
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import type { MetricConformanceOutcome } from '../evidence/types';
 import { detectVerifiedQueryUsed } from '../utils/verified-query-label';
+import { answerHasNoData, coverageOfSteps, noDataSentences, noDataStatement, periodCoverageCaveats } from '../utils/period-coverage';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
 import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import {
@@ -380,11 +381,17 @@ export function createExplainerNode(
       const verificationReport = state.verificationReport;
       const joinPlan = state.joinPlan;
 
+      // Period coverage (#855): that the data has nothing for the period is said in code, first
+      const coverage = coverageOfSteps(stepResults);
+      const noDataText = noDataStatement(coverage);
+      const noData = noDataText ? noDataSentences(coverage) : [];
+
       // What was changed or not checked (repair, verification status, truncation)
       const resultCaveats = [
         ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
         // Join check on the declaration alone (DA4.3): the statement could not be analysed
         ...joinCheckCaveats(joinPlan),
+        ...periodCoverageCaveats(coverage, answerHasNoData(stepResults, state.querySpecs)).filter((c) => !noData.includes(c)),
         ...conceptCoverageCaveats(state.conceptCoverage),
         // Business layer failures (BO.13): the layer could not be read or was trimmed
         ...businessTermsCaveats(state.contextPack?.warnings),
@@ -398,34 +405,25 @@ export function createExplainerNode(
           )
         : [];
 
-      const prompt = definitionsUsed.length > 0
-        ? buildExplainerPrompt(
-            state.userQuestion,
-            answeringPlan(plan),
-            answeringSteps(stepResults),
-            verificationReport,
-            state.conversationContext,
-            state.userPreferences,
-            webSearchTool !== null,
-            resultCaveats,
-            definitionsUsed,
-          )
-        : buildExplainerPrompt(
-            state.userQuestion,
-            answeringPlan(plan),
-            answeringSteps(stepResults),
-            verificationReport,
-            state.conversationContext,
-            state.userPreferences,
-            webSearchTool !== null,
-            resultCaveats,
-          );
+      const prompt = buildExplainerPrompt(
+        state.userQuestion,
+        answeringPlan(plan),
+        answeringSteps(stepResults),
+        verificationReport,
+        state.conversationContext,
+        state.userPreferences,
+        webSearchTool !== null,
+        resultCaveats,
+        definitionsUsed,
+        noDataText ?? undefined,
+      );
 
       // Get narrative from LLM
       const messages = [
         new SystemMessage(prompt),
         new HumanMessage('Provide the answer.'),
       ];
+      if (noDataText) emit({ type: 'message_chunk', content: `${noDataText}\n\n` });
       const streamed = await writeNarrative('narrative', messages);
       let narrative = streamed.narrative;
       let nodeTokens = streamed.tokens;
@@ -465,7 +463,7 @@ export function createExplainerNode(
       });
 
       // Build caveats
-      const caveats: string[] = [...resultCaveats, ...buildAnswerCheckCaveats(answerCheck), ...cutCaveats];
+      const caveats: string[] = [...noData, ...resultCaveats, ...buildAnswerCheckCaveats(answerCheck), ...cutCaveats];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }
@@ -529,8 +527,9 @@ export function createExplainerNode(
 
       // Failed twice: the answer is the rows themselves, followed by the caveats
       if (answerCheck?.outcome === 'fallback') {
-        narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats);
+        narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats.filter((c) => !noData.includes(c)));
       }
+      if (noDataText) narrative = `${noDataText}\n\n${narrative}`;
 
       const explainerOutput: ExplainerOutput = {
         narrative,

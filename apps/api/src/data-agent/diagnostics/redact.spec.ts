@@ -350,3 +350,55 @@ describe('redactBundle: a run over connections of two engines (#649)', () => {
     expect(typeof redactBundle(full, { sensitiveValues: [] }).steps.find((s) => s.stepId === step.stepId)!.sql.executed).toBe('string');
   });
 });
+
+describe('period coverage (#855)', () => {
+  const SENTENCE = 'There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31.';
+  const coverage = {
+    overlap: 'none',
+    filters: [{ dataset: 'orders', field: 'order_date', requested: { from: '2026-07-01', to: '2026-09-30' }, covered: { min: '2023-01-02', max: '2026-05-31' }, overlap: 'none' }],
+  };
+  const withPeriod = () => {
+    const meta = standardMetadata();
+    meta.periodCoverage = coverage;
+    meta.caveats = [SENTENCE];
+    meta.stepResults[0].periodCoverage = coverage;
+    meta.stepResults[0].emptyResultProbe = {
+      ...meta.stepResults[0].emptyResultProbe,
+      ranges: [{ column: 'order_date', min: '2023-01-02', max: '2026-05-31' }],
+      reason: 'order_date holds dates from 2023-01-02 to 2026-05-31',
+    };
+    const input = inputFor(meta);
+    return { ...input, message: { ...input.message, content: `${SENTENCE}\n\nNothing else.` } };
+  };
+
+  it('the full level has the overlap and the dates', () => {
+    const bundle = buildBundle(withPeriod());
+    expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+    expect(bundle.checks.guards.periodCoverage).toEqual({
+      overlap: 'none',
+      reason: null,
+      filters: [
+        {
+          dataset: 'orders',
+          field: 'order_date',
+          subQuestionId: null,
+          overlap: 'none',
+          reason: null,
+          requested: '2026-07-01 to 2026-09-30',
+          covered: '2023-01-02 to 2026-05-31',
+        },
+      ],
+    });
+    expect(renderBundleMarkdown(bundle)).toContain('data covers: 2023-01-02 to 2026-05-31');
+  });
+
+  // The dates themselves are not among the known values: the redaction must not depend on it
+  it('the shareable level keeps the overlap and holds no date of the data', () => {
+    const bundle = share(withPeriod());
+    expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+    expect(bundle.checks.guards.periodCoverage).toMatchObject({ overlap: 'none', filters: [{ dataset: 'orders', field: 'order_date', overlap: 'none' }] });
+    expect(isRedacted(bundle.checks.guards.periodCoverage!.filters[0].requested)).toBe(true);
+    expect(isRedacted(bundle.checks.guards.periodCoverage!.filters[0].covered)).toBe(true);
+    assertNoneOf(bundle, ['2023-01-02', '2026-05-31', '2026-07-01', '2026-09-30']);
+  });
+});

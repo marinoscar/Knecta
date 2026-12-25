@@ -992,7 +992,16 @@ export class DataAgentService {
     if (joinPlan !== undefined) safeMetadata.joinPlan = joinPlan;
     // #649: the rows read from one connection to be joined are not the answer; only the joined result is shared
     if (raw.stepResults !== undefined) {
-      safeMetadata.stepResults = Array.isArray(raw.stepResults) ? raw.stepResults.filter((r: any) => r?.partOf === undefined) : raw.stepResults;
+      safeMetadata.stepResults = Array.isArray(raw.stepResults)
+        ? raw.stepResults
+            .filter((r: any) => r?.partOf === undefined)
+            // #855: the dates a dataset covers are shared only where the answer and its caveats state them
+            .map((r: any) => {
+              if (!r?.periodCoverage) return r;
+              const { periodCoverage: _coverage, ...kept } = r;
+              return kept;
+            })
+        : raw.stepResults;
     }
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;

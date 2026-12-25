@@ -95,6 +95,8 @@ export interface ResearchReportInput {
   caveats?: string[];
   /** Start of the run (ms), for `totals.durationMs`. */
   startedAt?: number;
+  /** The sentence that says the data has nothing for the period (#855): code writes it first. */
+  noDataText?: string;
   /** Units of result columns by name, when known. */
   columnUnits?: Record<string, ColumnUnit>;
 }
@@ -458,6 +460,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         detail: `No part of the question could be answered: ${unanswered.length} item(s) are listed under "${REPORT_HEADINGS.unanswered}".`,
       };
       const answer = [
+        ...(input.noDataText ? [input.noDataText] : []),
         ...(stopLine ? [`> ${stopLine}`] : []),
         'The evidence so far does not answer the question.',
         unansweredSection(unanswered),
@@ -497,6 +500,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       caveats,
       definitions,
       stoppedLine: stopLine,
+      ...(input.noDataText ? { noDataText: input.noDataText } : {}),
     };
     const ignoreText = [
       input.question,
@@ -521,8 +525,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       new HumanMessage('Write the report.'),
     ];
 
-    // The stopped-by line comes first, written by code
-    const head = stopLine ? `> ${stopLine}\n\n` : '';
+    // Written by code, first: that there is no data for the period (#855), then the stopped-by line
+    const head = `${input.noDataText ? `${input.noDataText}\n\n` : ''}${stopLine ? `> ${stopLine}\n\n` : ''}`;
     if (head) emit({ type: 'message_chunk', content: head });
 
     let modelText: string | null = null;
