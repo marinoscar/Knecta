@@ -17,7 +17,7 @@ There are two tiers:
 
 ## 2. Pipeline
 
-A run lives in the API process that started it and runs in the background, in these stages:
+A run lives in the API process that started it and runs in the background, in these stages. Each stage is one step of the run's [progress](#progress), with the stage name as its key:
 
 | Stage | Layer | Does |
 |-------|-------|------|
@@ -32,7 +32,18 @@ A run lives in the API process that started it and runs in the background, in th
 | `dry_running_verified_queries` | `verified_queries` | Full only: dry-runs the active verified queries |
 | `saving` | | Quick only: takes over the results of the last full examination. Folds, fingerprints, judges and stores |
 
-`progress` is `{ stage, done, total }`. `done` counts finished stages of `total` (7, or 10 for a full examination). In the three full-only stages it counts the elements of that stage, and is 0 of 0 until their number is known.
+### Progress
+
+A run is a job of the background job module (`apps/api/src/common/jobs`). `ontology_doctor_runs.progress` holds `{ steps }`, and the run routes answer the view every job has (`JobProgressView`): `kind` (`check_up_quick` or `check_up_full`), `status`, `percent`, `stepIndex` (1-based), `stepCount`, `steps`, `startedAt`, `finishedAt`, `updatedAt`, `startedBy` (null unless a person started it), `errorCode`, `canCancel` (true while live; cancelling still needs `ontologies:write`) and `canRetry` (always false: start a new check-up).
+
+| Tier | Steps, in order | Steps that count items (`done` of `total`) |
+|------|-----------------|--------------------------------------------|
+| Quick (7) | `loading`, `catalog`, `warehouse`, `semantic_model`, `business_ontology`, `verified_queries`, `saving` | None |
+| Full (10) | `loading`, `catalog`, `warehouse`, `semantic_model`, `business_ontology`, `verified_queries`, `proving_relationships`, `dry_running_metrics`, `dry_running_verified_queries`, `saving` | `proving_relationships` (keys of query datasets, then relationships, as one count), `dry_running_metrics`, `dry_running_verified_queries` |
+
+A step has `key`, `state` (`waiting`, `running`, `done`, `failed` or `skipped`), `done`, `total` (both null until counted, and for a step that counts nothing) and `errorCode`. A step a tier does not run is absent. Progress is written at most once a second.
+
+A finished run keeps its steps. A completed run has every step finished; in a failed one the step it failed in is `failed` with the run's error code; a cancelled one keeps the counts it reached, its unfinished steps `waiting`. `progress` is null for a run recorded before runs kept their steps. The export does not carry progress.
 
 **Several connections.** A model can have several sources ([Dataset source](SEMANTIC-MODELS.md#dataset-source-639)). Each source is read, proved and dry-run on its own connection, a source that covers several databases database by database (`catalog-parts.ts`). A dataset is looked up in its own source only. A source that is down gives `connection_unavailable` with the subject `source:<key>` and stops its own checks only; being `inconclusive`, it leaves the verdict `needs_attention` at best. A dataset whose source the model does not tell is not read: its table is `table_unreadable` with the reason `source_unresolved`. A model with one connection and one database is checked as before, and its findings name no source.
 
@@ -378,11 +389,12 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 `queued` -> `running` -> `completed`, `failed` or `cancelled`. Every status change is conditional on the run still being live, and the findings are written in the transaction that completes the run, so a run that ends otherwise has no findings.
 
 - **One run at a time.** A partial unique index allows one `queued` or `running` run per ontology across all API processes; a second start is 409 `DOCTOR_RUNNING`. A start is also refused while the ontology is `creating` (409 `ONTOLOGY_BUILDING`) or `deleting` (409 `ONTOLOGY_DELETING`). The deletion of an ontology cancels its live run and waits for it.
-- **Cancel.** The request is recorded on the run and aborts it at once when this process holds it; another process reads it between two stages, and between two elements of a full examination. The run ends `cancelled`.
+- **Cancel.** The request is recorded on the run (`cancel_requested_at`) and aborts it at once when this process holds it. Any other process that holds it reads the request with its next progress write, or with its next sign of life at most 20 seconds later. The run ends `cancelled`.
 - **Time limit.** Past the `timeoutSeconds` of its tier the run ends `failed` with `timeout`. The warehouse checks of a full examination stop before that (section 2), and so do the zero-row runs of query datasets ([Query datasets](#query-datasets)).
 - **Error codes** of a failed run: `timeout`, `interrupted`, `model_unreadable` (the stored model has no dataset list), `internal_error`.
-- **Shutdown and start-up.** Stopping the API ends its runs as `interrupted`; at start-up every run still `queued` or `running` is marked `failed` with `interrupted`.
-- **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
+- **Claim and sign of life.** The process that runs a check-up holds its row by a token (`claim_token`) and renews `heartbeat_at` every 20 seconds, as well as with each progress write. Every status write is conditional on the token, so a run that was ended elsewhere writes nothing more.
+- **Shutdown.** On SIGTERM or SIGINT the API ends its live runs at once as `failed` with `interrupted`: nobody resumes a check-up, and a live row would block the next one.
+- **Abandoned runs.** Every API process looks, at start-up and every 30 seconds, for `queued` or `running` runs with no sign of life for 2 minutes and ends them as `failed` with `interrupted`; a run with a recent one is left alone. A new start does the same first for the ontology. A run without any sign of life (started by an earlier version) is ended when it is more than 5 minutes past its time limit.
 - **Retention.** After a completed run, the newest `runsPerOntology` completed runs are kept, and separately as many `failed` and `cancelled` runs, so failures never push a report out. The latest completed full examination is always kept.
 
 ### 11.1 Scheduled check-ups
@@ -416,7 +428,7 @@ A request is dropped, not queued, when the Doctor or the ontology's `onChangeEna
 
 A rebuild normally follows an edit, and the check-up after the edit has reported the ontology as out of date, so that check-up does not hold the rebuild back. When a run is still live as the rebuild ends, it may have read the ontology before the rebuild: if this API process holds the run, the request waits for its end and is then tried once more. Several rebuilds that wait for the same run are one request.
 
-A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 11.
+A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not sweep for abandoned runs (section 11).
 
 ### 11.3 Email on a new breaking finding
 
@@ -450,7 +462,7 @@ The email channel of this version (`notifications/channels/email.channel.ts`) is
 
 | Table | Holds |
 |-------|-------|
-| `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it, times |
+| `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress (the steps, kept when the run ends), error code, model version and hash, who started it, times, claim token, last sign of life, cancel request |
 | `ontology_doctor_findings` | The findings of completed runs |
 | `ontology_doctor_acknowledgements` | One row per ontology and fingerprint: end time, who acknowledged it and when |
 | `ontology_doctor_schedules` | The four switches of an ontology, who changed them and when; no row until they are changed |
@@ -544,7 +556,7 @@ The `cause` of a subject is not exported; the `fingerprint` reflects it. A new f
 - A model change made within 5 minutes after a triggered check-up, or while a check-up runs, is not checked until the next check-up. The same holds for a second rebuild within 5 minutes, and for a rebuild that ends while another API process runs a check-up of the ontology.
 - The limit of 2 scheduled runs is per API process. A long full examination holds one of the two places, and other check-ups that are due wait for it.
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
-- The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
+- A run whose process was killed stays live for up to about 2.5 minutes, and a second start is 409 `DOCTOR_RUNNING` until its sign of life is 2 minutes old.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
 - The full examination does not clear the notes of the quick checks: with a verified query whose SQL the parser cannot read, the layer stays `inconclusive` although the dry run passed.
 - A metric with a stored failed check and a failing dry run has two findings.
@@ -652,7 +664,7 @@ Otherwise the page says that it is not confirmed as treated, and which check-up 
 | State | What the tab shows |
 |---|---|
 | Never run | "No check-up yet", with **Run check-up** for `ontologies:write` |
-| Running | A progress card: stage, done of total (a moving bar when unknown), **Cancel** for `ontologies:write`. Run and action buttons wait. The diagnosis of an earlier run stays below |
+| Running | The [progress card](#full-examination-on-the-tab) of long-running work: the named steps, the percentage and **Stop the check-up** for `ontologies:write`. Run and action buttons wait. The diagnosis of an earlier run stays below |
 | Newest run failed | An error banner with the reason and code, and **Run again**; the diagnosis of the run before it stays below |
 | Doctor switched off | A notice; no run buttons. The last diagnosis, if there is one, stays readable |
 | Load error | An error banner with a retry |
@@ -686,7 +698,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 **Treatments.** A finding whose code only a full examination tests (the codes of the full examination, `doctorFeatures.ts`) offers **Run full examination** where others offer **Run check-up**. On its page the steps say a full examination confirms the treatment.
 
-**Progress.** The card reads "The full examination is running". It shows the stage and a count: relationships, metrics or verified queries in the three warehouse stages, stages otherwise ("12 of 40 relationships"). The bar moves without a value while the total is unknown. **Cancel** is there for `ontologies:write`.
+**Progress.** Both tiers use the step card (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"), titled "Examining this ontology" (full) or "Checking this ontology" (quick). It shows "Started by <name> at <time>" or "Scheduled", the elapsed time, the percentage, the steps of the tier with their counts ("86 of 200"), and a footer. **Stop the check-up**, for `ontologies:write`, asks for confirmation. While a check-up runs, the Doctor tab carries a running mark and the ontology page header shows its compact status; the ontologies list does not, because a check-up does not take an ontology out of use.
 
 **Carried findings.** A finding copied from a full examination (section 8) has "Found by the full examination on <day>." on its card and on its page. The day is in the reader's time zone, with the year when it is not the current one.
 

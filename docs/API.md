@@ -3737,7 +3737,8 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "startedBy": { "id": "uuid", "name": "Lucia Herrera" },
   "createdAt": "2026-12-22T06:00:00.000Z", "startedAt": "2026-12-22T06:00:00.000Z",
   "finishedAt": "2026-12-22T06:00:04.000Z", "durationMs": 4000,
-  "affectedConcepts": 1
+  "affectedConcepts": 1,
+  "progress": null
 }
 ```
 `status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination, with a count when that examination had found failures that were not tested again, or `stored_checks_not_run:12` for relationships and metrics that were never checked, which does not change the verdict). `startedBy` is `{ "id": null, "name": "Schedule" }` for a scheduled run, and `null` for another automatic run or when the person was deleted.
@@ -3745,7 +3746,7 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
 
-**Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known. `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
+**Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `latest` and `live` carry [`progress`](#progress-of-a-check-up). `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
 
 #### GET /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:read`
@@ -3780,15 +3781,43 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
 
-**Response (200):** `{ items, total, page, pageSize }`, run summaries, newest first. 404 ontology not found.
+**Response (200):** `{ items, total, page, pageSize }`, run summaries with [`progress`](#progress-of-a-check-up), newest first. 404 ontology not found.
 
 #### GET /ontologies/{id}/doctor/runs/{runId}
-**Permission:** `ontologies:read`. The run summary plus `progress` (`null` once ended). 404 run not found.
+**Permission:** `ontologies:read`. The run summary with [`progress`](#progress-of-a-check-up). 404 run not found.
+
+##### Progress of a check-up
+
+`progress` of the three routes above is the step view of a background job, for a live and for an ended run. It is `null` for a run recorded before runs kept their steps. A full examination that is running (some steps left out here):
+
+```json
+"progress": {
+  "kind": "check_up_full",
+  "status": "running",
+  "percent": 45,
+  "stepIndex": 7,
+  "stepCount": 10,
+  "steps": [
+    { "key": "verified_queries", "state": "done", "done": null, "total": null, "errorCode": null },
+    { "key": "proving_relationships", "state": "running", "done": 86, "total": 200, "errorCode": null },
+    { "key": "dry_running_metrics", "state": "waiting", "done": null, "total": null, "errorCode": null }
+  ],
+  "startedAt": "2026-12-22T06:00:00.000Z",
+  "finishedAt": null,
+  "updatedAt": "2026-12-22T06:01:12.000Z",
+  "startedBy": { "id": "uuid", "name": "Lucia Herrera" },
+  "errorCode": null,
+  "canCancel": true,
+  "canRetry": false
+}
+```
+
+`kind` is `check_up_quick` (7 steps) or `check_up_full` (10). Only `proving_relationships`, `dry_running_metrics` and `dry_running_verified_queries` count items. A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. `startedBy` here is `null` unless a person started the run. `canCancel` is true while the run is live (cancelling needs `ontologies:write`); `canRetry` is always false. Step keys and rules: [specification](specs/ONTOLOGY-DOCTOR.md#progress).
 
 #### POST /ontologies/{id}/doctor/runs/{runId}/cancel
 **Permission:** `ontologies:write`
 
-**Response (202):** `{ "runId": "uuid", "status": "cancelling" }`. The run ends `cancelled` and keeps no findings.
+**Response (202):** `{ "runId": "uuid", "status": "cancelling" }`. The run ends `cancelled` and keeps no findings. Any API process can take the request; the one running the check-up reads it within 20 seconds at most.
 
 **Error Cases:** 404 run not found, 409 `DOCTOR_NOT_LIVE`.
 

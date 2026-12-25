@@ -62,7 +62,11 @@ When a column of a table cannot be carried into a query over several connections
   <img src="../ux/screenshots/web-ontology-doctor-query-dataset-input-type-desktop-dark.png" alt="Finding for a column type that cannot be carried into a query over several connections, with what to do" width="80%">
 </p>
 
-A check-up runs in the background. You can leave the page, or **Cancel** it. One runs at a time for each ontology.
+A check-up runs in the background: you can leave or close the page and come back to it. One runs at a time for each ontology.
+
+While it runs, the tab shows its steps: which are done, which one is running and which wait, with a percentage, the time elapsed and who started it (or "Scheduled"). A full examination also counts the relationships, metrics and verified queries it has tested ("86 of 200"). The top of the ontology page shows that a check-up is running when you are on another tab.
+
+**Stop the check-up** asks you to confirm, and the check-up stops within a few seconds in most cases. A stopped check-up has no findings; the earlier diagnosis stays. If Knecta restarts while a check-up runs, it ends as interrupted and is not resumed: run it again.
 
 The **Semantic model** card of a quick check-up may say that some relationships and metrics have never been checked. That does not change the verdict; a full examination tests them.
 
