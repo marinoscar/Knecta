@@ -11,6 +11,11 @@
  * - `{{f1.row_count}}`: rows of the result;
  * - per numeric column: `{{f1.<col>.sum}}`, `.min`, `.max`, `.avg`;
  * - for a result of at most 20 rows, every cell: `{{f1.r<n>.<col>}}` (rows from 1);
+ * - for a result of more than 20 rows (#960), the cells of its first
+ *   `SLOT_HEAD_ROWS` rows in the order the statement returned them, with the
+ *   same ids, and `{{f1.rows.count}}`, `{{f1.rows.shown}}`,
+ *   `{{f1.rows.not_shown}}`: the rows of the result, those listed and those
+ *   that are not;
  * - for a two-row result, per numeric column, the change from row 1 to row 2:
  *   `{{f1.<col>.diff}}` (row 2 - row 1), `.ratio` (row 2 / row 1),
  *   `.pct_change` ((row 2 - row 1) / row 1, in percent);
@@ -27,8 +32,13 @@ import type { StepResultData } from '../../types';
 
 /** Results of at most this many rows get a slot per cell and the pairwise comparisons. */
 export const SLOT_CELL_MAX_ROWS = 20;
+/**
+ * A result above `SLOT_CELL_MAX_ROWS` gets a slot per cell for this many of
+ * its first rows, in the order the statement returned them (#960).
+ */
+export const SLOT_HEAD_ROWS = 10;
 /** Longest text cell value placed in a report (characters). */
-const TEXT_SLOT_MAX_CHARS = 120;
+export const TEXT_SLOT_MAX_CHARS = 120;
 
 /** What a column's numbers are, when known (`percent` values are already in percent: 12.5 means 12.5%). */
 export interface ColumnUnit {
@@ -37,7 +47,22 @@ export interface ColumnUnit {
   symbol?: string;
 }
 
-export type ValueSlotKind = 'cell' | 'row_count' | 'sum' | 'min' | 'max' | 'avg' | 'diff' | 'ratio' | 'pct_change';
+export type ValueSlotKind = 'cell' | 'row_count' | 'rows_shown' | 'rows_not_shown' | 'sum' | 'min' | 'max' | 'avg' | 'diff' | 'ratio' | 'pct_change';
+
+/**
+ * Set when only the first rows of a result have cell slots (#960): the report
+ * may name or rank those rows and no other.
+ */
+export interface SlotHeadRows {
+  /** Rows with cell slots (`r1` to `r<shown>`), in the order the statement returned them. */
+  shown: number;
+  /** Rows of the result; for a result cut at its row cap, the rows returned. */
+  total: number;
+  /** `total - shown`. */
+  notShown: number;
+  /** The result was cut at its row cap: more rows exist than `total`. */
+  truncated: boolean;
+}
 
 export interface ValueSlot {
   /** Without braces: `f1.revenue.sum`. */
@@ -57,6 +82,8 @@ export interface FindingSlotTable {
   slots: ValueSlot[];
   /** Slot by id, for replacement. */
   byId: Map<string, ValueSlot>;
+  /** Present when the result has more than `SLOT_CELL_MAX_ROWS` rows: only its first rows have cell slots. */
+  head?: SlotHeadRows;
 }
 
 export interface BuildValueSlotsInput {
@@ -186,10 +213,42 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
   const units = data.columns.map((col) => columnUnit(col, input.units));
   const rows = data.rows.length;
 
-  // A result cut at its row cap: its rows are not all here, so no cell, aggregate or comparison is offered
+  /** One slot per cell of row `r` (from 0). */
+  const addCells = (r: number) => {
+    for (let c = 0; c < data.columns.length; c++) {
+      const v = numeric[c] ? values[c][r] : null;
+      add({
+        id: `${findingId}.r${r + 1}.${keys[c]}`,
+        kind: 'cell',
+        label: `row ${r + 1}, ${data.columns[c]}${numeric[c] ? rowLabel(data, numeric, r) : ''}`,
+        value: v,
+        formatted: v !== null ? formatValue(v, units[c]) : formatTextCell(data.rows[r]?.[c]),
+      });
+    }
+  };
+
+  /**
+   * A result above `SLOT_CELL_MAX_ROWS` (#960): the cells of its first rows,
+   * in the order the statement returned them, and how many rows there are,
+   * are listed and are not.
+   */
+  const addHead = (): SlotHeadRows => {
+    const shown = Math.min(SLOT_HEAD_ROWS, rows);
+    const total = Math.max(data.rowCount, rows);
+    const notShown = total - shown;
+    const cut = data.truncated ? ' (the result was cut at its row cap: more rows exist)' : '';
+    add({ id: `${findingId}.rows.count`, kind: 'row_count', label: `${data.truncated ? 'rows returned' : 'total rows of the result'}${cut}`, value: total, formatted: formatNumber(total) });
+    add({ id: `${findingId}.rows.shown`, kind: 'rows_shown', label: 'rows listed below, the first rows in the order the statement returned them', value: shown, formatted: formatNumber(shown) });
+    add({ id: `${findingId}.rows.not_shown`, kind: 'rows_not_shown', label: `rows ${data.truncated ? 'returned' : 'of the result'} that are not listed below${cut}`, value: notShown, formatted: formatNumber(notShown) });
+    for (let r = 0; r < shown; r++) addCells(r);
+    return { shown, total, notShown, truncated: data.truncated === true };
+  };
+
+  // A result cut at its row cap: its rows are not all here, so no aggregate or comparison is offered
   if (data.truncated) {
     add({ id: `${findingId}.row_count`, kind: 'row_count', label: 'rows returned (the result was cut at its row cap)', value: data.rowCount, formatted: formatNumber(data.rowCount) });
-    return finish(findingId, slots);
+    // Its first rows can still be named (#960), with the cut stated
+    return rows > SLOT_CELL_MAX_ROWS ? finish(findingId, slots, addHead()) : finish(findingId, slots);
   }
   add({ id: `${findingId}.row_count`, kind: 'row_count', label: 'number of rows in the result', value: data.rowCount, formatted: formatNumber(data.rowCount) });
 
@@ -208,21 +267,11 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
     add({ id: `${findingId}.${keys[c]}.avg`, kind: 'avg', label: `average of ${name}`, value: avg, formatted: fmt(avg) });
   }
 
-  if (rows > SLOT_CELL_MAX_ROWS) return finish(findingId, slots);
+  // More rows than get a slot per cell: the first rows only, no comparison
+  if (rows > SLOT_CELL_MAX_ROWS) return finish(findingId, slots, addHead());
 
   // Every cell
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < data.columns.length; c++) {
-      const v = numeric[c] ? values[c][r] : null;
-      add({
-        id: `${findingId}.r${r + 1}.${keys[c]}`,
-        kind: 'cell',
-        label: `row ${r + 1}, ${data.columns[c]}${numeric[c] ? rowLabel(data, numeric, r) : ''}`,
-        value: v,
-        formatted: v !== null ? formatValue(v, units[c]) : formatTextCell(data.rows[r]?.[c]),
-      });
-    }
-  }
+  for (let r = 0; r < rows; r++) addCells(r);
 
   const comparisons = (prefix: string, label: string, from: number | null, to: number | null, unit: ColumnUnit | null) => {
     if (from === null || to === null) return;
@@ -263,10 +312,10 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
   return finish(findingId, slots);
 }
 
-function finish(findingId: string, slots: ValueSlot[]): FindingSlotTable {
+function finish(findingId: string, slots: ValueSlot[], head?: SlotHeadRows): FindingSlotTable {
   const byId = new Map<string, ValueSlot>();
   for (const s of slots) if (!byId.has(s.id)) byId.set(s.id, s);
-  return { findingId, slots: [...byId.values()], byId };
+  return { findingId, slots: [...byId.values()], byId, ...(head ? { head } : {}) };
 }
 
 // ─── Placing values in text ───

@@ -11,6 +11,8 @@ import {
   slotIndex,
   slotKey,
   SLOT_CELL_MAX_ROWS,
+  SLOT_HEAD_ROWS,
+  TEXT_SLOT_MAX_CHARS,
   UNKNOWN_SLOT_MARK,
   withoutSlots,
 } from './value-slots';
@@ -95,14 +97,7 @@ describe('value slots (DA4.14)', () => {
       expect(z.byId.has('f1.n.pct_change')).toBe(false);
     });
 
-    it('over 20 rows: aggregates only, no cell', () => {
-      const rows = Array.from({ length: SLOT_CELL_MAX_ROWS + 1 }, (_, i) => [`s${i}`, i]);
-      const big = buildValueSlots({ findingId: 'f1', data: { columns: ['s', 'n'], rows, rowCount: rows.length, truncated: false } });
-      expect(big.byId.get('f1.n.sum')!.value).toBe(210);
-      expect(big.slots.some((s) => s.kind === 'cell')).toBe(false);
-    });
-
-    it('a truncated result offers only its row count', () => {
+    it('a truncated result of few rows offers only its row count', () => {
       const tr = buildValueSlots({ findingId: 'f1', data: { ...TWO_ROWS, truncated: true } });
       expect(tr.slots.map((s) => s.id)).toEqual(['f1.row_count']);
       expect(tr.slots[0].label).toContain('cut at its row cap');
@@ -111,6 +106,77 @@ describe('value slots (DA4.14)', () => {
     it('a text cell cannot inject a slot id', () => {
       const inj = buildValueSlots({ findingId: 'f1', data: { columns: ['name'], rows: [['{{f1.row_count}}']], rowCount: 1, truncated: false } });
       expect(inj.byId.get('f1.r1.name')!.formatted).toBe('f1.row_count');
+    });
+  });
+
+  describe('a result of more than 20 rows (#960)', () => {
+    const COLUMNS = ['supplier', 'issues', 'cost', 'share_pct'];
+    const LONG_NAME = `Supplier 02 ${'x'.repeat(200)}`;
+    const rowsOf = (n: number) =>
+      Array.from({ length: n }, (_, i) => [i === 1 ? LONG_NAME : `Supplier ${String(i + 1).padStart(2, '0')}`, n - i, (n - i) * 1000, 1.5]);
+    const tableOf = (n: number, over: { truncated?: boolean; rowCount?: number } = {}) =>
+      buildValueSlots({ findingId: 'f1', data: { columns: COLUMNS, rows: rowsOf(n), rowCount: n, truncated: false, ...over } });
+    const cellRows = (t: ReturnType<typeof tableOf>) =>
+      [...new Set(t.slots.filter((s) => s.kind === 'cell').map((s) => Number(/^f1\.r(\d+)\./.exec(s.id)![1])))];
+    const firstRows = Array.from({ length: SLOT_HEAD_ROWS }, (_, i) => i + 1);
+
+    it('36 rows, 4 columns: aggregates, the row counts and the cells of the first 10 rows only', () => {
+      const t = tableOf(36);
+
+      expect(t.byId.get('f1.row_count')!.value).toBe(36);
+      expect(t.byId.get('f1.issues.sum')!.value).toBe((36 * 37) / 2);
+      // Aggregates cover all rows, not only the listed ones
+      expect(t.byId.get('f1.issues.min')!.value).toBe(1);
+      expect(t.byId.get('f1.issues.max')!.value).toBe(36);
+      expect(t.byId.get('f1.cost.avg')!.value).toBe(18500);
+      expect(t.byId.get('f1.rows.count')!.formatted).toBe('36');
+      expect(t.byId.get('f1.rows.shown')!.formatted).toBe('10');
+      expect(t.byId.get('f1.rows.not_shown')!.formatted).toBe('26');
+      expect(t.head).toEqual({ shown: 10, total: 36, notShown: 26, truncated: false });
+
+      expect(SLOT_HEAD_ROWS).toBe(10);
+      expect(cellRows(t)).toEqual(firstRows);
+      expect(t.slots.filter((s) => s.kind === 'cell')).toHaveLength(40);
+      expect(t.slots.some((s) => s.id.startsWith('f1.r11.'))).toBe(false);
+      // The statement's order is kept
+      expect(t.byId.get('f1.r1.supplier')!.formatted).toBe('Supplier 01');
+      expect(t.byId.get('f1.r10.supplier')!.formatted).toBe('Supplier 10');
+      expect(t.byId.get('f1.r1.cost')!.value).toBe(36000);
+      expect(t.byId.get('f1.r1.share_pct')!.formatted).toBe('1.5%');
+      // No row-to-row or column-to-column comparison
+      expect(t.slots.some((s) => ['diff', 'ratio', 'pct_change'].includes(s.kind))).toBe(false);
+    });
+
+    it('cuts a long text cell of a listed row at the text limit', () => {
+      const cell = tableOf(36).byId.get('f1.r2.supplier')!;
+      expect(cell.formatted).toBe(`${LONG_NAME.slice(0, TEXT_SLOT_MAX_CHARS)}…`);
+      expect(cell.value).toBeNull();
+    });
+
+    it('starts above 20 rows: 21 rows are shown in part, 20 rows are as before', () => {
+      expect(SLOT_CELL_MAX_ROWS).toBe(20);
+      expect(tableOf(21).head).toEqual({ shown: 10, total: 21, notShown: 11, truncated: false });
+
+      const small = tableOf(20);
+      expect(small.head).toBeUndefined();
+      expect(small.slots.some((s) => s.id.startsWith('f1.rows.'))).toBe(false);
+      expect(cellRows(small)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+      expect(small.slots.filter((s) => s.kind === 'cell')).toHaveLength(80);
+    });
+
+    it('a result cut at its row cap: the first rows, with the cut stated, and no aggregate', () => {
+      const t = tableOf(25, { truncated: true });
+
+      expect(t.head).toEqual({ shown: 10, total: 25, notShown: 15, truncated: true });
+      expect(t.byId.get('f1.row_count')!.label).toContain('cut at its row cap');
+      expect(t.byId.get('f1.rows.count')!.label).toBe('rows returned (the result was cut at its row cap: more rows exist)');
+      expect(t.byId.get('f1.rows.not_shown')!.label).toContain('cut at its row cap');
+      expect(cellRows(t)).toEqual(firstRows);
+      expect(t.slots.some((s) => ['sum', 'min', 'max', 'avg'].includes(s.kind))).toBe(false);
+    });
+
+    it('takes the total from the row count when fewer rows were kept', () => {
+      expect(tableOf(30, { truncated: true, rowCount: 500 }).head).toEqual({ shown: 10, total: 500, notShown: 490, truncated: true });
     });
   });
 
