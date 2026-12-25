@@ -8,6 +8,7 @@ import { UpdateGenerationContextDto } from '../dto/generation-context.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { GenerationContextService } from './generation-context.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const VIEW_DESCRIPTION =
   '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file, title, text, addedBy: { id, name } | null, addedAt }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
@@ -34,6 +35,7 @@ export class GenerationContextController {
   }
 
   @Put()
+  @RequestBudget()
   @AcceptsLargeBody()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
@@ -57,6 +59,7 @@ export class GenerationContextController {
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async put(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateGenerationContextDto,

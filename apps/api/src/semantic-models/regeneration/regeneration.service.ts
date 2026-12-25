@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -163,18 +164,21 @@ export class SemanticModelRegenerationService {
       selection.length > 0
         ? runSelectionColumns(selection)
         : { connectionId: querySource.connectionId, databaseName: querySource.databaseName ?? '', selectedSchemas: [], selectedTables: [], selection: [] };
-    const run = await this.prisma.semanticModelRun.create({
-      data: {
-        semanticModelId: modelId,
-        ...columns,
-        selectedTables: plan.tables,
-        name: model.name,
-        instructions,
-        status: 'pending',
-        plan: plan as unknown as Prisma.InputJsonValue,
-        createdByUserId: userId,
-      },
-    });
+    // No run is created once the request was answered with the 504
+    const run = await commitWithinBudget(() =>
+      this.prisma.semanticModelRun.create({
+        data: {
+          semanticModelId: modelId,
+          ...columns,
+          selectedTables: plan.tables,
+          name: model.name,
+          instructions,
+          status: 'pending',
+          plan: plan as unknown as Prisma.InputJsonValue,
+          createdByUserId: userId,
+        },
+      }),
+    );
     await this.prisma.auditEvent.create({
       data: {
         actorUserId: userId,
