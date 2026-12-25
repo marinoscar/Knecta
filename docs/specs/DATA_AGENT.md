@@ -864,7 +864,7 @@ The content is the sentence for the code, and the metadata holds `error` (the co
 
 **The web chat** (`useDataChat`) keeps its state per chat, so one chat can be read or asked while another is answered. It reads `GET /chats/:id` every 3 s (`usePolling`) until the message is no longer `generating`, instead of showing an error, when:
 
-- the stream request gets no answer, the stream breaks off or ends without `message_complete` or `message_error`, or the request answers 409 `ANSWER_IN_PROGRESS`. A `ConnectionNotice` shows on the message at once. When the request got no answer and the message is still unclaimed, the request is sent again;
+- the stream request gets no answer, the stream breaks off or ends without `message_complete` or `message_error`, or the request answers 409 `ANSWER_IN_PROGRESS`. A `ConnectionNotice` shows at once between the messages and the question box, outside the scrolling thread. When the request got no answer and the message is still unclaimed, the request is sent again;
 - a chat whose last message is `generating` is opened (a reload, or another tab). The activity line shows from the stored `metadata.activity`; the notice shows only after 3 failed reads in a row.
 
 Stop calls the stop route, then closes the stream. If the stop fails and the answer is still running, the chat goes on following it and says so.

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import NewDataImportPage from '../../pages/NewDataImportPage';
 import type { DataImport } from '../../types';
@@ -371,6 +372,44 @@ describe('NewDataImportPage', () => {
         // "Importing" appears in stepper label and content heading
         expect(screen.getAllByText('Importing').length).toBeGreaterThanOrEqual(1);
       });
+    });
+
+    function Address() {
+      const { pathname, search } = useLocation();
+      return <output data-testid="address">{pathname + search}</output>;
+    }
+    const routes = (
+      <>
+        <Address />
+        <Routes>
+          <Route path="/data-imports/new" element={<NewDataImportPage />} />
+          <Route path="/data-imports/:id" element={<p>The page of the import</p>} />
+        </Routes>
+      </>
+    );
+
+    it('names the import in the address once the run started, and stays on the wizard', async () => {
+      const { uploadDataImportFile, getDataImportPreview, updateDataImport } = await import('../../services/api');
+      vi.mocked(uploadDataImportFile).mockResolvedValue(buildImport());
+      vi.mocked(getDataImportPreview).mockResolvedValue(csvParseResult);
+      vi.mocked(updateDataImport).mockResolvedValue(buildImport());
+      render(routes, { wrapperOptions: { route: '/data-imports/new' } });
+
+      await userEvent.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(['id,name\n1,Ana'], 'data.csv', { type: 'text/csv' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      const start = await screen.findByRole('button', { name: 'Start Import' });
+      expect(screen.getByTestId('address')).toHaveTextContent(/^\/data-imports\/new$/);
+      await userEvent.click(start);
+
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/data-imports/new?import=import-new'));
+      expect(screen.getByRole('heading', { name: 'New Data Import' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Start Import' })).not.toBeInTheDocument();
+    });
+
+    it('opens the page of the import from that address, as a reload does', () => {
+      render(routes, { wrapperOptions: { route: '/data-imports/new?import=import-new' } });
+      expect(screen.getByText('The page of the import')).toBeInTheDocument();
+      expect(screen.getByTestId('address')).toHaveTextContent(/^\/data-imports\/import-new$/);
     });
   });
 });
