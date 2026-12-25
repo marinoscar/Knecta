@@ -61,9 +61,8 @@ vi.mock('../pages/admin/AllowlistPage', () => stub('allowlist'));
 vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
 vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
-vi.mock('../pages/admin/FeatureFlagsPage', () => stub('feature-flags'));
+vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
-vi.mock('../pages/admin/AdvancedSettingsPage', () => stub('advanced'));
 
 import App from '../App';
 
@@ -128,9 +127,8 @@ describe('settings routes', () => {
     ['/admin/settings/agents', 'agents'],
     ['/admin/settings/ai-clients', 'ai-clients'],
     ['/admin/settings/interface', 'interface'],
-    ['/admin/settings/feature-flags', 'feature-flags'],
+    ['/admin/settings/web-search', 'web-search'],
     ['/admin/settings/api-reference', 'api-reference'],
-    ['/admin/settings/advanced', 'advanced'],
   ])('routes %s for an admin', async (route, name) => {
     await visit(route, fullAdmin);
     expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
@@ -141,12 +139,29 @@ describe('settings routes', () => {
     expect(await screen.findByTestId('page')).toHaveTextContent('users /admin/settings/users');
   });
 
+  it('redirects the old /admin/settings/feature-flags to the web search page', async () => {
+    await visit('/admin/settings/feature-flags', fullAdmin);
+    expect(await screen.findByTestId('page')).toHaveTextContent('web-search /admin/settings/web-search');
+  });
+
+  it('redirects the old /admin/settings/advanced to the administration hub', async () => {
+    await visit('/admin/settings/advanced', fullAdmin);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
+
   it('redirects /admin to the administration hub', async () => {
     await visit('/admin', fullAdmin);
     expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
   });
 
-  it.each(['/admin/settings', '/admin/settings/users', '/admin/settings/advanced', '/admin/users'])(
+  it.each([
+    '/admin/settings',
+    '/admin/settings/users',
+    '/admin/settings/web-search',
+    '/admin/settings/feature-flags',
+    '/admin/settings/advanced',
+    '/admin/users',
+  ])(
     'sends a non-admin home from %s',
     async (route) => {
       await visit(route, mockUser);
