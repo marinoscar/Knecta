@@ -289,6 +289,10 @@ export const traceRetentionDaysSchema = z
  *   `semantic_model_id`) are deleted. 0 keeps everything; otherwise 7-3650,
  *   as `dataAgent.diagnostics.retentionDays`. Traces of generation runs are
  *   kept with their run.
+ * - `llm` (#828): `callTimeoutSeconds`, the time limit of one model request of
+ *   a suggestion or a draft (0 = no limit, else 10-1800), as
+ *   `dataAgent.llm.callTimeoutSeconds`. The budget of the request (50 s,
+ *   common/request-budget.ts) ends the call sooner when it is longer.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -344,6 +348,18 @@ export const semanticModelTracesSettingsSchema = z.object({
   retentionDays: traceRetentionDaysSchema.default(SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT),
 });
 
+/** #828: 0 (no limit) or 10-1800 seconds, for one model request. */
+const llmCallTimeoutSecondsSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(1800)
+  .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' });
+
+export const semanticModelLlmSettingsSchema = z.object({
+  callTimeoutSeconds: llmCallTimeoutSecondsSchema.default(120),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -354,6 +370,7 @@ export const semanticModelSettingsSchema = z.object({
   queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
+  llm: semanticModelLlmSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -398,6 +415,7 @@ export const semanticModelSettingsPatchSchema = z.object({
     })
     .optional(),
   traces: z.object({ retentionDays: traceRetentionDaysSchema.optional() }).optional(),
+  llm: z.object({ callTimeoutSeconds: llmCallTimeoutSecondsSchema.optional() }).optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -657,13 +675,7 @@ export const activitySettingsPatchSchema = z.object({
  * message naming the step and the limit.
  */
 export const dataAgentLlmSettingsSchema = z.object({
-  callTimeoutSeconds: z
-    .number()
-    .int()
-    .min(0)
-    .max(1800)
-    .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
-    .default(120),
+  callTimeoutSeconds: llmCallTimeoutSecondsSchema.default(120),
 });
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;

@@ -68,6 +68,17 @@ describe('SemanticModelSettingsPage', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { traces: { retentionDays: 180 } } }));
   });
 
+  it('loads and saves the time limit of a model call (#828)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], { llm: { callTimeoutSeconds: 60 } });
+    const seconds = screen.getByLabelText('Model call time limit (s)');
+    expect(seconds).toHaveValue(60);
+    await user.clear(seconds);
+    await user.type(seconds, '30');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { llm: { callTimeoutSeconds: 30 } } }));
+  });
+
   it('shows the defaults, read-only, for an API without the block and a user without write', () => {
     setup(['system_settings:read']);
     expect(screen.getByLabelText('Find relationships between connections')).toBeChecked();

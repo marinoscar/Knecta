@@ -238,6 +238,9 @@ export const SystemSettingsSchema = component(
         enabled: z.boolean(),
         max: z.number(),
       }),
+      llm: z.object({
+        callTimeoutSeconds: z.number(),
+      }),
       queryDatasets: z.object({
         enabled: z.boolean(),
         maxQueryLength: z.number(),

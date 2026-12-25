@@ -24,6 +24,7 @@ import {
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
+import { commitWithinBudget, transactionLimits } from '../../common/request-budget';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -116,7 +117,7 @@ export class AnswerReviewService {
     });
     const correctedSqlCheckedAt = await this.check(ontologyId, ontology, wanted, stored);
 
-    const { row, keptBefore } = await this.prisma.$transaction(async (tx) => {
+    const { row, keptBefore } = await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
       await this.lockMessage(tx, messageId);
       // Under the lock no other review write or retention batch touches this message
       const current = await tx.dataAgentAnswerReview.findUnique({
@@ -136,7 +137,7 @@ export class AnswerReviewService {
       });
       const saved = await tx.dataAgentAnswerReview.findUniqueOrThrow({ where: { messageId }, include: VIEW_INCLUDE });
       return { row: saved, keptBefore: current?.keepTraces === true };
-    }, WRITE_TRANSACTION);
+    }, transactionLimits(WRITE_TRANSACTION)));
 
     const ids = { reviewId: row.id, chatId: row.chatId, messageId, ontologyId };
     await this.audit(userId, 'data_agent.answer_reviewed', row.id, {

@@ -42,6 +42,7 @@ import { analyzeDatasetQuery, type DatasetQueryRead } from '../sources/dataset-q
 import { datasetQueryDialect } from '../sources/dataset-relation';
 import { checkImportQueries, IMPORT_QUERY_CODES } from './import-queries';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
+import { commitWithinBudget } from '../../common/request-budget';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -444,7 +445,7 @@ export class SemanticModelInterchangeService {
       : this.skippedSources();
     const at = new Date();
     if (stored) {
-      await this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check!.checked, at) });
+      await commitWithinBudget(() => this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check!.checked, at) }));
     }
     const found = [...read.problems, ...relocate(check?.errors ?? [], read)];
     const ossie = found.filter((p) => p.source === 'ossie');
