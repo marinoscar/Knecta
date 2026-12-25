@@ -148,7 +148,7 @@ export function buildFilterParams(filters: DiagnosticsFilters): URLSearchParams 
  * The format of a download: `--format` when given, else the extension of
  * `--out` when it is one the route offers, else `fallback`.
  */
-export function resolveFormat<T extends FileFormat>(
+export function resolveFormat<T extends string>(
   format: string | undefined,
   out: string | undefined,
   allowed: readonly T[],
@@ -446,7 +446,7 @@ export function truncationNotice(count: number | null, total: number | null): st
   return `Exported the newest ${count ?? '?'} of ${total ?? '?'} answers. Narrow the filters to get the rest.`;
 }
 
-function headerNumber(headers: Headers, name: string): number | null {
+export function headerNumber(headers: Headers, name: string): number | null {
   const raw = headers.get(name);
   if (raw === null || raw.trim() === '') return null;
   const n = Number(raw);
