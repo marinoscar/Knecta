@@ -1161,6 +1161,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
+- AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
 - AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
 
