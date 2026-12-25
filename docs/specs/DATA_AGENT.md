@@ -285,6 +285,7 @@ interface ContextPack {
   graphVersion: number;
   valueMatches: ValueMatch[];           // phrases matched to stored values (empty when the index is off)
   fieldValues?: FieldValueList[];       // every value of small indexed fields (at most 30 each)
+  timeRanges?: Array<{ dataset: string; field: string; min: string; max: string; refreshedAt: string }>;  // #854: dates the pack's time fields cover
   verifiedExamples: VerifiedExample[];  // similar approved question and SQL pairs
   preferences: GroundingPreference[];   // key, value, source
   concepts?: ContextPackConcept[];      // BO.13: matched business concepts; absent without a business layer
@@ -338,7 +339,9 @@ interface RetrievalHit {
 }
 ```
 
-(The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed` and `verified_queries_failed`, and with the business layer on `business_terms_trimmed`, `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` (the last four are also answer caveats). They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
+(The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed`, `time_ranges_failed` and `verified_queries_failed`, and with the business layer on `business_terms_trimmed`, `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` (the last four are also answer caveats). They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
+
+`timeRanges` lists, for each time field of the pack's datasets, the earliest and latest date in the warehouse at the last value index refresh, as ISO text ([ONTOLOGY.md](ONTOLOGY.md#date-ranges-of-time-fields-854)). It is absent when the value index is off or no range is stored; a field without a known range is left out, which says nothing about its data. The dates are warehouse values: they are never logged, and `decisions` holds their count only. No prompt reads them yet.
 
 The pack is passed to the Planner. The `discovery_complete` event and `metadata.discovery` carry a summary (counts, timings, retrieval mode and hits, pack datasets with role and trimmed flag, join status, warnings) but no YAML and no values. `metadata.discovery` also holds `decisions` (below); the `discovery_complete` event does not.
 
@@ -352,6 +355,7 @@ The pack's `decisions` record why grounding chose its datasets and concepts and 
 | `omittedDatasets[]` | the best-ranked datasets that matched but are not in the pack, at most 10: `name`, `score`, `rank`, `reason` |
 | `concepts[]` | matched business concepts, best first, at most 20: `name`, `score`, `source`, `status`, `mapsTo`, `inPack` |
 | `matchedConceptCount` | how many concepts matched, including those beyond the 20 listed |
+| `timeRangeCount` | how many time fields of the pack have a known date range, never the dates; absent when none was looked up (the value index is off, the pack has no time field, or the read failed) |
 | `metrics[]` | matched metrics, at most 10: `name`, `score`, `source` |
 | `caps` | the limits in force: `maxDatasets`, `maxConcepts`, `maxConceptDatasets` |
 | `trimming` | `applied`, `budgetTokens`, `estimatedTokensBefore`, `estimatedTokensAfter`, `trimmedDatasets` |
@@ -1095,7 +1099,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Caveats reach the answer through the prompt.** The Explainer is told it must state them and they are stored in `metadata.caveats`, but the answer text is model-written, so the wording is not guaranteed.
 - **Row limits.** A query returns at most 500 rows; the step state, the Explainer and the stored result keep the first 100. An input of a join across connections is read up to `intermediateRowCap` rows instead, and refused if cut ([section 18](#18-answers-across-connections)).
 - **Several connections.** Metrics and verified queries over more than one connection are refused, and so are two equally short join paths across them (section 18).
-- **The value index** covers low-cardinality text fields only, is not refreshed on a schedule (it is rebuilt on create, rebuild and manual refresh), and cannot index fields marked sensitive.
+- **The value index** covers low-cardinality text fields, and the first and last date of time fields; it is not refreshed on a schedule (it is rebuilt on create, rebuild and manual refresh), and cannot index fields marked sensitive.
 - **Verified examples are retrieved by question similarity** over the ontology's active queries; they are examples, not shortcuts, and the generated SQL is still validated.
 - **Python steps** use an LLM-written script in the sandbox. They are the least constrained part of the pipeline. The LLM-written verification code, which runs only on analytical questions for acceptance checks the code checks do not cover, is the same kind of code.
 - **The fan-out reconciliation is limited.** It compares totals of additive measures against a query the model wrote; it does not run for top-N or HAVING queries, non-additive measures, truncated results, or when the reconcile query fails (each is `not_applicable`, not `passed`).

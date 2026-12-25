@@ -10,6 +10,7 @@ import { GraphSlicesService } from './graph-slices.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
 import { BusinessTermsReader } from './grounding/business-terms.reader';
+import { ValueIndexReadService } from './value-index/value-index-read.service';
 import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
@@ -48,6 +49,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     GroundingService,
     BusinessTermsReader,
     ValueIndexService,
+    ValueIndexReadService,
     VerifiedQueriesService,
     StarterQuestionsService,
     BusinessOntologyService,
