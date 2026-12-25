@@ -8,6 +8,7 @@ import { DraftRequestDto } from '../dto/drafts.dto';
 import { DRAFTS_RATE_LIMIT, MAX_DRAFT_REQUEST_LENGTH, MAX_RELATIONSHIP_CANDIDATES } from './draft-types';
 import { DraftsService } from './drafts.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
  * SMA.4 (#622): AI drafts for the semantic model editors. `elements/draft` is
@@ -20,6 +21,7 @@ export class DraftsController {
   constructor(private readonly service: DraftsService) {}
 
   @Post('elements/draft')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

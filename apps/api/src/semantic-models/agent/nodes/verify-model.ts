@@ -54,6 +54,7 @@ import {
 } from '../report/run-report';
 import { semanticModelSettingsSchema } from '../../../common/schemas/settings.schema';
 import { Logger } from '@nestjs/common';
+import { budgetCallOptions } from '../../../common/request-budget';
 
 const logger = new Logger('VerifyModel');
 
@@ -88,17 +89,17 @@ export async function invokeStructured(
   prompt: string,
   call?: ContextCall,
 ): Promise<{ candidate: unknown; raw: any }> {
-  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  let structured: { invoke: (input: unknown, options?: { signal: AbortSignal }) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(schema, { name, includeRaw: true }) as any;
   } catch {
     structured = null; // the model has no tool calling
   }
   if (structured) {
-    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message], ...budgetCallOptions()));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message], ...budgetCallOptions()));
   return { candidate: candidateFromRaw(raw), raw };
 }
 

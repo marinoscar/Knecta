@@ -41,6 +41,7 @@ import {
   ValidateBusinessDto,
 } from './dto/business.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const CONCEPT_BODY = {
   description:
@@ -93,6 +94,7 @@ export class BusinessOntologyController {
   }
 
   @Post('concepts')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Create a concept',
@@ -138,6 +140,7 @@ export class BusinessOntologyController {
   }
 
   @Put('concepts/:name')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Replace or rename a concept',
@@ -167,6 +170,7 @@ export class BusinessOntologyController {
   }
 
   @Delete('concepts/:name')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -201,6 +205,7 @@ export class BusinessOntologyController {
   }
 
   @Put('concepts/:name/mapping')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Replace or remove the mapping of a concept',
@@ -297,6 +302,7 @@ export class BusinessOntologyController {
   }
 
   @Post('import')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
@@ -321,6 +327,7 @@ export class BusinessOntologyController {
   }
 
   @Post('seed')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
@@ -366,6 +373,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/assign')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
@@ -391,6 +399,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/rename')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
@@ -417,6 +426,7 @@ export class BusinessOntologyController {
   }
 
   @Post('domains/remove')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
@@ -446,6 +456,7 @@ export class BusinessOntologyController {
   // -------------------------------------------------------------------------
 
   @Get('summary')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Get domains, counts and status of the business layer',
@@ -461,6 +472,7 @@ export class BusinessOntologyController {
   }
 
   @Get('overview')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Get every entity concept and link in compact form',
@@ -476,6 +488,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'List concepts',
@@ -491,6 +504,7 @@ export class BusinessOntologyController {
   }
 
   @Get('attributes')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'List the first attributes of several concepts',
@@ -508,6 +522,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts/:name/neighbourhood')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Get the concepts and links around one concept',
@@ -528,6 +543,7 @@ export class BusinessOntologyController {
   }
 
   @Get('hierarchy')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Get one level of the concept hierarchy',
@@ -555,6 +571,7 @@ export class BusinessOntologyController {
   @Inject(DomainSuggestionService) private readonly domainSuggestions!: DomainSuggestionService;
 
   @Post('domains/suggest')
+  @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
@@ -588,6 +605,7 @@ export class BusinessOntologyController {
   @Inject(BusinessSearchService) private readonly searchService!: BusinessSearchService;
 
   @Get('search')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({
     summary: 'Search the business layer by meaning',

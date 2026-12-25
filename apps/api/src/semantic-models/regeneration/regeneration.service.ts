@@ -35,6 +35,7 @@ import {
   selectionOfLegacyBody,
   sourcesOfSelection,
 } from '../sources/run-selection';
+import { statementTimeoutSeconds } from '../../common/request-budget';
 
 /** Statuses of a run that is not over. */
 
@@ -394,7 +395,7 @@ export class SemanticModelRegenerationService {
       queryDatasets: {
         discovery: this.discovery,
         sources,
-        statementTimeoutMs: (await this.queryDatasetLimits()).testTimeoutSeconds * 1000,
+        statementTimeoutMs: statementTimeoutSeconds((await this.queryDatasetLimits()).testTimeoutSeconds) * 1000,
         onReadFailed: (errorName, reason) => this.logger.warn(`Drift read of a query dataset failed (${errorName}, ${reason})`),
       },
     });

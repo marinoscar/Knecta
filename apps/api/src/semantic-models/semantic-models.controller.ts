@@ -39,6 +39,7 @@ import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
 import { ApiTag } from '../openapi/api-tags';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 /** The part of a model that says where it reads from; the pair is the first source. */
 const MODEL_SOURCES_SCHEMA = {
@@ -272,6 +273,7 @@ export class SemanticModelsController {
   }
 
   @Patch(':id')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({ summary: 'Update a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -376,6 +378,7 @@ export class SemanticModelsController {
   }
 
   @Post(':id/import')
+  @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
@@ -426,6 +429,7 @@ export class SemanticModelsController {
   }
 
   @Post(':id/validate')
+  @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

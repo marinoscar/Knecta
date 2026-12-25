@@ -8,6 +8,7 @@ import { BulkSynonymSuggestionsDto, SuggestionsRequestDto } from '../dto/suggest
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SuggestionsService } from './suggestions.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for one dataset
@@ -22,6 +23,7 @@ export class SuggestionsController {
   ) {}
 
   @Post('elements/:elementId/suggestions')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
@@ -64,6 +66,7 @@ export class SuggestionsController {
   }
 
   @Post('suggestions/synonyms')
+  @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })

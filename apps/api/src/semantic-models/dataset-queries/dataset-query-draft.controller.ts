@@ -8,6 +8,7 @@ import { DRAFT_CATALOG_TOKEN_BUDGET, MAX_DRAFT_TABLES } from './dataset-query-dr
 import { DatasetQueryDraftService } from './dataset-query-draft.service';
 import { MAX_QUERY_DRAFT_HISTORY, MAX_QUERY_DRAFT_REQUEST_LENGTH, QUERY_DRAFT_RATE_LIMIT } from './dataset-query-draft.types';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** QDS.5 (#671): the AI drafts the query of a query dataset. */
 @ApiTag('DATASET_QUERIES')
@@ -16,6 +17,7 @@ export class DatasetQueryDraftController {
   constructor(private readonly service: DatasetQueryDraftService) {}
 
   @Post('dataset-queries/draft')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({

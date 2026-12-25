@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { AnswerReviewService } from './answer-review.service';
 import { PutAnswerReviewDto } from './answer-review.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /**
  * The review of one answer in the ontology's review queue (DIAG2.3, #545):
@@ -30,6 +31,7 @@ export class AnswerReviewController {
   }
 
   @Put()
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Record the review of an answer',

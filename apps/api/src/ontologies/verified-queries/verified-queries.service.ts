@@ -28,6 +28,7 @@ import type {
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { datasetsOnlyCheckOf, discoveryOverModel } from '../sources/load-query-datasets';
+import { commitWithinBudget } from '../../common/request-budget';
 
 /** What the check of a statement needs of the ontology: its model and the sources it reads. */
 interface QueryScope {
@@ -454,12 +455,14 @@ export class VerifiedQueriesService {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  /** A write of one row, refused with 409 `ONTOLOGY_DELETING` when the deletion began while the SQL was being checked. */
+  /** A write of one row, refused with 409 `ONTOLOGY_DELETING` when the deletion began while the SQL was being checked, and not started once the budget of the request has ended (#828). */
   private write<T>(ontologyId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    return this.prisma.$transaction(async (tx) => {
-      await lockUnlessDeleting(tx, ontologyId);
-      return work(tx);
-    });
+    return commitWithinBudget(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockUnlessDeleting(tx, ontologyId);
+        return work(tx);
+      }),
+    );
   }
 
   /** `requireOntology` for a write: also 409 `ONTOLOGY_DELETING`, before any SQL runs. */

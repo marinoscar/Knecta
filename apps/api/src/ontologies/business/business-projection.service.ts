@@ -19,6 +19,7 @@ import {
   type ProjectedConcept,
   type ProjectedRelationship,
 } from './business-projection-plan';
+import { outsideRequestBudget, waitWithinBudget } from '../../common/request-budget';
 
 /** Vector index names (epic #202, BO.6). Search (BO.8) queries these labels. */
 export const CONCEPT_EMBEDDING_INDEX = 'concept_embedding';
@@ -36,6 +37,9 @@ export const BUSINESS_GRAPH_INDEXES = [
 
 /** Wait (at most 300 s) until the indexes are online: a new index on a large graph populates in the background. */
 const AWAIT_INDEXES = 'CALL db.awaitIndexes(300)';
+
+/** What a read keeps of its time to answer after it waited for a refresh. */
+const READ_RESERVE_MS = 15_000;
 
 const EMBEDDING_BATCH_SIZE = 100;
 
@@ -371,7 +375,15 @@ export class BusinessProjectionService {
       }
       if (!isStale) return false;
       // Null: the ontology is gone or is being deleted
-      return (await this.refresh(ontologyId)) !== null;
+      let refreshed = false;
+      // A read answers from the stale projection, and says so, rather than not at all (#828)
+      await waitWithinBudget(
+        this.refresh(ontologyId).then((result) => {
+          refreshed = result !== null;
+        }),
+        READ_RESERVE_MS,
+      );
+      return refreshed;
     } catch (error) {
       this.logger.warn(`Retry of the stale business projection of ontology ${ontologyId} failed: ${message(error)}`);
       return false;
@@ -463,7 +475,8 @@ export class BusinessProjectionService {
 
   private async serialize<T>(ontologyId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(ontologyId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(work);
+    // The queue is everybody's: the end of one request does not touch the work (#828)
+    const next = outsideRequestBudget(() => previous.catch(() => undefined).then(work));
     this.queues.set(ontologyId, next);
     try {
       return await next;

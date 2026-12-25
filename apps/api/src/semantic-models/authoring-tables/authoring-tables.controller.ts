@@ -8,6 +8,7 @@ import { AvailableTablesQueryDto, DatasetFromTableDto } from '../dto/authoring-t
 import { assertMayNameConnection } from '../sources/source-choice';
 import { AuthoringTablesService } from './authoring-tables.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** SMA.3 (#621): add a dataset from a table of the connection, without a model call. */
 @ApiTag('MODEL_ELEMENTS')
@@ -16,6 +17,7 @@ export class AuthoringTablesController {
   constructor(private readonly service: AuthoringTablesService) {}
 
   @Get('tables/available')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'List the tables that are not in the semantic model',
@@ -53,6 +55,7 @@ export class AuthoringTablesController {
   }
 
   @Post('elements/from-table')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({

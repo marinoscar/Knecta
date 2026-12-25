@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { outsideRequestBudget, requestBudgetSignal } from '../../common/request-budget';
 
 export interface CatalogCacheOptions {
   /** How long a listing is served from memory. */
@@ -94,7 +95,9 @@ export class CatalogListingCache {
 
   /** The listing from memory, from a read in flight, or from `load`. */
   async read<T>(ref: CatalogListingRef, load: () => Promise<T[]>, options: CatalogCacheReadOptions = {}): Promise<readonly T[]> {
-    options.signal?.throwIfAborted();
+    // A caller without a signal of its own waits no longer than its request may take (#828)
+    const signal = options.signal ?? requestBudgetSignal();
+    signal?.throwIfAborted();
     const key = keyOf(ref);
     const cached = options.refresh ? undefined : this.fresh(key);
     if (cached) {
@@ -103,7 +106,7 @@ export class CatalogListingCache {
       return cached.items as readonly T[];
     }
     const job = this.inFlight.get(key) ?? this.enqueue(key, ref.connectionId, load, options.store ?? true);
-    return this.wait(job, options.signal) as Promise<readonly T[]>;
+    return this.wait(job, signal) as Promise<readonly T[]>;
   }
 
   /** The listing if it is in memory; reads nothing. */
@@ -210,8 +213,8 @@ export class CatalogListingCache {
       end(() => job.reject(new Error('Catalog read timed out')));
     }, this.options.maxReadMs);
     timer.unref?.();
-    // The async wrapper turns a synchronous throw into a rejection
-    (async () => job.load())().then(
+    // The async wrapper turns a synchronous throw into a rejection. The read is everybody's: the end of one request does not cancel it
+    outsideRequestBudget(async () => job.load()).then(
       (items) =>
         end(() => {
           // No longer in flight under its key: the connection changed while it was read

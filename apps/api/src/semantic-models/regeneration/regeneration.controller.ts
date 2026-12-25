@@ -10,6 +10,7 @@ import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
 @ApiTag('MODEL_RUNS')
@@ -68,6 +69,7 @@ export class SemanticModelRegenerationController {
   }
 
   @Get(':id/drift')
+  @RequestBudget()
   @ApiTag('SEMANTIC_MODELS')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({

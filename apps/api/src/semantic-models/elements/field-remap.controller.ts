@@ -10,6 +10,7 @@ import { DatasetColumnsService } from './dataset-columns.service';
 import { FieldRemapService } from './field-remap.service';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 /** OD.16 (#584): follow a renamed column without generating the dataset again. */
 @ApiTag('MODEL_ELEMENTS')
@@ -22,6 +23,7 @@ export class FieldRemapController {
   ) {}
 
   @Get(':elementId/columns')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'List the columns behind a dataset',
@@ -50,6 +52,7 @@ export class FieldRemapController {
   }
 
   @Post(':elementId/remap')
+  @RequestBudget()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({

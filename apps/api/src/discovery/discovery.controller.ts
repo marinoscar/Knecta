@@ -14,6 +14,7 @@ import { DiscoveryService } from './discovery.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ApiTag } from '../openapi/api-tags';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('SCHEMA_DISCOVERY')
 @Controller('connections')
@@ -21,6 +22,7 @@ export class DiscoveryController {
   constructor(private readonly discoveryService: DiscoveryService) {}
 
   @Get(':id/databases')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the databases of a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
@@ -34,6 +36,7 @@ export class DiscoveryController {
   }
 
   @Get(':id/databases/:database/schemas')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the schemas of a database' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
@@ -49,6 +52,7 @@ export class DiscoveryController {
   }
 
   @Get(':id/databases/:database/schemas/:schema/tables')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the tables of a schema' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
@@ -66,6 +70,7 @@ export class DiscoveryController {
   }
 
   @Get(':id/databases/:database/schemas/:schema/tables/:table/columns')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'List the columns of a table' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })

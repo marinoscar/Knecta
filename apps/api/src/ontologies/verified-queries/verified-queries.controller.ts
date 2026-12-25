@@ -25,6 +25,7 @@ import {
   validateVerifiedQuerySchema,
 } from './dto/verified-query.dto';
 import { ApiTag } from '../../openapi/api-tags';
+import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const SOURCE_REFUSED = {
   status: 422,
@@ -60,6 +61,7 @@ export class VerifiedQueriesController {
   }
 
   @Post()
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Create a verified query',
@@ -81,6 +83,7 @@ export class VerifiedQueriesController {
   }
 
   @Patch(':queryId')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @ApiOperation({
     summary: 'Update a verified query',
@@ -121,6 +124,7 @@ export class VerifiedQueriesController {
   }
 
   @Post(':queryId/validate')
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
