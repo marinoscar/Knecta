@@ -32,7 +32,7 @@ jest.unstable_mockModule('../../src/utils/output.js', () => ({
 
 const NOW = 1_800_000_000_000;
 
-describe('auth test-login (#880)', () => {
+describe('auth test-login', () => {
   let authTestLogin: (email: string, options: { role?: string }) => Promise<void>;
   const realFetch = globalThis.fetch;
 
@@ -52,6 +52,10 @@ describe('auth test-login (#880)', () => {
         status: 302,
         headers: { location, 'set-cookie': 'refresh_token=refresh-1; Path=/api/auth; HttpOnly' },
       })) as typeof fetch;
+  };
+
+  const refuse = (body: string, status: number) => {
+    globalThis.fetch = (async () => new Response(body, { status })) as typeof fetch;
   };
 
   it.each([
@@ -75,5 +79,15 @@ describe('auth test-login (#880)', () => {
 
     await expect(authTestLogin('lucia@example.com', {})).rejects.toThrow('No access token in redirect URL');
     expect(saveTokens).not.toHaveBeenCalled();
+  });
+
+  it('400: says which field does not validate (#876)', async () => {
+    refuse(JSON.stringify({ code: 'BAD_REQUEST', message: 'Validation failed: email: Invalid email' }), 400);
+    await expect(authTestLogin('juan', {})).rejects.toThrow('Validation failed: email: Invalid email');
+  });
+
+  it('an answer that is not JSON: says the status (#876)', async () => {
+    refuse('<html></html>', 502);
+    await expect(authTestLogin('juan@example.com', {})).rejects.toThrow('Unexpected response: 502');
   });
 });
