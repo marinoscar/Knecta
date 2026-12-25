@@ -302,13 +302,21 @@ Any command that calls a model prints the refusal as a sentence, with the time t
 
 ## Retention
 
-A job runs every night. It deletes usage rows older than `aiUsage.retentionDays` days, in batches, and writes how many it deleted to the audit log (`ai_usage.purged`). With 0 it deletes nothing. It never deletes a row of the current UTC day.
+A job runs every night (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`, #994). It deletes usage rows older than `aiUsage.retentionDays` days, in batches, and writes how many it deleted to the audit log (`ai_usage.purged`). With 0 it deletes nothing. It never deletes a row of the current UTC day.
+
+- **Cut-off:** rows with a `usage_date` before today in UTC minus `retentionDays`. With 365, a row of 366 days ago is deleted and a row of 365 days ago is kept.
+- **Today's rows** are protected twice: the shortest period is 7 days, and each delete also checks the day on the database's own clock. So a run never changes how much of today's budget a person has used.
+- **The setting is read as stored.** Nothing stored means 365. When the settings cannot be read, or the stored value is not 0 or 7 to 3650, nothing is deleted and a warning is logged.
+- **Batches:** 5,000 rows per statement, at most 200 statements per run (1,000,000 rows). The rest waits for the next night.
+- **Audit:** one `ai_usage.purged` event per run that deleted something, with no actor and meta `{ cutoff, deleted }`; `cutoff` is a UTC day, and the rows of earlier days were deleted.
+- An error is logged by class and code, and the run ends. The batches before it stay deleted and are audited.
 
 ## Audit and privacy
 
 | Event | When | Meta |
 |---|---|---|
 | `ai_usage.exported` | An export | Detail, format, filters, row count |
+| `ai_usage.purged` | A retention run that deleted something | Cut-off day, rows deleted |
 | `user:update` (existing) | A person's cap changes | The new value |
 | `system_settings:patch` (existing) | A setting changes | As today |
 | `ai_usage.purged` | The nightly job deleted rows | The cutoff day and the count |

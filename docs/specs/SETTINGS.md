@@ -692,6 +692,21 @@ The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `app
 { "apiDocs": { "enabled": false } }
 ```
 
+### AI usage retention (`aiUsage.retentionDays`, #994)
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `aiUsage.retentionDays` | Integer: `0`, or 7-3650 | `365` | Days the rows of the AI usage ledger (`ai_usage_events`) are kept; `0` keeps everything |
+
+A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`) deletes the rows of the UTC days before today minus `retentionDays`.
+
+- A row of the current UTC day is never deleted, so a run does not change what a person has used of today's budget.
+- Without a stored value the job uses 365. When the settings cannot be read, or the stored value is not valid, nothing is deleted and a warning is logged.
+- A change applies from the next run. Raising the value does not bring deleted rows back.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `ai_usage.purged` (no actor; `cutoff`, `deleted`).
+
+See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
