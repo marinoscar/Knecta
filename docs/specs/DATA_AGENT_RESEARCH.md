@@ -149,7 +149,7 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 | Reply | `clarificationResolved` |
 |---|---|
 | The text of the clarification card (`label: interpretation`), or the interpretation alone | `option` |
-| A position: "first", "1", "option 2", "the second", "#3", "the last" (English and Spanish) | `ordinal` |
+| A position: "first", "1", "option 2", "the second", "#3", "the last" (English and Spanish); "no one" and "no 2" are not positions | `ordinal` |
 | The label, without case, accents, punctuation or a trailing "(selected)" or "(chosen)" | `option` |
 | A reply that proceeds, such as "Use your assumptions." or "go ahead" ([DATA_AGENT.md](DATA_AGENT.md) section 10, "Proceeding"): the first reading | `proceed` |
 
