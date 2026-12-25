@@ -32,10 +32,8 @@ describe('upload-policy (#783)', () => {
       expect(parseMaxFileSize('10737418240  # 10GB in bytes')).toBe(10737418240);
     });
 
-    // BUG (#783): the doc says a value that is not a positive whole number gives
-    // the default, but parseInt keeps the leading digits: "100MB" means 100 bytes.
-    // Remove `.failing` once fixed.
-    it.failing.each(['100MB', '10GB', '1e9', '10.5'])('gives the default for %j', (value) => {
+    // #783: a number with a unit is not read as its leading digits ("100MB" as 100 bytes).
+    it.each(['100MB', '10GB', '1e9', '10.5', '0x10', '+5', '10 GB', '# 10GB', '100MB # comment'])('gives the default for %j', (value) => {
       expect(parseMaxFileSize(value)).toBe(DEFAULT_MAX_FILE_SIZE);
     });
   });

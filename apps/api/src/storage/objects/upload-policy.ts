@@ -45,9 +45,16 @@ export function parseAllowedMimeTypes(value: string | undefined): string[] {
   return list.length > 0 ? list : [...DEFAULT_ALLOWED_MIME_TYPES];
 }
 
-/** `MAX_FILE_SIZE` in bytes; unset or not a positive whole number gives the default. */
+/**
+ * `MAX_FILE_SIZE` in bytes: digits only. Unset, or anything that is not a
+ * positive whole number (`100MB`, `1e9`, `10.5`), gives the default; a number
+ * with a unit is never read as its leading digits. A trailing ` # comment`
+ * that an env file loader passed through verbatim is ignored.
+ */
 export function parseMaxFileSize(value: string | undefined): number {
-  const parsed = Number.parseInt(value ?? '', 10);
+  const text = (value ?? '').replace(/\s+#.*$/, '').trim();
+  if (!/^\d+$/.test(text)) return DEFAULT_MAX_FILE_SIZE;
+  const parsed = Number(text);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_FILE_SIZE;
 }
 
