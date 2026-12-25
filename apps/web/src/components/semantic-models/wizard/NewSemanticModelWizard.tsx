@@ -15,7 +15,7 @@ export const NEW_MODEL_BACK = { to: '/semantic-models', label: 'Semantic models'
 export const NEW_MODEL_TITLE = 'New semantic model';
 
 const STEPS = [
-  { label: 'Choose tables', subtitle: 'Pick tables from any connection. The model uses whichever connections your tables come from.' },
+  { label: 'Choose tables', subtitle: 'Pick a source, then its tables. Add tables from more sources at any time.' },
   { label: 'Name and context', subtitle: 'Name the model and give the agent the context it needs. The context is the most important input.' },
   { label: 'Generate', subtitle: 'Review your choices and start the generation.' },
 ];

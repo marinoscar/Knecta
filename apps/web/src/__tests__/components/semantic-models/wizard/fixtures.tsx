@@ -4,7 +4,7 @@
  * and helpers to render the wizard.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { server } from '../../../mocks/server';
 import { render, mockUser, type MockUser } from '../../../utils/test-utils';
 import NewSemanticModelPage from '../../../../pages/NewSemanticModelPage';
@@ -29,6 +29,8 @@ export interface FakeConnection {
   tableCountEstimate?: number;
   /** database → schema → tables */
   databases?: Record<string, Record<string, (string | FakeTable)[]>>;
+  /** How the API says the databases were listed. Left out, it says nothing, as an API before #892. */
+  listing?: { status: 'complete' | 'saved_only'; reason?: string };
 }
 
 export const WAREHOUSE: FakeConnection = {
@@ -153,7 +155,11 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
       const database = url.searchParams.get('database');
       log.tree.push({ id: String(params.id), database, refresh: url.searchParams.get('refresh') === 'true' });
       const c = connections.find((x) => x.id === params.id);
-      if (database === null) return ok({ databases: Object.keys(c?.databases ?? {}).map((name) => ({ name })) });
+      if (database === null)
+        return ok({
+          databases: Object.keys(c?.databases ?? {}).map((name) => ({ name, ...(c?.listing && name === c.databaseName ? { default: true } : {}) })),
+          ...(c?.listing ? { listing: c.listing } : {}),
+        });
       return ok({ schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) => ({ name, tableCount: t.length })) });
     }),
     http.get('*/api/catalog/tables/columns', ({ request }) => {
@@ -265,14 +271,13 @@ export function retryOf(selection: TableReference[], over: Record<string, unknow
 
 export const many = (count: number, prefix = 'table_') => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
 
-/** The tree row whose accessible name starts with `name`. */
-export const treeRow = (name: string | RegExp) =>
-  screen.getByRole('treeitem', { name: typeof name === 'string' ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(,|$)`) : name });
+const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export const findTreeRow = async (name: string) => {
-  await screen.findByRole('tree');
-  return treeRow(name);
-};
+/** The card of a source that can be opened, by the name of its connection. */
+export const card = (name: string) => screen.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+export const findCard = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+/** A row of the Databases screen. */
+export const findDatabase = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}(,|$)`) });
 
 /** A tick box of the table list (wide screen): by table name and where it is. */
 export const tableBox = (name: string, connection = 'Warehouse', path = 'sales / public') =>
@@ -280,11 +285,27 @@ export const tableBox = (name: string, connection = 'Warehouse', path = 'sales /
 
 /** Opens the Warehouse connection and lists every table of its database. */
 export async function openWarehouse() {
-  fireEvent.click(await findTreeRow('Warehouse'));
+  fireEvent.click(await findCard('Warehouse'));
   await screen.findByLabelText('Select orders, Warehouse, sales / public');
 }
 
-export const selectedCount = () => screen.getByRole('heading', { name: 'Selected' }).parentElement!.textContent!.replace('Selected', '');
+/** The bar of "Choose tables". An open drawer hides it from assistive technology. */
+export const bar = () => screen.getByRole('region', { name: 'Selection', hidden: true });
+/** "2 tables", from what the bar says. */
+export const selectedCount = () => {
+  const text = within(bar()).getByRole('status', { hidden: true }).textContent!;
+  return text === 'No tables yet' ? '0 tables' : text.replace(/ from .*/, '');
+};
+
+/** Opens the selection from the bar. */
+export async function review() {
+  fireEvent.click(within(bar()).getByRole('button', { name: /Review the selection$/ }));
+  return screen.findByRole('dialog', { name: 'Selected' });
+}
+export async function closeReview() {
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Selected' })).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Selected' })).not.toBeInTheDocument());
+}
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 /** From step 2 to the review; Next waits for the name and size checks. */

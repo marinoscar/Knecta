@@ -30,6 +30,23 @@ export interface CatalogConnection {
   tableCountEstimate?: number;
 }
 
+export interface CatalogDatabase {
+  name: string;
+  /** The database the connection is set to. A default, not a limit. */
+  default?: boolean;
+}
+
+/** Whether every database the login can read was listed, or only the saved one, and why. */
+export interface CatalogListing {
+  status: 'complete' | 'saved_only';
+  reason?: CatalogReason | 'not_supported';
+}
+
+export interface CatalogDatabases {
+  databases: CatalogDatabase[];
+  listing: CatalogListing;
+}
+
 export interface CatalogSchema {
   name: string;
   /** Null, with `reason`, when the schema could not be listed. */
@@ -90,9 +107,10 @@ export function listCatalogConnections(): Promise<CatalogConnection[]> {
   return api.get<CatalogConnection[]>('/catalog/connections');
 }
 
-export async function listCatalogDatabases(connectionId: string, refresh = false): Promise<string[]> {
-  const answer = await api.get<{ databases: { name: string }[] }>(`/catalog/connections/${connectionId}/tree?${queryOf({ refresh })}`);
-  return answer.databases.map((d) => d.name);
+/** An API that says nothing of the listing answered a complete one. */
+export async function listCatalogDatabases(connectionId: string, refresh = false): Promise<CatalogDatabases> {
+  const answer = await api.get<{ databases: CatalogDatabase[]; listing?: CatalogListing }>(`/catalog/connections/${connectionId}/tree?${queryOf({ refresh })}`);
+  return { databases: answer.databases, listing: answer.listing ?? { status: 'complete' } };
 }
 
 export async function listCatalogSchemas(connectionId: string, database: string, refresh = false): Promise<CatalogSchema[]> {
@@ -141,8 +159,16 @@ export function schemaLabel(schema: string): string {
 }
 
 /** Why something could not be listed. A timeout and a failure read the same to a person. */
-export function catalogReasonText(reason: CatalogReason | undefined): string {
+export function catalogReasonText(reason: CatalogReason | 'no_discovery' | undefined): string {
+  if (reason === 'no_discovery') return 'Knecta cannot list its tables yet';
   return reason === 'permission_denied' ? 'the connection may not read it' : 'it could not be read in time or at all';
+}
+
+/** Why only the saved database of a connection is offered. */
+export function listingReasonText(reason: CatalogListing['reason']): string {
+  if (reason === 'permission_denied') return 'its login may not list the others';
+  if (reason === 'not_supported') return 'Knecta reads only that one on this type of connection';
+  return 'the others could not be read in time or at all';
 }
 
 /** Words for a failed catalog request. */

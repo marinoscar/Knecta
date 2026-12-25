@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Chip, FormControlLabel, LinearProgress, MenuItem, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, LinearProgress, MenuItem, TextField, Typography } from '@mui/material';
 import { CATALOG_PAGE_SIZE, MAX_RUN_TABLES, TABLE_TYPE_LABELS, schemaLabel, type CatalogSort, type CatalogTable } from '../../../services/catalog';
 import { EmptyState, ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
 import { ColumnPreviewDrawer, TableList, TablePager, TableSearchField, TableTypeFilter, rangeOf } from '../tables';
@@ -7,37 +7,24 @@ import { referenceOf, type TablePicker } from './useTablePicker';
 import { tableKey } from './useTableSelection';
 
 const n = (v: number) => v.toLocaleString('en-US');
-const connections = (v: number) => `${n(v)} ${v === 1 ? 'connection' : 'connections'}`;
 const keyOf = (t: CatalogTable) => tableKey(referenceOf(t));
 
-/** Middle panel: one search over the connections in scope, and one page of what it finds. */
+/** The tables of one database: a search, and one page of what it finds. TP.4 (#894) replaces it with groups by schema. */
 export function TablesPanel({ picker }: { picker: TablePicker }) {
   const { isDesktop } = useBreakpoint();
-  const { search, scope, setScope, searched, omitted, prompt, selection, notice } = picker;
+  const { search, selection, notice } = picker;
   const [previewed, setPreviewed] = useState<CatalogTable | null>(null);
 
-  const data = prompt ? null : search.data;
+  const data = search.data;
   const busy = search.loading || picker.settling;
   const total = data?.total ?? 0;
-
-  const place =
-    scope.kind === 'node' ? [picker.nameOf(scope.connectionId), scope.database, scope.schema && schemaLabel(scope.schema)].filter(Boolean).join(' / ') : null;
 
   const partial = data?.partial ?? [];
   const denied = partial.filter((p) => p.reason === 'permission_denied').map((p) => picker.nameOf(p.connectionId));
   const unread = partial.filter((p) => p.reason !== 'permission_denied').map((p) => picker.nameOf(p.connectionId));
 
   let list;
-  if (prompt === 'open_or_search_all')
-    list = (
-      <EmptyState
-        title={scope.kind === 'all' ? 'No connection to search' : 'Open a connection to see its tables'}
-        body={scope.kind === 'all' ? 'No connection that can list tables passes the filter.' : 'Or search the tables of every connection at once.'}
-        action={{ key: 'all', label: 'Search all connections', hidden: scope.kind === 'all' || picker.visible.every((c) => !c.capabilities.discovery), onClick: () => setScope({ kind: 'all' }) }}
-      />
-    );
-  else if (prompt === 'narrow') list = <EmptyState title="Search, or choose a database or schema" body={`Type part of a table name to search ${scope.kind === 'node' ? place : connections(searched.length)}, or pick a database or schema.`} />;
-  else if (search.error) list = <ErrorBanner error={search.error} onRetry={search.refresh} retryLabel="Try again" />;
+  if (search.error) list = <ErrorBanner error={search.error} onRetry={search.refresh} retryLabel="Try again" />;
   else if (!data) list = <ListSkeleton rows={7} />;
   else if (data.items.length === 0)
     list = (
@@ -53,9 +40,9 @@ export function TablesPanel({ picker }: { picker: TablePicker }) {
         }
         body={
           partial.length > 0
-            ? 'Not every connection could be read, so there may be more.'
+            ? 'Not all of it could be read, so there may be more.'
             : picker.q || picker.type
-              ? 'Try another word, type or place.'
+              ? 'Try another word or type.'
               : "The connection's role can read no table here. Grant it SELECT on the tables and views, then try again."
         }
         action={{ key: 'again', label: 'Try again', hidden: partial.length === 0 && Boolean(picker.q || picker.type), onClick: search.refresh }}
@@ -90,7 +77,7 @@ export function TablesPanel({ picker }: { picker: TablePicker }) {
     );
 
   const summary = data
-    ? `${n(total)} ${total === 1 ? 'match' : 'matches'} in ${connections(searched.length)}${data.items.length > 0 ? ` · showing ${rangeOf(data.page, data.pageSize, data.items.length)}` : ''}`
+    ? `${n(total)} ${total === 1 ? 'match' : 'matches'}${data.items.length > 0 ? ` · showing ${rangeOf(data.page, data.pageSize, data.items.length)}` : ''}`
     : '';
 
   return (
@@ -112,32 +99,6 @@ export function TablesPanel({ picker }: { picker: TablePicker }) {
         </Box>
       </Box>
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2 }}>
-        {place ? (
-          <Chip
-            label={`In ${place}`}
-            onDelete={() => setScope({ kind: 'opened' })}
-            aria-label={`Searching in ${place}. Press Delete to search the opened connections.`}
-            sx={{ maxWidth: '100%', height: { xs: 44, md: 32 }, borderRadius: 22 }}
-          />
-        ) : (
-          <Typography variant="body2" color="text.secondary">
-            {scope.kind === 'all' ? 'Searching every connection the filter shows' : 'Searching the opened connections'}
-          </Typography>
-        )}
-        <FormControlLabel
-          control={<Switch checked={scope.kind === 'all'} onChange={(e) => setScope({ kind: e.target.checked ? 'all' : 'opened' })} />}
-          label="Search all connections"
-          slotProps={{ typography: { variant: 'body2' } }}
-          sx={{ minHeight: 44, mr: 0 }}
-        />
-      </Box>
-
-      {omitted > 0 && (
-        <Alert severity="info">
-          One search covers {searched.length} connections, so {connections(omitted)} {omitted === 1 ? 'is' : 'are'} left out. Filter the connections to reach {omitted === 1 ? 'it' : 'them'}.
-        </Alert>
-      )}
       {partial.length > 0 && (
         <Alert
           severity="warning"

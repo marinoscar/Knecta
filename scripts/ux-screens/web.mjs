@@ -2147,24 +2147,20 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
-/** #641: the wizard's table step with three connections open, tables of two ticked, and a search over the three. */
-async function wizardToTables(p, vp, { tick = ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES'], tickFound = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'purchase_orders', 'order_status_history'] } = {}) {
-  const tab = async (name) => vp === 'phone' && p.getByRole('tab', { name }).click();
-  const node = (name) => p.getByRole('treeitem', { name });
-  const select = (name) => p.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
-  await node(/^Operaciones/).click();
-  await node(/^erp/).click();
-  await node(/^Lago de datos/).click();
-  await node(/^Ventas Warehouse/).click();
-  await node(/^ANALYTICS/).click();
-  await node(/^SALES/).click();
-  await tab('Tables');
-  for (const name of tick) await select(name);
-  await p.getByRole('button', { name: /^Searching in/ }).press('Delete');
-  await p.getByRole('textbox', { name: 'Search tables' }).fill('order');
-  await p.getByText('orders_2025').waitFor();
-  await p.waitForTimeout(500);
-  for (const name of tickFound) await select(name);
+/** #893: from the Sources screen to the tables of one database, and ticks some of them. */
+async function wizardPick(p, source, database, tables) {
+  await p.getByRole('button', { name: new RegExp(`^${source}, `) }).click();
+  await p.getByRole('button', { name: new RegExp(`^${database}(,|$)`) }).click();
+  for (const name of tables) await p.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
+}
+const wizardToSources = (p) => p.getByRole('button', { name: /^All sources/ }).click();
+const wizardReview = (p) => p.getByRole('button', { name: /Review the selection$/ }).click();
+
+/** #641: the wizard's first step with tables of two connections ticked, on those of the second. */
+async function wizardToTables(p) {
+  await wizardPick(p, 'Operaciones', 'erp', ['purchase_orders', 'order_status_history']);
+  await wizardToSources(p);
+  await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS']);
   await p.waitForTimeout(500);
 }
 
@@ -2648,22 +2644,18 @@ const SHOTS = [
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  // #641: the wizard. Choose tables (mock 01) over several connections, its tabs on a phone, the columns of a table, then name and context.
+  // #641: the wizard. Choose tables (mock 01) over several connections, the sources and the selection on a phone, the columns of a table, then name and context.
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToTables },
-  { name: 'semantic-model-wizard-browse', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('tab', { name: 'Browse' }).click(); await p.waitForTimeout(400); } },
-  { name: 'semantic-model-wizard-selected', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('tab', { name: /^Selected/ }).click(); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-wizard-browse', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await wizardToSources(p); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-wizard-selected', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await wizardReview(p); await p.waitForTimeout(400); } },
   { name: 'semantic-model-wizard-columns', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('button', { name: 'Show the columns of ORDERS', exact: true }).click(); await p.getByText('ORDERED_AT').waitFor(); await p.waitForTimeout(500); } },
-  // One connection answers in part, one was never tested, and a table's columns are not known.
+  // A connection that was never tested answers in part.
   {
     name: 'semantic-model-wizard-partial', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000,
-    mock: (method, pathname) => (pathname.endsWith('/catalog/tables') ? { status: 200, json: { data: { ...catalogTables(new URLSearchParams('q=order&connectionIds=w-1&connectionIds=w-3')), partial: [{ connectionId: 'w-2', reason: 'timeout' }, { connectionId: 'w-3', reason: 'permission_denied' }] } } }
+    mock: (method, pathname) => (pathname.endsWith('/catalog/tables') ? { status: 200, json: { data: { ...catalogTables(new URLSearchParams('q=order&connectionIds=w-1')), partial: [{ connectionId: 'w-1', reason: 'timeout' }] } } }
       : pathname.endsWith('/catalog/connections') ? { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } } : undefined),
-    action: async (p, vp) => {
-      if (vp === 'phone') await p.getByRole('tab', { name: 'Tables' }).click();
-      await p.getByRole('switch', { name: 'Search all connections' }).or(p.getByRole('checkbox', { name: 'Search all connections' })).check();
-      await p.getByRole('textbox', { name: 'Search tables' }).fill('order');
-      await p.getByRole('checkbox', { name: /^Select ORDERS,/ }).check();
-      await p.getByRole('checkbox', { name: /^Select ORDER_LINES,/ }).check();
+    action: async (p) => {
+      await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', ['ORDERS', 'ORDER_LINES']);
       await p.waitForTimeout(600);
     },
   },

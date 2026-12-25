@@ -176,9 +176,8 @@ function DatabaseField({ tree, connectionId, value, onChange }: { tree: CatalogT
   const { open } = tree;
   useEffect(() => open(connectionId), [open, connectionId]);
   const level = tree.databases[connectionId];
-  const own = tree.connections.find((c) => c.id === connectionId)?.databaseName;
   // Nothing to choose between, or the database the connection is set to
-  const first = level?.status === 'ready' ? (level.items.length === 1 ? level.items[0] : level.items.find((d) => d === own)) : undefined;
+  const first = level?.status === 'ready' ? (level.items.length === 1 ? level.items[0] : level.items.find((d) => d.default))?.name : undefined;
   useEffect(() => {
     if (!value && first) onChange(first);
     // `onChange` is new on every render of the step
@@ -188,10 +187,10 @@ function DatabaseField({ tree, connectionId, value, onChange }: { tree: CatalogT
   if (level.status === 'error') return <ErrorBanner error={level.message} onRetry={() => tree.retry(connectionId)} />;
   if (level.items.length === 0) return <Typography variant="body2">The connection shows no database. Check what its user may read.</Typography>;
   return (
-    <TextField select fullWidth label="Database" value={level.items.includes(value) ? value : ''} onChange={(e) => onChange(e.target.value)} sx={{ '& .MuiSelect-select': { fontFamily: 'monospace' } }}>
-      {level.items.map((d) => (
-        <MenuItem key={d} value={d} sx={{ minHeight: 44, fontFamily: 'monospace' }}>
-          {d}
+    <TextField select fullWidth label="Database" value={level.items.some((d) => d.name === value) ? value : ''} onChange={(e) => onChange(e.target.value)} sx={{ '& .MuiSelect-select': { fontFamily: 'monospace' } }}>
+      {level.items.map(({ name }) => (
+        <MenuItem key={name} value={name} sx={{ minHeight: 44, fontFamily: 'monospace' }}>
+          {name}
         </MenuItem>
       ))}
     </TextField>
