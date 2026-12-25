@@ -237,7 +237,9 @@ async function api(method, path, body) {
 async function installSample() {
   log('installing the sample suite (warehouse, semantic model, ontology)');
   const signIn = await api('POST', '/auth/test/login', { email: ADMIN_EMAIL, role: 'admin' });
-  token = new URL(signIn.headers.get('location'), BASE_URL).searchParams.get('token');
+  // The token is in the fragment of the callback address (sign-in-redirect.ts)
+  token = new URLSearchParams(new URL(signIn.headers.get('location'), BASE_URL).hash.slice(1)).get('token');
+  if (!token) throw new Error('the test sign-in did not return a token in the fragment of its callback address');
   // The web app offers the AI steps only when a provider is stored
   await api('POST', '/llm/providers', { type: 'openai', name: 'Stand-in model', isDefault: true, config: { apiKey: 'sk-stub', model: 'gpt-4o' } });
   await api('POST', `/benchmarks/suites/${SUITE}/install`);
