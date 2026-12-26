@@ -57,7 +57,7 @@ function derive(input: DeriveInput): AnswerUsage {
     tokensTotal: tokensTotal(meta.tokensUsed),
     evidenceSource: EVIDENCE_SOURCES.find((s) => s === source) ?? null,
     statementCount: statements.count,
-    sqlFingerprint: sql === null ? null : fingerprint([sql]),
+    sqlFingerprint: sql === null ? null : sqlFingerprint(sql),
     pattern,
     // Without its statements a partial pattern cannot be told from another: it is in no group
     patternKey: pattern && (!partial || statements.fingerprint) ? sha256(canonicalJson(pattern)) : null,
@@ -119,6 +119,9 @@ function answerStatements(meta: Meta): { count: number; fingerprint: string | nu
   const texts = made.map((q) => text(q?.sql));
   return { count: made.length, fingerprint: texts.every((t) => t !== null) ? fingerprint(texts as string[]) : null };
 }
+
+/** The `sql_fingerprint` of one statement: equal for statements that differ only in literals and layout. */
+export const sqlFingerprint = (sql: string): string | null => fingerprint([sql]);
 
 /** The hash of statements without their literals, in order; null when they have no text. */
 function fingerprint(statements: string[]): string | null {

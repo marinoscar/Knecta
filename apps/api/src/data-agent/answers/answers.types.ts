@@ -234,6 +234,9 @@ function executedSqlOf(meta: Meta): string | null {
   return null;
 }
 
+/** Every key of the metadata that `canSaveVerified` reads, for a caller that does not read the whole of it (`answersToSaveSql`). */
+export const SAVABLE_METADATA_KEYS = ['verificationReport', 'crossSource', 'toolCalls'] as const;
+
 /**
  * Whether "Save as verified query" may be offered for an answer, and its SQL.
  *
