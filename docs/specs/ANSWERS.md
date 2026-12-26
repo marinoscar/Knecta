@@ -97,7 +97,7 @@ The Verified query card, first match wins:
 | An active verified query was saved from this answer | A "Verified" chip, who saved it ("by you" for the viewer) and when, a link to the ontology's Verified queries (`?section=verified`) |
 | The verified query saved from this answer is disabled | "The verified query saved from this answer is disabled.", with the same link. No save button. The answer counts as "to verify" |
 | The answer used a verified query (`verified: matched`) | "This answer used a verified query.", with the same link |
-| It cannot be saved | The reason in words: no query was run, the checks failed, it joined several connections, or it did not finish |
+| It cannot be saved | The reason in words: no query was run, the checks failed, it joined several connections, or it did not finish. A clarification says that Knecta asked a question back. A Deep research report says that it can rest on several queries, so there is no single one to save; Deep research that could not answer says that. |
 | It can be saved, but the user lacks `ontologies:write` | "You need permission to manage this ontology." |
 | It can be saved, and the user has `ontologies:write` | **Save as verified query**: the existing dialog, prefilled with the question and SQL, with the answer as its source. The person can edit both. The query is checked read-only and dry-run before saving |
 
@@ -118,7 +118,7 @@ After saving, the card shows the "Verified" state:
 
 ![The Insights tab with its figures, ratings per week, reasons, quality by dataset and by AI model, unanswered topics and next steps (sample data)](../ux/screenshots/web-admin-answers-insights-desktop-dark.png)
 
-For the ontology and period of the page header (the last 30 days by default), at `?tab=insights`. The figures come from the insights route; the web divides them and builds the lines of text ([Insights](#how-insights-counts) says what is counted).
+For the ontology and period of the page header (the last 30 days by default), at `?tab=insights`. A period without a first day (All time, or chosen days with no From) sends `allTime=true`; the figures then start at the first answer counted. The figures come from the insights route; the web divides them and builds the lines of text ([Insights](#how-insights-counts) says what is counted).
 
 From top to bottom:
 
@@ -202,7 +202,7 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
-| `GET /api/ontologies/:id/answers/insights?from=&to=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
+| `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
 The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
@@ -257,6 +257,7 @@ The window goes back `dataAgent.diagnostics.retentionDays` days from now (`0`: n
 - The list's `historyFrom` is the cutoff when it cuts the period asked for (no `from`, or an earlier one), else null. The summary and the downloads leave out the same answers.
 - One answer older than the cutoff is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers.
 - Insights moves `period.from` to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`); kept answers in the period asked for still count. Ratings per week lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, it asks for the last 30 days.
+- Insights with `allTime=true` counts what the list shows without `from`: every answer in the window and the kept ones. `period.from` is the oldest answer counted, so there are no empty years with `0`, and the period ends at `to`, else now; without answers it is empty. Weeks between a kept answer and the cutoff are not listed, as above: their answers are hidden, which is not zero. With `from` it is 400.
 
 The `/diagnostics`, answer-feedback and answer-reviews routes have no window, so the review queue can list an answer that Answers no longer opens.
 

@@ -272,6 +272,21 @@ describe('the Verified query card', () => {
     expect(within(c).queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['a Deep research report', { mode: 'deep_research' }, 'no_sql', 'A Deep research report can rest on several queries, so there is no single query to save here.'],
+    ['Deep research that could not answer', { mode: 'deep_research', outcome: 'cannot_answer' }, 'no_sql', 'Knecta could not answer this question, so there is no query to save.'],
+    ['Deep research that recorded an error', { mode: 'deep_research', outcome: 'error' }, 'no_sql', 'This answer did not finish, so its query cannot be saved.'],
+    ['Deep research that failed', { mode: 'deep_research', outcome: 'error', status: 'failed' }, 'not_finished', 'This answer did not finish, so its query cannot be saved.'],
+    ['Deep research that was stopped', { mode: 'deep_research', outcome: 'stopped', status: 'cancelled' }, 'not_finished', 'This answer did not finish, so its query cannot be saved.'],
+    ['a clarification', { outcome: 'clarification', status: 'clarification_needed' }, 'not_finished', 'Knecta asked a question back instead of answering, so there is no query to save.'],
+    ['a clarification of Deep research', { mode: 'deep_research', outcome: 'clarification', status: 'clarification_needed' }, 'not_finished', 'Knecta asked a question back instead of answering, so there is no query to save.'],
+  ] as const)('has its own sentence for %s', async (_name, summary, reason, text) => {
+    open(detail({ summary, canSaveVerified: { allowed: false, reason, sql: null } }));
+    const c = await card('Verified query');
+    expect(within(c).getByText(text)).toBeInTheDocument();
+    expect(within(c).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('needs ontologies:write, which `allowed` does not say', async () => {
     open(detail(), { user: { ...admin, permissions: ['data_agent:diagnostics'] } });
     const c = await card('Verified query');

@@ -46,7 +46,19 @@ export const answersSummaryQuerySchema = z
 export const INSIGHTS_DEFAULT_DAYS = 30;
 
 /** Query of `GET /ontologies/:id/answers/insights`. The service fills in what is missing. */
-export const answersInsightsQuerySchema = answersSummaryQuerySchema;
+export const answersInsightsQuerySchema = z
+  .object({
+    from: diagnosticsFilterFields.from,
+    to: diagnosticsFilterFields.to,
+    /** Every answer the history shows, up to `to` (#1027). A query string is text: only the words true and false are accepted. */
+    allTime: optional(z.enum(['true', 'false']).transform((v) => v === 'true')),
+  })
+  .superRefine(orderedPeriod)
+  .superRefine((v, ctx) => {
+    if (v.allTime && v.from) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allTime'], message: '"allTime" cannot be used with "from"' });
+    }
+  });
 
 const format = z.enum(ANSWERS_EXPORT_FORMATS).default('xlsx');
 

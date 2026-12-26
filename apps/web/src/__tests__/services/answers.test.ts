@@ -1,7 +1,7 @@
 // The Answers client (ANS.5, #976): the list, the figures and the spreadsheet.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api } from '../../services/api';
-import { exportAllAnswers, exportOntologyAnswers, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
+import { exportAllAnswers, exportOntologyAnswers, getAnswerInsights, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
 import { DiagnosticsRateLimitError } from '../../services/diagnostics';
 
 const fetchMock = vi.fn();
@@ -49,6 +49,33 @@ it('asks for the figures of a period only', async () => {
   fetchMock.mockImplementation(async () => json({}));
   await getAnswersSummary('o1', { from: '2026-12-01', rating: 'up' } as { from: string });
   expect(pathOf()).toBe('/ontologies/o1/answers/summary?from=2026-12-01T06%3A00%3A00.000Z');
+});
+
+describe('the figures of Insights', () => {
+  beforeEach(() => fetchMock.mockImplementation(async () => json({})));
+
+  it('asks for all time when the period has no dates', async () => {
+    await getAnswerInsights('o/1', { from: undefined, to: undefined });
+    expect(pathOf()).toBe('/ontologies/o%2F1/answers/insights?allTime=true');
+  });
+
+  it.each([
+    [{ from: '2026-12-01', to: '2026-12-01' }, { from: '2026-12-01T06:00:00.000Z', to: '2026-12-02T06:00:00.000Z' }],
+    [{ from: '2026-12-01' }, { from: '2026-12-01T06:00:00.000Z' }],
+  ])('never sends allTime with a first day: %o', async (period, sent) => {
+    await getAnswerInsights('o1', period);
+    expect(paramsOf()).toEqual(sent);
+  });
+
+  it('asks for all time up to the last day when only that is set', async () => {
+    await getAnswerInsights('o1', { to: '2026-12-01' });
+    expect(paramsOf()).toEqual({ to: '2026-12-02T06:00:00.000Z', allTime: 'true' });
+  });
+
+  it('sends allTime to no other route', async () => {
+    await getAnswersSummary('o1');
+    expect(pathOf()).toBe('/ontologies/o1/answers/summary');
+  });
 });
 
 it('opens one answer', async () => {
