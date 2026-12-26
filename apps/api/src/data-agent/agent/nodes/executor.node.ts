@@ -620,6 +620,7 @@ export function createExecutorNode(
                 datasets: probeDatasetsFor(state, spec.datasetsUsed, groundedById.get(step.id)),
                 timeRanges: state.contextPack?.timeRanges,
                 today: state.today || utcDay(),
+                todayZone: state.todayZone,
               });
               const coverageOn = emptyResultProbe?.periodCoverage === true;
               const unknownPeriods = coverageOn

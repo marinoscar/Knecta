@@ -9,6 +9,7 @@ import type { ContextPack, ContextPackDataset } from '../../../ontologies/ground
 import { QueryDatasets } from '../../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../../semantic-models/sources/dataset-statement-discovery';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { todayLine } from '../prompts/output-rules.prompt';
 import { ResearchBudget, tagSubQuestionEvents } from './budget';
 import { createResearchInvestigateNode } from './investigate.node';
 import { CALL_A_TOOL, INVESTIGATION_RULES } from './prompts/investigate.prompt';
@@ -78,6 +79,8 @@ function setup(
     /** #962: where the brief's time scope comes from, and what the investigate node passes for it. */
     periodSource?: 'none' | 'data';
     periodFromQuestion?: boolean;
+    /** #1160: what the run says of its day beside `today`. */
+    day?: Record<string, string>;
   } = {},
 ) {
   const prompts: BaseMessage[][] = [];
@@ -133,7 +136,7 @@ function setup(
       budget,
       rowCap: 5000,
       signal: budget.deadlineSignal(),
-      run: { chatId: 'c1', messageId: 'm1', userId: 'u1', userPreferences: [], ontologyDatasetNames: [], today: '2026-05-10' },
+      run: { chatId: 'c1', messageId: 'm1', userId: 'u1', userPreferences: [], ontologyDatasetNames: [], today: '2026-05-10', ...over.day },
       grounding: grounding as never,
       brief: { interpretation: 'Suppliers by shipments', population: null, timeScope: null, ...(over.periodSource ? { periodSource: over.periodSource } : {}) },
       ...(over.periodFromQuestion === undefined ? {} : { periodFromQuestion: over.periodFromQuestion }),
@@ -192,6 +195,28 @@ describe('runSubQuestionWithTools (#859)', () => {
     expect(system).toContain('shop.public.shipments');
     expect(system).not.toContain('suppliers.id');
     expect(t.bound[0].map((b) => b.name)).toEqual(['retrieve', 'probe_sql', 'submit']);
+  });
+
+  it('tells the model to write literal dates when the asker\'s day is not the UTC day, without the zone (#1160)', async () => {
+    const t = setup([[submit('SELECT COUNT(*) AS shipments FROM public.shipments')]], { day: { todayKind: 'local_differs', todayZone: 'Asia/Tokyo' } });
+    await t.run();
+    const system = String(t.prompts[0][0].content);
+    expect(system).toContain(todayLine('2026-05-10', 'local_differs'));
+    expect(system).not.toContain('Tokyo');
+  });
+
+  it.each([
+    ['Asia/Tokyo', 'none'],
+    ['UTC', 'inconclusive'],
+  ])('reads the day of a stored range in %s when it checks the period of a submitted statement (#1160)', async (todayZone, overlap) => {
+    // Read at 20:00 UTC of the day before: today in Tokyo, yesterday in UTC
+    const start = pack(['shipments'], {
+      timeRanges: [{ dataset: 'shipments', field: 'shipped_on', min: '2024-01-02', max: '2026-05-08', refreshedAt: '2026-05-09T20:00:00.000Z' }],
+    });
+    start.datasets[0].yaml = start.datasets[0].yaml.replace('label: shipped on\n', 'label: shipped on\n    ai_context: { data_type: date }\n');
+    const sql = "SELECT COUNT(*) AS shipments FROM public.shipments WHERE shipped_on >= DATE '2026-05-09'";
+    const r = await setup([[submit(sql)]], { start, rows: [], day: { todayZone }, calls: 1 }).run();
+    expect(r.stepResults[0]?.periodCoverage).toMatchObject({ overlap });
   });
 
   it('refuses an undeclared join without sending it, then takes the corrected statement', async () => {
