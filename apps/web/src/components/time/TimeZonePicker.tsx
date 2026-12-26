@@ -147,7 +147,7 @@ export function TimeZonePicker({ value, onChange, disabled = false }: TimeZonePi
         <Box role="presentation" sx={{ maxHeight: 264, overflowY: 'auto' }}>
           {rows.map(row)}
         </Box>
-        {query && rows.length === 0 && (
+        {query && rows.length === 0 && searchZones(['UTC'], query).length === 0 && (
           <Typography role="presentation" variant="body2" color="text.secondary" sx={{ px: 1.5, py: 1 }}>
             No zone matches your search.
           </Typography>

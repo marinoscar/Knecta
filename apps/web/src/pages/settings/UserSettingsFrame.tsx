@@ -29,7 +29,8 @@ export function UserSettingsFrame({ path, width, children }: UserSettingsFramePr
 
   return (
     <SettingsPage width={width} card={settingsCard(USER_SETTINGS_SECTIONS, path)} back={{ to: USER_SETTINGS_HUB_PATH, label: USER_SETTINGS_HUB_TITLE }}>
-      {isLoading ? (
+      {/* Only the first load: a reload (after a 409) must not unmount what was typed. */}
+      {isLoading && !settings ? (
         <CardSkeleton rows={2} />
       ) : (
         <>
