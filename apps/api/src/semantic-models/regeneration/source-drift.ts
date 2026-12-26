@@ -15,7 +15,7 @@ import {
   CatalogReadOptions,
   CATALOG_CONCURRENCY,
   catalogSchemas,
-  readModelColumns,
+  readModelColumnTypes,
   readSchemaTables,
   readTables,
 } from '../catalog/catalog-listing';
@@ -161,9 +161,12 @@ export async function readModelDrift(
       const limited: CatalogDiscovery = {
         listTables: (...args) => reads.run(source, () => discovery.listTables(...args)),
         listColumns: (...args) => reads.run(source, () => discovery.listColumns(...args)),
+        ...(discovery.listColumnsOfTables
+          ? { listColumnsOfTables: (...args) => reads.run(source, () => discovery.listColumnsOfTables!(...args)) }
+          : {}),
       };
       const schemaReads = await readSchemaTables(limited, target, catalogSchemas(document, schemas), options);
-      const columns = await readModelColumns(limited, target, document, schemaReads, options);
+      const columns = await readModelColumnTypes(limited, target, document, schemaReads, options);
       return computeSchemaDrift(document, { schemas: schemaReads, columns }, failedTables);
     }),
   );

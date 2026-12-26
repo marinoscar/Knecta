@@ -58,6 +58,7 @@ export {
   TableInfo,
   ColumnInfo,
   TableAccess,
+  TableColumn,
   ForeignKeyInfo,
   SampleDataResult,
   ColumnStatsResult,

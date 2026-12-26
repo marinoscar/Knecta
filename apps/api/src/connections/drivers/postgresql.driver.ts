@@ -8,6 +8,7 @@ import {
   DatabaseInfo,
   SchemaInfo,
   TableAccess,
+  TableColumn,
   TableInfo,
   ColumnInfo,
   ForeignKeyInfo,
@@ -267,6 +268,28 @@ export class PostgreSQLDriver implements DiscoveryDriver {
          WHERE c.table_schema = $1 AND c.table_name = $2
          ORDER BY c.ordinal_position`,
         [schema, table]
+      );
+      return result.rows;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /** The view and the names of `listColumns`, without the joins only its key and comment need. */
+  async listColumnsOfTables(params: ConnectionParams, database: string, schema: string, tables: readonly string[]): Promise<TableColumn[]> {
+    if (tables.length === 0) return [];
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query<TableColumn>(
+        `SELECT c.table_name::text AS "table", c.column_name::text AS name, c.data_type::text AS "dataType"
+         FROM information_schema.columns c
+         WHERE c.table_schema = $1 AND c.table_name = ANY($2::name[])
+         ORDER BY c.table_name, c.ordinal_position`,
+        [schema, tables],
       );
       return result.rows;
     } finally {
