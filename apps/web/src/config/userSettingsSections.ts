@@ -1,6 +1,7 @@
 // The per-user settings hub (`/settings`): its groups and cards, declared once.
 // The hub, the app bar's drill-down title and the route table read this array.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
+import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
@@ -54,6 +55,13 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
         description: 'The provider new conversations and agent runs use.',
         Icon: SmartToyOutlinedIcon,
         path: '/settings/ai-provider',
+      },
+      {
+        // Everyone: GET /api/ai-usage/me answers with the viewer's own figures only.
+        title: 'AI usage',
+        description: 'The tokens you used and your daily limit.',
+        Icon: BarChartOutlinedIcon,
+        path: '/settings/ai-usage',
       },
       {
         // Everyone: GET/DELETE /api/oauth/grants act only on the viewer's own grants.

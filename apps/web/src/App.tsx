@@ -30,6 +30,7 @@ const UserSettingsHubPage = lazy(() => import('./pages/settings/UserSettingsHubP
 const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'));
 const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
+const AiUsageSettingsPage = lazy(() => import('./pages/settings/AiUsageSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
 const SignInSecurityPage = lazy(() => import('./pages/settings/SignInSecurityPage'));
@@ -122,6 +123,7 @@ function AppRoutes() {
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                 <Route path="/settings/security" element={<SignInSecurityPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
+                <Route path="/settings/ai-usage" element={<AiUsageSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
