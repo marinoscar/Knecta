@@ -670,7 +670,8 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
           meta: { ontologyId: id, filters: { from: null, to: null, status: null }, sort: 'answers', page: 1, pageSize: 50, count: 1, total: 1 },
         },
       ]);
-      expect(audit('data_agent.usage_exported').map((a: any) => a.meta)).toEqual(
+      // The rows come back in any order: compare by format, which differs between the two downloads
+      expect(audit('data_agent.usage_exported').map((a: any) => a.meta).sort((a: any, b: any) => a.format.localeCompare(b.format))).toEqual(
         ['csv', 'jsonl'].map((format) => ({ ontologyId: id, format, filters: { from: null, to: null }, count: 1, truncated: false })),
       );
       // Summary and elements are not audited
