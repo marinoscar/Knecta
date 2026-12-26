@@ -2871,7 +2871,7 @@ const USAGE_GROUPS = [
   example: question ? { messageId: `am-${i + 1}`, question } : null,
 }));
 const USAGE_ELEMENTS = {
-  metric: { modelTotal: 12, usedInModel: 10, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_sold', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['active_customers', 'verbatim', 9, 4, 7], ['return_rate', 'verbatim', 6, 3, 9], ['average_discount_rate', 'verbatim', 4, 2, 12]] },
+  metric: { modelTotal: 12, usedInModel: 10, untracked: 0, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_sold', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['active_customers', 'verbatim', 9, 4, 7], ['return_rate', 'verbatim', 6, 3, 9], ['average_discount_rate', 'verbatim', 4, 2, 12]] },
 };
 const USAGE_UNUSED_FIELDS = Object.entries({
   countryregioncurrency: 'modifieddate', currencyrate: 'averagerate currencyratedate endofdayrate fromcurrencycode modifieddate tocurrencycode', customer: 'accountnumber modifieddate rowguid',
@@ -2885,7 +2885,7 @@ function usagePatterns(q) {
   return { items: [...USAGE_GROUPS].sort((a, b) => by(b) - by(a)), total: 190, page: Number(q.get('page') ?? 1), pageSize: 10, totalPages: 19 };
 }
 function usageElements(q) {
-  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, truncated: true };
+  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, untracked: 0, truncated: true };
   const { items, total, ...counts } = USAGE_ELEMENTS.metric;
   return { ...counts, total, page: 1, pageSize: 10, totalPages: 2, items: items.map(([name, role, answers, people, days]) => ({ name, role, answers, people, lastUsedAt: ago(60 * 24 * days + 30) })) };
 }

@@ -23,14 +23,25 @@ const number = (n: number) => n.toLocaleString();
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const isKind = (value: string | null): value is UsageElementKind => value !== null && Object.prototype.hasOwnProperty.call(ELEMENT_WORDS, value);
 
+/** Fields left out of the counts and of "Never used"; empty when there are none. */
+function untrackedText({ modelTotal, untracked }: Pick<UsageElementsResponse, 'modelTotal' | 'untracked'>, words: ElementWords): string {
+  if (!untracked) return '';
+  const more = modelTotal ? 'more ' : '';
+  return untracked === 1
+    ? `1 ${more}${words.one} is not counted: it is calculated, or shares a column with another ${words.one}, so its use cannot be told.`
+    : `${number(untracked)} ${more}${words.many} are not counted: they are calculated, or share a column with another ${words.one}, so their use cannot be told.`;
+}
+
 /** "10 of the 12 metrics in the semantic model were used in this period." */
-export function usedText({ modelTotal, usedInModel }: Pick<UsageElementsResponse, 'modelTotal' | 'usedInModel'>, words: ElementWords, used: boolean): string {
+export function usedText(counts: Pick<UsageElementsResponse, 'modelTotal' | 'usedInModel' | 'untracked'>, words: ElementWords, used: boolean): string {
+  const { modelTotal, usedInModel } = counts;
+  const untracked = untrackedText(counts, words);
   if (modelTotal === null || usedInModel === null) return `${capital(words.model)} could not be read, so it is not known which ${words.many} were never used.`;
-  if (modelTotal === 0) return `There are no ${words.many} in ${words.model}.`;
+  if (modelTotal === 0) return untracked || `There are no ${words.many} in ${words.model}.`;
   const unused = modelTotal - usedInModel;
   const were = (n: number) => (n === 1 ? 'was' : 'were');
   const line = `${number(usedInModel)} of the ${number(modelTotal)} ${words.many} in ${words.model} ${were(usedInModel)} used in this period.`;
-  return used ? line : `${line} ${number(unused)} ${were(unused)} not.`;
+  return [line, !used && `${number(unused)} ${were(unused)} not.`, untracked].filter(Boolean).join(' ');
 }
 
 /** Buttons that wrap, each a touch target. */
@@ -127,7 +138,7 @@ export function ElementsUsed({ ontologyId, from, to, onMissing }: QuestionsBlock
   const nothing = () => {
     if (used) return `No answer of this period used a ${words.one}.`;
     // The line above says why there is no list, or that the model has none.
-    return list?.modelTotal ? `Every ${words.one} was used in this period.` : null;
+    return list?.modelTotal ? `Every ${words.one} ${list.untracked ? 'that is counted ' : ''}was used in this period.` : null;
   };
 
   return (

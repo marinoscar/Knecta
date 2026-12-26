@@ -285,6 +285,8 @@ export interface UsageElementsResponse extends UsagePage<UsageElementItem> {
   modelTotal: number | null;
   /** How many of them an answer of the period used. */
   usedInModel: number | null;
+  /** Fields whose use cannot be told (calculated, or a second one on the same column): in neither `modelTotal` nor the unused list. 0 for the other kinds. */
+  untracked: number;
   /** The list of unused fields was cut. */
   truncated?: boolean;
 }
