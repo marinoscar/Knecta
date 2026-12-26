@@ -45,6 +45,7 @@ const TABLE = {
   DATASET_QUERIES: tag('Semantic models', 'Dataset queries', 'Draft and test a query, and add a dataset whose source is one.'),
   MODEL_SUGGESTIONS: tag('Semantic models', 'AI suggestions and drafts', 'Synonyms, descriptions and drafts of elements written by AI. None is saved.'),
   MODEL_DOMAINS: tag('Semantic models', 'Domains', 'The business domains of a semantic model and the domain of each dataset.'),
+  CHANGE_HISTORY: tag('Semantic models', 'Change history', 'Who changed a semantic model, when, and what each version changed.'),
 
   ONTOLOGIES: tag('Ontologies', 'Ontologies', 'Create, build, switch on or off and delete ontologies, and refresh their value index.'),
   ONTOLOGY_GRAPH: tag('Ontologies', 'Graph', 'The data graph of an ontology, whole or in parts, and its RDF export.'),
@@ -55,6 +56,7 @@ const TABLE = {
     'Business import and export',
     'Validate, import and export the business ontology as an Ossie document, or seed it from the semantic model.',
   ),
+  BUSINESS_HISTORY: tag('Ontologies', 'Business change history', 'Who changed the business concepts of an ontology, when, and what each version changed.'),
   VERIFIED_QUERIES: tag('Ontologies', 'Verified queries', 'Approved pairs of question and SQL that guide the Data Agent.'),
   ONTOLOGY_DOCTOR: tag('Ontologies', 'Ontology Doctor', 'Check-ups of an ontology, their findings and their schedule.'),
 
