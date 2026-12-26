@@ -5372,6 +5372,8 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 - `POST /llm/providers/:id/test`
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
 
+The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).
+
 A generation run, a synonym job or an ontology build that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
 
 #### GET /ai-usage/me/budget
