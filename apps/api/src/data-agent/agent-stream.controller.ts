@@ -22,6 +22,7 @@ import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
 import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
+import { resolveDataAgentProviderConfig } from './agent/provider-config';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
@@ -121,10 +122,13 @@ export class AgentStreamController {
 
       // Always fetch system settings — needed for provider config and web search flag
       const systemSettings = await this.systemSettingsService.getSettings();
-      const providerKey = chatProvider as 'openai' | 'anthropic' | 'azure';
-      const providerConfig: LlmModelConfig | undefined = chatProvider
-        ? (systemSettings.agentConfigs?.dataAgent?.[providerKey] || undefined)
-        : undefined;
+      // The Agent configuration of the provider the run will use (#1093): the chat's own,
+      // else the default provider's. Which provider runs is not changed here.
+      const providerConfig: LlmModelConfig | undefined = await resolveDataAgentProviderConfig(
+        systemSettings.agentConfigs?.dataAgent,
+        chatProvider,
+        this.agentService,
+      );
 
       // Resolve web search enablement: global flag must be ON, then chat can opt out
       const globalWebSearch = systemSettings.features?.['webSearchEnabled'] ?? false;
