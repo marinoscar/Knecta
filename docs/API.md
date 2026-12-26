@@ -4735,6 +4735,47 @@ All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 4
 
 **Audit.** `data_agent.question_groups_listed`: `ontologyId`, `filters` (`from`, `to`, `status`; null when not used), `sort`, `page`, `pageSize`, `count`, `total`. `data_agent.usage_exported`: `ontologyId`, `format`, `filters` (`from`, `to`), `count`, `truncated`. Never a question, a label or a pattern. A failed audit write does not fail the request.
 
+##### Usage rebuild (QU.4)
+
+Records what the stored answers of an ontology used, for answers from before recording was on or after its rules changed. It runs in the background and calls no AI model. Design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md#rebuild).
+
+| Route | Answer |
+|---|---|
+| `POST /ontologies/:id/answers/usage/rebuild` | 202 `{ jobId, progress }`, also when there is nothing to do. 5 per user per minute (429 `TOO_MANY_REQUESTS` with `Retry-After`). 409 `USAGE_REBUILD_RUNNING` (`details.jobId`) or `ONTOLOGY_DELETING`; 404 unknown ontology. Audited `data_agent.usage_rebuild_started` (ids only) |
+| `GET /ontologies/:id/answers/usage/rebuild/latest` | The latest rebuild of the ontology, whoever started it. 404 `USAGE_REBUILD_NOT_FOUND` |
+| `GET /ontologies/:id/answers/usage/rebuild/:jobId` | One rebuild. 404 `USAGE_REBUILD_NOT_FOUND` |
+| `POST /ontologies/:id/answers/usage/rebuild/:jobId/cancel` | 202; it stops after the page of 200 answers it is at, and what it wrote stays. 404 `USAGE_REBUILD_NOT_FOUND`, 409 `USAGE_REBUILD_NOT_RUNNING` |
+
+All need `data_agent:diagnostics` (401 and 403 come first) and answer 404 while `dataAgent.usage.enabled` or `dataAgent.diagnostics.enabled` is off. A web session or a personal access token works.
+
+```json
+{
+  "data": {
+    "jobId": "c5d6e7f8-0000-4000-8000-000000000001",
+    "progress": {
+      "kind": "usage_rebuild",
+      "status": "running",
+      "percent": 64,
+      "stepIndex": 1,
+      "stepCount": 1,
+      "steps": [{ "key": "read_answers", "state": "running", "done": 800, "total": 1240, "errorCode": null }],
+      "startedAt": "2026-12-26T10:00:00.000Z",
+      "finishedAt": null,
+      "updatedAt": "2026-12-26T10:00:18.000Z",
+      "startedBy": { "id": "a3b4c5d6-0000-4000-8000-000000000002", "name": "Lucía Herrera" },
+      "errorCode": null,
+      "canCancel": true,
+      "canRetry": false,
+      "counts": { "answersRead": 800, "recordsWritten": 512, "skipped": 288 }
+    }
+  }
+}
+```
+
+- `answersRead` is `recordsWritten` plus `skipped`. Skipped: the record is up to date, the answer is older than `dataAgent.usage.retentionDays`, or its record could not be written.
+- `status` is `running`, `completed`, `failed` or `cancelled` (also when usage was switched off or the ontology is being deleted). `errorCode`: `rebuild_failed` (no record that was due could be written), `interrupted` (its process stopped) or `internal`.
+- A rebuild is deleted 30 days after it ended.
+
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
 
@@ -4823,7 +4864,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.diagnostics.retentionDays` | 90 | 0, or 7 to 3650 | Days model traces are kept and [Answers](#history-window) goes back; 0 keeps and shows everything |
 | `dataAgent.feedback.enabled` | true | boolean | Off, saving a rating of an answer answers 403 `FEEDBACK_DISABLED`; stored ratings are kept |
 | `dataAgent.usage.enabled` | true | boolean | Records which model elements each finished answer used ([QUESTION-USAGE.md](specs/QUESTION-USAGE.md)). Off, nothing is recorded, stored records are kept and answers are the same |
-| `dataAgent.usage.retentionDays` | 0 | 0, or 30 to 3650 | Days usage records are kept; 0 keeps everything. No job applies it yet (#1055) |
+| `dataAgent.usage.retentionDays` | 0 | 0, or 30 to 3650 | Days usage records are kept; 0 keeps everything. A daily job deletes older ones |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`, `diagnostics`, `feedback`, `usage`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -5733,6 +5774,7 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
+| `usage_rebuild` | Rebuild of the [question usage](#usage-rebuild-qu4) of an ontology | `data_agent:diagnostics` | `ontology` |
 | `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.

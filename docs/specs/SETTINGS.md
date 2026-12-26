@@ -547,7 +547,7 @@ No model call and no prompt change, so answers are the same either way and no be
 | Key | Default | Range | Issue | Meaning |
 |-----|---------|-------|-------|---------|
 | `usage.enabled` | `true` | boolean | QU.3, #1054 | Each answer that ends gets a usage record: the metrics, fields, datasets, concepts and joins it used, never a question, SQL or value. Off, nothing is recorded and stored records are kept. |
-| `usage.retentionDays` | `0` | `0`, or 30-3650 (whole days) | QU.3, #1054 | Days records are kept. `0` keeps everything. Another value is refused (400). The job that applies it comes with #1055. |
+| `usage.retentionDays` | `0` | `0`, or 30-3650 (whole days) | QU.3, #1054 | Days records are kept. `0` keeps everything. Another value is refused (400). A daily job (05:30, #1055) deletes older records, whether or not `usage.enabled` is on, and [Rebuild usage](QUESTION-USAGE.md#rebuild) does not bring them back. |
 
 An answer, its stored message and its timing are the same with the switch on or off: recording runs after the answer is stored, nobody waits for it, and a failure is one warning in the log. There is no model call. Recording does not depend on `diagnostics.enabled`, but showing usage does: `GET /api/data-agent/features` reports `usage: { enabled: true }` only when both are on. There is no form yet (#1059): use `PATCH /api/system-settings`, which merges the block: `{ "dataAgent": { "usage": { "enabled": false } } }`. Behaviour: [QUESTION-USAGE.md](QUESTION-USAGE.md#recording).
 

@@ -408,6 +408,7 @@ describe('Real responses match the API reference', () => {
     );
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
     db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
+    db.dataAgentUsageRebuild.findMany.mockResolvedValue([heldRow('DataAgentUsageRebuild', { status: 'running', steps: [], startedBy: starter, ontology: { id: ID, name: 'Ventas' } })]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -423,11 +424,37 @@ describe('Real responses match the API reference', () => {
       'semantic_model_deletion',
       'semantic_model_run',
       'synonym_suggestions',
+      'usage_rebuild',
     ]);
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(13);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(14);
+  });
+
+  it('usage rebuild: started, running and stopping', async () => {
+    const path = '/api/ontologies/{id}/answers/usage/rebuild';
+    const row = heldRow('DataAgentUsageRebuild', {
+      id: ID,
+      status: 'running',
+      steps: [step('read_answers', 'running', 800, 1240)],
+      counts: { answersRead: 800, recordsWritten: 512, skipped: 288 },
+      startedBy: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia@example.com' },
+    });
+    db.$transaction.mockImplementation((work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
+    db.$queryRaw.mockResolvedValue([{ status: 'ready', total: 0 }]);
+    db.dataAgentUsageRebuild.create.mockResolvedValue(row);
+    db.dataAgentUsageRebuild.updateMany.mockResolvedValue({ count: 1 });
+    db.dataAgentUsageRebuild.findFirst.mockResolvedValue(row);
+    expect((await matches('post', path, 202, { params: { id: ID } })).data.jobId).toBe(ID);
+    await matches('get', `${path}/latest`, 200, { params: { id: ID } });
+    const { data } = await matches('get', `${path}/{jobId}`, 200, { params: { id: ID, jobId: ID } });
+    expect(data.progress).toMatchObject({ percent: 64, counts: { recordsWritten: 512 } });
+    await matches('post', `${path}/{jobId}/cancel`, 202, { params: { id: ID, jobId: ID } });
+    db.dataAgentUsageRebuild.updateMany.mockResolvedValue({ count: 0 });
+    await matches('post', `${path}/{jobId}/cancel`, 409, { params: { id: ID, jobId: ID } });
+    db.dataAgentUsageRebuild.findFirst.mockResolvedValue(null);
+    await matches('get', `${path}/latest`, 404, { params: { id: ID } });
   });
 
   describe('sample data', () => {

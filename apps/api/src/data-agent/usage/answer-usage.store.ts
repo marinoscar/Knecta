@@ -65,3 +65,11 @@ async function write(tx: Prisma.TransactionClient, ids: AnswerUsageIds, usage: A
     await tx.dataAgentAnswerUsageElement.createMany({ data: elements.map((e) => ({ ...e, usageId, ontologyId, answeredAt })) });
   }
 }
+
+/** Deletes at most `limit` records of answers from before `cutoff`, with their elements (cascade). */
+export function deleteAnswerUsageBefore(db: PrismaClient, cutoff: Date, limit: number): Promise<number> {
+  return db.$executeRaw`
+    DELETE FROM data_agent_answer_usage
+    WHERE id IN (SELECT u.id FROM data_agent_answer_usage u WHERE u.answered_at < ${cutoff} LIMIT ${limit}::int)
+  `;
+}
