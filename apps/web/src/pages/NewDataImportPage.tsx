@@ -27,6 +27,7 @@ import type {
   CsvParseResult,
   ExcelParseResult,
   FailedParseResult,
+  PlannedTable,
   SheetConfig,
   SheetPreviewResult,
 } from '../types';
@@ -49,6 +50,7 @@ const ACTIONS_SX = {
 // Helper to build table preview entries for the Review step
 interface TablePreviewEntry {
   tableName: string;
+  sheetName?: string;
   columns: Array<{ name: string; type: string }>;
   sampleRows: unknown[][];
   estimatedRowCount?: number;
@@ -71,17 +73,19 @@ function buildCsvTablePreview(
   };
 }
 
+/** The names come from the API, which gives two sheets that would share one a name each. */
 function buildExcelTablePreviews(
-  sheetConfigs: SheetConfig[],
+  plannedTables: PlannedTable[],
   previews: Record<string, SheetPreviewResult>,
 ): TablePreviewEntry[] {
-  return sheetConfigs.map((cfg) => {
-    const preview = previews[cfg.sheetName];
+  return plannedTables.map(({ tableName, sheetName }) => {
+    const preview = sheetName ? previews[sheetName] : undefined;
     const columns = preview
       ? preview.detectedTypes.map((dt) => ({ name: dt.name, type: dt.type }))
       : [{ name: '...', type: '...' }];
     return {
-      tableName: cfg.sheetName,
+      tableName,
+      sheetName,
       columns,
       sampleRows: preview ? preview.rows.slice(0, 20) : [],
       estimatedRowCount: preview?.totalRows,
@@ -137,7 +141,7 @@ export default function NewDataImportPage() {
     if (parseResult.type === 'csv') {
       return [buildCsvTablePreview(importName || dataImport.name, parseResult)];
     } else {
-      return buildExcelTablePreviews(sheetConfigs, excelPreviews);
+      return buildExcelTablePreviews(dataImport.plannedTables ?? [], excelPreviews);
     }
   };
 
@@ -212,7 +216,7 @@ export default function NewDataImportPage() {
           };
 
     try {
-      await updateDataImport(dataImport.id, { config });
+      setDataImport(await updateDataImport(dataImport.id, { config }));
       setActiveStep(2);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save configuration');

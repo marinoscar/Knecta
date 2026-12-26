@@ -80,6 +80,7 @@ export function buildDataImport(overrides: Partial<DataImport> = {}): DataImport
     config: null,
     parseResult: null,
     outputTables: null,
+    plannedTables: null,
     totalRowCount: null,
     totalSizeBytes: null,
     errorMessage: null,

@@ -115,6 +115,15 @@ describe('ExcelSheetSelector', () => {
     });
   });
 
+  it('promises no table name of its own: the API may give the sheet another', () => {
+    render(<ExcelSheetSelector {...buildProps({ sheetConfigs: [{ sheetName: 'Sales', hasHeader: true }] })} />);
+
+    const name = screen.getByLabelText('Table Name');
+    expect(name).toHaveValue('');
+    expect(name).not.toHaveAttribute('placeholder');
+    expect(name).toHaveAccessibleDescription(/The next step shows the final name/);
+  });
+
   describe('Sheet checkboxes', () => {
     it('renders a checkbox for each sheet (unchecked by default)', () => {
       render(<ExcelSheetSelector {...buildProps()} />);

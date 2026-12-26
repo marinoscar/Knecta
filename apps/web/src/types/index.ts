@@ -2272,6 +2272,8 @@ export interface DataImport {
   config: DataImportConfig | null;
   parseResult: CsvParseResult | ExcelParseResult | FailedParseResult | null;
   outputTables: OutputTableInfo[] | null;
+  /** The tables a run would make now, with their final names; null while the sheets of the file are not known. */
+  plannedTables: PlannedTable[] | null;
   totalRowCount: number | null;
   totalSizeBytes: number | null;
   errorMessage: string | null;
@@ -2342,6 +2344,12 @@ export interface SheetPreviewResult {
   rows: unknown[][];
   totalRows: number;
   detectedTypes: Array<{ name: string; type: string }>;
+}
+
+export interface PlannedTable {
+  tableName: string;
+  /** Absent for a CSV file. */
+  sheetName?: string;
 }
 
 export interface OutputTableInfo {

@@ -208,8 +208,7 @@ export function ExcelSheetSelector({
                       const raw = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '');
                       updateSheetConfig(sheet.name, { tableName: raw || undefined });
                     }}
-                    placeholder={sheet.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '').replace(/^_+|_+$/g, '').slice(0, 63)}
-                    helperText="Override the output table name (lowercase, letters/numbers/underscores). Leave blank to auto-derive from sheet name."
+                    helperText="Lowercase letters, numbers and underscores. Leave blank to name the table after the sheet. The next step shows the final name."
                     inputProps={{ maxLength: 63 }}
                     sx={{ mb: 2 }}
                   />

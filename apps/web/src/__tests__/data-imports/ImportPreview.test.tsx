@@ -5,6 +5,7 @@ import { ImportPreview } from '../../components/data-imports/ImportPreview';
 
 interface TablePreviewEntry {
   tableName: string;
+  sheetName?: string;
   columns: Array<{ name: string; type: string }>;
   sampleRows: unknown[][];
   estimatedRowCount?: number;
@@ -47,6 +48,14 @@ describe('ImportPreview', () => {
       render(<ImportPreview tables={[buildTable()]} />);
 
       expect(screen.getByText('sales')).toBeInTheDocument();
+    });
+
+    it('says which sheet the table comes from, and nothing for a file without sheets', () => {
+      const { rerender } = render(<ImportPreview tables={[buildTable({ sheetName: 'Ventas 2025' })]} />);
+      expect(screen.getByText('From sheet “Ventas 2025”')).toBeInTheDocument();
+
+      rerender(<ImportPreview tables={[buildTable()]} />);
+      expect(screen.queryByText(/from sheet/i)).not.toBeInTheDocument();
     });
 
     it('renders a chip showing the column count', () => {

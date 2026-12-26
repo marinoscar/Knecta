@@ -47,9 +47,16 @@ function formatBytes(bytes: number | null | undefined): string {
 const FIELDS_SHOWN = 5;
 
 const tableName = (table: OutputTableInfo) => (
-  <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
-    {table.tableName}
-  </Typography>
+  <>
+    <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
+      {table.tableName}
+    </Typography>
+    {table.sheetName && (
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ overflowWrap: 'anywhere' }}>
+        From sheet “{table.sheetName}”
+      </Typography>
+    )}
+  </>
 );
 
 const outputPath = (table: OutputTableInfo) => (

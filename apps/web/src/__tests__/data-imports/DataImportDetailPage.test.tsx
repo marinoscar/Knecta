@@ -79,6 +79,7 @@ function buildImport(overrides: Partial<DataImport> = {}): DataImport {
     config: null,
     parseResult: null,
     outputTables: null,
+    plannedTables: null,
     totalRowCount: 5000,
     totalSizeBytes: 1024 * 256,
     errorMessage: null,
@@ -378,6 +379,21 @@ describe('DataImportDetailPage', () => {
   // ================================================================
 
   describe('Output Tables tab content', () => {
+    it('says which sheet each table comes from', async () => {
+      const [table] = importWithOutputTables.outputTables!;
+      const outputTables = [
+        { ...table, tableName: 'sales_2025', sheetName: 'Sales 2025', s3Key: 'a' },
+        { ...table, tableName: 'sales_2025_2', sheetName: 'Sales-2025', s3Key: 'b' },
+      ];
+      server.use(
+        http.get('*/api/data-imports/import-detail-1', () => HttpResponse.json({ data: { ...importWithOutputTables, outputTables } })),
+      );
+      renderPage();
+
+      expect((await screen.findByText('sales_2025')).parentElement).toHaveTextContent('From sheet “Sales 2025”');
+      expect(screen.getByText('sales_2025_2').parentElement).toHaveTextContent('From sheet “Sales-2025”');
+    });
+
     it('shows placeholder text when no output tables exist yet', async () => {
       server.use(
         http.get('*/api/data-imports/import-detail-1', () =>
