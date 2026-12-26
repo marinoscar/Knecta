@@ -50,6 +50,15 @@ describe('element authoring is a person\'s action (architecture)', () => {
     expect(users().filter((p) => p.startsWith('mcp/') || p.startsWith('data-agent/'))).toEqual([]);
   });
 
+  it('a new model from a file is made by its route only (#958)', () => {
+    const found = files.filter((f) => /model-from-file\.service['"]|\bModelFromFileService\b/.test(f.text)).map((f) => f.path);
+    expect(found.sort()).toEqual([
+      'semantic-models/interchange/model-from-file.service.ts',
+      'semantic-models/semantic-models.controller.ts',
+      'semantic-models/semantic-models.module.ts',
+    ]);
+  });
+
   it('only the elements code and its module use it', () => {
     const outside = users().filter((p) => !p.startsWith('semantic-models/elements/') && p !== 'semantic-models/semantic-models.module.ts');
     expect(outside).toEqual([]);

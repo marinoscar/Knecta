@@ -5,6 +5,9 @@ import { contextPartsSchema, contextTextSchema } from '../context/context-parts'
 /** The catalog's own name of a database, schema or table: kept as given, spaces and dots included. */
 const catalogName = z.string().min(1).max(255);
 
+/** The name of a new model, from a run or from a file. */
+export const newModelNameSchema = z.string().min(1).max(255);
+
 /** A table of any connection (#638). */
 export const tableReferenceSchema = z.object({
   connectionId: z.string().uuid(),
@@ -26,7 +29,7 @@ const createRunShape = z.object({
   /** Limits (tables, connections) are checked by the service: 422 `SELECTION_TOO_LARGE`. */
   selection: z.array(tableReferenceSchema).min(1).optional(),
   ...z.object(legacySelectionShape).partial().shape,
-  name: z.string().min(1).max(255),
+  name: newModelNameSchema,
   /** The description of the model; without one the generated one is stored. */
   description: z.string().max(1000).optional(),
   /**

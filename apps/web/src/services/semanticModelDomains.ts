@@ -10,6 +10,7 @@
  * is no longer current.
  */
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import { isStaleVersion, STALE_VERSION_MESSAGE } from './semanticModelElements';
 import { contextSizeMessage } from './semanticModelSuggestions';
 
@@ -148,7 +149,7 @@ export function domainWriteErrorMessage(err: unknown): string {
 
 /** Words for a failed suggestion that is not `LLM_NOT_CONFIGURED`. */
 export function suggestErrorMessage(err: unknown): string {
-  if (err instanceof ApiError && err.status === 429) {
+  if (err instanceof ApiError && isTooManyRequests(err)) {
     const seconds = (err.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
     return typeof seconds === 'number' && seconds > 0
       ? `You asked for suggestions too many times. Try again in ${Math.ceil(seconds)} seconds.`
