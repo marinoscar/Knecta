@@ -9,6 +9,7 @@
  * AI draft store nothing.
  */
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import type { SourceChoice } from '../types';
 import { sourceErrorMessage, writeErrorMessage, type ElementKind, type ModelElement } from './semanticModelElements';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
@@ -260,7 +261,7 @@ export function checkErrorMessage(err: unknown): string {
 /** Words for a failed AI draft. */
 export function draftErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 429) return rateLimitMessage(err, 'AI drafts');
+    if (isTooManyRequests(err)) return rateLimitMessage(err, 'AI drafts');
     const size = contextSizeMessage(err);
     if (size) return size;
     if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so nothing can be drafted. An administrator can add one.';

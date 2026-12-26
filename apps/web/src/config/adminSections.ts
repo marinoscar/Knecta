@@ -148,7 +148,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
       },
       {
         title: 'AI usage',
-        description: 'Tokens by person, feature, model and token type',
+        description: 'Tokens by person, feature, model and token type.',
         Icon: BarChartOutlinedIcon,
         path: AI_USAGE_PATH,
         // `ai_usage:read` is what GET /api/ai-usage/summary, /users and /export enforce.
@@ -156,7 +156,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
       },
       {
         title: 'Token budgets',
-        description: 'Daily token caps and how long usage is kept',
+        description: 'Daily token caps and how long usage is kept.',
         Icon: SpeedOutlinedIcon,
         path: '/admin/settings/token-budgets',
         permission: 'system_settings:read',

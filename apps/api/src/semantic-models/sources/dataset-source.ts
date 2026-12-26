@@ -400,6 +400,27 @@ export function keepDatasetQuery(dataset: object, stored: unknown): void {
   else delete (dataset as Obj).primary_key;
 }
 
+/**
+ * Puts a table dataset of a document into another database (#958; mutates it):
+ * the database its `source` names becomes `database`, and the one it named is
+ * returned. Null when nothing moved: `database` is null, the same or not named
+ * at all (a `source` gets no database it does not state), or the dataset is a
+ * query, which is never rewritten. A name with a space that stands without
+ * quotes, as Knecta writes it, gets them, so that it does not read as a
+ * statement. What does read as a statement is left as it is, to be refused.
+ */
+export function moveSourceDatabase(dataset: object, database: string | null, sources: readonly SourceRef[] = []): string | null {
+  const { source } = dataset as Obj;
+  const databases = databasesOf(sources);
+  const parts = isQueryDataset(dataset, sources) ? null : sourceParts(source, databases);
+  if (!parts || tableSourceProblem(source, databases)) return null;
+  const names = parts.map((p) => p.name);
+  const from = names.length === 3 && database && lc(names[0]) !== lc(database) ? names[0] : null;
+  if (from !== null) names[0] = database!;
+  if (from !== null || parts.some((p) => !p.quoted && /\s/.test(p.name))) (dataset as Obj).source = sourceFromNames(names);
+  return from;
+}
+
 // ─── Comparing tables ────────────────────────────────────────────────────────
 
 /** Source key, database, schema and table in lower case, as one text. */

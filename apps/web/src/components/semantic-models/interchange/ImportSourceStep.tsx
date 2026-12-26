@@ -1,9 +1,10 @@
 /** "Which connection is each source?" of the import (#647): one choice per source of the document. */
-import { Alert, Box, MenuItem, TextField, Typography } from '@mui/material';
+import { Alert, MenuItem, TextField, Typography } from '@mui/material';
 import { dbTypeLabel } from '../../../services/catalog';
 import type { SemanticModelSource } from '../../../types';
 import { sourceLabel } from '../modelSources';
 import type { UnmappedSources } from './importSources';
+import { datasetsText, SourceQuestion, SourceQuestions } from './SourceQuestions';
 
 export interface ImportSourceStepProps {
   unmapped: UnmappedSources;
@@ -14,34 +15,11 @@ export interface ImportSourceStepProps {
   disabled: boolean;
 }
 
-const NAMES_SHOWN = 5;
-
-function datasetsText(datasets: string[]): string {
-  const more = datasets.length - NAMES_SHOWN;
-  return `${datasets.length === 1 ? 'Dataset' : `${datasets.length.toLocaleString('en-US')} datasets:`} ${datasets.slice(0, NAMES_SHOWN).join(', ')}${more > 0 ? ` and ${more.toLocaleString('en-US')} more` : ''}`;
-}
-
 export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled }: ImportSourceStepProps) {
   return (
-    <Box component="section" aria-labelledby="import-sources-title" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <Box>
-        <Typography id="import-sources-title" component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
-          Which connection is each source?
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          The document names sources that this model does not have. Choose the connection for each, then run the dry run again. The names in the document stay as they are.
-        </Typography>
-      </Box>
+    <SourceQuestions intro="The document names sources that this model does not have. Choose the connection for each, then run the dry run again. The names in the document stay as they are.">
       {unmapped.sources.map((s) => (
-        <Box key={s.name} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 1.5, sm: 2 }, alignItems: 'center' }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body1" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-              {s.name}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-              {datasetsText(s.datasets)}
-            </Typography>
-          </Box>
+        <SourceQuestion key={s.name} name={s.name} datasets={s.datasets}>
           <TextField
             select
             fullWidth
@@ -62,7 +40,7 @@ export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled
               </MenuItem>
             ))}
           </TextField>
-        </Box>
+        </SourceQuestion>
       ))}
       {unmapped.nameless.length > 0 && (
         <Alert severity="warning">
@@ -70,6 +48,6 @@ export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled
           {unmapped.nameless.length === 1 ? 'it' : 'them'} as database.schema.table in the document, then import it again.
         </Alert>
       )}
-    </Box>
+    </SourceQuestions>
   );
 }

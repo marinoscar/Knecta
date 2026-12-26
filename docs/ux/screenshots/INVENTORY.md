@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 43 embed images, 360 rows below.
-- 1280 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. Their new rows say `no` and `added`.
+- 86 Markdown files (this one not counted); 43 embed images, 362 rows below.
+- 1296 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -190,6 +190,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-semantic-model-run-stopped` | screenshot (ux-screens) | desktop dark | yes | added |
 | `web-semantic-model-wizard-tables` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-semantic-models` | screenshot (ux-screens) | desktop dark | yes | added |
+| `web-semantic-models-empty` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-settings-appearance` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-settings-connected-apps` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-settings-hub` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
@@ -429,6 +430,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-semantic-model-domains` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-domains-suggest` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-drift` | screenshot (ux-screens) | desktop dark | no | unchanged |
+| `web-semantic-model-from-file-checked` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-semantic-model-import-ossie-03` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-query-dataset-tested` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-relationships` | screenshot (ux-screens) | desktop dark | no | unchanged |
@@ -894,6 +896,9 @@ A shot still writes them.
 | `web-semantic-model-edit-dataset-rename` | phone dark | no | unchanged |
 | `web-semantic-model-editor-stale` | desktop dark, phone dark | no | unchanged |
 | `web-semantic-model-editor-stale-new` | desktop dark, phone dark | no | unchanged |
+| `web-semantic-model-from-file-checked` | desktop light, phone dark, phone light | no | added |
+| `web-semantic-model-from-file-problems` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-semantic-model-from-file-sources` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-semantic-model-import` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-semantic-model-import-connections` | desktop light, phone dark, phone light | no | unchanged |
 | `web-semantic-model-import-connections-checked` | desktop light, phone dark, phone light | no | unchanged |
@@ -982,6 +987,7 @@ A shot still writes them.
 | `web-semantic-models-connections` | desktop dark, desktop light, phone dark, phone light | yes | regenerated |
 | `web-semantic-models-deleted` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-semantic-models-deleting` | desktop dark, desktop light, phone dark, phone light | yes | added |
+| `web-semantic-models-empty` | desktop light, phone dark, phone light | no | added |
 | `web-settings-access-tokens` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-settings-appearance` | desktop light, phone light | no | unchanged |
 | `web-settings-change-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |

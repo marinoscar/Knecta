@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Box, ButtonBase, IconButton, LinearProgress, Skeleton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon, SearchOff as NoResultsIcon } from '@mui/icons-material';
 import { ApiError } from '../../../services/api';
+import { isTooManyRequests } from '../../../services/errorCodes';
 import { searchBusiness } from '../../../services/businessOntology';
 import type { BusinessSearchResponse, BusinessSearchResult } from '../../../services/businessOntology';
 import { EmptyState, ErrorBanner } from '../../../ui';
@@ -40,7 +41,7 @@ export function useBusinessSearch(ontologyId: string, q: string): BusinessSearch
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         let message = err instanceof Error ? err.message : 'Search failed';
-        if (err instanceof ApiError && err.status === 429) {
+        if (err instanceof ApiError && isTooManyRequests(err)) {
           const retry = Number((err.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds);
           message = Number.isFinite(retry) && retry > 0
             ? `Too many searches. Try again in ${retry} ${retry === 1 ? 'second' : 'seconds'}.`
