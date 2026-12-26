@@ -60,7 +60,7 @@ const group = (over: Partial<UsagePatternGroup> = {}): UsagePatternGroup => ({
   medianDurationMs: 6800, sqlFingerprints: 1, firstAskedAt: '2026-12-01T12:00:00Z', lastAskedAt: '2026-12-20T12:00:00Z', example: { messageId: 'm/1', question: 'What were net sales by category?' }, ...over,
 });
 const patterns = (items: UsagePatternGroup[], over: Partial<UsagePatternsResponse> = {}): UsagePatternsResponse => ({ items, total: items.length, page: 1, pageSize: 10, totalPages: items.length ? 1 : 0, ...over });
-const elements = (items: UsageElementsResponse['items'], over: Partial<UsageElementsResponse> = {}): UsageElementsResponse => ({ items, total: items.length, page: 1, pageSize: 10, totalPages: items.length ? 1 : 0, modelTotal: 12, usedInModel: 10, ...over });
+const elements = (items: UsageElementsResponse['items'], over: Partial<UsageElementsResponse> = {}): UsageElementsResponse => ({ items, total: items.length, page: 1, pageSize: 10, totalPages: items.length ? 1 : 0, modelTotal: 12, usedInModel: 10, untracked: 0, ...over });
 const USED = [
   { name: 'net_sales', role: 'verbatim', answers: 142, people: 14, lastUsedAt: '2026-12-20T12:00:00Z' },
   { name: 'net_sales', role: 'adapted', answers: 11, people: 5, lastUsedAt: '2026-12-18T12:00:00Z' },
@@ -121,6 +121,21 @@ describe('the tab', () => {
     renderPage();
     await waitFor(() => expect(query()).toEqual({ ontology: 'o1' }));
     expect(screen.getByRole('tab', { name: 'Answers' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('is gone after that 404 when question usage was turned off meanwhile', async () => {
+    vi.mocked(listUsageElements).mockRejectedValue(new ApiError('Not found', 404));
+    vi.mocked(getDataAgentFeatures).mockResolvedValueOnce(switches(true)).mockResolvedValue(switches(false));
+    renderPage();
+    await waitFor(() => expect(query()).toEqual({ ontology: 'o1' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Questions' })).not.toBeInTheDocument());
+  });
+
+  it('gives way to "Answers is off" when all of Answers was turned off meanwhile', async () => {
+    vi.mocked(listUsageElements).mockRejectedValue(new ApiError('Not found', 404));
+    vi.mocked(getDataAgentFeatures).mockResolvedValueOnce(switches(true)).mockResolvedValue(switches(false, false));
+    renderPage();
+    expect(await screen.findByText('Answers is off')).toBeInTheDocument();
   });
 });
 
@@ -270,6 +285,25 @@ describe('what is used', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
+  it.each([['', USED], ['&used=no', [{ name: 'orders.comment' }]]])('says how many fields it cannot tell the use of (%s)', async (search, items) => {
+    vi.mocked(listUsageElements).mockResolvedValue(elements(items, { untracked: 3 }));
+    renderPage(`?ontology=o1&tab=questions&kind=field${search}`);
+    expect(await screen.findByText(/3 more fields are not counted: they are calculated, or share a column with another field, so their use cannot be told\.$/)).toBeInTheDocument();
+  });
+
+  it('says nothing about them when there are none', async () => {
+    renderPage('?ontology=o1&tab=questions&kind=field');
+    expect(await region('What is used')).toHaveTextContent('were used in this period.');
+    expect(screen.queryByText(/not counted/)).not.toBeInTheDocument();
+  });
+
+  it('does not say that every field was used when the use of some cannot be told', async () => {
+    vi.mocked(listUsageElements).mockResolvedValue(elements([], { usedInModel: 12, untracked: 1 }));
+    renderPage('?ontology=o1&tab=questions&kind=field&used=no');
+    expect(await screen.findByText('Every field that is counted was used in this period.')).toBeInTheDocument();
+    expect(screen.getByText(/1 more field is not counted: it is calculated, or shares a column with another field, so its use cannot be told\.$/)).toBeInTheDocument();
+  });
+
   it('shows its own error with a retry', async () => {
     vi.mocked(listUsageElements).mockRejectedValue(new Error('The elements failed'));
     renderPage();
@@ -277,8 +311,9 @@ describe('what is used', () => {
   });
 
   it('counts one as one', () => {
-    expect(usedText({ modelTotal: 12, usedInModel: 11 }, ELEMENT_WORDS.metric, false)).toMatch(/1 was not\.$/);
-    expect(usedText({ modelTotal: 0, usedInModel: 0 }, ELEMENT_WORDS.concept, true)).toBe('There are no concepts in the business ontology.');
+    expect(usedText({ modelTotal: 12, usedInModel: 11, untracked: 0 }, ELEMENT_WORDS.metric, false)).toMatch(/1 was not\.$/);
+    expect(usedText({ modelTotal: 0, usedInModel: 0, untracked: 0 }, ELEMENT_WORDS.concept, true)).toBe('There are no concepts in the business ontology.');
+    expect(usedText({ modelTotal: 0, usedInModel: 0, untracked: 2 }, ELEMENT_WORDS.field, true)).toMatch(/^2 fields are not counted: /);
   });
 });
 
