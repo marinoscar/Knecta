@@ -68,7 +68,11 @@ describe('the limits are the same in the form, the API and the documentation', (
   });
 
   it('has the defaults of the API and the documentation', () => {
-    expect(DOCTOR_DEFAULTS).toEqual(apiSchema.parse({}));
+    // The form works on the deprecated UTC keys until the schedule screen (#1159)
+    const api = apiSchema.parse({});
+    const { quickTime, quickTimeZone, fullTime, fullTimeZone, ...schedule } = api.schedule;
+    expect([quickTimeZone, fullTimeZone]).toEqual(['UTC', 'UTC']);
+    expect(DOCTOR_DEFAULTS).toEqual({ ...api, schedule: { ...schedule, quickTimeUtc: quickTime, fullTimeUtc: fullTime } });
     for (const [key, row] of documented()) expect(String(valueAt(DOCTOR_DEFAULTS, key))).toBe(row.fallback);
   });
 });

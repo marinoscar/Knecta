@@ -12,7 +12,7 @@ export class DeviceCodeCleanupTask {
 
   constructor(private readonly deviceAuthService: DeviceAuthService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @Cron(CronExpression.EVERY_DAY_AT_2AM, { timeZone: 'UTC' })
   async handleCleanup() {
     this.logger.log('Starting device code cleanup task');
 
