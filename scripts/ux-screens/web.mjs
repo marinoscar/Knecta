@@ -3008,7 +3008,12 @@ const aiBudget = (state) => ({
   warnAtPercent: 80,
   state,
 });
-const budgetRespond = (state) => (method, path) => (/\/ai-usage\/me\/budget$/.test(path) ? aiBudget(state) : undefined);
+const budgetRespond = (state) => (method, path) => {
+  if (/\/ai-usage\/me\/budget$/.test(path)) return aiBudget(state);
+  // An answer with no figure in money, under its own name
+  if (/\/data-agent\/chats\/ch-2$/.test(path)) return { ...feedbackChatDetail, ...chats.find((c) => c.id === 'ch-2') };
+  return undefined;
+};
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
 // #1007: Administration > Sample data. `at` is the key of the step that runs or failed.
 const SAMPLE_STEPS = {
@@ -3615,8 +3620,8 @@ const SHOTS = [
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
   // #998: near the daily AI budget, and at it
-  { name: 'chat-budget-warning', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
-  { name: 'chat-budget-reached', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
+  { name: 'chat-budget-warning', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
+  { name: 'chat-budget-reached', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
