@@ -269,6 +269,8 @@ export interface BootOptions {
   googleProfile?: () => { id: string; email: string; displayName: string; picture?: string };
   /** Replaces further providers, such as a clock a test moves. */
   providers?: { provide: unknown; useValue: unknown }[];
+  /** `neo4j`: the graph services stay real (NEO4J_* of the environment). */
+  graph?: 'neo4j';
   /**
    * What the Ontology Doctor's graph check reads: counts that match PostgreSQL
    * (default), or whatever the application's Neo4j service gives.
@@ -303,21 +305,24 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
   /* eslint-enable @typescript-eslint/no-var-requires */
 
   const session = { run: jest.fn(), close: jest.fn().mockResolvedValue(undefined), executeRead: jest.fn(), executeWrite: jest.fn() };
-  const builder = Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(NeoGraphService)
-    .useValue({
-      onModuleInit: jest.fn().mockResolvedValue(undefined),
-      onModuleDestroy: jest.fn().mockResolvedValue(undefined),
-      getSession: jest.fn().mockReturnValue(session),
-      readTransaction: jest.fn(),
-      writeTransaction: jest.fn(),
-      verifyConnectivity: jest.fn().mockResolvedValue(undefined),
-      getDriver: jest.fn().mockReturnValue({ session: jest.fn().mockReturnValue(session), close: jest.fn() }),
-    })
-    .overrideProvider(NeoVectorService)
-    .useValue({ ensureVectorIndex: jest.fn().mockResolvedValue(undefined) })
-    .overrideProvider(NeoOntologyService)
-    .useValue({});
+  const builder = Test.createTestingModule({ imports: [AppModule] });
+  if (options.graph !== 'neo4j') {
+    builder
+      .overrideProvider(NeoGraphService)
+      .useValue({
+        onModuleInit: jest.fn().mockResolvedValue(undefined),
+        onModuleDestroy: jest.fn().mockResolvedValue(undefined),
+        getSession: jest.fn().mockReturnValue(session),
+        readTransaction: jest.fn(),
+        writeTransaction: jest.fn(),
+        verifyConnectivity: jest.fn().mockResolvedValue(undefined),
+        getDriver: jest.fn().mockReturnValue({ session: jest.fn().mockReturnValue(session), close: jest.fn() }),
+      })
+      .overrideProvider(NeoVectorService)
+      .useValue({ ensureVectorIndex: jest.fn().mockResolvedValue(undefined) })
+      .overrideProvider(NeoOntologyService)
+      .useValue({});
+  }
   if (options.graphCounts !== 'neo4j') {
     builder.overrideProvider(GraphCountReader).useFactory({ factory: graphCountsOfPostgres, inject: [PrismaService] });
   }
