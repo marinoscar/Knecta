@@ -59,6 +59,12 @@ export interface ColumnInfo {
   comment?: string;
 }
 
+/** A column of one of several tables read at once: what telling a changed table needs, and no more. */
+export interface TableColumn extends Pick<ColumnInfo, 'name' | 'dataType'> {
+  /** The table's name in the letter case of the catalog. */
+  table: string;
+}
+
 export interface ForeignKeyInfo {
   constraintName: string;
   fromSchema: string;
@@ -230,6 +236,15 @@ export interface DiscoveryDriver extends DatabaseDriver {
    * granted". Read-only catalog query.
    */
   listTableAccess?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<TableAccess[]>;
+  /**
+   * Names and types of the columns of several tables of one schema, in one
+   * statement (#904): for each table those of `listColumns`, in its order,
+   * matched by exact name as there. A table the catalog has no column of for
+   * this login (gone, not granted, other letter case) is left out: that says
+   * nothing about its columns, and the caller asks `listColumns`. Implemented
+   * only by an engine whose catalog answers for many tables at once.
+   */
+  listColumnsOfTables?(params: ConnectionParams, database: string, schema: string, tables: readonly string[]): Promise<TableColumn[]>;
   /**
    * Whether the login may change any of the tables (insert, update, delete or
    * truncate), for the "read-only login" layer of a dataset query (#669). Only

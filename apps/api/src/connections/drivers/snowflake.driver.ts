@@ -7,6 +7,7 @@ import {
   DatabaseInfo,
   SchemaInfo,
   TableInfo,
+  TableColumn,
   ColumnInfo,
   ForeignKeyInfo,
   SampleDataResult,
@@ -436,6 +437,40 @@ export class SnowflakeDriver implements DiscoveryDriver {
           comment: row['COMMENT'] as string | undefined,
         };
       });
+    } finally {
+      this.destroyConnection(connection);
+    }
+  }
+
+  /**
+   * The view and the names of `listColumns`. The primary key is not read:
+   * `SHOW PRIMARY KEYS` over a schema can leave rows out without saying so.
+   */
+  async listColumnsOfTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+  ): Promise<TableColumn[]> {
+    if (tables.length === 0) return [];
+    // Refuses a name that cannot be quoted before anything connects
+    quoteAddress({ database, schema });
+
+    const connection = await this.createConnection(params, database);
+    try {
+      const { rows } = await this.exec(
+        connection,
+        `SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE
+         FROM INFORMATION_SCHEMA.COLUMNS c
+         WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME IN (${tables.map(() => '?').join(', ')})
+         ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
+        [schema, ...tables],
+      );
+      return rows.map((row) => ({
+        table: row['TABLE_NAME'] as string,
+        name: row['COLUMN_NAME'] as string,
+        dataType: row['DATA_TYPE'] as string,
+      }));
     } finally {
       this.destroyConnection(connection);
     }

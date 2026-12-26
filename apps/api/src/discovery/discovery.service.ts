@@ -15,6 +15,7 @@ import {
   QueryValidationResult,
   SessionOptions,
   TableAccess,
+  TableColumn,
   StatementOptions,
   WarehouseSession,
 } from '../connections/drivers';
@@ -342,6 +343,23 @@ export class DiscoveryService {
     const columns = await driver.listColumns(params, database, schema, table);
 
     if (!options.quiet) this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
+
+    return { data: columns };
+  }
+
+  /**
+   * Names and types of the columns of several tables of one schema, in one
+   * statement (#904). A table without a row in the answer was not answered for:
+   * it is not a table without columns. On an engine that reads its tables one
+   * by one (data lakes) that is every table.
+   */
+  async listColumnsOfTables(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<{ data: TableColumn[] }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.listColumnsOfTables) return { data: [] };
+    const columns = await driver.listColumnsOfTables(params, database, schema, tables);
+
+    this.logger.log(`Listed ${columns.length} columns of ${tables.length} tables for connection ${connectionId}`);
 
     return { data: columns };
   }

@@ -16,11 +16,14 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 
 export type CatalogRead<T> = { status: 'checked'; items: T[] } | { status: 'inconclusive'; reasonCode: string };
 
-export interface DriftCatalog {
+/** What the comparison needs of a live column. */
+export type LiveColumn = Pick<ColumnInfo, 'name' | 'dataType'>;
+
+export interface DriftCatalog<C extends LiveColumn = ColumnInfo> {
   /** Per schema (lower case): its tables, or why they could not be listed. */
   schemas: Map<string, CatalogRead<TableInfo>>;
   /** Per `schema.table` (lower case) of a model dataset: its columns, or why they could not be listed. */
-  columns: Map<string, CatalogRead<ColumnInfo>>;
+  columns: Map<string, CatalogRead<C>>;
   /** Datasets these reads do not cover: they are in another source of the model, and nothing is said about them. */
   notRead?: ReadonlySet<string>;
 }
@@ -72,7 +75,7 @@ export function modelTables(doc: unknown, notRead?: ReadonlySet<string>): ModelT
 
 const normType = (t: unknown) => (typeof t === 'string' ? t.trim().toLowerCase() : '');
 
-export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog, failedTables: string[] = []): SchemaDrift {
+export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColumn>, failedTables: string[] = []): SchemaDrift {
   const tables = modelTables(doc, catalog.notRead);
   const inModel = new Set(tables.map((t) => t.table));
   const failed = new Set(failedTables.map((t) => t.toLowerCase()));

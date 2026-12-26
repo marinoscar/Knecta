@@ -11,14 +11,20 @@
  * `ontologies` share them without a module cycle.
  */
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableInfo } from '../../connections/drivers/driver.interface';
+import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
 import { datasetTable, tableKey } from '../sources/dataset-source';
-import type { CatalogRead } from '../regeneration/schema-drift';
+import type { CatalogRead, LiveColumn } from '../regeneration/schema-drift';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 
 /** Catalog reads in flight at a time, per listing. */
 export const CATALOG_CONCURRENCY = 4;
+
+/**
+ * Tables whose columns are read in one statement (#904). Bounds the answer and
+ * the names bound to the statement, and what is read again when it fails.
+ */
+export const COLUMN_BATCH_TABLES = 500;
 
 /** Why one schema or table could not be read. */
 export type CatalogReadReason = 'permission_denied' | 'discovery_failed';
@@ -29,10 +35,12 @@ export interface CatalogBrowser extends CatalogDiscovery {
   listSchemas(connectionId: string, database: string): Promise<{ data: SchemaInfo[] }>;
 }
 
-/** The two discovery calls the listing of a model needs (`DiscoveryService`). */
+/** The discovery calls the listing of a model needs (`DiscoveryService`). */
 export interface CatalogDiscovery {
   listTables(connectionId: string, database: string, schema: string): Promise<{ data: TableInfo[] }>;
   listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: ColumnInfo[] }>;
+  /** Many tables in one statement; a table without a row in the answer was not answered for. */
+  listColumnsOfTables?(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<{ data: TableColumn[] }>;
 }
 
 export interface CatalogTarget {
@@ -216,6 +224,70 @@ export async function readModelColumns(
         out.set(table, await readTableColumns(discovery, target, s, options));
       }),
     ),
+  );
+  return out;
+}
+
+/**
+ * `readModelColumns` for a caller that compares names and types only (#904):
+ * the same answer with a statement per `COLUMN_BATCH_TABLES` tables of a
+ * schema where the engine can. A table the batch did not answer for (left out,
+ * or in a batch that failed) is read on its own, so that it gets its own
+ * columns or its own reason: being left out never means that its columns are gone.
+ */
+export async function readModelColumnTypes(
+  discovery: CatalogDiscovery,
+  target: CatalogTarget,
+  doc: unknown,
+  schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
+  options: CatalogReadOptions = {},
+): Promise<Map<string, CatalogRead<LiveColumn>>> {
+  const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
+  const wanted = [...modelSources(doc)].filter(([, s]) => !isTableMissing(schemaReads, s));
+  const out = new Map<string, CatalogRead<LiveColumn>>();
+
+  if (discovery.listColumnsOfTables) {
+    /** Per schema, as stored: its tables, as stored, to their key in `out`. */
+    const bySchema = new Map<string, [table: string, key: string][]>();
+    for (const [key, { schema, table }] of wanted) {
+      const tables = bySchema.get(schema);
+      if (tables) tables.push([table, key]);
+      else bySchema.set(schema, [[table, key]]);
+    }
+    const batches = [...bySchema].flatMap(([schema, tables]) =>
+      Array.from({ length: Math.ceil(tables.length / COLUMN_BATCH_TABLES) }, (_, i) => ({
+        schema,
+        keys: new Map(tables.slice(i * COLUMN_BATCH_TABLES, (i + 1) * COLUMN_BATCH_TABLES)),
+      })),
+    );
+    await Promise.all(
+      batches.map(({ schema, keys }) =>
+        limit(async () => {
+          const read = await readCatalog(
+            () => discovery.listColumnsOfTables!(target.connectionId, target.databaseName, schema, [...keys.keys()]),
+            options,
+          );
+          if (read.status !== 'checked') return;
+          for (const { table, name, dataType } of read.items) {
+            const key = keys.get(table);
+            if (key === undefined) continue;
+            const known = out.get(key);
+            if (known?.status === 'checked') known.items.push({ name, dataType });
+            else out.set(key, { status: 'checked', items: [{ name, dataType }] });
+          }
+        }),
+      ),
+    );
+  }
+
+  await Promise.all(
+    wanted
+      .filter(([key]) => !out.has(key))
+      .map(([key, s]) =>
+        limit(async () => {
+          out.set(key, await readTableColumns(discovery, target, s, options));
+        }),
+      ),
   );
   return out;
 }
