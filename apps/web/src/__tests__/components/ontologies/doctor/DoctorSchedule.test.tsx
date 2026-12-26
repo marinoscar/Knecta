@@ -11,7 +11,6 @@ import { server } from '../../../mocks/server';
 import { render } from '../../../utils/test-utils';
 import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
 import { ConfirmProvider, formatDayTime, setPreferredTimeZone } from '../../../../ui';
-import { formatWhen } from '../../../../components/ontologies/doctor/doctorTime';
 import type { DoctorOverview, DoctorSchedule } from '../../../../services/ontologyDoctor';
 import { overview } from './fixtures';
 
@@ -322,7 +321,7 @@ describe('Next check-up on the verdict card', () => {
     state = overview({ nextRunAt: NEXT_QUICK });
     const { user } = renderTab('/ontologies/onto-1?section=doctor');
     const card = await screen.findByRole('region', { name: 'Verdict' });
-    await user.click(within(card).getByRole('link', { name: `Next check-up ${formatWhen(NEXT_QUICK)}` }));
+    await user.click(within(card).getByRole('link', { name: `Next check-up ${formatDayTime(NEXT_QUICK)}` }));
     expect(await section()).toBeInTheDocument();
     expect(new URLSearchParams(screen.getByTestId('address').textContent!).get('view')).toBe('schedule');
   });

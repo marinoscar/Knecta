@@ -123,6 +123,7 @@ export function DoctorScheduleSection({ ontologyId, doctorEnabled, hasPermission
   const { schedule, loading, error, saving, reload, change } = useDoctorSchedule(ontologyId);
   const id = useId();
   const canWrite = hasPermission('ontologies:write');
+  // The lines below are strings in the display zone
   const readerZone = useDisplayTimeZone();
 
   const toggle = async (key: keyof DoctorScheduleSwitches, value: boolean) => {

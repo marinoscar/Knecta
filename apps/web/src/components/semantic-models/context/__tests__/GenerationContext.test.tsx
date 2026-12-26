@@ -74,7 +74,7 @@ describe('model Context button (mock 04)', () => {
     expect(within(dialog).getByText(/Sales and customers · sent with generation runs and suggestions/)).toBeInTheDocument();
     expect(await within(dialog).findByTestId('context-text')).toHaveTextContent('Retail sales warehouse for the EMEA team.');
     expect(within(dialog).getByText('Saved by María López')).toBeInTheDocument();
-    expect(within(dialog).getByText('Edited by Javier Castillo · 18 Dec 2026')).toBeInTheDocument();
+    expect(within(dialog).getByText('Edited by Javier Castillo · Dec 18, 2026')).toBeInTheDocument();
     expect(within(dialog).getByText('58 characters')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
 
@@ -284,7 +284,7 @@ describe('regenerate with context (mock 05)', () => {
     await user.click(screen.getByRole('button', { name: 'open' }));
     const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
     await waitFor(() =>
-      expect(within(dialog).getByTestId('regenerate-context-line')).toHaveTextContent("Model's context · edited by Javier Castillo, 18 Dec 2026"),
+      expect(within(dialog).getByTestId('regenerate-context-line')).toHaveTextContent("Model's context · edited by Javier Castillo, Dec 18, 2026"),
     );
     await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
     await waitFor(() => expect(runs).toHaveLength(1));
