@@ -775,6 +775,10 @@ The code is in `progress.errorCode` (and the deprecated `progress.code`), the st
 
 All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and drop), `CsvConfigPanel`, `ExcelSheetSelector`, `ImportPreview`, `ImportProgressCard` (progress, lost connection, Cancel, Try again and outcome of the followed run), `DataImportStatusChip`. The words and step titles of a run are in `importText.ts`.
 
+### Table Names on Screen
+
+The Review step of an Excel import (`ImportPreview`) and the Tables tab of an import's page (`DataImportDetailPage`) show each table's final name with "From sheet “…”" below it. The Review step takes the names from `plannedTables` of the saved import. `ExcelSheetSelector` proposes no name derived from the sheet: a blank table name field leaves the naming to the API ([rows and table names](#rows-and-table-names)).
+
 ### Hooks
 
 | Hook | Description |
