@@ -187,6 +187,37 @@ describe('checkPeriodCoverage', () => {
   });
 });
 
+describe('the day a stored range was read, in the zone of today (#1160)', () => {
+  // The data ended on the 23rd when it was read; the question starts on the 24th
+  const coverageIn = (todayZone: string | undefined, refreshedAt: string) =>
+    checkPeriodCoverage({
+      sql: sqlOf("order_date >= '2026-12-24'"),
+      databaseType: 'postgresql',
+      datasets: DATASETS,
+      timeRanges: [range({ max: '2026-12-23', refreshedAt })],
+      today: TODAY,
+      ...(todayZone ? { todayZone } : {}),
+      noData: true,
+    });
+
+  it('a zone behind UTC read it the day before, so newer days may have arrived', () => {
+    const at = '2026-12-25T03:00:00.000Z';
+    expect(coverageIn('America/Costa_Rica', at)).toMatchObject({ overlap: 'inconclusive', filters: [{ reason: 'range_outdated', readOn: '2026-12-24' }] });
+    const utc = coverageIn(undefined, at);
+    expect(utc).toMatchObject({ overlap: 'none' });
+    expect(utc!.filters[0]).not.toHaveProperty('readOn');
+    expect(coverageIn('UTC', at)).toEqual(utc);
+  });
+
+  it('a zone ahead of UTC read it today', () => {
+    const at = '2026-12-24T20:00:00.000Z';
+    const tokyo = coverageIn('Asia/Tokyo', at);
+    expect(tokyo).toMatchObject({ overlap: 'none' });
+    expect(tokyo!.filters[0]).not.toHaveProperty('readOn');
+    expect(coverageIn(undefined, at)).toMatchObject({ overlap: 'inconclusive', filters: [{ readOn: '2026-12-24' }] });
+  });
+});
+
 describe('date expressions, counted from 2026-12-25', () => {
   it.each([
     [LAST_QUARTER, '2026-07-01..2026-09-30'],

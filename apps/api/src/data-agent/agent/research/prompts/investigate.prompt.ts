@@ -5,7 +5,7 @@
  * data. The model sees the pack and what `retrieve` adds, never the whole model.
  */
 import type { ContextPack } from '../../../../ontologies/grounding/grounding.types';
-import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE, todaySection } from '../../prompts/output-rules.prompt';
+import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE, todaySection, type TodayKind } from '../../prompts/output-rules.prompt';
 import { renderPack } from '../tools';
 import type { ResearchBrief, ResearchSubQuestion } from '../types';
 
@@ -16,8 +16,9 @@ export interface InvestigatePromptInput {
   /** Connection type the statements run on. */
   databaseType: string;
   limits: { toolCalls: number; probes: number };
-  /** The UTC date of the run. */
+  /** The date of the run, in the asker's zone (#1160). */
   today?: string;
+  todayKind?: TodayKind;
   /** Context of the research question. */
   conversationContext?: string;
   /** The statements of the sub-questions it depends on (`buildDependencyContext`). */
@@ -74,7 +75,7 @@ ${SQL_DIALECT_NOTES}
    - Write a dataset with the table name in its \`source\`, exactly as shown. A dataset with no \`source\` is named by its \`name\`.
 
 ${SQL_OUTPUT_RULE}
-${todaySection(input.today)}
+${todaySection(input.today, input.todayKind)}
 ## Your limits
 
 At most ${input.limits.toolCalls} tool calls, ${input.limits.probes} of them \`probe_sql\`. A refused call counts too.

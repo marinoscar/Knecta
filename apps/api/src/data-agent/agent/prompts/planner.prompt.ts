@@ -3,7 +3,7 @@ import { buildValuesSection } from './values.prompt';
 import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { datasetSourceLine } from '../utils/dataset-queries';
-import { todaySection } from './output-rules.prompt';
+import { todaySection, type TodayKind } from './output-rules.prompt';
 
 /** Maximum names listed for ontology datasets outside the context pack. */
 export const MAX_OTHER_DATASET_NAMES = 150;
@@ -36,8 +36,9 @@ export function buildPlannerPrompt(
   databaseType: string = '',
   relationships: TopologyEdge[] = [],
   otherDatasetNames: string[] = [],
-  /** The UTC date of the run (#855). */
+  /** The date of the run (#855), in the asker's zone (#1160). */
   today?: string,
+  todayKind?: TodayKind,
 ): string {
   const semanticSection = buildSemanticContextSection(
     semanticContext,
@@ -129,7 +130,7 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 - If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
 - For each SQL step also set \`measureDatasets\` (the datasets whose columns are aggregated: summed, counted, averaged) and \`groupByDatasets\` (the datasets whose columns the result is grouped by). Both use names from the step's \`datasets\`. The grounding phase uses them to detect joins that would double count a measure.
 
-${todaySection(today)}${buildClarificationSection(clarificationRound)}${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This planning phase does not have direct web search access. Focus on decomposing the question using the datasets and schemas provided below.\n` : ''}
+${todaySection(today, todayKind)}${buildClarificationSection(clarificationRound)}${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This planning phase does not have direct web search access. Focus on decomposing the question using the datasets and schemas provided below.\n` : ''}
 ## Available Datasets
 
 ${datasetsSection}

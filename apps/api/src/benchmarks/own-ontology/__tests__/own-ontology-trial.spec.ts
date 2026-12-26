@@ -292,7 +292,7 @@ describe('ontology suite trials (BM.20)', () => {
     const result = await executor.run(trial, ownCtx());
 
     expect(result.grade.verdict).toBe('pass');
-    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ excludeVerifiedQueryIds: [UNDER_TEST.id] });
+    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ excludeVerifiedQueryIds: [UNDER_TEST.id], todayZone: 'UTC' });
     expect(provider.prompts.length).toBeGreaterThan(0);
     const prompt = provider.prompts.join('\n');
     // The other verified query is still offered as an example...

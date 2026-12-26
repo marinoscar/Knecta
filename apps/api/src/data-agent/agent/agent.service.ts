@@ -39,7 +39,8 @@ import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
 import { coverageOfSteps } from './utils/period-coverage';
-import { utcDay } from './prompts/output-rules.prompt';
+import { askerToday, type AskerToday } from './utils/asker-today';
+import { isValidTimeZone } from '../../common/time/time-zone';
 import { buildFollowUps } from './suggestions/follow-ups';
 import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
 import type { PriceOverride } from '../../llm/pricing';
@@ -139,6 +140,11 @@ export interface ExecuteAgentOptions {
   excludeVerifiedQueryIds?: string[];
   /** DA4.15 (#348): `deep_research` runs the research graph; absent or `standard` runs today's graph, unchanged. */
   mode?: AgentMode;
+  /**
+   * #1160: benchmarks count `today` in UTC whatever the asker saved, so results
+   * compare. Absent: the asker's profile zone, else UTC.
+   */
+  todayZone?: 'UTC';
 }
 
 export interface AgentStreamEvent {
@@ -333,6 +339,12 @@ export class DataAgentAgentService {
     onEvent({ type: 'message_start', startedAt });
     onEvent({ type: 'discovery_start' });
 
+    // #855, #1160: one "today" for every prompt and check of the run, on the asker's calendar
+    const profileZone = options.todayZone ? null : await this.profileTimeZone(userId);
+    const asker = askerToday(new Date(startedAt), options.todayZone ?? profileZone);
+    // Stored with the answer so a difference can be explained; never the zone's name
+    const todayMetadata: NonNullable<DataAgentMessageMetadata['today']> = { day: asker.today, source: profileZone ? 'profile' : 'utc' };
+
     // ── Step 2: Load conversation history (the last `conversation.historyMessages` messages, 10 by default) ──
     const agentSettings = await this.agentSettings();
     const historyWhere = { chatId, status: { in: ['complete', 'clarification_needed'] } };
@@ -384,7 +396,7 @@ export class DataAgentAgentService {
     // DIAG2.2 (#544): safe descriptions of the SQL errors of the run, stored with its diagnostics only
     const sqlErrors = new SqlErrorLog();
     const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
-      this.attachDiagnostics(metadata, status, {
+      this.attachDiagnostics({ ...metadata, today: todayMetadata }, status, {
         messageId,
         mode: deepResearch ? 'deep_research' : 'standard',
         provider: diagnosticsRun.provider,
@@ -484,9 +496,6 @@ export class DataAgentAgentService {
       ...(pack.decisions ? { decisions: pack.decisions } : {}),
     });
 
-    // #855: one "today" for every prompt and check of the run
-    const today = utcDay(new Date(startedAt));
-
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
     // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
@@ -556,7 +565,8 @@ export class DataAgentAgentService {
         clarificationRound,
         ontologyDatasetNames,
         datasetNames,
-        today,
+        asker,
+        todayMetadata,
         discoveryResult: storedDiscoveryOf(contextPack),
         coverageRetry,
         measureCatalog,
@@ -622,7 +632,7 @@ export class DataAgentAgentService {
         ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
-        today,
+        ...asker,
       }));
 
       // The pack the run ended with: a second look for missing data may have made it larger (#852)
@@ -749,6 +759,7 @@ export class DataAgentAgentService {
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
+        today: todayMetadata,
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
         datasetsUsed: finalDatasetNames,
@@ -823,7 +834,7 @@ export class DataAgentAgentService {
           resultData: finalState.resultData,
           denyPatterns: agentSettings.valueIndexDenyPatterns,
           periodCoverage,
-          today,
+          today: asker.today,
           fieldNames: await this.fieldNames(ontology.id, explainerOutput.evidence.datasets),
         });
         if (followUps.length > 0) metadata.followUps = followUps;
@@ -981,8 +992,10 @@ export class DataAgentAgentService {
     clarificationRound: number;
     ontologyDatasetNames: string[];
     datasetNames: string[];
-    /** The UTC date of the run (#855). */
-    today: string;
+    /** The date of the run (#855), in the asker's zone (#1160). */
+    asker: AskerToday;
+    /** What the answer's metadata says of that date. */
+    todayMetadata: NonNullable<DataAgentMessageMetadata['today']>;
     discoveryResult: DiscoveryResult;
     startedAt: number;
     /** DA5.1: activity, time limit and visible retries of the run. */
@@ -1099,7 +1112,7 @@ export class DataAgentAgentService {
         ontologyDatasetNames: ctx.ontologyDatasetNames,
         conversationContext: ctx.conversationContext,
         clarificationRound: ctx.clarificationRound,
-        today: ctx.today,
+        ...ctx.asker,
       }));
       // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
@@ -1113,6 +1126,7 @@ export class DataAgentAgentService {
       const researchMeta = this.researchMetadata(result, limits);
       const common = {
         mode: 'deep_research' as const,
+        today: ctx.todayMetadata,
         toolCalls: researchToolCalls(result.scope.toolCalls),
         tokensUsed: result.tokensUsed,
         datasetsUsed: ctx.datasetNames,
@@ -1498,6 +1512,21 @@ export class DataAgentAgentService {
    * and `dataAgent.guards` (epic #166), or their defaults when the settings
    * cannot be read.
    */
+  /**
+   * #1160: the zone saved in the asker's profile, or null. A read that fails
+   * counts the run in UTC; the warning holds the user id only.
+   */
+  private async profileTimeZone(userId: string): Promise<string | null> {
+    try {
+      const settings = await this.prisma.userSettings.findUnique({ where: { userId }, select: { value: true } });
+      const zone = (settings?.value as { timeZone?: unknown } | null | undefined)?.timeZone;
+      return typeof zone === 'string' && isValidTimeZone(zone) ? zone : null;
+    } catch {
+      this.logger.warn(`Could not read the time zone of user ${userId}; today is counted in UTC`);
+      return null;
+    }
+  }
+
   private async agentSettings(): Promise<{
     contextBudgetTokens: number;
     /** `dataAgent.conversation.historyMessages` (#1107): messages read as history. */

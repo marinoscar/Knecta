@@ -110,12 +110,13 @@ export async function examineResult(input: {
   guards: Pick<GuardSettings, 'emptyResultProbe' | 'periodCoverage'>;
   denyPatterns: readonly string[];
   today: string;
+  todayZone?: string;
   maxRows: number;
   onExecuted?: (run: QueryExecutionRecord) => void;
 }): Promise<ResultExamination> {
   const { sql, result, pack, connection, guards, today, groupByColumns } = input;
   const datasets = input.datasets.map(probeDataset);
-  const period: PeriodReadInput = { sql, databaseType: connection.databaseType, datasets, timeRanges: pack.timeRanges, today };
+  const period: PeriodReadInput = { sql, databaseType: connection.databaseType, datasets, timeRanges: pack.timeRanges, today, todayZone: input.todayZone };
   const coverageOn = guards.periodCoverage?.enabled !== false;
   const out: ResultExamination = { outcome: guards.emptyResultProbe.enabled ? 'passed' : 'off', emptyFilters: [], probe: null, periodCoverage: null };
 
