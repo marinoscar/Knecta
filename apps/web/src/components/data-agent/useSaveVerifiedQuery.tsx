@@ -2,7 +2,7 @@
 // confirmation. One path for the chat (DA2.15) and the answer page (ANS.6, #977).
 import { useState, type ReactNode } from 'react';
 import { Alert, Snackbar } from '@mui/material';
-import { createVerifiedQuery } from '../../services/api';
+import { ApiError, createVerifiedQuery } from '../../services/api';
 import type { VerifiedQuery } from '../../types';
 import { VerifiedQueryDialog } from '../ontologies/VerifiedQueryDialog';
 
@@ -20,16 +20,26 @@ export interface UseSaveVerifiedQueryOptions {
   /** What to look at before saving, from the pair as it is edited. */
   warningsFor?: (pair: { question: string; sql: string }) => string[];
   onSaved?: (saved: VerifiedQuery) => void;
+  /** The API refused the save because the answer already has an active verified query (#1062). */
+  onAlreadyVerified?: (messageId: string) => void;
 }
 
-export function useSaveVerifiedQuery({ ontologyId, semanticModelId, warningsFor, onSaved }: UseSaveVerifiedQueryOptions): {
+export function useSaveVerifiedQuery({ ontologyId, semanticModelId, warningsFor, onSaved, onAlreadyVerified }: UseSaveVerifiedQueryOptions): {
   /** Opens the dialog, prefilled with the answer's question and SQL. */
   open: (target: SaveVerifiedQueryTarget) => void;
   /** The dialog and the confirmation; render once. */
   element: ReactNode;
+  /**
+   * Whether this answer got its verified query while the hook was mounted: saved
+   * here, or refused as already saved (#1062). An answer takes one, so it is not
+   * offered again.
+   */
+  isVerified: (messageId: string) => boolean;
 } {
   const [target, setTarget] = useState<SaveVerifiedQueryTarget | null>(null);
   const [notice, setNotice] = useState(false);
+  const [verified, setVerified] = useState<ReadonlySet<string>>(new Set());
+  const markVerified = (messageId: string) => setVerified((ids) => new Set(ids).add(messageId));
 
   const element = (
     <>
@@ -43,13 +53,24 @@ export function useSaveVerifiedQuery({ ontologyId, semanticModelId, warningsFor,
           semanticModelId={semanticModelId}
           warningsFor={warningsFor}
           onSubmit={async (values) => {
-            const saved = await createVerifiedQuery(ontologyId, {
-              question: values.question,
-              sql: values.sql,
-              notes: values.notes || null,
-              sourceMessageId: target?.messageId ?? null,
-              ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
-            });
+            let saved: VerifiedQuery;
+            try {
+              saved = await createVerifiedQuery(ontologyId, {
+                question: values.question,
+                sql: values.sql,
+                notes: values.notes || null,
+                sourceMessageId: target?.messageId ?? null,
+                ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
+              });
+            } catch (err) {
+              if (target && err instanceof ApiError && err.code === 'ANSWER_ALREADY_VERIFIED') {
+                markVerified(target.messageId);
+                onAlreadyVerified?.(target.messageId);
+              }
+              // The dialog stays open and says the API's sentence
+              throw err;
+            }
+            if (target) markVerified(target.messageId);
             setTarget(null);
             setNotice(true);
             onSaved?.(saved);
@@ -64,5 +85,5 @@ export function useSaveVerifiedQuery({ ontologyId, semanticModelId, warningsFor,
     </>
   );
 
-  return { open: setTarget, element };
+  return { open: setTarget, element, isVerified: (messageId) => verified.has(messageId) };
 }

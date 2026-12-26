@@ -80,7 +80,8 @@ export interface AnswerConversationItem {
   current: boolean;
 }
 
-export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+/** `already_verified`: an active verified query was saved from the answer (#1062); a disabled one does not count. */
+export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql' | 'already_verified';
 
 /** Whether the answer has a query that may become a verified one. It says nothing about the viewer's permission. */
 export interface CanSaveVerified {

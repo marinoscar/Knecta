@@ -22,7 +22,7 @@ import {
   Verified as VerifiedIcon,
 } from '@mui/icons-material';
 import { Link as RouterLink } from 'react-router-dom';
-import { createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
+import { ApiError, createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
 import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus, AnswerReview } from '../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../ui';
 import { ontologyAnswerPath } from '../answers/paths';
@@ -187,15 +187,29 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
     onNotify?.(message, 'success');
   };
 
+  /** An answer takes one verified query (#1062): every item of the same message stops offering the save. */
+  const showVerified = (messageId: string) =>
+    setItems((list) =>
+      list.map((i) => (i.messageId === messageId ? { ...i, canSaveVerified: { allowed: false, reason: 'already_verified', sql: null } } : i)),
+    );
+
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
-    await createVerifiedQuery(ontologyId, {
-      question: values.question,
-      sql: values.sql,
-      notes: values.notes || null,
-      // The link by which the answer counts as verified (#1017).
-      sourceMessageId: verifyFrom?.messageId ?? null,
-      ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
-    });
+    const messageId = verifyFrom?.messageId ?? null;
+    try {
+      await createVerifiedQuery(ontologyId, {
+        question: values.question,
+        sql: values.sql,
+        notes: values.notes || null,
+        // The link by which the answer counts as verified (#1017).
+        sourceMessageId: messageId,
+        ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
+      });
+    } catch (err) {
+      // Someone saved one meanwhile; the dialog stays open and says so
+      if (messageId && err instanceof ApiError && err.code === 'ANSWER_ALREADY_VERIFIED') showVerified(messageId);
+      throw err;
+    }
+    if (messageId) showVerified(messageId);
     setVerifyFrom(null);
     onNotify?.('Verified query saved', 'success');
     onVerifiedQuerySaved?.();
