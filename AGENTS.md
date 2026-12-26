@@ -433,7 +433,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `POST /api/auth/logout-all` - Logout from all devices
 - `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
 - `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
-- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions`, `passwordChangeRequired` and `isSuperAdmin`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions`, `passwordChangeRequired`, `isSuperAdmin` and `timeZone` (the saved zone, or `null`)
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
@@ -467,8 +467,8 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
-- `PUT /api/user-settings` - Replace user settings
-- `PATCH /api/user-settings` - Partial update user settings
+- `PUT /api/user-settings` - Replace user settings (an optional key left out is removed)
+- `PATCH /api/user-settings` - Partial update user settings (`timeZone`: an IANA id or `UTC`, `null` removes it, an unknown zone is 400; `docs/specs/TIME-ZONES.md`. All time zone calculations of the API are in `apps/api/src/common/time/time-zone.ts`; the zone is personal data: never logged with content, never in user lists or exports)
 - `GET /api/system-settings` - Get system settings
 - `PUT /api/system-settings` - Replace system settings (Admin)
 - `PATCH /api/system-settings` - Partial update system settings (Admin)

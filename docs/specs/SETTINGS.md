@@ -151,6 +151,7 @@ export const userSettingsSchema = z.object({
   defaultProvider: z.string().max(50).optional(),
   notifications: z.object({ browser, email, sms }).optional(), // each an optional boolean
   dataAgent: z.object({ activityLogOpen: z.boolean().optional() }).optional(),
+  timeZone: timeZoneSchema.optional(), // apps/api/src/common/time/time-zone.ts
 });
 ```
 
@@ -165,6 +166,7 @@ export const userSettingsSchema = z.object({
 | `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
 | `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
 | `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
+| `timeZone` | String | `undefined` (not chosen) | The person's time zone: an IANA id or `UTC`; an offset, an abbreviation or an unknown name is 400. PATCH `null` removes it; PUT without it removes it. Returned by `GET /api/auth/me` (`null` when absent). Personal data: never logged with content, never in user lists or exports (`docs/specs/TIME-ZONES.md`) |
 
 ### Default Values
 
@@ -226,7 +228,8 @@ const merged = {
 
 Special handling:
 - `undefined` (field left out) = don't change
-- `profile.customImageUrl: null` = clear the custom image URL (the only nullable field)
+- `profile.customImageUrl: null` = clear the custom image URL
+- `timeZone: null` = remove the time zone (with `profile.customImageUrl`, the only nullable fields)
 - `profile.displayName: ""` = clear the display name (`users.display_name` becomes `null`)
 - `defaultProvider` cannot be cleared with `null` or by leaving it out; PATCH keeps the stored value
 
