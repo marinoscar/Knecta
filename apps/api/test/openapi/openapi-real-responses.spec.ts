@@ -20,6 +20,7 @@ import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
 import { historyTables } from '../helpers/change-history-mock';
 import { prismaRow } from '../helpers/prisma-row.helper';
+import { installBusinessStore } from '../helpers/business-store.fake';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
 import { mockUsageLedger, usageRow } from '../helpers/usage-ledger.helper';
@@ -375,6 +376,32 @@ describe('Real responses match the API reference', () => {
         '/api/ontologies/{id}/business/concepts/{name}/history',
         { id: ID, name: 'Client' },
       ]);
+    });
+
+    it('restores of a business layer, dry runs and done', async () => {
+      const store = installBusinessStore(db);
+      store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });
+      const at = `/api/ontologies/${ID}/business/concepts`;
+      const send = (method: 'post' | 'put' | 'delete', path: string) => request(context.app.getHttpServer())[method](path).set(authHeader(admin.accessToken));
+      const order = { name: 'Order', type: 'EntityType' };
+      await send('post', at).send({ name: 'Client', type: 'EntityType', description: 'Who buys' }).expect(201);
+      await send('put', `${at}/Client/mapping`).send({ object_mappings: [{ expression: 'gone.id' }] }).expect(200);
+      await send('post', at).send({ ...order, relationships: [{ name: 'placed_by', roles: [{ concept: 'Client' }], verbalizes: ['{Order} is placed by {Client}'] }] }).expect(201);
+      const { id: lineageId } = store.concepts[0];
+      await send('put', `${at}/Order`).set('If-Match', '"1"').send(order).expect(200);
+      await send('delete', `${at}/Client`).expect(204);
+
+      const element = '/api/ontologies/{id}/business/history/{version}/elements/{lineageId}/restore';
+      const whole = '/api/ontologies/{id}/business/history/{version}/restore';
+      const post = async (path: string, version: string, layer: number, body: object = {}) =>
+        (await matches('post', path, 200, { params: { id: ID, version, lineageId }, body, credential: { ...authHeader(admin.accessToken), 'If-Match': `"${layer}"` } })).data;
+      const dry = await post(element, '3', 5, { dryRun: true });
+      expect([dry.canRestore, dry.changes.length, dry.impact.dependents.length, dry.impact.warnings.length]).toEqual([true, 3, 1, 1]);
+      expect((await post(element, '3', 5)).version).toBe(6);
+      expect((await post(element, '3', 6, { dryRun: true })).refusals).toHaveLength(1);
+      expect((await post(whole, '1', 6, { dryRun: true })).undone).toHaveLength(5);
+      expect((await post(whole, '1', 6)).version).toBe(7);
+      expect((await post(whole, '1', 7, { dryRun: true })).refusals).toHaveLength(1);
     });
   });
 
