@@ -45,7 +45,7 @@ const reachesUsage = (f: Source) =>
   importsOf(f).some((from) => /(^|\/)usage\/|(^|\/)(answer-usage|derive-usage|usage-model-facts|usage\.types)/.test(from)) ||
   /\b(AnswerUsageRecorder|UsageModelFactsReader|saveAnswerUsage|deriveAnswerUsage|dataAgentAnswerUsage\w*)\b/.test(f.text);
 const callsModel = (f: Source) =>
-  importsOf(f).some((from) => /(^|\/)(llm|embedding|ai-usage|mcp|oauth)(\/|$)|langchain|openai|anthropic/i.test(from)) ||
+  importsOf(f).some((from) => !from.endsWith('/oauth/rate-limiter') && /(^|\/)(llm|embedding|ai-usage|mcp|oauth)(\/|$)|langchain|openai|anthropic/i.test(from)) ||
   /\b(LlmService|EmbeddingService|EmbeddingProvider|getChatModel)\b/.test(f.text);
 const touchesVerifiedQueries = (f: Source) =>
   importsOf(f).some((from) => /verified-queries\.(service|controller)/.test(from)) || /\b(VerifiedQueriesService|VerifiedQueriesController|dataAgentVerifiedQuery)\b/.test(f.text);
@@ -93,6 +93,7 @@ describe('answer usage (architecture)', () => {
     expect(reachesUsage(file("import { deriveX } from '../usage/derive-usage';"))).toBe(true);
     expect(reachesUsage(file("import { x } from '../utils/token-usage';"))).toBe(false);
     expect(callsModel(file("import { LlmModule } from '../../llm/llm.module';"))).toBe(true);
+    expect(callsModel(file("import { InMemoryRateLimiter } from '../../oauth/rate-limiter';"))).toBe(false);
     expect(touchesVerifiedQueries(file("import { x } from '../../ontologies/verified-queries/verified-queries.service';"))).toBe(true);
   });
 });

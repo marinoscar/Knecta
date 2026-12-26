@@ -17,6 +17,7 @@ import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.serv
 import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { PERMISSIONS } from '../src/common/constants/roles.constants';
 import { JobRunner } from '../src/common/jobs/job-runner';
+import { UsageRebuildService } from '../src/data-agent/usage/usage-rebuild.service';
 import { LiveImportRunsService } from '../src/data-imports/live-import-runs.service';
 import { MyJobsService } from '../src/jobs/my-jobs.service';
 import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
@@ -36,7 +37,7 @@ const SECRET = 'VALOR_SECRETO';
 const HOUR = 60 * 60_000;
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR);
 const none = undefined as never;
-const EVERYTHING = [PERMISSIONS.ONTOLOGIES_READ, PERMISSIONS.SEMANTIC_MODELS_READ, PERMISSIONS.DATA_IMPORTS_READ, PERMISSIONS.BENCHMARKS_READ];
+const EVERYTHING = [PERMISSIONS.ONTOLOGIES_READ, PERMISSIONS.SEMANTIC_MODELS_READ, PERMISSIONS.DATA_IMPORTS_READ, PERMISSIONS.BENCHMARKS_READ, PERMISSIONS.DATA_AGENT_DIAGNOSTICS];
 
 describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
   jest.setTimeout(30_000);
@@ -85,6 +86,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     new SemanticRunJobs(prisma, none, jobs);
     new SynonymJobsService(prisma, none, jobs);
     new LiveImportRunsService(prisma, undefined, jobs);
+    new UsageRebuildService(prisma, none, jobs);
     modelDeletions = new SemanticModelDeletionStore(prisma);
     const deletions = new SemanticModelDeletionService(prisma, modelDeletions, undefined, jobs);
     const registry = new SuiteRegistry();
@@ -126,6 +128,8 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     const synonyms = await db.semanticModelSuggestionJob.create({
       data: { semanticModelId: model.id, userId: lucia, steps: [], counts: { note: SECRET }, result: { items: [SECRET] }, startedAt: hoursAgo(6) },
     });
+    const usage = await db.dataAgentUsageRebuild.create({ data: { ontologyId: checked, startedById: lucia, steps: [], startedAt: hoursAgo(7) } });
+    await db.dataAgentUsageRebuild.create({ data: { ontologyId: building, startedById: lucia, status: 'completed', steps: [], startedAt: hoursAgo(30), finishedAt: hoursAgo(25) } });
 
     const { items, unavailable } = await list();
     expect(unavailable).toEqual([]);
@@ -136,6 +140,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
       ['doctor_check_up', run.id, 'ontology', checked, 'Envíos', `/ontologies/${checked}?section=doctor`, 'check_up_full'],
       ['semantic_model_run', generation.id, 'semantic_model', null, 'Nuevo', `/semantic-models/runs/${generation.id}`, 'generate'],
       ['synonym_suggestions', synonyms.id, 'semantic_model', model.id, 'Clientes', `/semantic-models/${model.id}/datasets`, 'suggest_synonyms'],
+      ['usage_rebuild', usage.id, 'ontology', checked, 'Envíos', `/admin/settings/answers?tab=settings&ontology=${checked}`, 'usage_rebuild'],
     ]);
     for (const { progress } of items) {
       expect(progress).toMatchObject({ status: 'running', finishedAt: null, startedBy: { id: lucia, name: 'Lucía Herrera' } });
