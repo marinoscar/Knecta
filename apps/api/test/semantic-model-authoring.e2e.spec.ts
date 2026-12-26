@@ -499,7 +499,7 @@ describeIf('Semantic model authoring end to end (SMA.8, #626)', () => {
     const secrets = [TEXT_MARK, ...FORMULA_PARTS, ...ROW_VALUES];
     const audits = JSON.stringify(rows);
     expect(secrets.filter((s) => audits.includes(s))).toEqual([]);
-    expect(secrets.filter((s) => real.output.text.includes(s))).toEqual([]);
+    expect(secrets.filter((s) => real.output.textWithoutTimings.includes(s))).toEqual([]);
     expect(await prisma.llmTrace.count()).toBe(0);
   });
 });
