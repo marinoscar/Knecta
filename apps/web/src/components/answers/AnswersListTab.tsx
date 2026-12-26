@@ -10,15 +10,14 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { getOntologyAnswers } from '../../services/answers';
 import type { AnswersFilters, AnswersListResponse, AnswerSummary } from '../../types/answers';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, type Column } from '../../ui';
-import { formatDay } from '../benchmarks/format';
+import { DateTime, EmptyState, ErrorBanner, formatDateTime, ListSkeleton, RelativeTime, ResponsiveList, TimeZoneNote, useBreakpoint, useDisplayTimeZone, type Column } from '../../ui';
 import { MODE_LABELS, OUTCOME_LABELS, SIGNAL_CODES, signalLabel } from '../diagnostics/signals';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { ModelName, OutcomeChip, Rating, VerifiedState } from './AnswerCells';
 import { AnswersDownloadMenu } from './AnswersDownloadMenu';
 import { AnswersTiles } from './AnswersTiles';
 import { FilterButton, TOUCH_BUTTON } from './FilterButton';
-import { durationText, personName, RATING_LABELS, timeText, tokensText } from './format';
+import { durationText, personName, RATING_LABELS, tokensText } from './format';
 import { answerPath, type AnswerLinkState } from './paths';
 import type { AnswersTabProps } from './tabs';
 import { filtersFromParams, LIST_FILTER_KEYS, TO_VERIFY, useAnswersAddress, type ListFilterKey } from './useAnswersAddress';
@@ -126,7 +125,9 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
   useEffect(() => setNote(null), [ontologyId, filters]);
 
   // ─── Rows ─────────────────────────────────────────────────────────────────
-  const askedBy = (row: AnswerSummary) => `${personName(row, userNames)} · ${timeText(row.createdAt)}`;
+  const timeZone = useDisplayTimeZone();
+  // Plain text, for the name of the row's link.
+  const askedBy = (row: AnswerSummary) => `${personName(row, userNames)} · ${formatDateTime(row.createdAt, { timeZone })}`;
 
   const openLink = (row: AnswerSummary) => (
     <Button
@@ -148,7 +149,7 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
       </Typography>
       <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 0.5, mt: 0.25 }}>
         <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          {askedBy(row)}
+          {personName(row, userNames)} · <RelativeTime value={row.createdAt} />
         </Typography>
         {row.followUp && <Chip size="small" variant="outlined" color="warning" label="Follow-up" />}
       </Stack>
@@ -225,13 +226,19 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
 
       {list?.historyFrom && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          History starts on {formatDay(list.historyFrom)}
+          History starts on <DateTime value={list.historyFrom} format="date" />
         </Typography>
       )}
       {note && (
         <Alert severity="info" onClose={() => setNote(null)} sx={{ mb: 2 }}>
           {note}
         </Alert>
+      )}
+
+      {list && list.items.length > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <TimeZoneNote />
+        </Box>
       )}
 
       <ErrorBanner error={listError} onRetry={() => setAttempt((n) => n + 1)} />

@@ -6,8 +6,7 @@ import { useCallback, useEffect } from 'react';
 
 import { listUsageElements } from '../../services/answers';
 import type { UsageElementItem, UsageElementKind, UsageElementsResponse } from '../../types/answers';
-import { ErrorBanner, ListSkeleton, ResponsiveList, type Column } from '../../ui';
-import { dayText } from './format';
+import { ErrorBanner, ListSkeleton, ResponsiveList, type Column, RelativeTime } from '../../ui';
 import { Pager } from './Pager';
 import { Count, pageOf, PHONE_ITEM, type QuestionsBlockProps } from './QuestionGroups';
 import { Note, Section } from './Section';
@@ -56,7 +55,7 @@ function UsedList({ data, words, loading, onPage }: { data: UsageElementsRespons
   const role = (item: UsageElementItem) => (item.role ? roleText(item.role) : '');
   const answers = (item: UsageElementItem) => number(item.answers ?? 0);
   const people = (item: UsageElementItem) => number(item.people ?? 0);
-  const last = (item: UsageElementItem) => (item.lastUsedAt ? dayText(item.lastUsedAt) : '—');
+  const last = (item: UsageElementItem) => (item.lastUsedAt ? <RelativeTime value={item.lastUsedAt} /> : '—');
   const columns: Column<UsageElementItem>[] = [
     { key: 'name', header: capital(words.one), render: (item) => <Box sx={{ fontWeight: 500, minWidth: 200 }}>{item.name}</Box> },
     ...(words.roles ? [{ key: 'role', header: 'How it was used', width: 220, render: role }] : []),
@@ -76,7 +75,8 @@ function UsedList({ data, words, loading, onPage }: { data: UsageElementsRespons
             {item.name}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {item.role ? `${role(item)} · last used ${last(item)}` : `Last used ${last(item)}`}
+            {item.role ? `${role(item)} · last used ` : 'Last used '}
+            {last(item)}
           </Typography>
           <Typography variant="body2" color="text.secondary" component="div" sx={{ display: 'flex', columnGap: 2, mt: 0.5 }}>
             <Count value={answers(item)}>{item.answers === 1 ? 'answer' : 'answers'}</Count>

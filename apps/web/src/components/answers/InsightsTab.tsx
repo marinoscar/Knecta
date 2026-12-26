@@ -31,7 +31,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { getAnswerInsights } from '../../services/answers';
 import { BRAND_SERIES } from '../../theme';
 import type { AnswerInsights, InsightsDataset, InsightsModel, InsightsTopic } from '../../types/answers';
-import { CardSkeleton, EmptyState, ErrorBanner, ResponsiveList, type Column } from '../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, ResponsiveList, type Column, useDisplayTimeZone } from '../../ui';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { AnswersDownloadMenu } from './AnswersDownloadMenu';
 import { daysText, durationText, NOT_RECORDED, percentText, RATING_LABELS, REASON_LABELS, tokensText } from './format';
@@ -350,6 +350,8 @@ function NotAnswered({ topics, questions }: { topics: readonly InsightsTopic[]; 
 }
 
 export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: AnswersTabProps) {
+  // The period's days are written as text: render again when the zone changes.
+  useDisplayTimeZone();
   const { params, period, setValues } = useAnswersAddress();
   const { from, to, error: rangeError } = period;
   const [insights, setInsights] = useState<AnswerInsights | null>(null);

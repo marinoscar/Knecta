@@ -284,8 +284,10 @@ export class TrialExecutor {
             ...(ctx.ownOntology ? { excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds } : {}),
             // DA4.15: the arm's Data Agent mode
             ...(deepResearch ? { mode: 'deep_research' as const } : {}),
+            // #1160: a benchmark counts today in UTC, so results compare
+            todayZone: 'UTC',
           })
-        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false);
+        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, { todayZone: 'UTC' });
     const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });

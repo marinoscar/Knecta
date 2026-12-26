@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 import { usePermissions } from '../../hooks/usePermissions';
 import { exportUsage, getUsageSummary, USAGE_EXPORT_MAX } from '../../services/answers';
 import type { UsageExportFormat, UsageSummary } from '../../types/answers';
-import { CardSkeleton, EmptyState, ErrorBanner } from '../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, useDisplayTimeZone } from '../../ui';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { ElementsUsed } from './ElementsUsed';
 import { TOUCH_BUTTON } from './FilterButton';
@@ -155,6 +155,8 @@ function Download({ ontologyId, from, to }: Omit<QuestionsBlockProps, 'onMissing
 
 /** Everything that follows the period of the page. */
 function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) {
+  // The period's days are written as text: render again when the zone changes.
+  useDisplayTimeZone();
   const { period, setValues } = useAnswersAddress();
   const { hasPermission } = usePermissions();
   const read = useCallback(() => getUsageSummary(ontologyId, { from, to }), [ontologyId, from, to]);

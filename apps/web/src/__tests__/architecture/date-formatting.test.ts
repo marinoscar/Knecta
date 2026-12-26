@@ -37,16 +37,7 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  * list only shrinks.
  */
 const PENDING: string[] = [
-  'components/admin/AllowlistTable.tsx',
-  'components/admin/LlmProviderTestChecks.tsx',
-  'components/admin/UserList.tsx',
-  'components/ai-usage/AiBudgetNotice.tsx',
-  'components/ai-usage/period.ts',
-  'components/answers/AnswersSettingsTab.tsx',
-  'components/answers/format.ts',
-  'components/answers/insightsView.ts',
   'components/answers/useAnswersAddress.ts',
-  'components/benchmarks/format.ts',
   'components/data-agent/ChatSidebar.tsx',
   'components/data-agent/EvidenceReceipt.tsx',
   'components/data-agent/ShareDialog.tsx',
@@ -56,8 +47,6 @@ const PENDING: string[] = [
   'components/user/UserProfileCard.tsx',
   'pages/ChatsPage.tsx',
   'pages/HomePage.tsx',
-  'pages/admin/AboutPage.tsx',
-  'pages/admin/SystemSettingsFrame.tsx',
   'pages/settings/SignInSecurityPage.tsx',
   'services/diagnostics.ts',
   'ui/StepProgressCard.tsx',

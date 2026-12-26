@@ -149,7 +149,7 @@ export const MCP_TOOL_DEFINITIONS = {
       'Ask a natural-language question about the data in an ontology. The Knecta Data Agent plans and runs the queries ' +
       'and returns a narrative answer, chart specifications and data lineage. Creates a chat the user can open in Knecta. ' +
       'Long questions may return status "partial" with the chat id; the answer then appears in that chat. ' +
-      'Relative periods such as "last quarter" are counted from today (UTC); when the data has nothing for the period, ' +
+      'Relative periods such as "last quarter" are counted from today in your time zone (UTC when none is set); when the data has nothing for the period, ' +
       'the status is "cannot_answer" with reason "no_data_for_period" and the dates the data covers in "details". ' +
       'mode "deep_research" investigates the question in several checked steps and ' +
       'returns a report with findings, their status and evidence, and what could not be answered; ' +
