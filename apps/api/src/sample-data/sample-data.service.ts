@@ -23,6 +23,8 @@ import { mkdtemp, readFile, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { basename, join } from 'path';
 import { setImmediate as nextTurn } from 'timers/promises';
+import { assertAiBudget, startAiUsage, type AiUsageContext } from '../ai-usage/ai-usage-context';
+import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { downloadVerified, type FetchLike } from '../common/managed-database/verified-download';
@@ -30,6 +32,7 @@ import { errorKind } from '../common/utils/error-kind';
 import { findConnectionUse } from '../connections/connection-removal';
 import { ConnectionsService } from '../connections/connections.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { parseSteps } from '../ontologies/build/build-steps';
 import { embeddingCoverage } from '../ontologies/embedding-coverage';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { OntologiesService } from '../ontologies/ontologies.service';
@@ -123,6 +126,7 @@ export class SampleDataService {
     }
     const known = await this.whatExists(row, 'install');
     if (!known.semanticModelId) await this.semanticModels.assertNameFree(SAMPLE_NAME);
+    if (await this.callsModel(known)) await assertAiBudget({ userId, feature: 'ontology_build' });
 
     const job = await this.jobs.claim('install', userId, row, SAMPLE_DATABASE, known);
     if (!job) throw busy();
@@ -194,6 +198,14 @@ export class SampleDataService {
     return { connectionId, semanticModelId, ontologyId: ontology?.id ?? null };
   }
 
+  /** Whether an install embeds something: the ontology, or a question. */
+  private async callsModel({ ontologyId }: InstallChange): Promise<boolean> {
+    if (!this.embeddingsAvailable()) return false;
+    if (!ontologyId || (await this.missingQuestions(ontologyId)).length > 0) return true;
+    // A graph that cannot be read now is one to build
+    return !(await this.isReady(ontologyId).catch(() => false));
+  }
+
   /** The connection of our login, whose password only an install knows. */
   private async findConnection(): Promise<string | null> {
     const { host, port, databaseName, username } = this.address();
@@ -236,8 +248,8 @@ export class SampleDataService {
     const embeddings = this.embeddingsAvailable();
     let added = 0;
     if (embeddings) {
-      const ontologyId = await this.ensureOntology(job, semanticModelId);
-      added = await this.addQuestions(job, ontologyId);
+      const ontologyId = await startAiUsage(usageOf(job, 'ontology_build'), () => this.ensureOntology(job, semanticModelId));
+      added = await startAiUsage(usageOf(job, 'verified_queries'), () => this.addQuestions(job, ontologyId));
     } else {
       await job.skip('build_ontology', 'embeddings_unavailable');
       await job.skip('add_questions', 'embeddings_unavailable');
@@ -345,15 +357,18 @@ export class SampleDataService {
       return known;
     }
     return step(job, 'build_ontology', async () => {
-      const built: { id: string; status: string } = await (
+      const built: { id: string; status: string; build?: { steps: unknown } | null } = await (
         known
           ? this.ontologies.rebuild(known, job.userId)
           : this.ontologies.create({ name: SAMPLE_NAME, description: SAMPLE.description, semanticModelId }, job.userId)
       ).catch((error: unknown) => {
+        if (error instanceof TokenBudgetExceededException) throw error;
         this.logger.warn(`Sample data ${job.id}: the ontology was not built (${errorKind(error)})`);
         throw new SampleStepError('ontology_failed');
       });
       if (!known) await job.record({ ontologyId: built.id });
+      // A build does not throw at the cap: the step that embeds has the code
+      if (stoppedAtCap(built.build)) throw new SampleStepError(TOKEN_BUDGET_EXCEEDED);
       if (built.status !== 'ready') throw new SampleStepError('ontology_failed');
       if (!(await this.isEmbedded(built.id))) throw new SampleStepError('embeddings_incomplete');
       return built.id;
@@ -361,8 +376,9 @@ export class SampleDataService {
   }
 
   private async isReady(ontologyId: string): Promise<boolean> {
-    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
-    return ontology?.status === 'ready' && (await this.isEmbedded(ontologyId));
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true, build: { select: { steps: true } } } });
+    // The coverage does not count the business concepts, which the cap can have left out
+    return ontology?.status === 'ready' && !stoppedAtCap(ontology.build) && (await this.isEmbedded(ontologyId));
   }
 
   private async isEmbedded(ontologyId: string): Promise<boolean> {
@@ -382,7 +398,7 @@ export class SampleDataService {
       for (const [i, { question, sql, notes }] of missing.entries()) {
         await job.prove();
         await writer.create(ontologyId, { question, sql, notes: notes ?? null }, job.userId).catch((error: unknown) => {
-          if (!(error instanceof HttpException)) throw error;
+          if (!(error instanceof HttpException) || error instanceof TokenBudgetExceededException) throw error;
           // 502: the question could not be embedded
           throw new SampleStepError(error.getStatus() === 502 ? 'embeddings_incomplete' : 'questions_refused');
         });
@@ -487,6 +503,17 @@ export class SampleDataService {
 }
 
 const isComplete = (row: InstallRow | null, missing: number) => row?.status === 'ready' && row.ontology?.status === 'ready' && missing === 0;
+
+/** The model calls of an install are those of the person who started it, each checked against their daily cap (#1043). */
+const usageOf = (job: SampleJob, feature: AiUsageContext['feature']): AiUsageContext => ({
+  userId: job.userId,
+  feature,
+  sourceType: 'sample_data_install',
+  sourceId: job.id,
+  checkEachCall: true,
+});
+
+const stoppedAtCap = (build: { steps: unknown } | null | undefined) => parseSteps(build?.steps).some((s) => s.errorCode === TOKEN_BUDGET_EXCEEDED);
 
 /** One step. When it throws, the end of the job marks it as failed. */
 async function step<T>(job: SampleJob, key: string, work: () => Promise<T>, total?: number): Promise<T> {
