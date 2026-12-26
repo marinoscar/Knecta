@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { alpha, Box, Button, Checkbox, FormControlLabel, LinearProgress, Link, Stack, Typography } from '@mui/material';
 import { Check as CheckIcon } from '@mui/icons-material';
 import { visuallyHidden } from '@mui/utils';
+import { SAMPLE_DATA_PATH } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useNotifications } from '../../contexts/NotificationContext';
 import type { HomeSetup } from '../../types';
@@ -333,6 +334,7 @@ export function FirstRun({ setup, welcomeLine, onRefresh, notifyWhenReady, onNot
     index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending';
   const canAct = hasPermission(STEP_PERMISSION[step]);
   const canAddConnection = hasPermission('connections:write');
+  const canInstallSample = hasPermission('system_settings:write');
 
   const { browserPermission } = useNotifications();
   useSetupPolling(run !== null, onRefresh, notifyWhenReady && browserPermission === 'granted');
@@ -375,7 +377,12 @@ export function FirstRun({ setup, welcomeLine, onRefresh, notifyWhenReady, onNot
             }
             aside={connectState === 'done' && canAddConnection ? <StepLink to="/connections">Add another</StepLink> : undefined}
           >
-            {connectState === 'current' && canAct ? <StepButton to="/connections">Connect a database</StepButton> : null}
+            {connectState === 'current' && (canAct || canInstallSample) ? (
+              <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', columnGap: 2 }}>
+                {canAct && <StepButton to="/connections">Connect a database</StepButton>}
+                {canInstallSample && <StepLink to={SAMPLE_DATA_PATH}>Or try it with sample data</StepLink>}
+              </Stack>
+            ) : null}
           </Step>
 
           <Step

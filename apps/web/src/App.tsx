@@ -66,6 +66,7 @@ const AnswerPage = lazy(() => import('./pages/admin/AnswerPage'));
 const OntologyAnswerPage = lazy(() => import('./pages/OntologyAnswerPage'));
 const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
+const SampleDataPage = lazy(() => import('./pages/admin/SampleDataPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
 const NewDataImportPage = lazy(() => import('./pages/NewDataImportPage'));
@@ -171,6 +172,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/answers" element={<AnswersPage />} />
                   <Route path="/admin/settings/answers/:ontologyId/:messageId" element={<AnswerPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
+                  <Route path="/admin/settings/sample-data" element={<SampleDataPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}

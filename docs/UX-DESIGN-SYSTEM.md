@@ -804,6 +804,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Answers | See what people asked, check the answers and save the good ones as verified queries. | `QuestionAnswerOutlined` | `/admin/settings/answers` | `data_agent:diagnostics` (the Settings tab also `system_settings:read`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
+| Platform | Sample data | Install Adventure Works to try Knecta, and remove it again. | `DatasetOutlined` | `/admin/settings/sample-data` | `system_settings:read` (installing and removing need the write and delete permissions of the routes) |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
@@ -990,6 +991,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/ontologies/:id/answers/:messageId` | `OntologyAnswerPage` | none on the route; the page needs `ontologies:write` | The same page from the ontology's Review tab (§9.7l); not an admin page |
 | `/admin/settings/diagnostics` | redirect | | Old address: goes to `/admin/settings/answers` and keeps the query string |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/sample-data` | `SampleDataPage` | `RequireSettingsCard` | §9.7m |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
@@ -1665,6 +1667,8 @@ Shown until one ontology is ready and available in the Data Agent (`components/h
 | "Then you ask here" | The composer, disabled: "Unlocks when your first ontology is ready" | None |
 | Notification checkbox | "Notify me in this browser when it is ready" | Browser permission |
 
+While the current step is "Connect a database", a person with `system_settings:write` also has the link **Or try it with sample data** to §9.7m (shot `home-first-run-connect`, dark).
+
 The checkbox is **the only way home asks for the browser's notification permission**: nothing asks on load, and there is no notification banner. When the permission is already granted, a line says the user will be notified. A user who opted in is polled every 60 s while the tab is hidden. When setup ends with the page open, the ready home appears without a reload. A user without the permission for the current step reads "Ask an administrator to finish the setup."
 
 <table>
@@ -1913,6 +1917,21 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 ![One answer in Administration with its result, query, conversation, feedback, run facts and the card to save it as a verified query, dark](ux/screenshots/web-admin-answer-desktop-dark.png)
 *One answer before it is verified (sample data).*
 
+### 9.7m Sample data (admin card page)
+
+`/admin/settings/sample-data` (`pages/admin/SampleDataPage.tsx`, `components/sample-data/`, spec `docs/specs/SAMPLE-DATA.md`) is an admin card page. Card "Sample data" in the Platform group, permission `system_settings:read`.
+
+- **About panel:** what the sample gives, the database name, the download, the OpenAI key use, source and licence. **Install sample data** sits under it.
+- **Blocked:** a warning, the administrator's SQL in a copyable block, and **Check again**.
+- **Running or failed:** a `StepProgressCard` job card (§9.9), with the connection notice when polls fail. A failed one has a sentence per code, **Try again** and, for an install, **Remove**.
+- **Installed panel:** links to the connection, semantic model and ontology, **Ask a question**, **Remove**, and when something is missing an info notice and **Finish installing**.
+- **Remove** confirms first (`useConfirm`, destructive) and lists what goes. A 409 `SAMPLE_DATA_IN_USE` lists what is in the way, with links.
+- Buttons are hidden without the permissions of their route.
+- **Words:** `components/sample-data/sampleDataText.ts`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-sample-data-not-installed`, `-blocked`, `-installing`, `-failed`, `-ready`, `-no-embeddings`, `-remove`, `-in-use`.
+
+![The Sample data page before an install, dark](ux/screenshots/web-admin-sample-data-not-installed-desktop-dark.png)
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -1998,6 +2017,7 @@ Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone)
 | Ontology Doctor | `ontology-doctor-running`, `-running-full`, `-connection-lost`, `-run-cancelled`, `-run-failed` |
 | Value index | `ontology-values-*` |
 | Data import | `data-import-*`, `data-imports` |
+| Sample data install and removal | `admin-sample-data-installing`, `-failed`, `-ready` |
 | Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
 | Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress`, `agent-answer-stopped` |
 
@@ -2303,6 +2323,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home` | `/` | desktop, phone | light, dark |
 | `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
+| `home-first-run-connect` | `/` (nothing connected yet) | desktop, phone | dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
@@ -2659,6 +2680,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-authentication-turn-off` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-agents-live-activity` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `benchmark-suite-two-sources` | `/admin/settings/benchmarks/suites/knecta-two-sources` | desktop, phone | light, dark |
+| `admin-sample-data-not-installed` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-blocked` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-installing` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-failed` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-ready` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-no-embeddings` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-remove` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `admin-sample-data-in-use` | `/admin/settings/sample-data` | desktop, phone | dark |
 
 To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
 

@@ -2,6 +2,8 @@
 
 Load Microsoft's Adventure Works sample into PostgreSQL, give Knecta a reviewed semantic model and verified questions, and run your first benchmark on your own ontology.
 
+**Only want to try Knecta?** An administrator can install this sample from **Administration > Sample data**, and remove it there ([spec](../../docs/specs/SAMPLE-DATA.md)). Use this command-line kit instead when the data belongs on another PostgreSQL server, when the Knecta server cannot reach GitHub, or when you want to run each step by hand, for example for benchmarks.
+
 ## What you get
 
 - **13 tables** of sales and product data.

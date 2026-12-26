@@ -3068,10 +3068,41 @@ const MY_JOBS = {
 };
 const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
+// #1007: Administration > Sample data. `at` is the key of the step that runs or failed.
+const SAMPLE_STEPS = {
+  install: ['download', 'verify', 'create_database', 'load_data', 'create_connection', 'create_model', 'build_ontology', 'add_questions'],
+  remove: ['delete_ontology', 'delete_model', 'delete_connection', 'drop_database'],
+};
+const sampleJob = (kind, at, step = {}, over = {}) => {
+  const index = SAMPLE_STEPS[kind].indexOf(at);
+  return {
+    kind, status: 'running', percent: 0, stepIndex: index + 1, stepCount: SAMPLE_STEPS[kind].length, startedAt: ago(1), finishedAt: null, updatedAt: ago(0),
+    startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: false, canRetry: false, ...over,
+    steps: SAMPLE_STEPS[kind].map((key, i) => ({ key, state: i < index ? 'done' : i === index ? 'running' : 'waiting', done: null, total: null, errorCode: null, ...(i === index && step) })),
+  };
+};
+const SAMPLE_NAME = 'Adventure Works (sample)';
+const sampleData = (state, over = {}) => ({
+  state, complete: false, databaseName: 'knecta_sample_adventureworks',
+  sample: {
+    key: 'adventure-works', title: 'Adventure Works', description: 'A fictitious bicycle maker: its products, orders, sales people, territories and currency rates.', tables: 13, datasets: 14, questions: 40,
+    downloadBytes: 21_456_242, downloadHost: 'raw.githubusercontent.com', sourceUrl: 'https://github.com/microsoft/sql-server-samples', licence: 'MIT',
+  },
+  embeddingsAvailable: true, blocker: null, progress: null, errorCode: null, connection: null, semanticModel: null, ontology: null, questionsAdded: 0, installedAt: null, ...over,
+});
+const SAMPLE_PARTS = { connection: { id: 'c-9', name: SAMPLE_NAME }, semanticModel: { id: 'm-9', name: SAMPLE_NAME }, installedAt: ago(30) };
+const SAMPLE_READY = sampleData('ready', { ...SAMPLE_PARTS, complete: true, ontology: { id: 'o-9', name: SAMPLE_NAME, status: 'ready' }, questionsAdded: 40 });
+const SAMPLE_SQL = 'ALTER ROLE "knecta" CREATEDB CREATEROLE;';
+const sampleShot = (name, view, shot = {}) => ({
+  name: `admin-sample-data-${name}`, path: '/admin/settings/sample-data', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true,
+  respond: (method, path) => (method === 'GET' && /\/api\/sample-data$/.test(path) ? view : undefined), ...shot,
+});
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // Nothing is connected yet: an administrator may start with the sample data (#1007).
+  { name: 'home-first-run-connect', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? { ...HOME_SUMMARY_FIRST_RUN, state: 'new', setup: { step: 'connect', connection: null, run: null } } : undefined) },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
@@ -3868,6 +3899,25 @@ const SHOTS = [
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
   { name: 'settings-access-tokens', path: '/settings/tokens', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // The Adventure Works sample (#1007), in every state of its install and removal.
+  sampleShot('not-installed', sampleData('not_installed')),
+  sampleShot('blocked', sampleData('not_installed', { blocker: { code: 'insufficient_privilege', missing: ['CREATEDB', 'CREATEROLE'], adminSql: SAMPLE_SQL } })),
+  sampleShot('installing', sampleData('installing', { progress: sampleJob('install', 'load_data', { done: 5, total: 13 }, { percent: 42 }) })),
+  sampleShot('failed', sampleData('failed', { errorCode: 'download_failed', progress: sampleJob('install', 'download', { state: 'failed', done: 5, total: 13, errorCode: 'download_failed' }, { status: 'failed', errorCode: 'download_failed', finishedAt: ago(0), canRetry: true }) })),
+  sampleShot('ready', SAMPLE_READY),
+  sampleShot('no-embeddings', sampleData('ready', { ...SAMPLE_PARTS, embeddingsAvailable: false })),
+  sampleShot('remove', SAMPLE_READY, { tall: false, action: async (p) => { await p.getByRole('button', { name: 'Remove' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } }),
+  sampleShot('in-use', SAMPLE_READY, {
+    mock: (method, path) => (method === 'DELETE' && /\/sample-data$/.test(path)
+      ? { status: 409, json: { code: 'SAMPLE_DATA_IN_USE', message: 'In use', details: { semanticModels: [{ id: 'm-7', name: 'Ventas y comisiones' }], ontologies: [{ id: 'o-7', name: 'Ventas por región' }] } } }
+      : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Remove' }).click();
+      await p.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+      await p.getByRole('alert').waitFor();
+      await p.waitForTimeout(400);
+    },
+  }),
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },

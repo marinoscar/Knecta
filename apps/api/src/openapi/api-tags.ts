@@ -90,6 +90,7 @@ const TABLE = {
   LLM_PROVIDERS: tag('Administration', 'LLM providers', 'The AI providers Knecta can use, and tests of their settings.'),
   SYSTEM_SETTINGS: tag('Administration', 'System settings', 'Settings of the whole application.'),
   SIGN_IN_METHODS: tag('Administration', 'Sign-in methods', 'Which sign-in methods are on, and the switch for email and password.'),
+  SAMPLE_DATA: tag('Administration', 'Sample data', 'Adventure Works, installed to try Knecta, and removed again.'),
   ABOUT: tag('Administration', 'About', 'The deployed version.'),
 
   HOME: tag('Account and platform', 'Home', 'Everything the home page shows, in one call.'),

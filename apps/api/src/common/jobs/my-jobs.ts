@@ -11,7 +11,7 @@ export const MY_JOBS_LIMIT = 20;
 export const MY_JOBS_ENDED_MS = 24 * 60 * 60 * 1000;
 
 /** What a job works on. */
-export const JOB_SUBJECT_KINDS = ['ontology', 'semantic_model', 'data_import', 'benchmark_suite'] as const;
+export const JOB_SUBJECT_KINDS = ['ontology', 'semantic_model', 'data_import', 'benchmark_suite', 'sample_data'] as const;
 
 export interface JobSubject {
   kind: (typeof JOB_SUBJECT_KINDS)[number];

@@ -160,6 +160,7 @@ describe('deletion of a semantic model (architecture)', () => {
     ]);
     expect(matching(/\/semantic-model-deletion\.service['"]/)).toEqual([
       'benchmarks/suites/suite-install.service.ts',
+      'sample-data/sample-data.service.ts',
       'semantic-models/semantic-models.module.ts',
       'semantic-models/semantic-models.service.ts',
     ]);
@@ -169,8 +170,8 @@ describe('deletion of a semantic model (architecture)', () => {
     expect(matching(/\bsemanticModel\s*\.(delete|deleteMany)\(/)).toEqual([`${DIR}semantic-model-deletion.store.ts`]);
   });
 
-  it('only the benchmark suites wait for a deletion', () => {
-    expect(matching(/\.removeSemanticModelAndWait\(/)).toEqual(['benchmarks/suites/suite-install.service.ts']);
+  it('only the removal of a benchmark suite or of the sample data waits for a deletion', () => {
+    expect(matching(/\.removeSemanticModelAndWait\(/)).toEqual(['benchmarks/suites/suite-install.service.ts', 'sample-data/sample-data.service.ts']);
   });
 
   it('no MCP tool and no Data Agent code reaches a deletion', () => {

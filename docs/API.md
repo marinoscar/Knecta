@@ -5402,6 +5402,56 @@ Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `dele
 
 ---
 
+### Sample data
+
+The Adventure Works sample that an administrator installs to try Knecta, and removes again. Spec: [SAMPLE-DATA.md](specs/SAMPLE-DATA.md). Both changes run in the background: poll `GET`.
+
+#### GET /sample-data
+**Permission:** `system_settings:read`.
+
+| Field | Meaning |
+|-------|---------|
+| `state` | `not_installed`, `installing`, `ready`, `failed` or `removing` |
+| `complete` | Ready, with the ontology ready and all its verified questions |
+| `databaseName` | The database on Knecta's own PostgreSQL server |
+| `sample` | `key`, `title`, `description`, `tables`, `datasets`, `questions`, `downloadBytes`, `downloadHost`, `sourceUrl`, `licence` |
+| `embeddingsAvailable` | Without it, an install leaves out the ontology and the questions |
+| `blocker` | `{ code: insufficient_privilege\|database_exists, missing[], adminSql }` or `null`. Read only while not installed or failed; `null` also when it could not be read |
+| `progress` | The job view of the latest operation (kind `install` or `remove`), or `null` |
+| `errorCode` | Why it failed ([codes](specs/SAMPLE-DATA.md#error-codes)), or `null` |
+| `connection`, `semanticModel` | `{ id, name }` or `null` |
+| `ontology` | `{ id, name, status }` or `null` |
+| `questionsAdded`, `installedAt` | Verified questions on the ontology; time of the first install, or `null` |
+
+#### POST /sample-data/install
+**Permissions:** `system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`. No body. Answers **202** with the view above. When the sample is not installed, failed or not complete, it starts and goes on with what is missing. A complete install is returned unchanged.
+
+| Status | Code | When |
+|--------|------|------|
+| 409 | `SAMPLE_DATA_BUSY` | An install or a removal runs, or its ontology is being built |
+| 409 | `DATABASE_EXISTS` | The database or its login exists and the sample did not create it |
+| 409 | `INSUFFICIENT_PRIVILEGE` | `details.missing` and `details.adminSql` |
+| 409 | `SEMANTIC_MODEL_NAME_TAKEN` | The model must be created and another has its name |
+
+A refused request creates nothing.
+
+#### DELETE /sample-data
+**Permissions:** `system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`. Answers **202** with the view (`removing`); afterwards it is `not_installed`. It deletes the ontology with every person's chats on it and its verified questions, the semantic model, the connection, and the database with its login. It cannot be undone. A failed removal goes on when asked again.
+
+| Status | Code | When |
+|--------|------|------|
+| 404 | `SAMPLE_DATA_NOT_INSTALLED` | There is nothing to remove |
+| 409 | `SAMPLE_DATA_BUSY` | As above |
+| 409 | `SAMPLE_DATA_IN_USE` | `details.semanticModels` (others on its connection) and `details.ontologies` (others on its model) |
+| 409 | `RUN_IN_PROGRESS` | A semantic model run on it is live |
+| 409 | `BENCHMARK_RUNNING` | A benchmark on its ontology is queued or running |
+
+All are checked before anything is removed.
+
+**Audit:** `sample_data.installed`, `sample_data.install_failed` and `sample_data.removed`, with ids, codes and counts only.
+
+---
+
 ### Home
 
 #### GET /home/summary
@@ -5591,9 +5641,11 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
+| `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
 - For a suite, `subject.id` is its key and `name` its title.
+- For the sample data, `subject.id` is the id of its row, which is deleted by a removal: a finished removal is not listed.
 - A finished deletion is not listed: its row went with the ontology or the semantic model. The same holds for a finished uninstall of a suite.
 - Work on a suite is one job. The generation run, ontology build and deletions it does on the way are listed for nobody, and those rows name no starter: `startedBy` is `null` in the build and the deletion, `createdByUserId` in the run. Their audit entries name the person.
 - A benchmark is not listed: it is not a background job of this kind, and its page has its own progress.
