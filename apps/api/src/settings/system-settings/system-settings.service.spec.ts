@@ -243,7 +243,7 @@ describe('SystemSettingsService', () => {
       expect(written.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
       expect(result.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
       // The conversation, value index and verified queries blocks keep their defaults
-      expect(result.dataAgent.conversation).toEqual({ contextBudgetTokens: 6000 });
+      expect(result.dataAgent.conversation).toEqual({ contextBudgetTokens: 6000, historyMessages: 10 });
       expect(result.dataAgent.valueIndex).toMatchObject({ enabled: true, maxValuesPerField: 1000, maxFieldsPerOntology: 200 });
       expect(result.dataAgent.verifiedQueries).toEqual({ threshold: 0.75, maxExamples: 3 });
       expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();

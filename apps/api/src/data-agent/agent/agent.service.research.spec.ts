@@ -22,6 +22,7 @@ import { oneConceptBusiness } from './research/one-concept-business.fixture';
 import { ResearchRunRegistry } from './research/run-registry';
 import { StubChatModel } from './utils/__tests__/stub-chat-model';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
+import { CONVERSATION_NOT_USED_CAVEAT } from './utils/result-caveats';
 
 jest.mock('./graph', () => ({ buildDataAgentGraph: jest.fn() }));
 jest.mock('./research/graph', () => ({ buildResearchGraph: jest.fn() }));
@@ -550,6 +551,32 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     await run('deep_research');
     expect(researchDeps.graph).not.toHaveProperty('sourceChanges');
     expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('guards');
+  });
+
+  describe('part of the conversation not used (#1107)', () => {
+    const history = (n: number) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `m${i}`, status: 'complete', metadata: {} }));
+    const storedMetadata = () => dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+
+    it('stores the caveat beside those of the report, and the counts', async () => {
+      prisma.dataChatMessage.findMany.mockResolvedValueOnce(history(10) as any);
+      prisma.dataChatMessage.count.mockResolvedValue(14 as any);
+
+      await run('deep_research');
+
+      expect(storedMetadata().mode).toBe('deep_research');
+      expect(storedMetadata().conversation).toEqual({ read: 10, dataTurns: 0, droppedMessages: 0, droppedTurns: 0, olderMessages: 4 });
+      expect(storedMetadata().caveats).toEqual(['Corroboration inconclusive', CONVERSATION_NOT_USED_CAVEAT]);
+    });
+
+    it('stores neither when all of the conversation was used', async () => {
+      prisma.dataChatMessage.findMany.mockResolvedValueOnce(history(3) as any);
+
+      await run('deep_research');
+
+      expect(prisma.dataChatMessage.count).not.toHaveBeenCalled();
+      expect(storedMetadata()).not.toHaveProperty('conversation');
+      expect(storedMetadata().caveats).toEqual(['Corroboration inconclusive']);
+    });
   });
 
   it('leaves Standard unchanged: no research graph, no mode in the metadata', async () => {

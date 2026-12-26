@@ -4904,6 +4904,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
 | `dataAgent.fastPath.enabled` | true | boolean | On starts each question at the Router, which answers simple questions with one query. Off starts at the Planner |
 | `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
+| `dataAgent.conversation.historyMessages` | 10 | 10 to 50 | Messages read as conversation history, the current question included. An answer that did not use all of the conversation says so (`metadata.caveats`, counts in `metadata.conversation`) |
 | `dataAgent.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest silence of one Data Agent model call (since the last streamed fragment, or since the start); 0 means none. The last attempt past it fails the step (`llm_timeout`) |
 | `dataAgent.llm.callMaxSeconds` | 300 | 0, or 30 to 3600 | Longest time of one attempt of a model call in all, whether or not the reply keeps arriving; 0 means none. Then as above |
 | `dataAgent.llm.degenerateOutputChars` | 4000 | 0, or 500 to 100000 | Blank characters in a row in a streamed reply after which the attempt is stopped; 0 turns the check off. Structured replies are streamed only with `dataAgent.activity.enabled` |

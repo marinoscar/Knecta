@@ -457,6 +457,7 @@ Up to 100 case-insensitive regular expressions (1-200 characters each) that say 
 | `dataAgent.grounding.maxDatasets` | `12` | integer 1-50 | Retrieved datasets that become candidates for the context pack |
 | `dataAgent.grounding.schemaTokenBudget` | `30000` | integer 1000-200000 | Token budget for their schemas before trimming |
 | `dataAgent.conversation.contextBudgetTokens` | `6000` | integer 1000-50000 | Previous-turn context passed with a follow-up question |
+| `dataAgent.conversation.historyMessages` | `10` | integer 10-50 | Messages with status `complete` or `clarification_needed` read as conversation history, the current question included; when some of the conversation is not used, the answer says so |
 | `dataAgent.fastPath.enabled` | `true` | boolean | Router and simple tier; off starts every question at the Planner |
 | `dataAgent.valueIndex.enabled` | `true` | boolean | The value index; turning it off deletes every stored value and field statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | `1000` | integer 1-10000 | Most distinct values indexed for a field |

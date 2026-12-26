@@ -1,4 +1,4 @@
-import { AnswerCheckMetadata, CannotAnswerArtifact, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, CannotAnswerArtifact, ConversationUse, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 import type { MetricConformanceOutcome, DatasetsOnlyOutcome, SourceChangesOutcome } from '../evidence/types';
 import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
@@ -232,6 +232,14 @@ export function sourceChangesCaveats(outcome: SourceChangesOutcome | null | unde
   const more = outcome.matched.length - MAX_CHANGED_NAMES;
   const names = `${outcome.matched.slice(0, MAX_CHANGED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return [`The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: ${names} (${outcome.findingCodes.join(', ')}).`];
+}
+
+/** The caveat of an answer that did not use all of the conversation (#1107). */
+export const CONVERSATION_NOT_USED_CAVEAT = 'Earlier parts of this conversation were not used for this answer.';
+
+/** One caveat when part of the conversation was not used (`metadata.conversation`), else none. */
+export function conversationCaveats(info: ConversationUse | null | undefined): string[] {
+  return info ? [CONVERSATION_NOT_USED_CAVEAT] : [];
 }
 
 /**

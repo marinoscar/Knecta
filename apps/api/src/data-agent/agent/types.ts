@@ -685,6 +685,23 @@ export interface DiscoveryResult {
 
 // ─── Message Metadata ───
 
+/**
+ * What of the conversation an answer did not use (#1107): stored only when
+ * something was left out. Counts only, never text.
+ */
+export interface ConversationUse {
+  /** Messages read as history, the current question included. */
+  read: number;
+  /** Data turns kept as summaries. */
+  dataTurns: number;
+  /** Messages read but dropped to fit the context budget. */
+  droppedMessages: number;
+  /** Turn summaries dropped to fit the context budget. */
+  droppedTurns: number;
+  /** Messages of the chat older than the ones read. */
+  olderMessages: number;
+}
+
 export interface DataAgentMessageMetadata {
   toolCalls: TrackedToolCall[];
   tokensUsed: { prompt: number; completion: number; total: number };
@@ -703,6 +720,8 @@ export interface DataAgentMessageMetadata {
   fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   /** Whether the message replied to a clarification, and the rounds of its chain (#850); never the text. */
   resolvedQuestion?: { isReply: boolean; rounds: number };
+  /** Set only when part of the conversation was not used for this answer (#1107); counts only. */
+  conversation?: ConversationUse;
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
