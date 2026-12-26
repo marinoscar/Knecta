@@ -654,11 +654,12 @@ jobs:
           POSTGRES_PASSWORD: postgres
 
       # The usage record of an answer (#1053): the writer, concurrent writes and
-      # what stays when a chat or user goes. `migrate deploy` creates the database.
+      # what stays when a chat or user goes. And the Questions API over it (#1056),
+      # with 50,000 records. `migrate deploy` creates the database.
       - name: Run the answer usage spec
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'answer-usage\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'answer-usage(-[a-z]+)?\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/answer_usage
