@@ -1,0 +1,298 @@
+# Verified questions for the Adventure Works example.
+# import-queries.mjs adds them to an ontology; README.md says how.
+# No question is relative to today: the data runs from 2011-05-31 to 2014-06-30.
+# Tables are named with their schema; a dataset made from a query by its name only.
+queries:
+
+  # One table, no date
+  - id: aw01
+    question: "How many sales orders are there in total?"
+    sql: |
+      SELECT COUNT(*) AS order_count
+      FROM main.salesorderheader
+  - id: aw02
+    question: "How many sales orders were placed online?"
+    sql: |
+      SELECT COUNT(*) AS order_count
+      FROM main.salesorderheader
+      WHERE onlineorderflag
+  - id: aw03
+    question: "How many different customers have placed an order?"
+    sql: |
+      SELECT COUNT(DISTINCT customerid) AS customer_count
+      FROM main.salesorderheader
+  - id: aw04
+    question: "How many finished goods products are there?"
+    sql: |
+      SELECT COUNT(*) AS product_count
+      FROM main.product
+      WHERE finishedgoodsflag
+  - id: aw05
+    question: "What are the 5 products with the highest list price, by product number? Break ties by product number."
+    sql: |
+      SELECT productnumber, listprice
+      FROM main.product
+      ORDER BY listprice DESC, productnumber
+      LIMIT 5
+  - id: aw06
+    question: "How many products are black?"
+    sql: |
+      SELECT COUNT(*) AS product_count
+      FROM main.product
+      WHERE color = 'Black'
+  - id: aw07
+    question: "What is the positive review rate across all product reviews?"
+    notes: "A rating of 4 or 5 is positive."
+    sql: |
+      SELECT COUNT(CASE WHEN r.rating >= 4 THEN r.productreviewid END) * 1.0 / NULLIF(COUNT(r.productreviewid), 0) AS positive_review_rate
+      FROM main.productreview r
+  - id: aw08
+    question: "What is the total freight charged on all orders?"
+    notes: "Freight is stored once per order: never join the order lines to add it up."
+    sql: |
+      SELECT SUM(freight) AS total_freight
+      FROM main.salesorderheader
+
+  # Metrics, no date
+  - id: aw09
+    question: "What is the total net sales revenue?"
+    sql: |
+      SELECT SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+  - id: aw10
+    question: "What is the average order value?"
+    sql: |
+      SELECT SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) / NULLIF(COUNT(DISTINCT d.salesorderid), 0) AS average_order_value
+      FROM main.salesorderdetail d
+  - id: aw11
+    question: "How many units does an order contain on average?"
+    sql: |
+      SELECT SUM(d.orderqty) * 1.0 / NULLIF(COUNT(DISTINCT d.salesorderid), 0) AS units_per_order
+      FROM main.salesorderdetail d
+  - id: aw12
+    question: "What is the overall discount rate, as a ratio?"
+    sql: |
+      SELECT SUM(d.orderqty * d.unitprice * d.unitpricediscount) / NULLIF(SUM(d.orderqty * d.unitprice), 0) AS discount_rate
+      FROM main.salesorderdetail d
+  - id: aw13
+    question: "What share of net sales revenue comes from online orders, as a ratio?"
+    sql: |
+      SELECT SUM(CASE WHEN h.onlineorderflag THEN d.orderqty * d.unitprice * (1 - d.unitpricediscount) END)
+             / NULLIF(SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)), 0) AS online_sales_share
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+  - id: aw14
+    question: "What is the freight to sales ratio?"
+    sql: |
+      SELECT SUM(freight) / NULLIF(SUM(subtotal), 0) AS freight_to_sales_ratio
+      FROM main.salesorderheader
+  - id: aw15
+    question: "What is the estimated gross margin rate for all sales, as a ratio?"
+    sql: |
+      SELECT SUM(d.orderqty * (d.unitprice * (1 - d.unitpricediscount) - p.standardcost))
+             / NULLIF(SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)), 0) AS estimated_gross_margin_rate
+      FROM main.salesorderdetail d
+      JOIN main.product p ON d.productid = p.productid
+
+  # Joins, no date
+  - id: aw16
+    question: "What is the net sales revenue by product category?"
+    sql: |
+      SELECT c.name AS category, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.product p ON d.productid = p.productid
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      JOIN main.productcategory c ON s.productcategoryid = c.productcategoryid
+      GROUP BY c.name
+  - id: aw17
+    question: "Which 5 product subcategories have the highest net sales revenue, and how much is it?"
+    sql: |
+      SELECT s.name AS subcategory, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.product p ON d.productid = p.productid
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      GROUP BY s.name
+      ORDER BY net_sales_revenue DESC
+      LIMIT 5
+  - id: aw18
+    question: "Which 10 products sold the most units, and how many units of each were sold?"
+    sql: |
+      SELECT p."NAME" AS product, SUM(d.orderqty) AS units
+      FROM main.salesorderdetail d
+      JOIN main.product p ON d.productid = p.productid
+      GROUP BY p."NAME"
+      ORDER BY units DESC
+      LIMIT 10
+  - id: aw19
+    question: "What is the estimated gross profit by product category?"
+    sql: |
+      SELECT c.name AS category,
+             SUM(d.orderqty * (d.unitprice * (1 - d.unitpricediscount) - p.standardcost)) AS estimated_gross_profit
+      FROM main.salesorderdetail d
+      JOIN main.product p ON d.productid = p.productid
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      JOIN main.productcategory c ON s.productcategoryid = c.productcategoryid
+      GROUP BY c.name
+  - id: aw20
+    question: "How many orders does each sales territory have?"
+    sql: |
+      SELECT t.name AS territory, COUNT(*) AS order_count
+      FROM main.salesorderheader h
+      JOIN main.salesterritory t ON h.territoryid = t.territoryid
+      GROUP BY t.name
+  - id: aw21
+    question: "What is the net sales revenue by sales territory?"
+    sql: |
+      SELECT t.name AS territory, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      JOIN main.salesterritory t ON h.territoryid = t.territoryid
+      GROUP BY t.name
+  - id: aw22
+    question: "What is the total freight by sales territory group?"
+    sql: |
+      SELECT t."group" AS territory_group, SUM(h.freight) AS total_freight
+      FROM main.salesorderheader h
+      JOIN main.salesterritory t ON h.territoryid = t.territoryid
+      GROUP BY t."group"
+  - id: aw23
+    question: "What is the net sales revenue of bikes by sales territory?"
+    sql: |
+      SELECT t.name AS territory, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      JOIN main.salesterritory t ON h.territoryid = t.territoryid
+      JOIN main.product p ON d.productid = p.productid
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      JOIN main.productcategory c ON s.productcategoryid = c.productcategoryid
+      WHERE c.name = 'Bikes'
+      GROUP BY t.name
+  - id: aw24
+    question: "How many products does each product category have?"
+    sql: |
+      SELECT c.name AS category, COUNT(*) AS product_count
+      FROM main.product p
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      JOIN main.productcategory c ON s.productcategoryid = c.productcategoryid
+      GROUP BY c.name
+  - id: aw25
+    question: "What is the average rating of each reviewed product?"
+    sql: |
+      SELECT p."NAME" AS product, AVG(r.rating) AS average_rating
+      FROM main.productreview r
+      JOIN main.product p ON r.productid = p.productid
+      GROUP BY p."NAME"
+  - id: aw26
+    question: "How many finished goods products have never been sold?"
+    sql: |
+      SELECT COUNT(*) AS product_count
+      FROM main.product p
+      LEFT JOIN main.salesorderdetail d ON d.productid = p.productid
+      WHERE p.finishedgoodsflag AND d.productid IS NULL
+
+  # Quota performance, the dataset made from a query, no date
+  - id: aw27
+    question: "What was the overall quota attainment rate, as a ratio?"
+    sql: |
+      SELECT SUM(actual_sales) / NULLIF(SUM(quota_amount), 0) AS quota_attainment_rate
+      FROM salesperson_quota_performance
+  - id: aw28
+    question: "Which salespeople ever met their quota, by salesperson ID?"
+    sql: |
+      SELECT DISTINCT salesperson_id
+      FROM salesperson_quota_performance
+      WHERE quota_status = 'Met'
+  - id: aw29
+    question: "How many times did each salesperson who ever met a quota meet it?"
+    sql: |
+      SELECT salesperson_id, COUNT(*) AS times_met_quota
+      FROM salesperson_quota_performance
+      WHERE quota_status = 'Met'
+      GROUP BY salesperson_id
+  - id: aw30
+    question: "What is the quota attainment rate of each salesperson, as a ratio?"
+    sql: |
+      SELECT salesperson_id, SUM(actual_sales) / NULLIF(SUM(quota_amount), 0) AS quota_attainment_rate
+      FROM salesperson_quota_performance
+      GROUP BY salesperson_id
+
+  # Fixed dates. 2012 and 2013 are the only complete years
+  - id: aw31
+    question: "What was the net sales revenue in 2013?"
+    sql: |
+      SELECT SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      WHERE h.orderdate >= DATE '2013-01-01' AND h.orderdate < DATE '2014-01-01'
+  - id: aw32
+    question: "How many orders were placed in 2013, by month number?"
+    sql: |
+      SELECT EXTRACT(MONTH FROM h.orderdate) AS order_month, COUNT(*) AS order_count
+      FROM main.salesorderheader h
+      WHERE h.orderdate >= DATE '2013-01-01' AND h.orderdate < DATE '2014-01-01'
+      GROUP BY EXTRACT(MONTH FROM h.orderdate)
+  - id: aw33
+    question: "What was the net sales revenue per year in 2012 and 2013?"
+    sql: |
+      SELECT EXTRACT(YEAR FROM h.orderdate) AS order_year, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      WHERE h.orderdate >= DATE '2012-01-01' AND h.orderdate < DATE '2014-01-01'
+      GROUP BY EXTRACT(YEAR FROM h.orderdate)
+  - id: aw34
+    question: "What was the net sales revenue by product category in 2012?"
+    sql: |
+      SELECT c.name AS category, SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) AS net_sales_revenue
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      JOIN main.product p ON d.productid = p.productid
+      JOIN main.productsubcategory s ON p.productsubcategoryid = s.productsubcategoryid
+      JOIN main.productcategory c ON s.productcategoryid = c.productcategoryid
+      WHERE h.orderdate >= DATE '2012-01-01' AND h.orderdate < DATE '2013-01-01'
+      GROUP BY c.name
+  - id: aw35
+    question: "What was the average order value of online orders in 2013?"
+    sql: |
+      SELECT SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) / NULLIF(COUNT(DISTINCT d.salesorderid), 0) AS average_order_value
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      WHERE h.onlineorderflag AND h.orderdate >= DATE '2013-01-01' AND h.orderdate < DATE '2014-01-01'
+  - id: aw36
+    question: "How many orders were placed in the fourth quarter of 2013?"
+    sql: |
+      SELECT COUNT(*) AS order_count
+      FROM main.salesorderheader h
+      WHERE h.orderdate >= DATE '2013-10-01' AND h.orderdate < DATE '2014-01-01'
+  - id: aw37
+    question: "Which sales territory had the highest net sales revenue in 2013?"
+    sql: |
+      SELECT t.name AS territory
+      FROM main.salesorderdetail d
+      JOIN main.salesorderheader h ON d.salesorderid = h.salesorderid
+      JOIN main.salesterritory t ON h.territoryid = t.territoryid
+      WHERE h.orderdate >= DATE '2013-01-01' AND h.orderdate < DATE '2014-01-01'
+      GROUP BY t.name
+      ORDER BY SUM(d.orderqty * d.unitprice * (1 - d.unitpricediscount)) DESC
+      LIMIT 1
+  - id: aw38
+    question: "How many different customers ordered in 2012?"
+    sql: |
+      SELECT COUNT(DISTINCT h.customerid) AS customer_count
+      FROM main.salesorderheader h
+      WHERE h.orderdate >= DATE '2012-01-01' AND h.orderdate < DATE '2013-01-01'
+  - id: aw39
+    question: "What was the quota attainment rate of the quota periods that started in 2013, as a ratio?"
+    sql: |
+      SELECT SUM(actual_sales) / NULLIF(SUM(quota_amount), 0) AS quota_attainment_rate
+      FROM salesperson_quota_performance
+      WHERE quota_start_date >= DATE '2013-01-01' AND quota_start_date < DATE '2014-01-01'
+
+  # Quota performance, no date
+  - id: aw40
+    question: "Which quota start date had the lowest quota attainment rate?"
+    sql: |
+      SELECT quota_start_date
+      FROM salesperson_quota_performance
+      GROUP BY quota_start_date
+      ORDER BY SUM(actual_sales) / NULLIF(SUM(quota_amount), 0)
+      LIMIT 1

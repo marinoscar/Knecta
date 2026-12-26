@@ -37,6 +37,7 @@ const TABLES = {
   benchmark_generated: 'benchmarkSuiteJob',
   benchmark_public_pack: 'benchmarkSuiteJob',
   benchmark_checks: 'benchmarkCheckRun',
+  sample_data: 'sampleDataInstall',
 } as const;
 /** Three types read the table of the suite jobs, each its own kinds. */
 const READS = Object.values(TABLES).reduce<Record<string, number>>((reads, table) => ({ ...reads, [table]: (reads[table] ?? 0) + 1 }), {});

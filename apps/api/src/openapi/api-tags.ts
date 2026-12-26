@@ -90,6 +90,7 @@ const TABLE = {
   AI_USAGE: tag('Administration', 'AI usage', 'The AI tokens people used and their daily caps: your own, or for administrators those of any user.'),
   SYSTEM_SETTINGS: tag('Administration', 'System settings', 'Settings of the whole application.'),
   SIGN_IN_METHODS: tag('Administration', 'Sign-in methods', 'Which sign-in methods are on, and the switch for email and password.'),
+  SAMPLE_DATA: tag('Administration', 'Sample data', 'Adventure Works, installed to try Knecta, and removed again.'),
   ABOUT: tag('Administration', 'About', 'The deployed version.'),
 
   HOME: tag('Account and platform', 'Home', 'Everything the home page shows, in one call.'),

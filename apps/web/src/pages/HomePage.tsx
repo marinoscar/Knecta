@@ -71,7 +71,8 @@ function readStoredOntologyId(): string | null {
   }
 }
 
-function storeOntologyId(id: string): void {
+/** The ontology home asks from now on. */
+export function storeOntologyId(id: string): void {
   try {
     window.localStorage.setItem(HOME_ONTOLOGY_STORAGE_KEY, id);
   } catch {

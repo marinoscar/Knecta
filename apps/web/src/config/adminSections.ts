@@ -5,6 +5,7 @@
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
 import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
+import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
@@ -26,6 +27,8 @@ import type { SettingsSectionDef } from '../components/settings/registry';
 export const ADMIN_HUB_PATH = '/admin/settings';
 /** Tokens by person; a person's page is `/users/:userId` under it. */
 export const AI_USAGE_PATH = '/admin/settings/ai-usage';
+/** Home links here while there is no connection (#1007). */
+export const SAMPLE_DATA_PATH = '/admin/settings/sample-data';
 export const ADMIN_HUB_TITLE = 'Administration';
 export const ADMIN_HUB_SUBTITLE = 'Users, access, AI providers and platform settings.';
 
@@ -171,6 +174,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Interface options for every user.',
         Icon: DashboardCustomizeOutlinedIcon,
         path: '/admin/settings/interface',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Sample data',
+        description: 'Install Adventure Works to try Knecta, and remove it again.',
+        Icon: DatasetOutlinedIcon,
+        path: SAMPLE_DATA_PATH,
+        // `system_settings:read` is what GET /api/sample-data enforces.
         permission: 'system_settings:read',
       },
       {

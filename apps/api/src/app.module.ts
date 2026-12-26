@@ -36,6 +36,7 @@ import { OAuthModule } from './oauth/oauth.module';
 import { McpModule } from './mcp/mcp.module';
 import { DataImportsModule } from './data-imports/data-imports.module';
 import { PatModule } from './pat/pat.module';
+import { SampleDataModule } from './sample-data/sample-data.module';
 import { BenchmarksModule } from './benchmarks/benchmarks.module';
 import { HomeModule } from './home/home.module';
 import { ApiDocsModule } from './openapi/api-docs.module';
@@ -96,6 +97,7 @@ import configuration from './config/configuration';
     DataImportsModule,
     PatModule,
     BenchmarksModule,
+    SampleDataModule,
     HomeModule,
     MyJobsModule,
     ApiDocsModule,

@@ -68,6 +68,7 @@ const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage'));
 const AiUsagePersonPage = lazy(() => import('./pages/admin/AiUsagePersonPage'));
 const TokenBudgetsPage = lazy(() => import('./pages/admin/TokenBudgetsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
+const SampleDataPage = lazy(() => import('./pages/admin/SampleDataPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
 const NewDataImportPage = lazy(() => import('./pages/NewDataImportPage'));
@@ -169,6 +170,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/ai-usage/users/:userId" element={<AiUsagePersonPage />} />
                   <Route path="/admin/settings/token-budgets" element={<TokenBudgetsPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
+                  <Route path="/admin/settings/sample-data" element={<SampleDataPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}
