@@ -25,6 +25,7 @@ import { runSubQuestion, type SubRunDeps, type SubRunResult } from './sub-run';
 import { pipelineInvestigation, runSubQuestionWithTools, type ToolModelState, type ToolSubRunDeps } from './tool-sub-run';
 import type { InvestigationConnection } from './tools';
 import type { CannotAnswerArtifact, StepResult } from '../types';
+import { NEAREST_MEASURE_MAX_CHARS } from './types';
 import type {
   FindingStatus,
   LocatedSubQuestion,
@@ -34,6 +35,7 @@ import type {
   ResearchReflection,
   ResearchStop,
   ResearchSubQuestion,
+  SubstitutedMeasure,
 } from './types';
 import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.prompt';
 import { briefPeriodNote } from './prompts/investigate.prompt';
@@ -133,6 +135,10 @@ export interface ResearchInvestigateResult {
     droppedSubQuestions: Array<{ subQuestionId: string; reason: string }>;
     /** The cap or `user` that stopped the loop; null when it ended on its own. */
     stoppedBy: ResearchStop | null;
+    /** Measures used in place of the one asked for (#1140), in the order recorded; empty when none. */
+    substitutedMeasure?: SubstitutedMeasure[];
+    /** Planned sub-questions restated to be asked without a result that was not found (#1140). */
+    restatedSubQuestions?: Array<{ subQuestionId: string; without: string[] }>;
   };
   /** Caveats of the stage (a reflection fallback, a refused addition): the report lists them. */
   caveats: string[];
@@ -153,6 +159,15 @@ function findingIdOf(subQuestionId: string): string {
 function nextSubQuestionId(ids: string[]): string {
   const max = ids.reduce((m, id) => Math.max(m, Number(/^sq(\d+)$/.exec(id)?.[1] ?? 0)), 0);
   return `sq${max + 1}`;
+}
+
+/** One line of at most `max` characters (a measure's name, what was asked). */
+const cut = (text: string | null | undefined, max = NEAREST_MEASURE_MAX_CHARS) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+
+/** What a sub-question that was not answered asked for: what its investigation reported missing, else its text. */
+function askedOf(raw: ResearchFindingRaw): string {
+  const missing = (raw.cannotAnswer?.missingConcepts ?? []).map((m) => cut(m)).filter(Boolean);
+  return cut(missing.length ? missing.join(', ') : raw.subQuestion.text, 300);
 }
 
 function rowCountOf(r: Pick<ResearchFindingRaw, 'stepResults'>): number | null {
@@ -182,6 +197,9 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     const located: LocatedSubQuestion[] = [];
     const reflections: ResearchReflection[] = [];
     const dropped: Array<{ subQuestionId: string; reason: string }> = [];
+    /** #1140: measures used in place of the one asked for, and sub-questions restated around a result that was not found. */
+    const substituted: SubstitutedMeasure[] = [];
+    const restated: Array<{ subQuestionId: string; without: string[] }> = [];
     const caveats: string[] = [];
     let stoppedBy: ResearchStop | null = null;
     let reflectStop = false;
@@ -578,6 +596,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         executedQueries: result.executedQueries ?? [],
         ...(result.investigation ? { investigation: result.investigation } : {}),
         ...(result.exploration ? { exploration: result.exploration } : {}),
+        // #1140: the nearest measure of a not-found outcome, as the investigation named it
+        ...(result.cannotAnswer?.nearest ? { nearest: result.cannotAnswer.nearest } : {}),
       });
       if (result.cannotAnswer?.reason === SOURCE_CHANGED) {
         // OD.17: it needs an element that changed in the source. An earlier step's rows are no answer, and nothing is combined instead
@@ -596,6 +616,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       }
       const hasResult = answeringSteps(result.stepResults).some((s) => !!s.sqlResult);
       if (hasResult) raw.engine = 'warehouse';
+      // #1140: the investigation said its statement measures something else than was asked
+      if (hasResult && result.substitution) raw.substitution = result.substitution;
       const stepError = result.stepResults.find((s) => s.error)?.error;
       if (hasResult) {
         raw.outcome = 'answered';
@@ -663,7 +685,16 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const remaining = Math.max(0, limits.maxSubQuestions - budget.subQuestions - left.length);
       const lines: ReflectFindingLine[] = order.map((id) => {
         const f = findings.get(id)!;
-        return { subQuestionId: id, text: f.subQuestion.text, outcome: f.outcome, rowCount: rowCountOf(f), ...(f.reason ? { reason: f.reason } : {}) };
+        return {
+          subQuestionId: id,
+          text: f.subQuestion.text,
+          outcome: f.outcome,
+          rowCount: rowCountOf(f),
+          ...(f.reason ? { reason: f.reason } : {}),
+          // #1140: what was missing and the nearest measure, for a result that was not found
+          ...(f.outcome === 'not_answerable' && f.cannotAnswer?.missingConcepts?.length ? { missing: f.cannotAnswer.missingConcepts } : {}),
+          ...(f.outcome === 'not_answerable' && f.nearest ? { nearest: f.nearest } : {}),
+        };
       });
       const latest: ReflectLatestResult[] = ended.flatMap((r) => {
         const last = r.stepResults.filter((s) => r.resultData[s.stepId]).pop();
@@ -693,6 +724,29 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         caveats.push('A review step between sub-questions failed; the research continued with its plan.');
       }
       const refused: string[] = [];
+      // #1140: a planned sub-question asked without a result that was not found. A dropped one is not restated
+      const restatedNow: string[] = [];
+      for (const r of decision.restate ?? []) {
+        const sq = left.find((s) => s.id === r.id);
+        const text = (r.text ?? '').trim();
+        if (!sq || !text) {
+          refused.push(`restate:${r.id}:unknown`);
+          continue;
+        }
+        if (decision.decision === 'drop' && decision.drop.includes(sq.id)) continue;
+        const without = sq.dependsOn.filter((d) => findings.has(d) && findings.get(d)!.outcome !== 'answered');
+        if (without.length === 0) {
+          refused.push(`restate:${sq.id}:not_blocked`);
+          continue;
+        }
+        const next: ResearchSubQuestion = { ...sq, text, dependsOn: sq.dependsOn.filter((d) => !without.includes(d)) };
+        brief.subQuestions = brief.subQuestions.map((s) => (s.id === sq.id ? next : s));
+        // Its text is now a reflection's, which reads result rows (#649)
+        addedByReflection.add(sq.id);
+        restated.push({ subQuestionId: sq.id, without });
+        restatedNow.push(sq.id);
+      }
+      if (restatedNow.length) reflection.restated = restatedNow;
       if (decision.decision === 'stop') {
         reflectStop = true;
       } else if (decision.decision === 'drop') {
@@ -709,7 +763,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         let changed = true;
         while (changed) {
           changed = false;
-          for (const sq of left) {
+          for (const sq of pending()) {
             if (!out.includes(sq.id) && sq.dependsOn.some((d) => out.includes(d))) {
               out.push(sq.id);
               changed = true;
@@ -721,10 +775,37 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         if (out.length) reflection.dropped = out;
       } else if (decision.decision === 'add') {
         const added: string[] = [];
+        const substitutions: Array<{ subQuestionId: string; substitutesFor: string }> = [];
         for (const a of decision.add) {
           if (added.length >= remaining) {
             refused.push('add:maxSubQuestions');
             break;
+          }
+          // #1140: a replacement on another measure is recorded, or it is not made
+          const targetId = (a.substitutesFor ?? '').trim();
+          const target = targetId ? findings.get(targetId) : undefined;
+          let substitution: Omit<SubstitutedMeasure, 'subQuestionId'> | null = null;
+          if (targetId) {
+            if (!target || target.outcome !== 'not_answerable') {
+              refused.push(`add:substitute:${targetId}:unknown`);
+              continue;
+            }
+            if (substituted.some((s) => s.substitutesFor === targetId && s.subQuestionId !== targetId)) {
+              refused.push(`add:substitute:${targetId}:repeated`);
+              continue;
+            }
+            const used = target.nearest ? target.nearest.what : cut(a.measure);
+            if (!used) {
+              refused.push(`add:substitute:${targetId}:no_measure`);
+              continue;
+            }
+            substitution = {
+              substitutesFor: targetId,
+              asked: askedOf(target),
+              used,
+              ...(target.nearest ? { basis: target.nearest.basis } : {}),
+              source: target.nearest ? 'nearest' : 'agent',
+            };
           }
           const concepts: string[] = [];
           for (const name of [...new Set(a.concepts)]) {
@@ -751,14 +832,24 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             id,
             text: a.text,
             purpose: a.purpose,
-            dependsOn: a.dependsOn.filter((d) => ids.includes(d) && !dropped.some((x) => x.subQuestionId === d)),
+            dependsOn: a.dependsOn.filter((d) => ids.includes(d) && !dropped.some((x) => x.subQuestionId === d) && d !== substitution?.substitutesFor),
             concepts,
           };
+          if (substitution) {
+            // The planned sub-questions that needed the result that was not found now need the replacement
+            const from = substitution.substitutesFor;
+            brief.subQuestions = brief.subQuestions.map((s) =>
+              !findings.has(s.id) && s.dependsOn.includes(from) ? { ...s, dependsOn: [...new Set(s.dependsOn.map((d) => (d === from ? id : d)))] } : s,
+            );
+            substituted.push({ subQuestionId: id, ...substitution });
+            substitutions.push({ subQuestionId: id, substitutesFor: from });
+          }
           brief.subQuestions.push(sq);
           addedByReflection.add(id);
           added.push(id);
         }
         if (added.length) reflection.added = added;
+        if (substitutions.length) reflection.substitutions = substitutions;
       }
       if (refused.length) {
         reflection.refused = refused;
@@ -788,6 +879,13 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         `reflections=${reflections.length}, stopped=${stoppedBy ? (stoppedBy as ResearchStop).cap : 'no'}, ` +
         `queries=${budget.queries} llmCalls=${budget.llmCalls} in ${durationMs} ms`,
     );
+    // #1140: a measure an investigation itself used in place of the one asked for, declared at `submit`
+    for (const id of order) {
+      const f = findings.get(id)!;
+      if (f.outcome === 'answered' && f.substitution) {
+        substituted.push({ subQuestionId: id, substitutesFor: id, asked: f.substitution.asked, used: f.substitution.used, ...(f.substitution.basis ? { basis: f.substitution.basis } : {}), source: 'agent' });
+      }
+    }
     return {
       research: {
         findingsRaw: order.map((id) => findings.get(id)!),
@@ -796,6 +894,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         brief,
         droppedSubQuestions: dropped,
         stoppedBy,
+        substitutedMeasure: substituted,
+        restatedSubQuestions: restated.filter((r) => brief.subQuestions.some((s) => s.id === r.subQuestionId)),
       },
       caveats: [...new Set(caveats)],
       durationMs,

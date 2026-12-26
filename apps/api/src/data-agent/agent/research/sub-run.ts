@@ -97,6 +97,8 @@ export interface SubRunDeps {
 }
 
 export interface SubRunResult {
+  /** #1140: the statement measures something else than the sub-question asks for, as the investigation declared at `submit`. Mode `tools` only. */
+  substitution?: { asked: string; used: string; basis?: string };
   querySpecs: QuerySpec[];
   stepResults: StepResult[];
   verificationReport: VerificationReport | null;

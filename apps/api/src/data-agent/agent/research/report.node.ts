@@ -39,6 +39,7 @@ import type {
   ResearchStop,
   ResearchStopReason,
   ResearchUnanswered,
+  SubstitutedMeasure,
 } from './types';
 
 /**
@@ -107,6 +108,14 @@ export interface ResearchReportInput {
   noDataText?: string;
   /** Units of result columns by name, when known. */
   columnUnits?: Record<string, ColumnUnit>;
+  /**
+   * Measures used in place of the one asked for (#1140). Code states each one
+   * whose sub-question has a result: first under "Assumptions" and in the
+   * first sentence of the report.
+   */
+  substitutedMeasure?: SubstitutedMeasure[];
+  /** Planned sub-questions asked without a result that was not found (#1140): code states each one that has a result as an assumption. */
+  restatedSubQuestions?: Array<{ subQuestionId: string; without: string[] }>;
 }
 
 export interface ResearchReportResult {
@@ -227,7 +236,17 @@ export function buildUnanswered(input: Pick<ResearchReportInput, 'brief' | 'find
   const textOf = (id: string) =>
     input.brief.subQuestions.find((s) => s.id === id)?.text ?? input.findingsRaw.find((r) => r.subQuestionId === id)?.subQuestion.text ?? id;
   for (const f of input.findings) {
-    if (f.status === 'not_answerable') out.push({ what: textOf(f.subQuestionId), reason: f.reason ?? 'no_result' });
+    if (f.status !== 'not_answerable') continue;
+    // #1140: what its investigation reported missing, and the nearest measure the data has
+    const raw = input.findingsRaw.find((r) => r.subQuestionId === f.subQuestionId);
+    const nearest = raw?.nearest ?? raw?.cannotAnswer?.nearest;
+    const missing = raw?.cannotAnswer?.missingConcepts ?? [];
+    out.push({
+      what: textOf(f.subQuestionId),
+      reason: f.reason ?? 'no_result',
+      ...(nearest && missing.length ? { missing } : {}),
+      ...(nearest ? { nearest } : {}),
+    });
   }
   for (const raw of input.findingsRaw) {
     if (withFinding.has(raw.subQuestionId)) continue;
@@ -305,9 +324,62 @@ export function unionEvidence(findings: Finding[]): Evidence | null {
 
 // ─── Text built in code ───
 
+/** The measure with how it is measured: `"name" (basis)`. */
+const measureWords = (m: { what: string; basis?: string }) => `"${m.what}"${m.basis ? ` (${m.basis})` : ''}`;
+
+/** What was missing and the nearest measure the data has, for a result that was not found (#1140); empty without a nearest. */
+export function nearestSentence(u: Pick<ResearchUnanswered, 'missing' | 'nearest'>): string {
+  if (!u.nearest) return '';
+  const missing = u.missing?.length ? `The data does not have ${u.missing.join(', ')}. ` : '';
+  return `${missing}The nearest measure it has is ${measureWords(u.nearest)}.`;
+}
+
+/** The reason of an unanswered part in plain words, with the missing measure and the nearest one when known. */
+export function unansweredReason(u: ResearchUnanswered): string {
+  const nearest = nearestSentence(u);
+  return nearest ? `${reasonWords(u.reason)}. ${nearest.replace(/\.$/, '')}` : reasonWords(u.reason);
+}
+
 function unansweredSection(unanswered: ResearchUnanswered[]): string {
-  const lines = unanswered.length ? unanswered.map((u) => `- ${u.what}: ${reasonWords(u.reason)}.`) : ['Nothing.'];
+  const lines = unanswered.length ? unanswered.map((u) => `- ${u.what}: ${unansweredReason(u)}.`) : ['Nothing.'];
   return `## ${REPORT_HEADINGS.unanswered}\n\n${lines.join('\n')}`;
+}
+
+/** The assumption code writes for a measure used in place of the one asked for (#1140). */
+export function substitutionAssumption(s: SubstitutedMeasure): string {
+  const how = s.source === 'nearest' ? 'the nearest measure the data has' : 'a measure the agent chose itself';
+  return `The measure asked for ("${s.asked}") was not found in the data. ${measureWords({ what: s.used, basis: s.basis })}, ${how}, was used in its place.`;
+}
+
+/** The first sentence of a report that rests on another measure than the one asked for (#1140); null without one. */
+export function substitutionLead(substitutions: SubstitutedMeasure[]): string | null {
+  if (substitutions.length === 0) return null;
+  const parts = substitutions.map((s) => `${measureWords({ what: s.used, basis: s.basis })} in place of "${s.asked}"`);
+  return `This answer uses ${parts.join(', and ')}, which the data does not have.`;
+}
+
+/**
+ * The assumptions code must state are in "Assumptions", first and in order,
+ * whatever the model wrote (#1140): a line the model left out is added, one
+ * it wrote lower down is moved up.
+ */
+export function ensureAssumptionsFirst(text: string, required: string[], assumptions: string[]): string {
+  if (required.length === 0) return text;
+  const m = headingRe(REPORT_HEADINGS.assumptions).exec(text);
+  if (!m) return `${text.trimEnd()}\n\n${assumptionsSection(assumptions)}`;
+  const start = m.index + m[0].length;
+  const next = text.slice(start).search(/^#{1,6}\s/m);
+  const end = next < 0 ? text.length : start + next;
+  const norm = (s: string) => s.replace(/^\s*[-*]\s*/, '').replace(/\s+/g, ' ').trim();
+  const wanted = new Set(required.map(norm));
+  const rest = text
+    .slice(start, end)
+    .split('\n')
+    .filter((line) => !wanted.has(norm(line)) && !/^\s*none\.?\s*$/i.test(line))
+    .join('\n')
+    .trim();
+  const body = [...required.map((r) => `- ${r}`), ...(rest ? [rest] : [])].join('\n');
+  return `${text.slice(0, start)}\n\n${body}${end < text.length ? `\n\n${text.slice(end)}` : ''}`;
 }
 
 function assumptionsSection(assumptions: string[]): string {
@@ -337,15 +409,21 @@ export function ensureUnansweredSection(text: string, unanswered: ResearchUnansw
     const section = unansweredSection(unanswered);
     return a ? `${text.slice(0, a.index)}${section}\n\n${text.slice(a.index)}` : `${text.trimEnd()}\n\n${section}`;
   }
-  if (!stop) return text;
   const start = m.index + m[0].length;
   const next = text.slice(start).search(/^#{1,6}\s/m);
   const end = next < 0 ? text.length : start + next;
   const body = text.slice(start, end);
-  const words = reasonWords(stop.cap);
-  if (body.includes(stop.cap) || body.includes(stop.message) || body.toLowerCase().includes(words.toLowerCase())) return text;
-  const line = `\n- ${stoppedLine(stop)}`;
-  return `${text.slice(0, start)}${line}${text.slice(start)}`;
+  const lines: string[] = [];
+  if (stop) {
+    const words = reasonWords(stop.cap);
+    if (!(body.includes(stop.cap) || body.includes(stop.message) || body.toLowerCase().includes(words.toLowerCase()))) lines.push(`- ${stoppedLine(stop)}`);
+  }
+  // #1140: the nearest measure of a result that was not found is named, whatever the model wrote
+  for (const u of unanswered) {
+    if (u.nearest && !body.toLowerCase().includes(u.nearest.what.toLowerCase())) lines.push(`- ${u.what}: ${nearestSentence(u)}`);
+  }
+  if (lines.length === 0) return text;
+  return `${text.slice(0, start)}\n${lines.join('\n')}${text.slice(start)}`;
 }
 
 /** The paragraph of each finding in "What we found", by its `[fN]` tag (placed text, tag removed). */
@@ -434,7 +512,18 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
     const allSlots = tables.flatMap((t) => t.slots);
 
     const unanswered = buildUnanswered({ ...input, findings });
-    const assumptions = dedupe([...(input.brief.assumptions ?? []), ...input.findingsRaw.flatMap((r) => r.assumptions ?? [])]);
+    // #1140: stated by code, first. Only what an answered sub-question rests on: a replacement with no result changed nothing
+    const hasResult = new Set(answered.map((f) => f.subQuestionId));
+    const substitutions = (input.substitutedMeasure ?? []).filter((s) => hasResult.has(s.subQuestionId));
+    const restatedAssumptions = (input.restatedSubQuestions ?? [])
+      .filter((r) => hasResult.has(r.subQuestionId))
+      .map((r) => {
+        const text = input.findingsRaw.find((f) => f.subQuestionId === r.subQuestionId)?.subQuestion.text ?? r.subQuestionId;
+        return `"${text}" was asked without the result of an earlier step (${r.without.join(', ')}) that was not found, so it covers the whole population.`;
+      });
+    const statedFirst = dedupe([...substitutions.map(substitutionAssumption), ...restatedAssumptions]);
+    const lead = substitutionLead(substitutions);
+    const assumptions = dedupe([...statedFirst, ...(input.brief.assumptions ?? []), ...input.findingsRaw.flatMap((r) => r.assumptions ?? [])]);
     const findingCaveats = dedupe(findings.flatMap((f) => f.evidence?.caveats ?? []));
     const caveats = dedupe([...(input.caveats ?? []), ...findingCaveats]);
     const definitions = buildDefinitions(findings, input.brief);
@@ -471,6 +560,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         ...(extra.answerCheck ? { answerCheck: extra.answerCheck } : {}),
         slots: extra.slots,
         outsideContext: extra.outsideContext,
+        ...(substitutions.length ? { substitutedMeasure: substitutions } : {}),
       };
       emit({ type: 'report', report });
       emit({ type: 'text', content: answer });
@@ -540,12 +630,13 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       question: input.question,
       brief: input.brief,
       findings: promptFindings,
-      unanswered: unanswered.map((u) => ({ what: u.what, reason: reasonWords(u.reason) })),
+      unanswered: unanswered.map((u) => ({ what: u.what, reason: unansweredReason(u) })),
       assumptions,
       caveats,
       definitions,
       stoppedLine: stopLine,
       ...(input.noDataText ? { noDataText: input.noDataText } : {}),
+      ...(lead ? { substitutionText: lead } : {}),
     };
     const ignoreText = [
       input.question,
@@ -555,7 +646,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       ...input.brief.subQuestions.map((s) => s.text),
       ...assumptions,
       ...caveats,
-      ...unanswered.map((u) => `${u.what} ${u.reason}`),
+      ...unanswered.map((u) => `${u.what} ${u.reason} ${nearestSentence(u)}`),
+      lead ?? '',
       ...findings.map((f) => f.reason ?? ''),
       ...definitions.map((d) => d.text),
       stopLine ?? '',
@@ -571,7 +663,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
     ];
 
     // Written by code, first: that there is no data for the period (#855), then the stopped-by line
-    const head = `${input.noDataText ? `${input.noDataText}\n\n` : ''}${stopLine ? `> ${stopLine}\n\n` : ''}`;
+    // #1140: then, first of the answer itself, which measure was used in place of the one asked
+    const head = `${input.noDataText ? `${input.noDataText}\n\n` : ''}${stopLine ? `> ${stopLine}\n\n` : ''}${lead ? `${lead}\n\n` : ''}`;
     if (head) emit({ type: 'message_chunk', content: head });
 
     let modelText: string | null = null;
@@ -686,6 +779,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       cutCaveats = [];
     } else {
       body = ensureUnansweredSection(body, unanswered, stop);
+      body = ensureAssumptionsFirst(body, statedFirst, assumptions);
       // Each finding's statement: its paragraph in "What we found", numbers already placed
       const paragraphs = findingParagraphs(body);
       for (const f of findings) {
