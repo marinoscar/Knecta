@@ -8,7 +8,7 @@ import {
   ANSWER_FEEDBACK_REASONS,
   ANSWER_FEEDBACK_REVIEW_STATUSES,
 } from '../feedback/answer-feedback.types';
-import { AnswerReviewSchema } from '../feedback/feedback.responses';
+import { AnswerReviewSchema, CanSaveVerifiedSchema } from '../feedback/feedback.responses';
 
 export const AnswerSummarySchema = component(
   'AnswerSummary',
@@ -153,10 +153,6 @@ export const AnswerDetailSchema = component(
       createdByUserId: z.string().nullable(),
       createdByUserName: z.string().nullable(),
     }).nullable().describe('The verified query saved from this answer. With status `disabled` the answer does not count as verified.'),
-    canSaveVerified: z.object({
-      allowed: z.boolean(),
-      reason: z.enum(['not_finished', 'verification_failed', 'cross_connection', 'no_sql']).nullable(),
-      sql: z.string().nullable(),
-    }).describe('Whether the answer has a query that can be saved as a verified query. It does not say whether you may save one.'),
+    canSaveVerified: CanSaveVerifiedSchema,
   }),
 );

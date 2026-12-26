@@ -188,7 +188,14 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
   };
 
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
-    await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null, ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}) });
+    await createVerifiedQuery(ontologyId, {
+      question: values.question,
+      sql: values.sql,
+      notes: values.notes || null,
+      // The link by which the answer counts as verified (#1017).
+      sourceMessageId: verifyFrom?.messageId ?? null,
+      ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
+    });
     setVerifyFrom(null);
     onNotify?.('Verified query saved', 'success');
     onVerifiedQuerySaved?.();
@@ -204,7 +211,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
         <Button size="small" startIcon={<RecordIcon />} disabled={busy} aria-busy={openingId === item.id || undefined} onClick={() => void openRecord(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
           {item.review ? 'Edit review' : 'Record the correct answer'}
         </Button>
-        {item.sql && (
+        {item.canSaveVerified.allowed && (
           <Button size="small" startIcon={<VerifiedIcon />} disabled={busy} onClick={() => setVerifyFrom(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
             Save as verified query
           </Button>
@@ -380,7 +387,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
       <VerifiedQueryDialog
         open={verifyFrom !== null}
         title="Save as verified query"
-        initial={{ question: verifyFrom?.question ?? '', sql: verifyFrom?.sql ?? '', notes: '' }}
+        initial={{ question: verifyFrom?.question ?? '', sql: verifyFrom?.canSaveVerified.sql ?? '', notes: '' }}
         onSubmit={handleSaveVerified}
         onClose={() => setVerifyFrom(null)}
         semanticModelId={semanticModelId}
