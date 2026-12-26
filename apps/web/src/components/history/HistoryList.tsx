@@ -6,6 +6,7 @@
  */
 import { History as HistoryIcon } from '@mui/icons-material';
 import { Box, Card, Typography } from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
 import { useEffect, type ReactNode } from 'react';
 
 import type { HistoryPage, HistorySubject, HistoryVersion } from '../../services/changeHistory';
@@ -101,7 +102,7 @@ export function HistoryList({ subject, currentVersion, tools, renderAction, sele
     { key: 'who', header: 'Who', render: (v) => <VersionActor version={v} /> },
     { key: 'when', header: 'When', render: (v) => <RelativeTime value={v.createdAt} /> },
     { key: 'elements', header: 'Elements', hideBelow: 'lg', render: elementsText },
-    ...(renderAction ? [{ key: 'action', header: <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Actions</Box>, render: renderAction }] : []),
+    ...(renderAction ? [{ key: 'action', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, render: renderAction }] : []),
   ];
 
   const filtered = filters.person !== '' || filters.type !== '' || filters.element !== '';

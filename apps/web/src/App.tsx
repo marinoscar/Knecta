@@ -40,6 +40,10 @@ const NewConnectionPage = lazy(() => import('./pages/NewConnectionPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
 const SemanticModelDetailPage = lazy(() => import('./pages/SemanticModelDetailPage'));
+const SemanticModelVersionPage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelVersionPage })));
+const SemanticModelComparePage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelComparePage })));
+const SemanticModelElementHistoryPage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelElementHistoryPage })));
+const SemanticModelElementHistoryRedirect = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelElementHistoryRedirect })));
 const SemanticModelRunPage = lazy(() => import('./pages/SemanticModelRunPage'));
 const OntologiesPage = lazy(() => import('./pages/OntologiesPage'));
 const OntologyDetailPage = lazy(() => import('./pages/OntologyDetailPage'));
@@ -142,6 +146,10 @@ function AppRoutes() {
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
                 <Route path="/semantic-models/runs/:runId" element={<SemanticModelRunPage />} />
                 <Route path="/semantic-models/:id" element={<SemanticModelDetailPage />} />
+                <Route path="/semantic-models/:id/history/compare" element={<SemanticModelComparePage />} />
+                <Route path="/semantic-models/:id/history/elements/:lineageId" element={<SemanticModelElementHistoryPage />} />
+                <Route path="/semantic-models/:id/history/:version" element={<SemanticModelVersionPage />} />
+                <Route path="/semantic-models/:id/elements/:elementId/history" element={<SemanticModelElementHistoryRedirect />} />
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />

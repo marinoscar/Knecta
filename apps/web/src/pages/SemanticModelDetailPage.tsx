@@ -62,7 +62,7 @@ import { MetricsReviewTab } from '../components/semantic-models/review/MetricsRe
 import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
-import { HistoryList } from '../components/history';
+import { CompareVersionsLink, HistoryList, ViewVersionLink, modelHistoryPaths } from '../components/history';
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
 import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
@@ -724,7 +724,14 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
-        {tab === 'history' && <HistoryList subject={{ layer: 'model', id: model.id }} currentVersion={model.modelVersion} />}
+        {tab === 'history' && (
+          <HistoryList
+            subject={{ layer: 'model', id: model.id }}
+            currentVersion={model.modelVersion}
+            tools={<CompareVersionsLink paths={modelHistoryPaths(model.id)} />}
+            renderAction={(v) => <ViewVersionLink paths={modelHistoryPaths(model.id)} version={v.version} />}
+          />
+        )}
         {tab === 'run-report' && (
           <RunReportTab
             key={model.modelVersion}
