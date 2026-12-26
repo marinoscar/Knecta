@@ -3195,7 +3195,7 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements).
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3211,7 +3211,7 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 
 `usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
 
-Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
 
 #### Generation context size
 
