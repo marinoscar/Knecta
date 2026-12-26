@@ -610,11 +610,9 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 | Job | Runs when these change | What it runs |
 |-----|------------------------|--------------|
-| Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
+| Script, CLI and Ossie Checks | Any path of its three filters, each of which also gates its own steps. `scripts`: `AGENTS.md`, `CLAUDE.md`, `scripts/**`, `examples/**`, `infra/nginx/nginx.conf`, `infra/deploy/knecta.conf`. `cli`: `tools/app/**`, `apps/api/src/ontologies/doctor/finding-text.ts`, `apps/api/src/ontologies/doctor/doctor.types.ts` and the same root files. `ossie`: `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the Ossie script and its library and the same root files | On one runner. `scripts`: `node scripts/check-agent-sync.mjs`, `node scripts/check-doc-links.mjs`, `npm run test:scripts`. `cli`: the CLI (`tools/app`) typecheck and Jest tests. `ossie`: Prisma generate and `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator"). Dependencies are installed only when the `cli` or `ossie` steps run |
 | Typecheck | `apps/api/**`, `apps/web/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate and the API typecheck when the API paths changed; the web typecheck when the web paths changed. No test shard runs a typecheck |
-| CLI Tests | `tools/app/**`, `apps/api/src/ontologies/doctor/finding-text.ts`, `apps/api/src/ontologies/doctor/doctor.types.ts` and the same root files | The CLI (`tools/app`) typecheck and Jest tests |
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
-| Official Ossie Validator | `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the script and the same root files | `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator") |
 | Benchmarks End to End (fake model) `*` | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
 | Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
 | Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
@@ -622,7 +620,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
-| Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
+| Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
 | CI Result | Always | Fails if any job failed or was cancelled |
@@ -645,11 +643,11 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 Run one shard locally:
 
 ```bash
-npm run test:run --workspace=web -- --shard=1/6
+npm run test:run --workspace=web -- --shard=1/4
 npm test --workspace=api -- --shard=1/2
 ```
 
-The CLI tests read two files of the API, so the "CLI Tests" job also runs when one of them changes. If a CLI test reads another file outside `tools/app`, add that file to the `cli` path filter. Run the job locally:
+The CLI tests read two files of the API, so the CLI steps of "Script, CLI and Ossie Checks" also run when one of them changes. If a CLI test reads another file outside `tools/app`, add that file to the `cli` path filter. Run those steps locally:
 
 ```bash
 npm run typecheck --workspace=@enterprise/app-cli
