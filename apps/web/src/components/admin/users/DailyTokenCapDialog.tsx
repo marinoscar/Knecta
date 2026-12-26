@@ -4,7 +4,7 @@
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 
-import { dailyTokenCapError, formatTokens, parseWholeNumber } from '../../../config/aiUsageLimits';
+import { dailyTokenCapError, parseWholeNumber } from '../../../config/aiUsageLimits';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { AI_USAGE_PERMISSION, getUserBudget } from '../../../services/aiUsage';
 import { api, updateUser } from '../../../services/api';
@@ -12,6 +12,7 @@ import { hasErrorStatus } from '../../../services/errorCodes';
 import type { SystemSettings } from '../../../types';
 import type { TokenBudget } from '../../../types/aiUsage';
 import { useBreakpoint } from '../../../ui';
+import { formatTokensFull } from '../../../utils/formatTokens';
 import { WholeNumberField } from '../WholeNumberField';
 
 export interface DailyTokenCapDialogProps {
@@ -114,12 +115,12 @@ export function DailyTokenCapDialog({ open, user, onClose, onSaved }: DailyToken
           />
           {empty && defaultCap !== null && (
             <Typography variant="body2" sx={{ mt: 2 }}>
-              Without a cap of their own, the default cap of {formatTokens(defaultCap)} tokens applies.
+              Without a cap of their own, the default cap of {formatTokensFull(defaultCap)} tokens applies.
             </Typography>
           )}
           {budget && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-              Used today: {formatTokens(budget.used)} tokens. The count starts again at 12:00 AM UTC.
+              Used today: {formatTokensFull(budget.used)} tokens. The count starts again at 12:00 AM UTC.
             </Typography>
           )}
         </DialogContent>
