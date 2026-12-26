@@ -1544,6 +1544,15 @@ The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that
 
 The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
 
+`test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
+```
+
+The other specs on PostgreSQL:
+
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate

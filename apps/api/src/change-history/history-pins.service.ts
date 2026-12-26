@@ -7,9 +7,7 @@
  */
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { lockUnlessDeleting } from '../ontologies/deletion/deletion-guard';
 import { PrismaService } from '../prisma/prisma.service';
-import { lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { runBulkTransaction } from '../semantic-models/elements/element-batch';
 import { ensureBusinessHistory } from './business-history';
 import { HistoryVersionNotFoundError, setPin, storeFullCopy } from './change-store';
@@ -17,6 +15,7 @@ import type { HistorySubject } from './change-types';
 import { answered } from './history-read.service';
 import { pinOf, VERSION_SELECT, type HistoryPin } from './history-view';
 import { ensureModelHistory } from './model-history';
+import { lockSubject } from './subject-lock';
 
 export const PIN_NAME_MAX_LENGTH = 120;
 
@@ -24,8 +23,6 @@ type Tx = Prisma.TransactionClient;
 
 interface Layer {
   subjectOf: (id: string) => HistorySubject;
-  /** The lock that the writers of the subject take: 404 when it is gone, 409 when it is being deleted. */
-  lock: (tx: Tx, id: string) => Promise<void>;
   ensureHistory: (tx: Tx, id: string) => Promise<void>;
   targetType: string;
   /** Start of the audit action, before `_pinned` and `_unpinned`. */
@@ -35,18 +32,12 @@ interface Layer {
 const LAYERS = {
   model: {
     subjectOf: (semanticModelId) => ({ semanticModelId }),
-    lock: lockModelUnlessDeleting,
     ensureHistory: ensureModelHistory,
     targetType: 'semantic_model',
     audit: 'semantic_model.version',
   },
   business: {
     subjectOf: (ontologyId) => ({ ontologyId }),
-    lock: async (tx, ontologyId) => {
-      // In the order of a write of the layer: its row, then the ontology
-      await tx.$queryRaw`SELECT version FROM ontology_business_models WHERE ontology_id = ${ontologyId}::uuid FOR UPDATE`;
-      await lockUnlessDeleting(tx, ontologyId);
-    },
     ensureHistory: ensureBusinessHistory,
     targetType: 'ontology',
     audit: 'ontology.business_version',
@@ -90,10 +81,10 @@ export class HistoryPinsService {
 
   /** One transaction that holds the subject, with its first version made when it has none. */
   private change<T>(layer: PinLayer, id: string, work: (tx: Tx, subject: HistorySubject) => Promise<T>): Promise<T> {
-    const { subjectOf, lock, ensureHistory } = LAYERS[layer];
+    const { subjectOf, ensureHistory } = LAYERS[layer];
     return answered(
       runBulkTransaction(this.prisma, async (tx) => {
-        await lock(tx, id);
+        await lockSubject(tx, subjectOf(id));
         await ensureHistory(tx, id);
         return work(tx, subjectOf(id));
       }),
