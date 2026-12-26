@@ -64,7 +64,7 @@ export const AnswersSummarySchema = component(
     notRight: z.number(),
     openReviews: z.number(),
     cannotAnswer: z.number(),
-    toVerify: z.number().describe('What the list returns for `outcome=answer&rating=up&verified=no`.'),
+    toVerify: z.number().describe('Helpful answers that are not verified yet and can be saved as a verified query: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`.'),
   }).describe('Counts of answers, not of ratings: an answer with any `down` counts as not right.'),
 );
 
@@ -79,7 +79,7 @@ export const AnswersInsightsSchema = component(
       helpful: z.number(),
       notRight: z.number(),
       openReviews: z.number(),
-      toVerify: z.number().describe('Helpful answers not verified yet.'),
+      toVerify: z.number().describe('Helpful answers that are not verified yet and can be saved as a verified query, as in the summary.'),
       verifiedQueries: z.number().describe('Active verified queries of the ontology, whatever the period.'),
       medianDurationMs: z.number().nullable(),
       tokensPerAnswer: z.number().nullable().describe('The average of the answers that recorded tokens.'),

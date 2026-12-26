@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import {
   diagnosticsScopeSql,
   HAS_ERROR_SQL,
+  IS_DEEP_RESEARCH_SQL,
   isSet,
   NEWEST_FIRST_SQL,
   OUTCOME_SQL,
@@ -31,6 +32,64 @@ const isOneOf = (messageIds: readonly string[]): Prisma.Sql =>
 /** `AnswerSummary.verified` is not null. `verifiedMessageIds`: the answers with an active verified query. */
 const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
   Prisma.sql`(${USED_VERIFIED_QUERY_SQL} OR ${isOneOf(verifiedMessageIds)})`;
+
+/**
+ * "Not yet" of the list (#1063): an answer of outcome `answer` that is not verified. A refusal, a
+ * clarification, an error and a stopped answer have nothing to verify: the list shows a dash for them.
+ */
+const isNotYetVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
+  Prisma.sql`(${OUTCOME_SQL} = 'answer' AND NOT ${isVerifiedSql(verifiedMessageIds)})`;
+
+/** One entry of `metadata.toolCalls`, in `HAS_EXECUTED_SQL`. */
+const CALL = Prisma.sql`call.value`;
+
+/**
+ * `executedSqlOf` (`answers.types.ts`) is not null: some `query_database` call of the executor,
+ * not a pilot, has SQL. Which call is the last does not matter for whether there is one.
+ */
+const HAS_EXECUTED_SQL = Prisma.sql`EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.metadata -> 'toolCalls') = 'array' THEN m.metadata -> 'toolCalls' ELSE '[]'::jsonb END) AS call(value)
+    WHERE COALESCE(${CALL} -> 'name' = '"query_database"'::jsonb, FALSE)
+      AND NOT (${isSet(Prisma.sql`${CALL} -> 'phase'`)} AND ${CALL} -> 'phase' <> '"executor"'::jsonb)
+      AND NOT (COALESCE(jsonb_typeof(${CALL} -> 'result') = 'string', FALSE) AND ${CALL} ->> 'result' ~* '^Pilot\\M')
+      AND COALESCE(jsonb_typeof(${CALL} #> '{args,sql}') = 'string', FALSE)
+      AND ${CALL} #>> '{args,sql}' ~ '\\S'
+  )`;
+
+const VERIFICATION_REPORT = Prisma.sql`m.metadata -> 'verificationReport'`;
+const REPORT_IS_OBJECT = Prisma.sql`COALESCE(jsonb_typeof(${VERIFICATION_REPORT}) = 'object', FALSE)`;
+const REPORT_STATUS_IS_SET = Prisma.sql`(${REPORT_IS_OBJECT} AND ${isSet(Prisma.sql`${VERIFICATION_REPORT} -> 'status'`)})`;
+
+/** The verification of the answer failed: a report with status `failed`, or with no status and `passed` not set. */
+const VERIFICATION_FAILED_SQL = Prisma.sql`(${isSet(VERIFICATION_REPORT)} AND (CASE
+    WHEN ${REPORT_STATUS_IS_SET} THEN ${VERIFICATION_REPORT} -> 'status' = '"failed"'::jsonb
+    ELSE NOT (${REPORT_IS_OBJECT} AND ${isSet(Prisma.sql`${VERIFICATION_REPORT} -> 'passed'`)})
+  END))`;
+
+/**
+ * The answer can be saved as a verified query (#1061): `canSaveVerified` (`answers.types.ts`) in
+ * SQL, on the same metadata paths. Change them together;
+ * `test/data-agent-answers.pg.integration.spec.ts` compares the two over stored answers.
+ *
+ * Two differences, neither of which changes an answer the agent writes:
+ * - A Deep research answer is left out by name. `canSaveVerified` has no such clause: it refuses a
+ *   report with `no_sql`, because a report records no `query_database` call of the executor.
+ * - "Has SQL" is a non-space character here (`\S`) and `trim()` there, and the pilot test is
+ *   `\M` here and `\b` there: they can differ only on unusual Unicode spaces or letters.
+ */
+export const IS_SAVABLE_SQL = Prisma.sql`(m.status = 'complete'
+    AND NOT ${IS_DEEP_RESEARCH_SQL}
+    AND NOT ${VERIFICATION_FAILED_SQL}
+    AND NOT ${isSet(Prisma.sql`m.metadata -> 'crossSource'`)}
+    AND ${HAS_EXECUTED_SQL})`;
+
+/** `savable=no` of the list (#1061): an answer of outcome `answer` that cannot be saved. Other outcomes have nothing to save. */
+const isNotSavableSql = Prisma.sql`(${OUTCOME_SQL} = 'answer' AND NOT ${IS_SAVABLE_SQL})`;
+
+/** What "To verify" counts, apart from the rating (#1061): not verified yet, and savable. */
+const isToVerifySql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
+  Prisma.sql`${isNotYetVerifiedSql(verifiedMessageIds)} AND ${IS_SAVABLE_SQL}`;
 
 export interface AnswersScope {
   /** Null means every ontology that is not being deleted. */
@@ -68,9 +127,9 @@ export function answersScopeSql({
   if (messageIds) extra.push(isOneOf(messageIds));
   if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
   if (filters.verified) {
-    const verified = isVerifiedSql(verifiedMessageIds);
-    extra.push(filters.verified === 'yes' ? verified : Prisma.sql`NOT ${verified}`);
+    extra.push(filters.verified === 'yes' ? isVerifiedSql(verifiedMessageIds) : isNotYetVerifiedSql(verifiedMessageIds));
   }
+  if (filters.savable) extra.push(filters.savable === 'yes' ? IS_SAVABLE_SQL : isNotSavableSql);
   if (filters.model) {
     extra.push(Prisma.sql`m.metadata #>> '{diagnostics,context,modelsByPhase,default,model}' = ${filters.model}`);
   }
@@ -113,7 +172,7 @@ export interface AnswersCountRow {
   toVerify: number;
 }
 
-/** `toVerify` counts what the list shows for `outcome=answer&rating=up&verified=no`: the same conditions. */
+/** `toVerify` counts what the list shows for `outcome=answer&rating=up&verified=no&savable=yes`: the same conditions. */
 export function answersSummarySql(
   scope: Prisma.Sql,
   ids: { up: readonly string[]; down: readonly string[]; openReview: readonly string[]; verified: readonly string[] },
@@ -124,7 +183,7 @@ export function answersSummarySql(
       (count(*) FILTER (WHERE ${isOneOf(ids.down)}))::int AS "notRight",
       (count(*) FILTER (WHERE ${isOneOf(ids.openReview)}))::int AS "openReviews",
       (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'cannot_answer'))::int AS "cannotAnswer",
-      (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'answer' AND ${isOneOf(ids.up)} AND NOT ${isVerifiedSql(ids.verified)}))::int AS "toVerify"
+      (count(*) FILTER (WHERE ${isOneOf(ids.up)} AND ${isToVerifySql(ids.verified)}))::int AS "toVerify"
     ${scope}`;
 }
 
@@ -148,7 +207,8 @@ export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql 
       m.metadata #> '{diagnostics,context,modelsByPhase,default,model}' AS "model",
       m.metadata -> 'durationMs' AS "durationMs",
       m.metadata #> '{tokensUsed,total}' AS "tokensTotal",
-      ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery"
+      ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",
+      ${IS_SAVABLE_SQL} AS "savable"
     ${scope}
     ${NEWEST_FIRST_SQL}
     LIMIT ${take}`;

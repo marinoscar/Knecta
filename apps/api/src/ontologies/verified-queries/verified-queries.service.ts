@@ -32,6 +32,9 @@ import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../s
 import { datasetsOnlyCheckOf, discoveryOverModel } from '../sources/load-query-datasets';
 import { commitWithinBudget } from '../../common/request-budget';
 
+/** Body code of the 409 of a save from an answer that already has an active verified query (ANS.16, #1062). */
+export const ANSWER_ALREADY_VERIFIED = 'ANSWER_ALREADY_VERIFIED';
+
 /** What the check of a statement needs of the ontology: its model and the sources it reads. */
 interface QueryScope {
   model: unknown;
@@ -197,6 +200,8 @@ export class VerifiedQueriesService {
       if (!message) {
         throw new BadRequestException('The source message is not an answer in a chat on this ontology');
       }
+      // Before the dry run and the embedding: a second save costs nothing
+      await this.assertNotAlreadyVerified(this.prisma, ontologyId, dto.sourceMessageId);
     }
 
     const validation = await this.checkSql(scope, dto.sql, dto.sourceKey);
@@ -204,22 +209,25 @@ export class VerifiedQueriesService {
 
     const sourceKey = sourceKeyToStore(scope.model, scope.sources, dto.sql, dto.sourceKey);
     const embedding = await this.embed(ontologyId, dto.question, userId);
-    const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.create({
-      data: {
-        ontologyId,
-        question: dto.question,
-        sql: dto.sql,
-        notes: dto.notes ?? null,
-        sourceKey,
-        embedding,
-        sourceMessageId: dto.sourceMessageId ?? null,
-        createdByUserId: userId,
-        status,
-        lastValidatedAt: new Date(),
-        lastValidationError: validation.ok ? null : validation.error,
-      },
-      select: PUBLIC_SELECT,
-    }));
+    const item = await this.write(ontologyId, async (tx) => {
+      if (dto.sourceMessageId) await this.lockSourceAnswer(tx, ontologyId, dto.sourceMessageId);
+      return tx.dataAgentVerifiedQuery.create({
+        data: {
+          ontologyId,
+          question: dto.question,
+          sql: dto.sql,
+          notes: dto.notes ?? null,
+          sourceKey,
+          embedding,
+          sourceMessageId: dto.sourceMessageId ?? null,
+          createdByUserId: userId,
+          status,
+          lastValidatedAt: new Date(),
+          lastValidationError: validation.ok ? null : validation.error,
+        },
+        select: PUBLIC_SELECT,
+      });
+    });
 
     await this.audit(userId, 'verified_query.created', item.id, {
       ontologyId,
@@ -264,6 +272,9 @@ export class VerifiedQueriesService {
       data.status = status;
       changed.push('status');
     }
+    // Enabling one must not give its answer a second active verified query
+    const enabledSource = changed.includes('status') && status === 'active' ? existing.sourceMessageId : null;
+    if (enabledSource) await this.assertNotAlreadyVerified(this.prisma, ontologyId, enabledSource, id);
 
     const isSqlChanged = changed.includes('sql');
     const isOtherSource = dto.sourceKey !== undefined && dto.sourceKey !== existing.sourceKey;
@@ -282,7 +293,10 @@ export class VerifiedQueriesService {
 
     if (changed.length === 0) return this.getById(ontologyId, id);
 
-    const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.update({ where: { id }, data, select: PUBLIC_SELECT }));
+    const item = await this.write(ontologyId, async (tx) => {
+      if (enabledSource) await this.lockSourceAnswer(tx, ontologyId, enabledSource, id);
+      return tx.dataAgentVerifiedQuery.update({ where: { id }, data, select: PUBLIC_SELECT });
+    });
     await this.audit(userId, 'verified_query.updated', id, {
       ontologyId,
       verifiedQueryId: id,
@@ -465,6 +479,40 @@ export class VerifiedQueriesService {
         return work(tx);
       }),
     );
+  }
+
+  /**
+   * 409 `ANSWER_ALREADY_VERIFIED` while an active verified query of the
+   * ontology was saved from this answer (ANS.16, #1062); `exceptId` is the one
+   * being enabled. A disabled one does not count: its answer is to verify again.
+   */
+  private async assertNotAlreadyVerified(
+    client: Pick<Prisma.TransactionClient, 'dataAgentVerifiedQuery'>,
+    ontologyId: string,
+    sourceMessageId: string,
+    exceptId?: string,
+  ): Promise<void> {
+    const active = await client.dataAgentVerifiedQuery.findFirst({
+      where: { ontologyId, sourceMessageId, status: 'active', ...(exceptId ? { id: { not: exceptId } } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    if (!active) return;
+    throw new ConflictException({
+      code: ANSWER_ALREADY_VERIFIED,
+      message: 'A verified query was already saved from this answer',
+      details: { verifiedQueryId: active.id },
+    });
+  }
+
+  /**
+   * The same check inside the write, after a lock on the answer that lasts
+   * until the commit: of two saves from one answer at the same moment, the
+   * second waits, then finds the first.
+   */
+  private async lockSourceAnswer(tx: Prisma.TransactionClient, ontologyId: string, sourceMessageId: string, exceptId?: string): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`verified_query_source:${sourceMessageId}`}::text, 0))`;
+    await this.assertNotAlreadyVerified(tx, ontologyId, sourceMessageId, exceptId);
   }
 
   /** `requireOntology` for a write: also 409 `ONTOLOGY_DELETING`, before any SQL runs. */

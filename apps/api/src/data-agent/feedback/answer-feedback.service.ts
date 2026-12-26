@@ -21,6 +21,7 @@ import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
 import { isClarificationReply, questionsOfAnswers } from '../answer-question';
 import { canSaveVerified } from '../answers/answers.types';
+import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
 import { readTracesPurged } from '../diagnostics/types';
 import { errorKind } from '../../common/utils/error-kind';
 import { totalPagesOf } from '../../common/utils/paging';
@@ -68,6 +69,7 @@ export class AnswerFeedbackService {
     private readonly prisma: PrismaService,
     private readonly answerReviews: AnswerReviewService,
     private readonly systemSettings: SystemSettingsService,
+    private readonly verifiedQueries: VerifiedQueryAnswersService,
   ) {}
 
   // ─── Chat owner ───
@@ -278,7 +280,10 @@ export class AnswerFeedbackService {
       this.prisma,
       rows.map((r) => ({ messageId: r.messageId, chatId: r.chatId, createdAt: r.message.createdAt, isReply: isClarificationReply(r.message.metadata) })),
     );
-    const reviews = await this.answerReviews.forMessages([...new Set(rows.map((r) => r.messageId))]);
+    const messageIds = [...new Set(rows.map((r) => r.messageId))];
+    const reviews = await this.answerReviews.forMessages(messageIds);
+    // Read only: which answers have an active verified query saved from them
+    const verified = await this.verifiedQueries.verifiedAmong(messageIds);
     return rows.map((r) => {
       return {
         id: r.id,
@@ -292,7 +297,7 @@ export class AnswerFeedbackService {
         reviewStatus: r.reviewStatus,
         question: questions.get(r.messageId)?.question ?? null,
         sql: finalSql(r.message.metadata),
-        canSaveVerified: canSaveVerified(r.message),
+        canSaveVerified: canSaveVerified(r.message, verified.has(r.messageId)),
         evidenceSummary: evidenceSummary(r.message.metadata),
         outcome: answerOutcome(r.message.status, r.message.metadata),
         user: r.user ? { id: r.user.id, displayName: r.user.displayName ?? null } : null,

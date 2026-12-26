@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { VerifiedQueriesService } from './verified-queries.service';
 import { OntologiesService } from '../ontologies.service';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
@@ -16,6 +16,8 @@ function makePrisma() {
       // The row lock of a write reads the status of the ontology
       typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
     ),
+    // The lock on the answer a verified query is saved from (#1062)
+    $executeRaw: jest.fn().mockResolvedValue(1),
     _rows: rows,
     ontology: {
       findUnique: jest.fn().mockResolvedValue({
@@ -41,6 +43,14 @@ function makePrisma() {
         return row;
       }),
       findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+        // The active verified query saved from an answer, but for one id (#1062)
+        if (where.sourceMessageId) {
+          return (
+            [...rows.values()].find(
+              (r) => r.ontologyId === where.ontologyId && r.sourceMessageId === where.sourceMessageId && r.status === where.status && r.id !== where.id?.not,
+            ) ?? null
+          );
+        }
         const row = rows.get(where.id);
         return row && row.ontologyId === where.ontologyId ? row : null;
       }),
@@ -199,6 +209,91 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       await expect(
         service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1', sourceMessageId: 'msg-x' }, USER),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    describe('from an answer that already has one (ANS.16, #1062)', () => {
+      const SQL = 'SELECT region, SUM(amount) FROM sales GROUP BY region';
+      const save = (over: Record<string, unknown> = {}) =>
+        service.create(ONTOLOGY, { question: 'Revenue by region', sql: SQL, sourceMessageId: 'msg-1', ...over }, USER);
+
+      it('refuses a second save with 409 ANSWER_ALREADY_VERIFIED and the id of the first, and creates nothing', async () => {
+        const first = await save();
+        for (const mock of [discovery.validateQuery, embedding.getProvider, prisma.auditEvent.create]) mock.mockClear();
+
+        for (const over of [{}, { status: 'disabled' as const }, { question: 'Another question', sql: 'SELECT 1 FROM sales' }]) {
+          const error: any = await save(over).catch((e: unknown) => e);
+          expect(error).toBeInstanceOf(ConflictException);
+          expect(error.getResponse()).toEqual({ code: 'ANSWER_ALREADY_VERIFIED', message: expect.any(String), details: { verifiedQueryId: first.id } });
+        }
+        expect(prisma.dataAgentVerifiedQuery.create).toHaveBeenCalledTimes(1);
+        expect(prisma._rows.size).toBe(1);
+        // Refused before the dry run and the embedding, and not audited
+        expect(discovery.validateQuery).not.toHaveBeenCalled();
+        expect(embedding.getProvider).not.toHaveBeenCalled();
+        expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+      });
+
+      it('saves again once the first is disabled', async () => {
+        const first = await save();
+        await service.update(ONTOLOGY, first.id, { status: 'disabled' }, USER);
+        const second = await save();
+        expect(second).toMatchObject({ status: 'active', sourceMessageId: 'msg-1' });
+        expect(second.id).not.toBe(first.id);
+      });
+
+      it('saves again once the first is deleted, from another answer, and without a source', async () => {
+        const first = await save();
+        await expect(save({ sourceMessageId: 'msg-2' })).resolves.toMatchObject({ status: 'active' });
+        await expect(save({ sourceMessageId: undefined })).resolves.toMatchObject({ sourceMessageId: null });
+        await expect(save({ sourceMessageId: undefined })).resolves.toMatchObject({ sourceMessageId: null });
+        await service.delete(ONTOLOGY, first.id, USER);
+        await expect(save()).resolves.toMatchObject({ status: 'active' });
+      });
+
+      it('a disabled one saved from the answer does not block', async () => {
+        await save({ status: 'disabled' });
+        await expect(save()).resolves.toMatchObject({ status: 'active' });
+      });
+
+      it('checks again inside the write, behind a lock on the answer: the second of two saves at once is refused', async () => {
+        // Both pass the first check; the other save commits while this one embeds its question
+        embedding.getProvider.mockReturnValue({
+          generateEmbedding: jest.fn(async () => {
+            prisma._rows.set('vq-other', { id: 'vq-other', ontologyId: ONTOLOGY, sourceMessageId: 'msg-1', status: 'active' });
+            return [0.1, 0.2, 0.3];
+          }),
+        });
+        const error: any = await save().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(error.getResponse()).toMatchObject({ code: 'ANSWER_ALREADY_VERIFIED', details: { verifiedQueryId: 'vq-other' } });
+        expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
+      });
+
+      it('takes no lock for a save without a source', async () => {
+        await save({ sourceMessageId: undefined });
+        expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      });
+
+      it('refuses to enable a disabled one while another from the same answer is active', async () => {
+        const first = await save();
+        await service.update(ONTOLOGY, first.id, { status: 'disabled' }, USER);
+        const second = await save();
+        prisma.dataAgentVerifiedQuery.update.mockClear();
+        discovery.validateQuery.mockClear();
+
+        const error: any = await service.update(ONTOLOGY, first.id, { status: 'active' }, USER).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(error.getResponse()).toMatchObject({ code: 'ANSWER_ALREADY_VERIFIED', details: { verifiedQueryId: second.id } });
+        expect(prisma.dataAgentVerifiedQuery.update).not.toHaveBeenCalled();
+        expect(discovery.validateQuery).not.toHaveBeenCalled();
+
+        // Any other edit of either stays open, and it is enabled once the other is disabled
+        await expect(service.update(ONTOLOGY, first.id, { notes: 'old' }, USER)).resolves.toMatchObject({ notes: 'old' });
+        await expect(service.update(ONTOLOGY, second.id, { notes: 'new' }, USER)).resolves.toMatchObject({ notes: 'new', status: 'active' });
+        await service.update(ONTOLOGY, second.id, { status: 'disabled' }, USER);
+        await expect(service.update(ONTOLOGY, first.id, { status: 'active' }, USER)).resolves.toMatchObject({ status: 'active' });
+      });
     });
 
     it('fails clearly when the question cannot be embedded', async () => {

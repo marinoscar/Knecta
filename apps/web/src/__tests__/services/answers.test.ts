@@ -44,10 +44,10 @@ describe('the list', () => {
 
   it('sends every filter, the local days as instants, and the page', async () => {
     await getOntologyAnswers('o1', {
-      from: '2026-12-01', to: '2026-12-01', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', model: 'gpt-5.5', page: 2, pageSize: 50,
+      from: '2026-12-01', to: '2026-12-01', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', savable: 'yes', model: 'gpt-5.5', page: 2, pageSize: 50,
     });
     expect(paramsOf()).toEqual({
-      from: '2026-12-01T06:00:00.000Z', to: '2026-12-02T06:00:00.000Z', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', model: 'gpt-5.5', page: '2', pageSize: '50',
+      from: '2026-12-01T06:00:00.000Z', to: '2026-12-02T06:00:00.000Z', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', savable: 'yes', model: 'gpt-5.5', page: '2', pageSize: '50',
     });
   });
 
@@ -101,8 +101,8 @@ describe('the spreadsheet', () => {
     fetchMock.mockImplementation(
       async () => new Response('x', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="answers-ventas.xlsx"', 'X-Answers-Truncated': 'true', 'X-Answers-Count': '10000', 'X-Answers-Total': '12480' } }),
     );
-    const file = await exportOntologyAnswers('o1', { rating: 'up', verified: 'no' }, 'xlsx');
-    expect(pathOf()).toBe('/ontologies/o1/answers/export?rating=up&verified=no&format=xlsx');
+    const file = await exportOntologyAnswers('o1', { rating: 'up', verified: 'no', savable: 'yes' }, 'xlsx');
+    expect(pathOf()).toBe('/ontologies/o1/answers/export?rating=up&verified=no&savable=yes&format=xlsx');
     expect(file).toMatchObject({ filename: 'answers-ventas.xlsx', truncated: true, count: 10000, total: 12480 });
   });
 

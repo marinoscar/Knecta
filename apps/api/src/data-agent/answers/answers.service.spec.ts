@@ -175,6 +175,7 @@ describe('AnswersService', () => {
               signal: null,
               userId: null,
               verified: 'no',
+              savable: null,
               model: 'gpt-5.5',
             },
             page: 1,
@@ -251,6 +252,7 @@ describe('AnswersService', () => {
       durationMs: null,
       tokensTotal: null,
       usedVerifiedQuery: false,
+      savable: true,
       ...over,
     });
     const model = (document: unknown) => prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY, semanticModel: { model: document } });
@@ -441,6 +443,28 @@ describe('AnswersService', () => {
       expect(detail.summary).toMatchObject({ verified: null, verifiedQueryId: null });
       expect(detail.verifiedQuery).toEqual({ id: 'vq1', status: 'disabled', createdByUserId: 'u2', createdByUserName: null, createdAt: at(8) });
       expect(JSON.stringify(detail)).not.toContain('@example.com');
+    });
+
+    it('cannot be saved again while an active verified query was saved from it, and can once that one is disabled (#1062)', async () => {
+      const toolCalls = [{ name: 'query_database', args: { sql: 'SELECT 1' } }];
+      prisma.dataChatMessage.findFirst.mockImplementation(async ({ where }: any) => ({
+        id: where.id, chatId: 'c1', role: 'assistant', status: 'complete', content: 'Answer', metadata: { toolCalls }, createdAt: at(5),
+      }));
+      const savable = { allowed: true, reason: null, sql: 'SELECT 1' };
+      expect((await service.getAnswer(ONTOLOGY, 'm2', ADMIN)).canSaveVerified).toEqual(savable);
+
+      verifiedRows = [{ id: 'vq1', status: 'active', sourceMessageId: 'm2', createdByUserId: 'u2', createdAt: at(8) }];
+      const saved = await service.getAnswer(ONTOLOGY, 'm2', ADMIN);
+      expect(saved.verifiedQuery).toMatchObject({ id: 'vq1', status: 'active' });
+      expect(saved.canSaveVerified).toEqual({ allowed: false, reason: 'already_verified', sql: null });
+
+      // A disabled one beside an active one: still saved. Disabled alone: to verify again
+      verifiedRows = [{ ...verifiedRows[0], id: 'vq2', status: 'disabled', createdAt: at(9) }, verifiedRows[0]];
+      expect((await service.getAnswer(ONTOLOGY, 'm2', ADMIN)).canSaveVerified.reason).toBe('already_verified');
+      verifiedRows = [{ ...verifiedRows[1], status: 'disabled' }];
+      const disabled = await service.getAnswer(ONTOLOGY, 'm2', ADMIN);
+      expect(disabled.verifiedQuery).toMatchObject({ id: 'vq1', status: 'disabled' });
+      expect(disabled.canSaveVerified).toEqual(savable);
     });
 
     it('gives a reviewer a rated or reviewed answer and only such answers in the conversation, with the switch off too', async () => {

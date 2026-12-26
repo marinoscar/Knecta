@@ -2809,7 +2809,9 @@ const ANSWER_ROWS = [
 function answersList(q) {
   const is = (key, value) => !q.get(key) || q.get(key) === value;
   const items = ANSWER_ROWS.filter((r) => is('outcome', r.outcome) && is('mode', r.mode) && is('rating', r.rating) && is('userId', r.userId) && is('model', r.model)
-    && (!q.get('signal') || r.signals.includes(q.get('signal'))) && (!q.get('verified') || (q.get('verified') === 'yes') === Boolean(r.verified)));
+    && (!q.get('signal') || r.signals.includes(q.get('signal'))) && (!q.get('verified') || (q.get('verified') === 'yes') === Boolean(r.verified))
+    // #1061: as the route, `savable=no` keeps answers of outcome `answer` that cannot be saved; here those are the Deep research reports.
+    && (!q.get('savable') || (r.outcome === 'answer' && (q.get('savable') === 'yes') === (r.mode !== 'deep_research'))));
   return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
 }
 const ANSWERS_SUMMARY = { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, cannotAnswer: 18, toVerify: 34 };
@@ -4000,7 +4002,7 @@ const SHOTS = [
   { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // ANS.5 (#976): Administration > Answers: the list, "To verify", no ontology chosen, and the Download menu.
   { name: 'admin-answers', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
-  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no&savable=yes', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
   // ANS.8 (#979): the Insights tab.

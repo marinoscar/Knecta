@@ -183,7 +183,7 @@ describe('Answers export (Integration)', () => {
           scope: 'all',
           ontologyId: null,
           filters: {
-            from: '2026-01-01T00:00:00.000Z', to: null, outcome: null, mode: null, rating: null, signal: null, userId: null, verified: null, model: null,
+            from: '2026-01-01T00:00:00.000Z', to: null, outcome: null, mode: null, rating: null, signal: null, userId: null, verified: null, savable: null, model: null,
           },
           format: 'csv',
           count: 1,
@@ -262,7 +262,7 @@ describe('Answers export (Integration)', () => {
   it('400 for a format or filter that is not valid', async () => {
     const bad = ['format=xls', 'from=2026-01-01', 'from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z'];
     for (const url of [one, all]) for (const query of bad) await get(`${url}?${query}`).expect(400);
-    for (const query of ['outcome=nope', 'verified=maybe', 'model=a%20b']) await get(`${one}?${query}`).expect(400);
+    for (const query of ['outcome=nope', 'verified=maybe', 'savable=maybe', 'model=a%20b']) await get(`${one}?${query}`).expect(400);
     await get('/api/ontologies/not-a-uuid/answers/export').expect(400);
     expect(audits()).toHaveLength(0);
   });

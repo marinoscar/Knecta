@@ -81,7 +81,8 @@ export interface AnswerConversationItem {
   current: boolean;
 }
 
-export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+/** `already_verified`: an active verified query was saved from the answer (#1062); a disabled one does not count. */
+export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql' | 'already_verified';
 
 /** Whether the answer has a query that may become a verified one. It says nothing about the viewer's permission. */
 export interface CanSaveVerified {
@@ -124,13 +125,15 @@ export interface AnswersSummary {
   notRight: number;
   openReviews: number;
   cannotAnswer: number;
-  /** Helpful answers without a verified query. */
+  /** Helpful answers that are not verified and can be saved as a verified query. */
   toVerify: number;
 }
 
 /** The filters of the list and of its spreadsheet. Dates are local days, `YYYY-MM-DD`, both included. */
 export interface AnswersFilters extends DiagnosticsFilters {
   verified?: 'yes' | 'no';
+  /** Whether the answer can be saved as a verified query; `no` keeps answers of outcome `answer` that cannot. */
+  savable?: 'yes' | 'no';
   model?: string;
 }
 

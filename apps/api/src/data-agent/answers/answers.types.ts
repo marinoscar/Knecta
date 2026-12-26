@@ -76,7 +76,7 @@ export interface AnswersSummary {
   notRight: number;
   openReviews: number;
   cannotAnswer: number;
-  /** Helpful answers that are not verified yet. */
+  /** Helpful answers that are not verified yet and can be saved as a verified query (#1061). */
   toVerify: number;
 }
 
@@ -100,7 +100,7 @@ export interface AnswerConversationItem {
   current: boolean;
 }
 
-export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+export type CannotSaveReason = 'already_verified' | 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
 
 export interface CanSaveVerified {
   allowed: boolean;
@@ -244,9 +244,19 @@ export const SAVABLE_METADATA_KEYS = ['verificationReport', 'crossSource', 'tool
  * apps/web/src/components/data-agent/verifiedQuery.ts, which the chat uses:
  * keep the two in step. It says why not; it does not say whether the caller
  * may save (`ontologies:write`), and saving checks the SQL again.
+ *
+ * `alreadyVerified`: an active verified query was saved from this answer
+ * (ANS.16, #1062). It comes first, as the save is refused whatever the answer
+ * holds. A disabled one, or an answer that only used a verified query, does not count.
+ * `savableSqlOf` has no form of it: the chat does not know what was saved.
+ *
+ * `IS_SAVABLE_SQL` (`answers.sql.ts`) is this rule in SQL, for "To verify" and
+ * the `savable` filter (#1061): change the two together. It has no `alreadyVerified`:
+ * "To verify" leaves out a verified answer by its own condition.
  */
-export function canSaveVerified(message: { status: string; metadata: unknown }): CanSaveVerified {
+export function canSaveVerified(message: { status: string; metadata: unknown }, alreadyVerified = false): CanSaveVerified {
   const no = (reason: CannotSaveReason): CanSaveVerified => ({ allowed: false, reason, sql: null });
+  if (alreadyVerified) return no('already_verified');
   const meta = asMeta(message.metadata);
   if (message.status !== 'complete') return no('not_finished');
   const report = meta.verificationReport ? asMeta(meta.verificationReport) : null;

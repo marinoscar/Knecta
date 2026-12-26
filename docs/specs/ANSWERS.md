@@ -35,11 +35,11 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 
 ![Answers list with tiles, filters and, for each answer, the question, outcome, rating, verified state, model, tokens and duration (sample data)](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
-- **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `outcome=answer`, `rating=up` and `verified=no`, so the list shows exactly what the tile counts.
+- **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers that are not yet verified and can be saved as a verified query. It sets the filters `outcome=answer`, `rating=up`, `verified=no` and `savable=yes`, so the list shows exactly what the tile counts. Its caption is "helpful, not verified yet, can be saved". A helpful answer that can never be saved is not counted: a Deep research report, an answer whose verification failed, one that read several connections, or one that ran no query ([#1061](https://github.com/marinoscar/knecta/issues/1061)).
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
 - **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
-- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its three; pressed again it clears them.
-- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them. Their route has no [history window](#history-window), so when the history cuts the period the page sends its start as `from`. The menu then says from which day the files start, not how many answers they hold, and that older answers marked "keep" are not in them. These two choices wait until the list has loaded.
+- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. Verified "Not yet" returns only rows that read "Not yet": answers of outcome `answer` that are not verified ([#1063](https://github.com/marinoscar/knecta/issues/1063)). There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its four; pressed again it clears them. It shows as pressed only when exactly those four are set, so an old link without `savable` shows the wider list with the tile not pressed. Only the tile and the Insights link set `savable`: nothing in the filter bar does. While the address holds it, the bar shows a remove-only button "Can be saved: Yes" (or "No") next to Verified, on a phone also without opening Filters. A click removes that filter alone; "Clear filters" removes it with the others.
+- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified, Can be saved and Model filters do not apply to them; the menu's note names Can be saved when that filter is set. Their route has no [history window](#history-window), so when the history cuts the period the page sends its start as `from`. The menu then says from which day the files start, not how many answers they hold, and that older answers marked "keep" are not in them. These two choices wait until the list has loaded.
 - **Open** on each row opens that answer ([One answer](#one-answer)).
 - When the history cuts the period, "History starts on {date}" is shown.
 - A question wraps to at most three lines on desktop.
@@ -142,7 +142,7 @@ The next steps, in this order. A line whose number is zero is left out:
 
 | Line | Shown when | Link |
 |---|---|---|
-| Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `outcome=answer`, `rating=up` and `verified=no` |
+| Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `outcome=answer`, `rating=up`, `verified=no` and `savable=yes` |
 | Review N open requests | `openReviews` is above 0 | The ontology's **Review** section (`/ontologies/:id?section=review`), since the list has no filter for open requests |
 | Add verified queries for a dataset | There is a weakest dataset | The ontology's **Verified queries** section (`?section=verified`) |
 | Add data for a topic | A missing concept was recorded. Reason codes name no data to add, so they never give this line; the concept with the most questions is taken | The semantic model's datasets (`/semantic-models/:id/datasets`), or the ontology's glossary (`?section=glossary`) when the model is not known |
@@ -224,7 +224,9 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 
 **List** (`.../answers`)
 
-- Paged (50 per page, at most 100), newest first. Filters: `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no` and `model=<name>`. No free-text search.
+- Paged (50 per page, at most 100), newest first. Filters: `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no`, `savable=yes|no` and `model=<name>`. No free-text search.
+- `verified=yes` matches an answer whose `verified` is `saved` or `matched`. `verified=no` matches an answer of outcome `answer` that is not verified; a refusal, a clarification, an error and a stopped answer match neither ([#1063](https://github.com/marinoscar/knecta/issues/1063)).
+- `savable=yes` matches an answer that can be saved as a verified query: it is complete, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `savable=no` matches an answer of outcome `answer` that cannot. It is the rule of `canSaveVerified` of one answer, written once in SQL (`IS_SAVABLE_SQL` in `answers.sql.ts`); the two are kept in step, and a test compares them on stored answers ([#1061](https://github.com/marinoscar/knecta/issues/1061)). The one-ontology download takes the filter too.
 - `model` matches the answer's default model exactly. A value with spaces is refused (400), because filters are audited.
 - Each item has the question (null when the chat has no user message before the answer), `followUp`, `userName`, mode, outcome, status, tier, duration, model calls, tokens, provider, model, all models, rating, reason, review flags, `verified`, `verifiedQueryId` and signals.
 - `userName` is the chat owner's display name, never an email, or null.
@@ -234,7 +236,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 **Summary** (`.../answers/summary`)
 
 - `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify`: counts of answers for `from` (inclusive) to `to` (exclusive).
-- `toVerify` is outcome `answer`, rating `up`, not verified. It counts single answers. The [suggested verified queries](QUESTION-USAGE.md#suggestions) are groups of the same question, rated or not, so the two numbers need not match.
+- `toVerify` is outcome `answer`, rating `up`, not verified and savable: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`. A helpful Deep research report is not counted, because it can never be saved ([#1061](https://github.com/marinoscar/knecta/issues/1061)). It counts single answers. The [suggested verified queries](QUESTION-USAGE.md#suggestions) are groups of the same question, rated or not, so the two numbers need not match.
 
 **One answer** (`.../answers/:messageId`)
 
@@ -249,14 +251,14 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - `fullAccess` is true when the caller read the answer as an administrator (the "whole conversation" cells above), else false.
 - Without `fullAccess`, `message.metadata` has no `diagnostics` and no `activity`, the technical record of the run, unless the chat is the caller's own. `summary` is the same for every caller, with its signal codes, model, tokens and duration.
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
-- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
+- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `already_verified`, `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. `already_verified` comes first: an active verified query was saved from this answer ([#1062](https://github.com/marinoscar/knecta/issues/1062)). A disabled one does not count, nor does an answer that only used a verified query (`verified: matched`). It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
 - 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
 - Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
 
 **Also**
 
-- Saving uses the existing `POST /api/ontologies/:id/verified-queries`.
+- Saving uses the existing `POST /api/ontologies/:id/verified-queries`. A second save from an answer that has an active verified query is 409 `ANSWER_ALREADY_VERIFIED`, with `details.verifiedQueryId` of the existing one; nothing is created. After that one is disabled or deleted, the answer can be saved again. Enabling a disabled one while another from the same answer is active is the same 409.
 - The existing `/api/ontologies/:id/diagnostics` routes, the owner's diagnostics routes, the bundle format and the CLI (`app data-agent diagnostics`) do not change.
 
 ## Settings
@@ -301,6 +303,7 @@ One row per answer, newest first. Columns, in order:
 - `rated`, `helpful` and `notRight` count **answers**. If an answer has any "down" rating, it counts as not right.
 - The API returns counts. The web divides them. A rate over fewer than 5 rated answers shows the counts and "too few to judge".
 - Medians and averages ignore values that were not recorded.
+- `toVerify` ("N helpful answers to verify") counts as the summary does: outcome `answer`, rating `up`, not verified, and savable as a verified query. The query of Insights reads `savable` for each answer with the SQL rule of the list filter, so the two figures are equal for a period.
 - At most 50,000 answers of the period, newest first; beyond that the result says it was cut.
 
 | Block | How it is counted |

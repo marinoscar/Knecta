@@ -3623,7 +3623,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/ontologies/:id/verified-queries?status=active\|disabled` | `ontologies:read` | `{ data: { items, total } }` |
-| POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query |
+| POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query. 409 `ANSWER_ALREADY_VERIFIED` when the answer of `sourceMessageId` already has an active one |
 | PATCH | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | Any of the create fields; at least one |
 | DELETE | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | 204 |
 | POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | Optional body `{ sourceKey? }`. 200, `{ data: { validation, item } }`; a failing active query is disabled |
@@ -3662,6 +3662,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
 - 404 Not Found - Ontology or verified query not found
 - 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes)
+- 409 Conflict - `ANSWER_ALREADY_VERIFIED`: an active verified query of this ontology was already saved from the answer of `sourceMessageId` (create, whatever its `status`), or from the answer of the query being enabled (`PATCH` with `status: "active"`). `details: { verifiedQueryId }` is the existing one. Nothing is created or changed. A disabled one does not count: after it is disabled or deleted, the answer can be saved again. A save without `sourceMessageId` is never refused this way
 - 422 - The three codes above
 - 502 Bad Gateway - The question could not be embedded
 
@@ -3706,7 +3707,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found); a reply to a clarification comes with the question it completes, as in the [Answers list](#list). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
+`question` is the last user message of the chat before the answer (null when not found); a reply to a clarification comes with the question it completes, as in the [Answers list](#list). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `already_verified`, `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. `already_verified` comes first: an active verified query was saved from the answer. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
@@ -4508,7 +4509,8 @@ Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `r
 
 | Parameter | Values |
 |---|---|
-| `verified` | `yes`: `verified` of the item is not null. `no`: it is null |
+| `verified` | `yes`: `verified` of the item is not null. `no`: the outcome is `answer` and `verified` is null. An item of another outcome (`clarification`, `cannot_answer`, `error`, `stopped`) with `verified` null matches neither |
+| `savable` | `yes`: the answer can be saved as a verified query: its status is `complete`, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `no`: the outcome is `answer` and it cannot be saved. It is the rule of `canSaveVerified` of [one answer](#one-answer); an item of another outcome never matches `no` |
 | `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
 
 There is no free-text search.
@@ -4546,7 +4548,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `notRight` | answers whose rating is `down` |
 | `openReviews` | answers with any feedback whose review status is `open` |
 | `cannotAnswer` | answers with outcome `cannot_answer` |
-| `toVerify` | outcome `answer`, rating `up`, `verified` null: what the list returns for `outcome=answer&rating=up&verified=no` |
+| `toVerify` | outcome `answer`, rating `up`, `verified` null, and savable as a verified query: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`. A helpful Deep research report is not counted |
 
 ##### One answer
 
@@ -4571,7 +4573,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `review` | the [answer review](#answer-reviews-diag23), or null |
 | `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
 | `verifiedQuery` | the verified query saved from this answer, or null: `{ id, status, createdAt, createdByUserId, createdByUserName }`. With several, the newest active one, else the newest. `status` can be `disabled`: the answer then does not count as `saved` |
-| `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
+| `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `already_verified`, `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. `already_verified` comes first: an active verified query was saved from this answer (`verifiedQuery` with status `active`), and a second save is 409 `ANSWER_ALREADY_VERIFIED`. A disabled one does not count, nor does an answer that only used a verified query. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
 
 `userName` and `createdByUserName` are display names, never an email, or null. The audit meta is `ontologyId`, `chatId` and `messageId`. No route here writes a question, comment, SQL or value to a log or an audit row.
 
@@ -4645,7 +4647,7 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 | Field | Content |
 |---|---|
 | `period`, `truncated` | see above |
-| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
+| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified, savable as a verified query; the same count as in the [summary](#summary)), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
 | `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
 | `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
@@ -6287,6 +6289,7 @@ The common codes; routes with their own codes list them in their sections.
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
+| `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
 | `TOKEN_BUDGET_EXCEEDED` | 429 | The person reached their daily token cap; `details` has `limit`, `used` and `resetsAt`, and `Retry-After` the seconds until then. See [AI usage](#ai-usage) |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |

@@ -32,6 +32,7 @@ function row(over: Partial<InsightsAnswerRow> = {}): InsightsAnswerRow {
     durationMs: 1000,
     tokensTotal: 100,
     verified: false,
+    savable: true,
     ratings: [],
     ...over,
   };
@@ -116,6 +117,18 @@ describe('buildInsights', () => {
         options(),
       );
       expect(totals.toVerify).toBe(1);
+    });
+
+    it('leaves out of to verify a helpful answer that cannot be saved, such as a Deep research report (#1061)', () => {
+      const helpful = { ratings: [up()] };
+      // A standard answer that ran SQL: `savable` is true
+      const standard = row(helpful);
+      // A Deep research report, an answer whose verification failed or that read several connections: `savable` is false
+      const report = row({ ...helpful, savable: false });
+      expect(buildInsights([standard, report], options()).totals).toMatchObject({ answers: 2, helpful: 2, toVerify: 1 });
+      expect(buildInsights([report], options()).totals).toMatchObject({ helpful: 1, toVerify: 0 });
+      // Verified already: not to verify, savable or not
+      expect(buildInsights([row({ ...helpful, verified: true }), row({ ...helpful, verified: true, savable: false })], options()).totals.toVerify).toBe(0);
     });
 
     it('takes medians and averages over recorded values only', () => {

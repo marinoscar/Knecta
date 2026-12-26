@@ -42,6 +42,15 @@ describe('VerifiedQueryAnswersService', () => {
     expect(Object.keys(findMany.mock.calls[0][0].select).sort()).toEqual(['createdAt', 'createdByUserId', 'id', 'sourceMessageId', 'status']);
   });
 
+  it('says which of some answers have an active query saved from them (#1062)', async () => {
+    findMany.mockResolvedValue([{ sourceMessageId: 'm1' }, { sourceMessageId: 'm1' }, { sourceMessageId: null }]);
+    expect([...(await service.verifiedAmong(['m1', 'm2']))]).toEqual(['m1']);
+    expect(findMany.mock.calls[0][0]).toEqual({ where: { sourceMessageId: { in: ['m1', 'm2'] }, status: 'active' }, select: { sourceMessageId: true } });
+    findMany.mockReset();
+    expect((await service.verifiedAmong([])).size).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
   it('reads nothing for no answers', async () => {
     expect((await service.forMessages([])).size).toBe(0);
     expect(findMany).not.toHaveBeenCalled();

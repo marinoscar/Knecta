@@ -65,6 +65,8 @@ export interface InsightsAnswerRow {
   tokensTotal: unknown;
   /** Saved as an active verified query, or matched one (`verified` of the list is not null). */
   verified: boolean;
+  /** Can be saved as a verified query: `IS_SAVABLE_SQL` (`answers.sql.ts`), the rule of the summary and of `savable=yes`. */
+  savable: boolean;
   ratings: readonly InsightsRating[];
 }
 
@@ -341,7 +343,7 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
     all.add(row, rating);
     outcomes[outcome]++;
     if (row.ratings.some((r) => r.reviewStatus === 'open')) openReviews++;
-    if (outcome === 'answer' && rating === 'up' && !row.verified) toVerify++;
+    if (outcome === 'answer' && rating === 'up' && !row.verified && row.savable === true) toVerify++;
 
     if (rating) {
       const week = entry(weeks, isoWeekStart(row.createdAt), () => ({ helpful: 0, notRight: 0 }));

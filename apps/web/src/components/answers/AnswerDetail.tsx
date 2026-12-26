@@ -57,6 +57,7 @@ const CANNOT_SAVE: Record<CannotSaveReason, string> = {
   verification_failed: 'The checks of this answer failed, so its query cannot be saved.',
   cross_connection: 'This answer joined data from several connections. No single query gives its result, so it cannot be saved.',
   no_sql: 'This answer ran no query, so there is nothing to save.',
+  already_verified: 'A verified query was already saved from this answer.',
 };
 
 /**
@@ -66,6 +67,8 @@ const CANNOT_SAVE: Record<CannotSaveReason, string> = {
  */
 function cannotSaveText({ summary, canSaveVerified }: Detail): string {
   const reason = canSaveVerified.reason ?? 'no_sql';
+  // True of the answer whatever its outcome or mode (#1062)
+  if (reason === 'already_verified') return CANNOT_SAVE.already_verified;
   if (summary.outcome === 'clarification') return 'Knecta asked a question back instead of answering, so there is no query to save.';
   if (summary.mode === 'deep_research' && reason === 'no_sql') {
     if (summary.outcome === 'error') return CANNOT_SAVE.not_finished;
@@ -364,6 +367,8 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
       setDetail((d) => d && { ...d, verifiedQuery: { id: saved.id, status: 'active', createdAt: saved.createdAt, createdByUserId: user?.id ?? null, createdByUserName: user?.displayName ?? null } });
       void load();
     },
+    // Someone else saved one meanwhile: the page reads the answer again and shows it
+    onAlreadyVerified: () => void load(),
   });
 
   // A save replaces the whole shared review, so the form starts from the latest one

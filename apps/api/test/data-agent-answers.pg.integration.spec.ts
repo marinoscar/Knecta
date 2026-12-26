@@ -4,7 +4,8 @@
  * reads out of the metadata), `toVerify` against the list, and one answer for
  * an administrator and a reviewer. And Insights (ANS.7, #978): its SQL, the
  * exclusions, the bounds of the period and every count. And the history window
- * (ANS.4, #975) on all of them.
+ * (ANS.4, #975) on all of them. And the `savable` filter and what "To verify"
+ * counts (#1061), against `canSaveVerified` over stored answers.
  *
  * Opt-in: runs only when ANSWERS_IT_DATABASE names a database with all
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -20,6 +21,7 @@ import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AnswersService } from '../src/data-agent/answers/answers.service';
+import { canSaveVerified } from '../src/data-agent/answers/answers.types';
 import { answersInsightsQuerySchema, answersListQuerySchema } from '../src/data-agent/answers/dto/answers-query.dto';
 import { isoWeekStart } from '../src/data-agent/answers/insights';
 import { DiagnosticsExportService } from '../src/data-agent/diagnostics/diagnostics-export.service';
@@ -52,7 +54,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
   const benchChat = randomUUID();
   const chatB = randomUUID();
 
-  /** Assistant messages by name: a1..a7 are listed for ontology A, `generating` and `bench` never. */
+  /** Assistant messages by name: a1..a9 are listed for ontology A, `generating` and `bench` never. */
   const id: Record<string, string> = {};
   const savedQuery = randomUUID();
   const disabledQuery = randomUUID();
@@ -150,6 +152,9 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
     // Nothing recorded, as before diagnostics
     await pair('a6', chat2, 7, 'complete', null);
     await pair('a7', chat2, 8, 'failed', { error: 'planning_failed', verifiedQueryUsed: null, tokensUsed: { prompt: 0, completion: 0, total: 0 } });
+    // The other outcomes that are not an answer (#1063), and so never "Not yet"
+    await pair('a8', chat2, 11, 'clarification_needed', recorded('gpt-5.5'));
+    await pair('a9', chat2, 12, 'cancelled', recorded('gpt-5.5'));
     await pair('bench', benchChat, 9, 'complete', recorded('gpt-5.5', { verifiedQueryUsed: { id: 'vq-used' } }));
     await pair('other', chatB, 10, 'complete', recorded('gpt-5.5'));
 
@@ -186,7 +191,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
   const list = (q: Record<string, unknown> = {}, ontologyId = ontologyA) => service.list(ontologyId, admin, answersListQuerySchema.parse(q));
   const names = async (q: Record<string, unknown> = {}) => (await list(q)).items.map((i) => nameOf(i.messageId));
 
-  const all = ['a7', 'a6', 'a5', 'a4', 'a3', 'a2', 'a1'];
+  const all = ['a9', 'a8', 'a7', 'a6', 'a5', 'a4', 'a3', 'a2', 'a1'];
 
   it('runs with a session time zone other than UTC', async () => {
     const [row] = await prisma.$queryRaw<Array<{ TimeZone: string }>>`SHOW TimeZone`;
@@ -195,7 +200,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
 
   it('lists the finished answers newest first, without benchmark, generating or other ontology rows', async () => {
     const page = await list();
-    expect(page).toMatchObject({ total: 7, page: 1, pageSize: 50, totalPages: 1 });
+    expect(page).toMatchObject({ total: 9, page: 1, pageSize: 50, totalPages: 1 });
     expect(page.items.map((i) => nameOf(i.messageId))).toEqual(all);
   });
 
@@ -237,34 +242,45 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
 
   it.each([
     [{ verified: 'yes' }, ['a3', 'a1']],
-    [{ verified: 'no' }, ['a7', 'a6', 'a5', 'a4', 'a2']],
+    // Only answers of outcome `answer` (#1063): not the refusal a5, the error a7, the clarification a8 or the stopped a9
+    [{ verified: 'no' }, ['a6', 'a4', 'a2']],
+    [{ verified: 'no', outcome: 'answer' }, ['a6', 'a4', 'a2']],
+    ...(['clarification', 'cannot_answer', 'error', 'stopped'] as const).map((outcome) => [{ verified: 'no', outcome }, []] as [object, string[]]),
     // The default model of the run, exactly; a model of one phase only does not count
-    [{ model: 'gpt-5.5' }, ['a5', 'a2', 'a1']],
+    [{ model: 'gpt-5.5' }, ['a9', 'a8', 'a5', 'a2', 'a1']],
     [{ model: 'model-b' }, ['a4', 'a3']],
     [{ model: 'gpt-5.5-mini' }, []],
     [{ model: 'gpt-5' }, []],
     [{ model: 'gpt-5.5', verified: 'yes' }, ['a1']],
-    [{ model: 'gpt-5.5', verified: 'no' }, ['a5', 'a2']],
+    [{ model: 'gpt-5.5', verified: 'no' }, ['a2']],
     [{ rating: 'up', verified: 'no', outcome: 'answer' }, ['a4', 'a2']],
-    [{ rating: 'none', verified: 'no' }, ['a7']],
+    [{ rating: 'none', verified: 'no' }, []],
   ])('filter %j', async (filter, expected) => {
     expect(await names(filter)).toEqual(expected);
     expect((await list(filter)).total).toBe(expected.length);
+  });
+
+  it('verified yes and no together are the answers of outcome answer, one of each outcome seeded (#1063)', async () => {
+    const outcomes = new Set((await list({})).items.map((i) => i.outcome));
+    expect([...outcomes].sort()).toEqual(['answer', 'cannot_answer', 'clarification', 'error', 'stopped']);
+    const [yes, no, answers] = await Promise.all([names({ verified: 'yes' }), names({ verified: 'no' }), names({ outcome: 'answer' })]);
+    expect([...yes, ...no].sort()).toEqual([...answers].sort());
+    expect((await list({ verified: 'no' })).items.every((i) => i.outcome === 'answer' && i.verified === null)).toBe(true);
   });
 
   it('pages a filtered list without overlap or gap', async () => {
     const pages: string[] = [];
     for (const page of [1, 2, 3]) {
       const res = await list({ verified: 'no', page, pageSize: 2 });
-      expect(res).toMatchObject({ total: 5, totalPages: 3 });
+      expect(res).toMatchObject({ total: 3, totalPages: 2 });
       pages.push(...res.items.map((i) => nameOf(i.messageId)));
     }
-    expect(pages).toEqual(['a7', 'a6', 'a5', 'a4', 'a2']);
+    expect(pages).toEqual(['a6', 'a4', 'a2']);
   });
 
   it('counts a period, and toVerify is the list filtered by rating=up&verified=no&outcome=answer', async () => {
     expect(await service.summary(ontologyA, {})).toEqual({
-      answers: 7,
+      answers: 9,
       rated: 6,
       helpful: 5,
       notRight: 1,
@@ -416,6 +432,147 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       expect(await count()).toBe(0);
       await insights(JANUARY);
       expect(await count()).toBe(0);
+    });
+  });
+
+  describe('what can be saved as a verified query (#1061)', () => {
+    const ontologyE = randomUUID();
+    const chat6 = randomUUID();
+    const DAY = { from: '2026-01-01T00:00:00Z', to: '2026-01-02T00:00:00Z' };
+    const ran = (sql = 'SELECT 1', over: Record<string, unknown> = {}) => ({ name: 'query_database', phase: 'executor', args: { sql }, result: '3 rows', ...over });
+    const report = { mode: 'deep_research', research: { brief: {} }, toolCalls: [{ phase: 'research_scope', name: 'search_concepts', args: {} }] };
+
+    /** name → [status, metadata, rating]. Oldest first. */
+    const fixtures: Record<string, [string, any, 'up' | 'down' | null]> = {
+      standard: ['complete', recorded('gpt-5.5'), 'up'],
+      repaired: ['complete', { toolCalls: [ran('SELECT 0'), ran('SELECT 2'), ran('SELECT 3', { result: 'Pilot: 3 rows' })] }, 'up'],
+      passed: ['complete', { toolCalls: [ran()], verificationReport: { status: 'passed', passed: true } }, 'up'],
+      passedOld: ['complete', { toolCalls: [ran()], verificationReport: { passed: true } }, 'up'],
+      inconclusive: ['complete', { toolCalls: [ran()], verificationReport: { status: 'inconclusive', passed: false } }, 'up'],
+      oneSource: ['complete', { toolCalls: [ran()], crossSource: false }, 'up'],
+      // A Deep research report: the tool calls of its scope stage only
+      research: ['complete', report, 'up'],
+      researchOld: ['complete', { research: { brief: {} } }, 'up'],
+      failedCheck: ['complete', { toolCalls: [ran()], verificationReport: { status: 'failed', passed: false } }, 'up'],
+      failedOld: ['complete', { toolCalls: [ran()], verificationReport: { passed: false } }, 'up'],
+      failedBare: ['complete', { toolCalls: [ran()], verificationReport: 'failed' }, 'up'],
+      cross: ['complete', { toolCalls: [ran()], crossSource: { connections: 2 } }, 'up'],
+      pilotOnly: ['complete', { toolCalls: [ran('SELECT 1', { result: 'pilot run: 3 rows' })] }, 'up'],
+      otherPhase: ['complete', { toolCalls: [ran('SELECT 1', { phase: 'navigator' })] }, 'up'],
+      otherTool: ['complete', { toolCalls: [ran('SELECT 1', { name: 'get_sample_data' })] }, 'up'],
+      blankSql: ['complete', { toolCalls: [ran(' \n\t '), { name: 'query_database', args: {} }, { name: 'query_database', args: { sql: 7 } }] }, 'up'],
+      noCalls: ['complete', { toolCalls: { name: 'query_database', args: { sql: 'SELECT 1' } } }, 'up'],
+      noMetadata: ['complete', null, 'up'],
+      // Savable, but not to verify: verified already, not rated, not right, or not an answer
+      matched: ['complete', recorded('gpt-5.5', { verifiedQueryUsed: { id: 'vq-used' } }), 'up'],
+      unrated: ['complete', recorded('gpt-5.5'), null],
+      notRight: ['complete', recorded('gpt-5.5'), 'down'],
+      refusal: ['complete', recorded('gpt-5.5', { cannotAnswer: { reason: 'no_matching_data' } }), 'up'],
+      // Not finished: never savable, and no answer either
+      stopped: ['cancelled', recorded('gpt-5.5'), 'up'],
+      failed: ['failed', recorded('gpt-5.5', { error: 'execution_failed' }), 'up'],
+    };
+    const order = Object.keys(fixtures);
+    const listed = async (q: Record<string, unknown> = {}) => {
+      const page = await list({ pageSize: 100, ...q }, ontologyE);
+      expect(page.total).toBe(page.items.length);
+      return page.items.map((i) => nameOf(i.messageId)).reverse();
+    };
+    const only = (...keep: string[]) => order.filter((name) => keep.includes(name));
+
+    beforeAll(async () => {
+      await prisma.ontology.create({ data: { id: ontologyE, name: `ans1061-${run}`, semanticModelId } });
+      await prisma.dataChat.create({ data: { id: chat6, name: 'ans1061', ontologyId: ontologyE, ownerId: owner1 } });
+      for (const [index, name] of order.entries()) {
+        const [status, metadata, rating] = fixtures[name];
+        await pair(name, chat6, index, status, metadata);
+        if (rating) {
+          await prisma.dataAgentAnswerFeedback.create({ data: { messageId: id[name], chatId: chat6, ontologyId: ontologyE, userId: owner1, rating } });
+        }
+      }
+    });
+
+    it('savable=yes is the answers canSaveVerified allows, for every stored shape', async () => {
+      const yes = await listed({ savable: 'yes' });
+      const allowed = order.filter((name) => canSaveVerified({ status: fixtures[name][0], metadata: fixtures[name][1] }).allowed);
+      expect(yes).toEqual(allowed);
+      expect(yes).toEqual(only('standard', 'repaired', 'passed', 'passedOld', 'inconclusive', 'oneSource', 'matched', 'unrated', 'notRight', 'refusal'));
+    });
+
+    it('savable=no is the answers of outcome answer that cannot be saved, the Deep research report among them', async () => {
+      const [yes, no, answers] = await Promise.all([listed({ savable: 'yes' }), listed({ savable: 'no' }), listed({ outcome: 'answer' })]);
+      expect(no).toEqual(
+        only('research', 'researchOld', 'failedCheck', 'failedOld', 'failedBare', 'cross', 'pilotOnly', 'otherPhase', 'otherTool', 'blankSql', 'noCalls', 'noMetadata'),
+      );
+      // Together they are the answers of outcome answer; a refusal that ran SQL is savable and no answer
+      expect([...yes.filter((name) => name !== 'refusal'), ...no].sort()).toEqual([...answers].sort());
+      expect(await listed({ savable: 'no', outcome: 'cannot_answer' })).toEqual([]);
+      expect(await listed({ savable: 'no', mode: 'deep_research' })).toEqual(['research', 'researchOld']);
+      expect(await listed({ savable: 'yes', mode: 'deep_research' })).toEqual([]);
+    });
+
+    it('a Deep research answer is left out by name, also one that would record a query of the executor', async () => {
+      const metadata = { ...report, toolCalls: [...report.toolCalls, ran()] };
+      await pair('researchWithSql', chat6, 40, 'complete', metadata);
+      try {
+        // The one difference from `canSaveVerified`, which has no clause on the mode
+        expect(canSaveVerified({ status: 'complete', metadata }).allowed).toBe(true);
+        expect(await listed({ savable: 'yes' })).not.toContain('researchWithSql');
+        expect(await listed({ savable: 'no' })).toContain('researchWithSql');
+      } finally {
+        await prisma.dataChatMessage.delete({ where: { id: id.researchWithSql } });
+      }
+    });
+
+    it('To verify counts the helpful, not verified, savable answers: the list of its filters, in the summary and Insights', async () => {
+      const tile = { outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' };
+      const toVerify = only('standard', 'repaired', 'passed', 'passedOld', 'inconclusive', 'oneSource');
+      expect(await listed(tile)).toEqual(toVerify);
+      // Without `savable` the list also has the helpful answers that can never be saved
+      expect((await listed({ outcome: 'answer', rating: 'up', verified: 'no' })).length).toBe(toVerify.length + 12);
+
+      const summary = await service.summary(ontologyE, {});
+      expect(summary).toMatchObject({ answers: order.length, helpful: order.length - 2, notRight: 1, toVerify: toVerify.length });
+      const { totals } = await service.insights(ontologyE, answersInsightsQuerySchema.parse(DAY));
+      expect(totals).toMatchObject({ answers: order.length, helpful: order.length - 2, toVerify: toVerify.length });
+
+      for (const period of [{ from: at(3).toISOString() }, { to: at(8).toISOString() }, { from: at(6).toISOString(), to: at(20).toISOString() }]) {
+        const query = answersListQuerySchema.parse(period);
+        const counted = (await service.summary(ontologyE, { from: query.from, to: query.to })).toVerify;
+        expect(counted).toBe((await listed({ ...period, ...tile })).length);
+        const inPeriod = { from: period.from ?? DAY.from, to: period.to ?? DAY.to };
+        expect((await service.insights(ontologyE, answersInsightsQuerySchema.parse(inPeriod))).totals.toVerify).toBe(counted);
+      }
+    });
+
+    it('saving the query of an answer takes it out of To verify', async () => {
+      const queryId = randomUUID();
+      await verified(queryId, ontologyE, 'standard', 'active');
+      try {
+        expect((await service.summary(ontologyE, {})).toVerify).toBe(5);
+        expect((await service.insights(ontologyE, answersInsightsQuerySchema.parse(DAY))).totals.toVerify).toBe(5);
+        expect(await listed({ verified: 'yes', savable: 'yes' })).toEqual(only('standard', 'matched'));
+      } finally {
+        await prisma.dataAgentVerifiedQuery.delete({ where: { id: queryId } });
+      }
+    });
+
+    it('one answer says why the report cannot be saved, and the file takes the filter', async () => {
+      const reader = { id: admin, email: 'x@example.test', roles: [], permissions: ['data_agent:diagnostics'], isActive: true };
+      const detail = await service.getAnswer(ontologyE, id.research, reader);
+      expect(detail.summary).toMatchObject({ mode: 'deep_research', outcome: 'answer', rating: 'up', verified: null });
+      expect(detail.canSaveVerified).toEqual({ allowed: false, reason: 'no_sql', sql: null });
+      expect((await service.getAnswer(ontologyE, id.repaired, reader)).canSaveVerified).toEqual({ allowed: true, reason: null, sql: 'SELECT 2' });
+
+      const file = await service.export(ontologyE, admin, { format: 'csv', savable: 'no' });
+      expect(file.count).toBe(12);
+      expect(file.body.toString('utf8')).toContain('question research');
+      expect(file.body.toString('utf8')).not.toContain('question standard');
+    });
+
+    it('400 for a value that is not yes or no', () => {
+      for (const savable of ['maybe', 'true', 'YES']) expect(answersListQuerySchema.safeParse({ savable }).success).toBe(false);
+      expect(answersListQuerySchema.parse({ savable: '' }).savable).toBeUndefined();
     });
   });
 

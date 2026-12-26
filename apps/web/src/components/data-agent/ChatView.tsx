@@ -340,7 +340,8 @@ export function ChatView({
                       onMarkVerified={(() => {
                         if (!canVerify || !chat) return undefined;
                         const sql = savableSqlOf(message);
-                        if (!sql) return undefined;
+                        // An answer takes one verified query (#1062); the message itself does not say it has one
+                        if (!sql || saveVerified.isVerified(message.id)) return undefined;
                         return () => saveVerified.open({ messageId: message.id, question: questionFor(messages, index), sql });
                       })()}
                       onClarificationAnswer={(response) => {

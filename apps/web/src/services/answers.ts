@@ -34,6 +34,7 @@ export const ANSWERS_EXPORT_MAX = 10_000;
 function answersParams(filters: AnswersFilters): URLSearchParams {
   const params = filterParams(filters);
   if (filters.verified) params.set('verified', filters.verified);
+  if (filters.savable) params.set('savable', filters.savable);
   if (filters.model) params.set('model', filters.model);
   return params;
 }

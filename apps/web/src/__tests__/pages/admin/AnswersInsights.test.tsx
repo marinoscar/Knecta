@@ -311,13 +311,13 @@ describe('the Insights tab', () => {
     const next = within(region('What to do next'));
     expect(next.getAllByRole('listitem').map((li) => li.firstChild!.textContent)).toEqual(['Verify 34 helpful answers', 'Review 5 open requests', 'Add verified queries for inventory', 'Add data for “Returns”']);
     expect(next.getAllByRole('link').map((a) => target(a))).toEqual([
-      { path: '/admin/settings/answers', query: { ontology: 'o1', tab: 'answers', outcome: 'answer', rating: 'up', verified: 'no' } },
+      { path: '/admin/settings/answers', query: { ontology: 'o1', tab: 'answers', outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' } },
       { path: '/ontologies/o1', query: { section: 'review' } },
       { path: '/ontologies/o1', query: { section: 'verified' } },
       { path: '/semantic-models/sm-1/datasets', query: {} },
     ]);
     await user.click(next.getByRole('link', { name: 'Open the list' }));
-    expect(location).toBe('/admin/settings/answers?ontology=o1&tab=answers&outcome=answer&rating=up&verified=no');
+    expect(location).toBe('/admin/settings/answers?ontology=o1&tab=answers&outcome=answer&rating=up&verified=no&savable=yes');
     expect(screen.getByRole('tabpanel', { name: 'Answers' })).toBeInTheDocument();
   });
 
