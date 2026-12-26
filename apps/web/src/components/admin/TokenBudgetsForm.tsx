@@ -11,12 +11,13 @@ import {
   RETENTION_DAYS_RANGE,
   WARN_AT_PERCENT_RANGE,
   dailyTokenCapError,
-  formatTokens,
   parseWholeNumber,
   usageRetentionError,
   warnAtPercentError,
 } from '../../config/aiUsageLimits';
+import { AI_USAGE_PATH } from '../../config/adminSections';
 import type { AiUsageSystemSettings } from '../../types';
+import { formatTokensFull } from '../../utils/formatTokens';
 import { WholeNumberField } from './WholeNumberField';
 
 export interface TokenBudgetsFormProps {
@@ -79,6 +80,10 @@ export function TokenBudgetsForm({ settings, onSave, disabled }: TokenBudgetsFor
         <Link component={RouterLink} to="/admin/settings/users">
           Users
         </Link>
+        . What everyone used is on{' '}
+        <Link component={RouterLink} to={AI_USAGE_PATH}>
+          AI usage
+        </Link>
         .
       </Typography>
       <Alert severity="info">
@@ -100,7 +105,7 @@ export function TokenBudgetsForm({ settings, onSave, disabled }: TokenBudgetsFor
           onChange={setCap}
           disabled={disabled}
           error={capError !== null}
-          helperText={capError ?? `For everyone without a cap of their own. Empty means no limit (${formatTokens(DAILY_TOKEN_CAP_RANGE.min)} or more)`}
+          helperText={capError ?? `For everyone without a cap of their own. Empty means no limit (${formatTokensFull(DAILY_TOKEN_CAP_RANGE.min)} or more)`}
           InputLabelProps={{ shrink: true }}
           fullWidth
         />

@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the retention (#994) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), and AI usage with its Export menu and the page of one person (#996). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -56,6 +56,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 - **Tokens per day:** stacked bars, one colour per token type, with "Tokens per day as a table" under it.
 - **By feature** and **By model:** one bar per row, largest first. Benchmarks is marked "not counted toward caps".
 - **By person:** calls, the five token types, the total, and today's use against the person's cap ("No limit" without one). A chip says "Near cap" or "Cap reached". A name opens that person's page.
+- Calls of a deleted account, or that nobody started, are one row, "No person". The last row is everyone.
 - An empty period shows "No AI usage in this period".
 
 ### The Export menu
@@ -65,6 +66,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 - **Contents:** Daily totals per person; Daily totals with feature and model; Every model call.
 - **Download as:** CSV or JSON.
 - The file follows the filters. It holds token counts only: no prompt, no answer, no question.
+- A file of every call holds at most the newest 100,000; the page then says how many there were.
 - Every export is written to the audit log. At most 20 exports per person per minute.
 - When the period is longer than the usage kept, the page says from which day the file starts.
 
@@ -75,6 +77,7 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 ![AI usage of one person: today against the cap, tokens per day with the cap line, by feature and by model](../ux/mocks/ai-usage/03-ai-usage-person-dark.png)
 
 - Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model.
+- The same Export menu, for this person only.
 - **Set daily cap** opens the same dialog as the Users page (needs `users:write`).
 
 ### Administration → Users: the daily cap
