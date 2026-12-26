@@ -1326,14 +1326,16 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | File | Role |
 |---|---|
 | `business-ontology.controller.ts` | The HTTP surface. Reads `ontologies:read`, writes `ontologies:write`; web JWT or personal access token |
-| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools and slices |
-| `business-concept-reads.ts` | The queries behind `getConcept`, `listConcepts`, `getConceptMapping` and `exportConcept` (#713, see below). Writes nothing |
+| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`, `getConceptOverview`, `getSemanticModelIndex`, `getConceptStatuses`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools, Deep research and slices |
+| `business-concept-reads.ts` | The queries behind `getConcept`, `listConcepts`, `getConceptMapping`, `exportConcept` and `getConceptStatuses` (#713, #732, see below). Writes nothing |
 | `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
 | `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers` (and `diffLayersYielding`), `annotateProblems` |
 | `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
 | `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy`, `attributes` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
 
 **One concept is read without the layer** (#713). `getConcept`, `getConceptMapping`, `exportConcept` and `listConcepts` (one page, for MCP `list_concepts`) never call `loadLayer`. They read the concepts asked for, their supertypes (one query per level), the types of the concepts that play their roles, and the dataset and field names of the semantic model. For `getConcept`, three queries narrow down the rows that may name the concept (rules, relationships, mappings), and `conceptReferences` decides. The answer is the same as `describeConcept` over the whole layer; `business-concept-reads.spec.ts` and `test/business-reads.pg.integration.spec.ts` compare the two on a layer with a reference in every place. `listConcepts` filters on the `domain` and `display_name` columns, which every write copies from the annotations.
+
+**MCP `get_ontology` and Deep research** (#732) do not call `loadLayer` either. `getConceptOverview` counts the concepts and their domains in the database. `getConceptStatuses` reads the named concepts with their mappings and, for a value type, the entity concepts that use it, 200 at a time, and gives each the status `describeConcept` would. The whole layer is still read by every write and the seed, `validate`, the projection refresh, the ontology and mapping exports, domain suggestions and the Ontology Doctor.
 
 | Read, 42,000 concepts, real PostgreSQL | Before: time, longest block | After |
 |---|---|---|
