@@ -15,7 +15,7 @@ import { buildStartError } from '../ontologies/build/buildText';
 import { sourceRefusalOf } from '../ontologies/verifiedQuerySource';
 import type { HistoryPaths } from './historyPaths';
 import { TouchList } from './RestoreFrame';
-import { insteadOfUndo, restoredName, restoredThing, type Touch } from './restoreText';
+import { insteadOfUndo, restoredName, restoredThing, unlinkedReminder, type Touch } from './restoreText';
 import { SUBJECT_NOUN, num } from './versionSentence';
 import type { RestoreOutcome } from './useRestore';
 
@@ -175,6 +175,7 @@ function reminders({ impact }: RestoreOutcome): string[] {
     ...(check?.status === 'inconclusive' ? ['Its check could not finish, so nobody knows whether it works today.'] : []),
     ...(edits.length > 0 ? [`Look at the formula of ${edits.join(', ')}: Knecta could not change ${edits.length === 1 ? 'it' : 'them'} safely.`] : []),
     ...impact.warnings.filter((w) => w.code === 'RELATIONSHIP_NOT_RESTORED').map((w) => w.message),
+    ...impact.warnings.filter((w) => w.code === 'LINK_MAPPING_NOT_RESTORED').map(unlinkedReminder),
   ];
 }
 
@@ -203,7 +204,7 @@ export function RestoredNotice({ outcome, paths, canWriteOntologies, onUndo, onC
         <AlertTitle>{title}</AlertTitle>
         <Typography variant="body2">
           Version {version - 1} stays in the history.
-          {!undo && element && ` ${insteadOfUndo(element.kind, layer)}`}
+          {!undo && element && ` ${insteadOfUndo(element.kind, layer, version)}`}
         </Typography>
         {todo.map((text) => (
           <Typography key={text} variant="body2" sx={{ mt: 0.5 }}>
