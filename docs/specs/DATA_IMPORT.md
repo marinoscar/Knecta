@@ -50,8 +50,7 @@ The Data Import feature provides a user-driven, deterministic pipeline for impor
 - **No Formula Evaluation**: Excel formulas are read as their cached values, not re-evaluated
 - **S3 Only**: Azure Blob Storage not supported in the initial version
 - **No Incremental Updates**: A new run imports the whole file again. It deletes the earlier run records at once, and replaces the tables only when it ends well ([Re-import](#re-import))
-- **99,999 Rows per Sheet**: At most 99,999 data rows of an Excel sheet are read; the rest is left out without a warning
-- **Table Name Collisions**: Two sheets whose names become the same table name (for example `Sales 2026` and `sales_2026`) write the same file, so one table's data replaces the other's. Give them different `tableName`s
+- **No Row Limit**: every row of a CSV file or an Excel sheet is imported ([rows and table names](#rows-and-table-names)). A file that needs more memory than its reader may use fails with `file_too_complex`; no partial table is made
 
 ---
 
@@ -267,7 +266,7 @@ interface ExcelSheetInfo {
 ```typescript
 interface SheetConfig {
   sheetName: string;
-  tableName?: string;   // ^[a-z][a-z0-9_]*$, max 63; default: from the sheet name
+  tableName?: string;   // ^[a-z][a-z0-9_]*$, max 63; default: from the sheet name (see Rows and Table Names)
   range?: { startRow: number; endRow?: number; startCol: number; endCol?: number }; // 0-based
   hasHeader: boolean;   // default: true
   columns?: Array<{ sourceName: string; outputName: string; outputType: string; include: boolean }>;
@@ -275,6 +274,20 @@ interface SheetConfig {
 ```
 
 A run without any sheet configuration imports every sheet.
+
+### Rows and Table Names
+
+A run reads every row of each sheet, or of its range. Blank rows at the end are left out, in the run and in the sheet preview: a sheet formatted down to its last row otherwise counts up to a million empty rows. Blank rows between data rows are kept. `rowCount` in the sheet inventory is the size of the sheet's used area, so it can be larger than the number of rows imported.
+
+Each sheet gets its own table, also when names collide (`tablesOfSheets` in `data-imports.parser.ts`):
+
+- The default name is the sheet name in lower case, with `_` for spaces; other characters than `a-z`, `0-9` and `_` are removed, as are `_` at both ends, and it is cut to 63 characters. A sheet name with nothing left (no letter `a-z` or digit) gives `sheet`.
+- When two sheets would get one name, a `tableName` the person chose wins over a default; otherwise the earlier sheet keeps it (in the order of `config.sheets`, else of the workbook).
+- The others get `_2`, `_3` and so on, within 63 characters. A suffix never takes the name another sheet asked for. Two equal chosen `tableName`s are treated the same way: the second gets the suffix.
+
+A CSV file makes one table, named from the import's name by the same rule, or `data`.
+
+Every import in an API response (upload, list, get, update) carries `plannedTables`: the tables a run would make with the saved configuration, with their final names, as `{ tableName, sheetName? }` (`sheetName` is absent for CSV). Without a choice of sheets it lists all of them; it is `null` when the sheets of an Excel file are not known (the file is still looked into, or could not be read).
 
 ### Live Preview
 
@@ -471,6 +484,7 @@ The name is taken from the file name; change it with `PATCH`.
       { "name": "Q1 Sales", "rowCount": 4823, "colCount": 12, "hasMergedCells": false }
     ]
   },
+  "plannedTables": [{ "tableName": "q1_sales", "sheetName": "Q1 Sales" }],
   "outputTables": null,
   "totalRowCount": null,
   "totalSizeBytes": null,

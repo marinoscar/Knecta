@@ -2225,6 +2225,8 @@ Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs
 | DELETE | `/data-imports/runs/:runId` | `data_imports:delete` | 204; failed or cancelled runs only (400) |
 | POST | `/data-imports/runs/:runId/stream` | `data_imports:read` | Optional SSE view of the run; starts nothing; 404 |
 
+Every import in a response (upload, list, get, update) has `plannedTables`: `[{ tableName, sheetName? }]`, the tables a run would make with the saved configuration, under their final names; `sheetName` is absent for a CSV file. Without a choice of sheets it lists all of them, and it is `null` when the sheets of an Excel file are not known. Two sheets never share a table: a chosen `tableName` wins over a name taken from a sheet, otherwise the earlier sheet keeps it, and the others get `_2`, `_3` ([rows and table names](specs/DATA_IMPORT.md#rows-and-table-names)). A run reads every row; blank rows at the end of a sheet are left out.
+
 `progress` of a run is the job view (`kind: "import"`; steps `parsing`, `converting`, `uploading`, `connecting`) plus `rowsDone`. `liveRun` of an import has the same shape:
 
 ```json
