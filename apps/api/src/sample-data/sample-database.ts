@@ -104,7 +104,7 @@ export class SampleDatabase extends ManagedDatabase {
   async prepareLogin(row: Ownership, password: string): Promise<void> {
     const { role } = await this.requireOurs(row);
     if (role === 'absent') await this.createLogin(row);
-    await this.ensureReadOnlyRole(SCHEMA, password, '');
+    await this.ensureReadOnlyRole(SCHEMA, password);
     await this.verifyReadOnlyLogin(SCHEMA, TABLES[0].name, password);
   }
 

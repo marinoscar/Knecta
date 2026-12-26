@@ -54,6 +54,14 @@ export class LoginCanWriteError extends Error {
 const INSUFFICIENT_PRIVILEGE = '42501';
 /** What the read-only login may not do on the server. */
 export const READ_ONLY_ROLE_LIMITS = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
+/** What a login that only reads must not have, by column of `pg_roles`. */
+const MORE_THAN_READING = {
+  rolsuper: 'SUPERUSER',
+  rolcreatedb: 'CREATEDB',
+  rolcreaterole: 'CREATEROLE',
+  rolreplication: 'REPLICATION',
+  rolbypassrls: 'BYPASSRLS',
+} as const;
 const SAFE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** A double-quoted identifier. */
@@ -202,28 +210,52 @@ export class ManagedDatabase {
   /**
    * Create or update the read-only login with a new password, and grant it
    * CONNECT on the database and SELECT on the tables of the schema only. The
-   * login defaults to read-only transactions as a second layer. `limits` is
-   * empty for a login that was created with them: only a superuser may name
-   * NOSUPERUSER when it changes a login.
+   * login defaults to read-only transactions as a second layer. A login that
+   * exists and can do more than read is refused, not corrected: Knecta did not
+   * make it so.
    */
-  async ensureReadOnlyRole(schema: string, password: string, limits = READ_ONLY_ROLE_LIMITS): Promise<void> {
+  async ensureReadOnlyRole(schema: string, password: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]+$/.test(password)) throw new Error('Unexpected characters in the generated password');
     const role = quoteIdent(this.roleName);
     const db = quoteIdent(this.cfg.database);
     await this.withClient(this.cfg.knectaDatabase, async (c) => {
-      const exists = await c.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [this.roleName]);
-      const attrs = `LOGIN ${limits} PASSWORD '${password}'`;
+      const found = await c.query<Record<keyof typeof MORE_THAN_READING, boolean>>(
+        `SELECT ${Object.keys(MORE_THAN_READING).join(', ')} FROM pg_roles WHERE rolname = $1`,
+        [this.roleName],
+      );
+      const existing = found.rows[0];
+      if (existing) this.assertOnlyReads(existing);
+      const user = quoteIdent(this.cfg.user);
+      let adminSql = `ALTER ROLE ${user} CREATEROLE;`;
+      // From PostgreSQL 16, CREATEROLE alone does not reach a login that another role created
+      if (existing) adminSql += `\nGRANT ${role} TO ${user} WITH ADMIN OPTION;`;
       try {
-        await c.query(exists.rowCount! > 0 ? `ALTER ROLE ${role} ${attrs}` : `CREATE ROLE ${role} ${attrs}`);
+        // Only a superuser may name NOSUPERUSER, NOREPLICATION or NOBYPASSRLS when it changes a login
+        await c.query(
+          existing
+            ? `ALTER ROLE ${role} LOGIN NOINHERIT PASSWORD '${password}'`
+            : `CREATE ROLE ${role} LOGIN ${READ_ONLY_ROLE_LIMITS} PASSWORD '${password}'`,
+        );
         await c.query(`ALTER ROLE ${role} SET default_transaction_read_only = on`);
         await c.query(`REVOKE ALL ON DATABASE ${db} FROM PUBLIC`);
         await c.query(`GRANT CONNECT ON DATABASE ${db} TO ${role}`);
       } catch (err) {
         // Never echo the statement: it holds the password.
-        throw this.privilegeError(err, `ALTER ROLE ${quoteIdent(this.cfg.user)} CREATEROLE;`);
+        throw this.privilegeError(err, adminSql);
       }
     });
     await this.grantSelect(schema);
+  }
+
+  private assertOnlyReads(login: Record<keyof typeof MORE_THAN_READING, boolean>): void {
+    const columns = Object.keys(MORE_THAN_READING) as (keyof typeof MORE_THAN_READING)[];
+    const extra = columns.filter((column) => login[column]).map((column) => MORE_THAN_READING[column]);
+    if (extra.length === 0) return;
+    throw new ManagedDatabasePrivilegeError(
+      `The login ${this.roleName} exists already and can do more than read (${extra.join(', ')}). It was not changed. ` +
+        'Ask a PostgreSQL administrator to run the SQL below, then press Retry.',
+      `ALTER ROLE ${quoteIdent(this.roleName)} ${extra.map((name) => `NO${name}`).join(' ')};`,
+    );
   }
 
   /** SELECT on every table of the schema (again after a data reload recreated them). */
