@@ -110,10 +110,25 @@ const BRIEF = {
   alternatives: [],
 };
 
+/** The probes of the scripted investigation loop: one that runs, and one the warehouse refuses. */
+const PROBE = 'SELECT COUNT(*) AS n FROM big_customers';
+const BROKEN_PROBE = 'SELECT COUNT(*) AS broken FROM big_customers';
+/** The loop's turns, in order: search again, two probes, the submit that answers. */
+const TOOL_TURNS = [
+  { name: 'retrieve', args: { query: 'customers by state' } },
+  { name: 'probe_sql', args: { sql: PROBE, purpose: 'Count the customers' } },
+  { name: 'probe_sql', args: { sql: BROKEN_PROBE, purpose: 'Count them again' } },
+  { name: 'submit', args: { sql: SQL, measures: ['revenue'], assumptions: [] } },
+];
+
+/** `deep_research` pins the investigation mode `pipeline`; `deep_research_tools` runs `tools`, the default (#970). */
+type Mode = 'standard' | 'deep_research' | 'deep_research_tools';
+
 const raw = () => ({ usage_metadata: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } });
 const timings = { connectMs: 0, elapsedMs: 1, reused: true, pooled: true };
 
-async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_research' = 'standard') {
+async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
+  const investigation = mode === 'deep_research_tools' ? 'tools' : 'pipeline';
   /** Everything a model was given. */
   const prompts: Array<{ call: string; text: string }> = [];
   const note = (call: string, messages: unknown) => void prompts.push({ call, text: JSON.stringify(messages) });
@@ -144,10 +159,16 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
       note('text', messages);
       return { content: 'Texas leads revenue.', ...raw() };
     },
-    bindTools: () => ({
-      invoke: async (messages: unknown) => {
-        note('scope_tools', messages);
-        return new AIMessage('ready');
+    bindTools: (tools: Array<{ name: string }>) => ({
+      invoke: async (messages: any) => {
+        if (!tools.some((t) => t.name === 'submit')) {
+          note('scope_tools', messages);
+          return new AIMessage('ready');
+        }
+        // A later turn carries the tool results of the earlier ones
+        note('investigate', messages);
+        const turn = messages.filter((m: any) => m._getType() === 'tool').length;
+        return new AIMessage({ content: '', tool_calls: [{ ...TOOL_TURNS[turn], id: `call_${turn}`, type: 'tool_call' as const }], ...raw() });
       },
     }),
   };
@@ -160,6 +181,8 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
     }),
     executeQuery: jest.fn(async (_c: string, sql: string) => {
       statements.push(sql);
+      // A database error that echoes the whole statement, the dataset's query with it
+      if (sql.includes('AS broken')) throw new Error(`column "broken" does not exist in ${sql}`);
       const data = sql.includes('corroborate_total')
         ? { columns: ['corroborate_total_1'], rows: [[180]], rowCount: 1 }
         : { columns: ['state', 'revenue'], rows: [['TX', 100], ['CA', 80]], rowCount: 2, truncated: false };
@@ -178,7 +201,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
 
   const models: Record<string, unknown> = {};
   const info: Record<string, unknown> = {};
-  for (const k of ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'researchScope', 'researchReflect', 'researchReport']) {
+  for (const k of ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'researchScope', 'researchReflect', 'researchReport', 'research_investigate']) {
     models[k] = llm;
     info[k] = { model: 'm', reasoningEffort: 'low' };
   }
@@ -222,7 +245,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
       createPreference: async () => undefined,
       persistTraces: async (_id: string, t: unknown) => void traces.push(t),
     } as any,
-    undefined,
+    { getSettings: async () => ({ dataAgent: { research: { investigation: { mode: investigation } } } }) } as any,
     { loadLayer: async () => layer, getConcept: async () => ({}) } as any,
     {
       summary: async () => ({ concepts: 1, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: {}, notConnected: 0, calculated: 0 }),
@@ -234,7 +257,7 @@ async function run(route: 'simple' | 'analytical', mode: 'standard' | 'deep_rese
   );
 
   const events: any[] = [];
-  await service.executeAgent('chat-1', 'msg-1', 'Revenue by customer state', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'deep_research' ? { mode } : {});
+  await service.executeAgent('chat-1', 'msg-1', 'Revenue by customer state', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'standard' ? {} : { mode: 'deep_research' });
   return { service, events, stored, traces, prompts, statements };
 }
 
@@ -265,7 +288,8 @@ const leaks = (parts: Record<string, unknown>) =>
 describe.each([
   ['standard, simple tier', 'simple', 'standard'],
   ['standard, analytical tier', 'analytical', 'standard'],
-  ['deep research', 'analytical', 'deep_research'],
+  ['deep research, mode pipeline', 'analytical', 'deep_research'],
+  ['deep research, mode tools', 'analytical', 'deep_research_tools'],
 ] as const)('a whole answer over a query dataset: %s', (_case, route, mode) => {
   it('answers through the query, which reaches the warehouse and nothing else', async () => {
     const r = await run(route, mode);
@@ -283,7 +307,7 @@ describe.each([
     const r = await run(route, mode);
     const [meta] = everything(r).audit;
     expect(Object.keys(meta).sort()).toEqual(['chatId', 'durationMs', 'llmCalls', 'messageId', 'mode', 'ontologyId', 'outcome', 'tier']);
-    expect(meta.mode).toBe(mode);
+    expect(meta.mode).toBe(mode === 'standard' ? 'standard' : 'deep_research');
     expect(JSON.stringify(meta)).not.toMatch(/big_customers|SELECT|QDS_/);
   });
 });
@@ -296,6 +320,38 @@ it('the research run gives its models a scope, a plan and a report prompt, none 
   // The plan was made about the dataset, so the check above is not empty
   expect(r.prompts.filter((p) => p.call === 'create_plan').map((p) => p.text).join()).toContain('big_customers');
   expect(r.prompts.map((p) => p.text).join()).not.toContain(MARKER);
+});
+
+it('mode tools: the loop searches, probes and submits over the dataset, and nothing it is told holds the query (#970)', async () => {
+  const r = await run('analytical', 'deep_research_tools');
+  const { metadata } = r.events.find((e) => e.type === 'message_complete');
+
+  // The loop answered, not the pipeline: no SQL writer and no plan was asked for
+  expect(metadata.research.limits.investigation.mode).toBe('tools');
+  expect(metadata.research.subQuestions).toEqual([
+    { subQuestionId: 'sq1', investigation: { mode: 'tools', toolCalls: 4, retrieves: 1, probes: 2, submits: 1, rejected: [] } },
+  ]);
+  const calls = r.prompts.map((p) => p.call);
+  expect(calls).not.toContain('create_plan');
+  expect(calls).not.toContain('generate_queries');
+  for (const call of ['write_research_brief', 'investigate', 'text']) expect(calls).toContain(call);
+  expect(r.events.some((e) => e.type === 'report_ready' || e.type === 'research_brief')).toBe(true);
+
+  // The model saw all three tool results, the last turn the database's refusal too
+  const last = r.prompts.filter((p) => p.call === 'investigate').at(-1)!.text;
+  expect(r.prompts.filter((p) => p.call === 'investigate')).toHaveLength(TOOL_TURNS.length);
+  expect(last).toContain('big_customers');
+  expect(last).toContain('call_2');
+
+  // The warehouse saw the dataset only behind its checked query
+  const overDataset = r.statements.filter((s) => s.includes('big_customers'));
+  expect(overDataset.some((s) => s.includes('AS broken'))).toBe(true);
+  expect(overDataset.some((s) => s.includes('SUM(o.amount)'))).toBe(true);
+  for (const statement of overDataset) {
+    expect(statement.startsWith('WITH big_customers AS (')).toBe(true);
+    expect(statement).toContain(MARKER);
+  }
+  expect(leaks(everything(r))).toEqual([]);
 });
 
 describe('starter questions over a model with a query dataset', () => {
@@ -365,12 +421,12 @@ describe('the MCP tools over a query dataset', () => {
     expect(JSON.stringify([ontology, schema, prisma.auditEvent.create.mock.calls])).not.toContain(MARKER);
   });
 
-  it.each(['standard', 'deep_research'] as const)('ask_question, %s: the result and the audit entry show no query', async (mode) => {
+  it.each(['standard', 'deep_research', 'deep_research_tools'] as const)('ask_question, %s: the result and the audit entry show no query', async (mode) => {
     const inner = await run('analytical', mode);
     const { handlers, prisma } = tools(neoOver(written), {
       executeAgent: async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => inner.events.forEach(onEvent),
     });
-    const result = await handlers.ask_question({ ontologyId: ONTOLOGY_ID, question: 'Revenue by customer state', mode }, {});
+    const result = await handlers.ask_question({ ontologyId: ONTOLOGY_ID, question: 'Revenue by customer state', mode: mode === 'standard' ? mode : 'deep_research' }, {});
     expect(result.isError).toBeUndefined();
     expect(result.structuredContent.status).toBe('complete');
     expect(prisma.auditEvent.create).toHaveBeenCalled();

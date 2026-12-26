@@ -139,6 +139,24 @@ function researchAnswer(properties, messages, research) {
   };
 }
 
+/**
+ * A turn of the investigation loop (`research.investigation.mode: tools`, the
+ * default, #970): submit the sub-question's reference SQL at once. An accepted
+ * submit ends the loop, so a turn that carries a tool result means the statement
+ * was refused; that fails the run by name (`unexpected`).
+ */
+function investigateAnswer(messages, research, unexpected) {
+  const prompt = messages.map(textOf).join('\n');
+  const known = research.subQuestions.find((sq) => prompt.includes(`## Your sub-question\n\n${sq.text}`));
+  if (!known) {
+    unexpected.push('investigation of an unknown sub-question');
+    return { gate: 'llm:investigate', content: 'OK' };
+  }
+  const result = messages.find((m) => m.role === 'tool');
+  if (result) unexpected.push(`investigation of ${known.id}: submit refused (${/"code":\s*"(\w+)"/.exec(textOf(result))?.[1] ?? 'no code'})`);
+  return { gate: 'llm:investigate', toolCalls: [{ name: 'submit', args: { sql: known.sql.trim(), measures: [], assumptions: [] } }] };
+}
+
 /** The report cites each finding that has a result; no figure is typed by the model. */
 function reportText(prompt) {
   const answered = [...prompt.matchAll(/### \[(f\d+)\][^\n]*\nPurpose:[^\n]*\nStatus: ([^\n]*)/g)]
@@ -156,7 +174,7 @@ function reportText(prompt) {
 }
 
 /** `{ gate, content?, toolCalls? }` of one chat completion request. */
-function answerChat(body, research) {
+function answerChat(body, research, unexpected) {
   const messages = body.messages ?? [];
   const system = messages.filter((m) => m.role === 'system' || m.role === 'developer').map(textOf).join('\n');
   const prompt = messages.map(textOf).join('\n');
@@ -177,7 +195,9 @@ function answerChat(body, research) {
     } else value = sample(schema);
     return forced ? { gate, toolCalls: [{ name: forced, args: value }] } : { gate, content: JSON.stringify(value) };
   }
+  if (tools.some((t) => t.function.name === 'submit')) return investigateAnswer(messages, research, unexpected);
   if (tools.length > 0) {
+    // The concept tools of the scope stage
     const read = messages.some((m) => m.role === 'tool');
     const concepts = [...new Set(research.subQuestions.flatMap((sq) => sq.concepts))];
     return read
@@ -383,7 +403,7 @@ export async function startStubs({ modelPort, s3Port, proxyPort, postgres, resea
         });
       }
       if (url.pathname.endsWith('/chat/completions')) {
-        const answer = answerChat(body, research);
+        const answer = answerChat(body, research, unexpected);
         await gate.pass(answer.gate);
         if (res.destroyed) return undefined;
         return completion(res, body, answer);

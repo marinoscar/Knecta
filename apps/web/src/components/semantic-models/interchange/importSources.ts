@@ -25,7 +25,7 @@ export interface UnmappedSources {
   nameless: string[];
 }
 
-function parse(text: string, format: InterchangeFormat): unknown {
+export function parseDocument(text: string, format: InterchangeFormat): unknown {
   try {
     return format === 'json' ? JSON.parse(text) : load(text);
   } catch {
@@ -62,7 +62,7 @@ function statedDatabase(dataset: Obj | null, source: string): string | null {
 export function unmappedSources(err: unknown, text: string, format: InterchangeFormat): UnmappedSources | null {
   if (!(err instanceof ApiError) || err.code !== 'IMPORT_SOURCE_UNMAPPED') return null;
   const unmapped = (err.details as { unmapped?: { dataset: string; source: string }[] } | undefined)?.unmapped ?? [];
-  const document = parse(text, format);
+  const document = parseDocument(text, format);
   const sources = new Map<string, DocumentSource>();
   const nameless: string[] = [];
   for (const { dataset, source } of unmapped) {
@@ -86,9 +86,9 @@ export function mergeSources(before: UnmappedSources | null, next: UnmappedSourc
 }
 
 /** Datasets per connection of the model, in the order of its sources. */
-export function datasetsPerSource(mapping: NonNullable<ImportResult['sourceMapping']>, sources: readonly SemanticModelSource[]): { key: string; label: string; count: number }[] {
+export function datasetsPerSource(mapping: NonNullable<ImportResult['sourceMapping']>, sources: readonly SemanticModelSource[], label = sourceLabel): { key: string; label: string; count: number }[] {
   return sources
-    .map((s) => ({ key: s.key, label: sourceLabel(s, sources), count: mapping.filter((m) => m.sourceKey === s.key).length }))
+    .map((s) => ({ key: s.key, label: label(s, sources), count: mapping.filter((m) => m.sourceKey === s.key).length }))
     .filter((s) => s.count > 0);
 }
 

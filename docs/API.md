@@ -1248,7 +1248,7 @@ Get system-wide settings.
 | Field | Type | Description |
 |-------|------|-------------|
 | `ui.allowUserThemeOverride` | boolean | Allow users to override system theme |
-| `features` | object | Feature flags (boolean values) |
+| `features` | object | Boolean switches; only `webSearchEnabled` (default off) is read, other keys are accepted and kept |
 | `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
 | `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
@@ -2565,6 +2565,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
+| POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
 ##### Deleting a semantic model (#826)
@@ -2694,6 +2695,66 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 In the 0.3 shape, a dataset's `source` is an object, `{ "kind": "table", "identifier": ["shop", "public", "orders"] }`, with the names unquoted; a `source` that names no table stays a string. A metric's label is its `display_name`, and is not repeated in Knecta's entry of `nonportable_extensions`. The 0.1.1 export is unchanged: `source` is the string `database.schema.table`, with a part in double quotes only when it needs them.
 
 Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). A model with a dataset whose query reads several connections also sends `X-Ossie-Lossy-Mappings` for 0.1.1, counts each such dataset in it, and sends `X-Ossie-Lossy-Datasets` (their names, URL-encoded, comma-separated). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. A dataset from a query keeps its query as the `source` string in both shapes. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document; `crossSourceQueryDatasets` when there is one). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### POST /semantic-models/import
+
+Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a generation run (#958). **Permissions:** `semantic_models:write` and `connections:read`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#a-new-model-from-a-file-958).
+
+```json
+{
+  "name": "Adventure Works",
+  "document": "<YAML or JSON text> | { ...object }",
+  "format": "yaml | json (optional)",
+  "dryRun": false,
+  "sourceMap": { "<database or source_key>": { "connectionId": "<uuid>", "database": "<name> | null" } },
+  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" }
+}
+```
+
+- `name`: 1 to 255 characters. No semantic model may have it (trimmed, without case).
+- `document` and `format`: as in the [import](#post-semantic-modelsidimport) (1,000,000 characters, request body 1 MiB).
+- `sourceMap` (at most 100 entries, 20 connections): where each database or `source_key` of the document is. Letter case is ignored; the same name twice is 400. A name the document does not use is ignored. A dataset is looked up by its `source_key` (a query dataset by its `source_keys`), else by the database its `source` names. Nothing is guessed. A table dataset with a `source_key` and a database goes by whichever of the two is mapped, the key first.
+- `defaultSource`: for datasets that name neither. Without it they go to the only source, when every name is mapped and they all point to one.
+- `database: null` keeps the databases the document names.
+
+Checks, in this order. A failure stops at its step:
+
+1. Body and permissions (400, 403).
+2. The name is free (409 `SEMANTIC_MODEL_NAME_TAKEN`, dry runs too).
+3. The document can be read (422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, dry runs too).
+4. The structural checks and the Ossie schema of its version.
+5. Every source name has a connection (422 `IMPORT_SOURCE_UNMAPPED`), and no name with several databases is given one (422 `SOURCE_SEVERAL_DATABASES`). Both on dry runs too.
+6. The connections exist and can list tables, as for a generation run (404; 422 `SOURCE_NOT_DISCOVERABLE`, `details: { connectionId, reason: not_tested|no_discovery }`).
+7. The rules of dataset queries.
+8. The tables are looked up by listing. A missing table of a table dataset is a warning `SOURCE_NOT_FOUND`; a table that a dataset query reads and is missing blocks (`QUERY_TABLE_NOT_FOUND`).
+
+Problems of steps 4, 7 and 8 answer 200 with `valid: false`, `counts: null` and `problems` on a dry run, and 422 `IMPORT_INVALID` with `details: { specVersion, problems, truncated }` otherwise. Nothing is stored then. Pointers go into the document as given.
+
+When the chosen database is not `null` and differs (without case) from the database a table dataset's `source` names, the `source` is rewritten to the chosen one. A `source` without a database gets none. A dataset query is never rewritten: when it names another database, the table lookup refuses it by name. `databasesChanged` lists what was moved.
+
+422 `IMPORT_SOURCE_UNMAPPED` has `details: { unmapped: [{ dataset, source }], names: [{ name, databases, datasets }], unnamed: [dataset] }`. `names` lists the source names of the document that have no connection, in document order. `source` is empty for a query dataset. No query text is returned.
+
+Response (200 for a dry run, 201 when the model was created):
+
+```json
+{
+  "dryRun": true, "valid": true,
+  "problems": [], "warnings": [], "fixedIssues": [],
+  "counts": { "dataset": 14, "field": 127, "relationship": 12, "metric": 12 },
+  "sources": { "status": "checked", "checked": 14, "missing": [], "unchecked": [] },
+  "modelSources": [{ "key": "adventure-works", "connectionId": "<uuid>", "connectionName": "Adventure Works", "dbType": "postgresql", "databaseName": "adventureworks" }],
+  "sourceMapping": [{ "dataset": "product", "sourceKey": "adventure-works" }],
+  "databasesChanged": [{ "from": "shop", "to": "shop_test", "datasets": 3 }],
+  "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
+  "specVersion": "0.1.1", "lossy": [],
+  "suggestedName": "Adventure Works",
+  "semanticModel": null
+}
+```
+
+The numbers and lists are examples. `counts` are numbers per kind, `null` while the document is not valid. `suggestedName` is the name inside the document. `semanticModel` is `{ id, name, modelVersion }` once created, else `null`.
+
+The model is created in one transaction with status `ready` and its element rows (`origin: imported`, `needs_review`, `not_checked`). Its description is the document's. Other errors: 409 `SEMANTIC_MODEL_NAME_TAKEN`; 413 body over 1 MiB; 503 `BULK_TIMEOUT` when the write takes too long, nothing created. Nothing runs on a warehouse, only listings, and no AI model is called. Audited `semantic_model.created_from_file` with `{ semanticModelId, format, specVersion, lossyMappings, perKind, connectionIds, warnings, sourcesMissing, sourceCheck, databasesChanged }` (ids, codes and counts; `databasesChanged` is a count); a dry run is not audited.
 
 #### POST /semantic-models/:id/import
 
@@ -4647,7 +4708,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | Most output tokens of one Data Agent model call, reasoning tokens included; 0 means none is set and the provider's maximum applies |
 | `semanticModel.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest time of one model call of a suggestion or a draft, never of a generation run; 0 means none. A request also ends after 50 seconds |
 | `semanticModel.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | The same limit for one model call of semantic model generation, suggestions, drafts and domain suggestions |
-| `dataAgent.research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a Deep research sub-question is investigated: in one pass, or with the agent searching again and probing before it submits one statement. Experimental |
+| `dataAgent.research.investigation.mode` | `tools` | `pipeline`, `tools` | How a Deep research sub-question is investigated: with the agent searching again and probing before it submits one statement (`tools`, the default since #970), or in one pass (`pipeline`) |
 | `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | 24 | 4 to 60 | Tool calls of one sub-question together (mode `tools`) |
 | `dataAgent.research.investigation.maxProbesPerSubQuestion` | 10 | 0 to 30 | Probes of one sub-question; each also counts toward `dataAgent.research.maxQueries` |
 | `dataAgent.research.investigation.probeRowCap` | 100 | 10 to 500 | Rows one probe returns to the model |
@@ -5806,7 +5867,7 @@ The common codes; routes with their own codes list them in their sections.
 A route that waits for a data source or a model has 50 seconds. After that it answers 504 `REQUEST_TIMED_OUT`, its statements and model calls are cancelled where the provider supports it, and **nothing was changed**. Try again, with less at once if you can.
 
 - **A write is never cut off unseen.** Once the route has started to save, it answers with the result of the write, not with this code.
-- **Routes:** connection tests, schema discovery and the catalog; the LLM provider test; on a semantic model, `PATCH`, reading or reviewing one element, `elements/bulk`, applying or dismissing a regenerated version, saving the generation context, starting a regeneration, `import`, `validate`, `drift`, `tables/available`, `elements/from-table`, adding, replacing, checking, rechecking and remapping an element, `columns`, the dataset query test and draft, and every AI suggestion or draft; verified queries (create, update, validate); answer reviews (`PUT`); and the business layer routes that write, search, suggest domains or read a slice.
+- **Routes:** connection tests, schema discovery and the catalog; the LLM provider test; on a semantic model, `PATCH`, reading or reviewing one element, `elements/bulk`, applying or dismissing a regenerated version, saving the generation context, starting a regeneration, `import` (into a model, or a new one from a file), `validate`, `drift`, `tables/available`, `elements/from-table`, adding, replacing, checking, rechecking and remapping an element, `columns`, the dataset query test and draft, and every AI suggestion or draft; verified queries (create, update, validate); answer reviews (`PUT`); and the business layer routes that write, search, suggest domains or read a slice.
 - The API reference (`/api/docs`) lists the 504 on each of them.
 - Work that takes longer (a build, a generation run, a check-up) answers at once and goes on in the background.
 

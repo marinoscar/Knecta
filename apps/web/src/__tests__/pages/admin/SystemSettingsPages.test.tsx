@@ -1,17 +1,16 @@
 // The administration pages that edit the system settings object (Agent
-// configuration, Interface, Feature flags, Advanced), which replaced the tabs
-// of SystemSettingsPage. Every behaviour the old page's tests asserted is
-// asserted here; its permission redirect is the settings route guard's job
+// configuration, Interface, Web search), which replaced the tabs of
+// SystemSettingsPage. Every behaviour the old page's tests asserted that still
+// exists is asserted here; its permission redirect is the settings route guard's job
 // (RequireSettingsCard.test.tsx, AppSettingsRoutes.test.tsx).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
 import AgentConfigPage from '../../../pages/admin/AgentConfigPage';
 import InterfaceSettingsPage from '../../../pages/admin/InterfaceSettingsPage';
-import FeatureFlagsPage from '../../../pages/admin/FeatureFlagsPage';
-import AdvancedSettingsPage from '../../../pages/admin/AdvancedSettingsPage';
+import WebSearchSettingsPage from '../../../pages/admin/WebSearchSettingsPage';
 import type { SystemSettings } from '../../../types';
 
 vi.mock('../../../hooks/useSystemSettings', () => ({
@@ -83,8 +82,7 @@ function mockPermissions(permissions: string[], isAdmin = true) {
 const PAGES = [
   { name: 'Agent configuration', Page: AgentConfigPage },
   { name: 'Interface', Page: InterfaceSettingsPage },
-  { name: 'Feature flags', Page: FeatureFlagsPage },
-  { name: 'Advanced (JSON)', Page: AdvancedSettingsPage },
+  { name: 'Web search', Page: WebSearchSettingsPage },
 ] as const;
 
 const renderPage = (Page: () => JSX.Element) => render(<Page />, { wrapperOptions: { user: mockAdminUser } });
@@ -188,31 +186,6 @@ describe('system settings pages', () => {
     });
   });
 
-  describe('Feature flags', () => {
-    it('shows the feature flags', () => {
-      renderPage(FeatureFlagsPage);
-      expect(screen.getByText('betaFeature')).toBeInTheDocument();
-      expect(screen.getByText('Web Search')).toBeInTheDocument();
-    });
-
-    it('saves the features key and confirms it', async () => {
-      const user = userEvent.setup();
-      const { updateSettings } = mockSettings();
-      renderPage(FeatureFlagsPage);
-      const webSearch = screen.getByText('Web Search').closest('li') as HTMLElement;
-      await user.click(within(webSearch).getByRole('checkbox'));
-      await user.click(screen.getByRole('button', { name: /save/i }));
-      expect(updateSettings).toHaveBeenCalledWith({ features: { betaFeature: true, webSearchEnabled: true } });
-      expect(await screen.findByText('Settings saved')).toBeInTheDocument();
-    });
-
-    it('disables adding a flag for a read-only viewer', () => {
-      mockPermissions(['system_settings:read'], false);
-      renderPage(FeatureFlagsPage);
-      expect(screen.getByRole('button', { name: 'Add Flag' })).toBeDisabled();
-    });
-  });
-
   describe('Agent configuration', () => {
     it('renders both agents, each under its own title', () => {
       renderPage(AgentConfigPage);
@@ -250,29 +223,80 @@ describe('system settings pages', () => {
     });
   });
 
-  describe('Advanced (JSON)', () => {
-    it('shows the editable settings as JSON', () => {
-      renderPage(AdvancedSettingsPage);
-      expect(screen.getByText('Advanced JSON Editor')).toBeInTheDocument();
-      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toContain('"allowUserThemeOverride": true');
+  describe('Web search', () => {
+    const webSearchSwitch = () => screen.getByRole('switch', { name: 'Allow web search' });
+    const saveButton = () => screen.getByRole('button', { name: 'Save Changes' });
+    const withFeatures = (features: Record<string, boolean>) => ({ ...baseSettings, features }) as SystemSettings;
+
+    it('titles the section', () => {
+      renderPage(WebSearchSettingsPage);
+      expect(screen.getByRole('heading', { level: 2, name: 'Web search in the Data Agent' })).toBeInTheDocument();
     });
 
-    it('saves edited JSON through updateSettings', async () => {
+    it.each([true, false])('reflects the stored value %s', (webSearchEnabled) => {
+      mockSettings({ settings: withFeatures({ webSearchEnabled }) });
+      renderPage(WebSearchSettingsPage);
+      expect((webSearchSwitch() as HTMLInputElement).checked).toBe(webSearchEnabled);
+    });
+
+    it('shows off when the key is missing', () => {
+      mockSettings({ settings: withFeatures({}) });
+      renderPage(WebSearchSettingsPage);
+      expect(webSearchSwitch()).not.toBeChecked();
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it('disables saving while nothing changed', async () => {
       const user = userEvent.setup();
-      const { updateSettings } = mockSettings();
-      renderPage(AdvancedSettingsPage);
-      const editor = screen.getByRole('textbox');
-      await user.clear(editor);
-      await user.click(editor);
-      await user.paste('{"ui":{"allowUserThemeOverride":false},"features":{}}');
-      await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-      expect(updateSettings).toHaveBeenCalledWith({ ui: { allowUserThemeOverride: false }, features: {} });
+      renderPage(WebSearchSettingsPage);
+      expect(saveButton()).toBeDisabled();
+      await user.click(webSearchSwitch());
+      expect(saveButton()).toBeEnabled();
+      await user.click(webSearchSwitch());
+      expect(saveButton()).toBeDisabled();
     });
 
-    it('disables the editor for a read-only viewer', () => {
+    it('saves only webSearchEnabled, whatever other feature keys are stored, and confirms it', async () => {
+      const user = userEvent.setup();
+      const { updateSettings, replaceSettings } = mockSettings();
+      renderPage(WebSearchSettingsPage);
+      await user.click(webSearchSwitch());
+      await user.click(saveButton());
+      expect(vi.mocked(updateSettings).mock.calls).toStrictEqual([[{ features: { webSearchEnabled: true } }]]);
+      expect(replaceSettings).not.toHaveBeenCalled();
+      expect(await screen.findByText('Settings saved')).toBeInTheDocument();
+    });
+
+    it('saves false when switched off', async () => {
+      const user = userEvent.setup();
+      const { updateSettings } = mockSettings({ settings: withFeatures({ betaFeature: true, webSearchEnabled: true }) });
+      renderPage(WebSearchSettingsPage);
+      await user.click(webSearchSwitch());
+      await user.click(saveButton());
+      expect(vi.mocked(updateSettings).mock.calls).toStrictEqual([[{ features: { webSearchEnabled: false } }]]);
+    });
+
+    it('shows the error when the save fails', async () => {
+      const user = userEvent.setup();
+      mockSettings({ updateSettings: vi.fn().mockRejectedValue(new Error('Save failed')) });
+      renderPage(WebSearchSettingsPage);
+      await user.click(webSearchSwitch());
+      await user.click(saveButton());
+      expect(await screen.findByText('Save failed')).toBeInTheDocument();
+      expect(screen.queryByText('Settings saved')).toBeNull();
+    });
+
+    it('disables the controls while saving', () => {
+      mockSettings({ isSaving: true });
+      renderPage(WebSearchSettingsPage);
+      expect(webSearchSwitch()).toBeDisabled();
+    });
+
+    it('disables the controls for a read-only viewer', () => {
       mockPermissions(['system_settings:read'], false);
-      renderPage(AdvancedSettingsPage);
-      expect(screen.getByRole('textbox')).toBeDisabled();
+      renderPage(WebSearchSettingsPage);
+      expect(webSearchSwitch()).toBeDisabled();
+      expect(saveButton()).toBeDisabled();
     });
   });
 });

@@ -799,13 +799,12 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Ontology Doctor | When check-ups of the ontologies run, and their limits. | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | Value index | Let the Data Agent match filter terms to the values columns store. | `ManageSearchOutlined` | `/admin/settings/value-index` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | Deep research | Set the limits of a researched report with evidence. | `TravelExploreOutlined` | `/admin/settings/deep-research` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Web search | Let the Data Agent search the web for outside context. | `PublicOutlined` | `/admin/settings/web-search` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Answers | See what people asked, check the answers and save the good ones as verified queries. | `QuestionAnswerOutlined` | `/admin/settings/answers` | `data_agent:diagnostics` (the Settings tab also `system_settings:read`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
-| Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
-| Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
 Why LLM providers needs admin **and** `llm_providers:read`: every role can read the enabled providers (the chat's model picker), so the admin page also needs the admin role, as its edits need `llm_providers:write`. Why Users needs `adminOnly` too: keep the card list and the API in agreement (`GET /api/users` enforces `users:read`).
@@ -861,7 +860,7 @@ Frames that wrap it (all in `pages/`):
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
 | `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
-| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Interface | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig }` |
 
 A card page is tiny:
 
@@ -978,6 +977,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/ontology-doctor` | `OntologyDoctorSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/value-index` | `ValueIndexSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/deep-research` | `DeepResearchSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/web-search` | `WebSearchSettingsPage` | `RequireSettingsCard` | the "Allow web search" switch |
 | `/admin/settings/ai-clients` | `AiClientsPage` | `RequireSettingsCard` | Access switches, OAuth clients, Connect a client |
 | `/admin/settings/benchmarks` | `BenchmarksPage` | `RequireSettingsCard` | Component checks, answer benchmarks, suites; polls every 5 s while work is live |
 | `/admin/settings/benchmarks/suites/:key` | `BenchmarkSuitePage` | `RequireSettingsCard` (Benchmarks card) | Suite layers, changes from factory, benchmarks on the suite, Restore factory settings |
@@ -990,12 +990,12 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/ontologies/:id/answers/:messageId` | `OntologyAnswerPage` | none on the route; the page needs `ontologies:write` | The same page from the ontology's Review tab (§9.7l); not an admin page |
 | `/admin/settings/diagnostics` | redirect | | Old address: goes to `/admin/settings/answers` and keeps the query string |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
-| `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
-| `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
 | `/admin/users` | redirect → `/admin/settings/users` | | old address (`replace`) |
+| `/admin/settings/feature-flags` | redirect → `/admin/settings/web-search` | | removed card (`replace`) |
+| `/admin/settings/advanced` | redirect → `/admin/settings` | | removed card (`replace`) |
 | `/settings#theme` | redirect → `/settings/appearance` | | old tab anchor, handled in `UserSettingsHubPage` |
 | `/settings#profile` | redirect → `/settings/profile` | | old tab anchor |
 | `*` | redirect → `/` | | fallback |
@@ -1146,7 +1146,7 @@ Never colour a status any other way. A new backend status is added to the table 
 
 ### 8.5 `EmptyState`
 
-`{ Icon?: ElementType; title: string; body?: ReactNode; action?: PageAction }`. Centred, `role="status"`, 48 px icon at 70% opacity, title as `h6`-sized text, optional contained button (min height 44 on phone).
+`{ Icon?: ElementType; title: string; body?: ReactNode; action?: PageAction; secondary?: PageAction }`. Centred, `role="status"`, 48 px icon at 70% opacity, title as `h6`-sized text, optional contained button (min height 44 on phone). `secondary` is another way to the same end: an outlined button beside the main one (on Semantic Models, **From a file** beside **New semantic model**). The two wrap on a narrow screen.
 
 - Two kinds per list: **nothing yet** (with the create action) and **no matches** (with "Clear filters").
 - Show it only after the first load finishes, so an empty list never flashes.
@@ -1261,6 +1261,7 @@ A new thing with a long form, such as a connection, has its own page (`/connecti
 </tr>
 <tr>
 <td align="center"><b>Semantic models, dark</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="Semantic models, dark"></td>
+<td align="center"><b>Empty list, two ways to start, dark</b><br><img src="ux/screenshots/web-semantic-models-empty-desktop-dark.png" width="420" alt="Empty Semantic Models list with New semantic model and From a file, dark"></td>
 </tr>
 <tr>
 <td align="center"><b>Ontologies, desktop</b><br><img src="ux/screenshots/web-ontologies-desktop-dark.png" width="420" alt="Ontologies, desktop"></td>
@@ -2846,7 +2847,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

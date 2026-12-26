@@ -1,0 +1,313 @@
+# AI usage and token budgets
+
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Nothing described here is built yet. Today token counts exist only inside the traces of an answer or a generation run ([`DATA_AGENT.md`](DATA_AGENT.md), [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md)), with no person attached.
+
+The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
+
+## What it is for
+
+- **See** how many tokens the AI models used: by person, by feature, by model and by token type.
+- **Limit** the tokens one person may use in a day.
+- **Download** the figures as CSV or JSON.
+- **Choose** how long the figures are kept.
+
+**No cap is the default.** A new Knecta has no default cap and no person has a cap, so nobody is limited. A person is limited only after an administrator sets a cap for them or a default cap for everyone. Administrators are capped like anyone else.
+
+The feature counts tokens only. No screen, file or route of this feature shows cost in money.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| Model call | One request to a chat model or to an embedding model |
+| Usage row | One row of `ai_usage_events`: one model call, with its token counts and no content |
+| Token type | Input, cached input, output, reasoning or embeddings. The five never overlap; their sum is the total |
+| Feature | The part of Knecta that made the call (see [Features](#features)) |
+| Daily cap | The most tokens a person may use in one UTC day. Empty means no limit |
+| Default cap | The cap of everyone who has no cap of their own. Empty means no limit |
+| Effective cap | The person's own cap; if empty, the default cap; if that is empty too, no limit |
+
+## Who can do what
+
+| Who | Can |
+|---|---|
+| Anyone signed in | See their own usage and their own cap: Settings → AI usage, `GET /api/ai-usage/me` |
+| Admin, with `ai_usage:read` (new) | See everyone's usage and download it: Administration → AI usage |
+| Admin, with `users:write` | Set one person's daily cap, on Administration → Users |
+| Admin, with `system_settings:write` | Set the default cap, the warning level and the retention, on Administration → Token budgets (`system_settings:read` to see them) |
+
+- `ai_usage:read` is given to the Admin role only.
+- A personal access token works on the read and export routes, as it does on the benchmark export.
+- No MCP tool reads usage, exports it or changes a cap.
+
+## The screens
+
+Where a mock and an issue differ, the issue wins. The mocks mark the two new cards with a "New" chip and show a "Mock · sample data" chip; the product shows neither. The features and models in the mocks are examples: the real lists are in [Features](#features) and come from the usage rows.
+
+### Administration → AI usage
+
+A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`, shown with `ai_usage:read`.
+
+![Administration, AI usage: filters and Export, totals, the five token types, tokens per day, and the breakdowns by feature, by model and by person](../ux/mocks/ai-usage/01-ai-usage-dark.png)
+
+- **Filters:** From and To (UTC days, the last 30 days at first), Person, Feature, Model. They are kept in the address.
+- **Tiles:** Total tokens (with the change against the period of the same length before); Model calls (with tokens per call); Active people (of all people with an account); At their cap today (with how many more are past the warning level).
+- **Token types:** one tile each for Input, Cached input, Output, Reasoning and Embeddings, with its share of all tokens.
+- **Tokens per day:** stacked bars, one colour per token type, with "Tokens per day as a table" under it.
+- **By feature** and **By model:** one bar per row, largest first. Benchmarks is marked "not counted toward caps".
+- **By person:** calls, the five token types, the total, and today's use against the person's cap ("No limit" without one). A chip says "Near cap" or "Cap reached". A name opens that person's page.
+- An empty period shows "No AI usage in this period".
+
+### The Export menu
+
+![AI usage with the Export menu open: three levels of detail, CSV or JSON, and an example of the file](../ux/mocks/ai-usage/02-ai-usage-export-dark.png)
+
+- **Contents:** Daily totals per person; Daily totals with feature and model; Every model call.
+- **Download as:** CSV or JSON.
+- The file follows the filters. It holds token counts only: no prompt, no answer, no question.
+- Every export is written to the audit log. At most 20 exports per person per minute.
+- When the period is longer than the usage kept, the page says from which day the file starts.
+
+### AI usage of one person
+
+At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
+
+![AI usage of one person: today against the cap, tokens per day with the cap line, by feature and by model](../ux/mocks/ai-usage/03-ai-usage-person-dark.png)
+
+- Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model.
+- **Set daily cap** opens the same dialog as the Users page (needs `users:write`).
+
+### Administration → Users: the daily cap
+
+![Users with the Daily token cap column, and the dialog that sets one person's cap](../ux/mocks/ai-usage/04-users-daily-cap-dark.png)
+
+- A new column **Daily token cap**: the number, or "No limit".
+- A new row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
+- The dialog says how much the person used today and when the count starts again.
+- Invitations (rows that are not users yet) have no cap action.
+
+### Administration → Token budgets
+
+A second new card in the **AI** group, at `/admin/settings/token-budgets`, shown with `system_settings:read`.
+
+![Token budgets: the default daily cap, empty so there is no limit, the warning level and the retention](../ux/mocks/ai-usage/05-token-budgets-dark.png)
+
+| Field | Setting | Default | Allowed |
+|---|---|---|---|
+| Default daily cap (tokens) | `aiUsage.defaultDailyTokenCap` | empty (no limit) | empty, or 1,000 to 2,000,000,000 |
+| Warn people at (% of the cap) | `aiUsage.warnAtPercent` | 80 | 50 to 95 |
+| Keep usage for (days) | `aiUsage.retentionDays` | 365 | 0 (keep everything), or 7 to 3650 |
+
+### Settings → AI usage
+
+A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Everyone has it.
+
+![Settings, AI usage: today's use against the person's cap, the last 30 days and where the tokens went](../ux/mocks/ai-usage/06-my-ai-usage-dark.png)
+
+- Without a cap the page says "No daily limit" and shows no meter.
+- A person sees only their own figures, and nobody else's.
+
+### Reaching the cap
+
+![What a capped person sees: a warning in the chat, the refusal in the chat, a stopped background job, and the command line and API answer](../ux/mocks/ai-usage/07-reaching-the-cap-dark.png)
+
+| Where | What happens |
+|---|---|
+| Chat and Home, past the warning level | A notice above the question box, once a day, that can be closed. Work goes on |
+| Chat and Home, at the cap | The answer under way finishes. The question box is switched off, with the time the count starts again |
+| Work in the background | The job stops at its next model call, with the reason `TOKEN_BUDGET_EXCEEDED`. It keeps what that kind of job already keeps when it stops. The person starts it again with the job's own retry action. It does not continue by itself |
+| Starting a new job at the cap | Refused before it starts |
+| CLI, API | HTTP 429 with the code `TOKEN_BUDGET_EXCEEDED` |
+| AI clients (MCP) | The tool answers with the error `budget_exceeded` and the time the count starts again |
+
+A person without a cap sees none of this.
+
+## How usage is counted
+
+### One row per model call
+
+Every chat model call and every embedding call writes one usage row when it ends. The row is written where the model is built, so no feature can forget it:
+
+- Chat models: `LlmService` attaches a recorder to every model it returns (`apps/api/src/llm/llm.service.ts`).
+- Embeddings: `EmbeddingService.getProvider` returns a provider that records each call (`apps/api/src/embedding/embedding.service.ts`).
+
+A row holds: the time, the UTC day, the person (or none), the feature, the kind (`chat` or `embedding`), the provider, the model, the five token counts, the total, whether the row counts toward a cap, whether the counts were estimated, and the type and id of the thing it worked on (an answer, a run, a job). It never holds a prompt, an answer, a question, SQL or a data value.
+
+### Token types
+
+The counts are the ones the provider reports, split so that no token is counted twice:
+
+| Token type | Taken from |
+|---|---|
+| Cached input | `usage_metadata.input_token_details.cache_read` (0 when not reported) |
+| Input | `usage_metadata.input_tokens` minus cached input. Tokens written to a cache count as input |
+| Reasoning | `usage_metadata.output_token_details.reasoning` (0 when not reported) |
+| Output | `usage_metadata.output_tokens` minus reasoning |
+| Embeddings | The tokens of an embedding call |
+| Total | The sum of the five |
+
+- When a provider reports no usage for a call (an aborted stream, for example), the row is estimated at 1 token per 4 characters and marked `estimated`.
+- An embedding call uses the provider's own count when the response carries one, and the same estimate otherwise.
+- Every attempt that reached the provider is a row, retries included.
+
+### Who a call belongs to
+
+- A call made inside a request belongs to the signed-in person.
+- A call made by work in the background belongs to the person who started the work.
+- A call made for an AI client (MCP) belongs to the person the client acts for.
+- A call nobody started (none exists today) has no person and the feature `unattributed`. It is counted in the totals and toward no cap.
+
+### Features
+
+| Code | Shown as | What it covers |
+|---|---|---|
+| `data_agent` | Data Agent | Answers in a chat, from Home and through MCP, with their grounding search |
+| `deep_research` | Deep research | Deep research answers |
+| `semantic_model_generation` | Semantic model generation | Generation runs |
+| `semantic_model_suggestions` | Synonyms and descriptions | Suggestions for one element and the bulk job |
+| `semantic_model_drafts` | Dataset and query drafts | Drafts of a dataset and of a dataset query |
+| `domain_suggestions` | Domain suggestions | Domain suggestions for a semantic model and for an ontology |
+| `ontology_build` | Ontology build | Embeddings of an ontology build and of the business concepts |
+| `business_search` | Business search | The search over business concepts |
+| `verified_queries` | Verified queries | The embedding of a verified query |
+| `provider_test` | Provider test | "Test" on an LLM provider |
+| `benchmarks` | Benchmarks | Everything a benchmark runs. Never counted toward a cap |
+| `unattributed` | Other | A call with no known feature |
+
+A new feature that calls a model adds its code here.
+
+## Daily caps
+
+- **Unit:** tokens. Every token type counts: input, cached input, output, reasoning and embeddings.
+- **Day:** a UTC day. The count starts again at 12:00 AM UTC.
+- **Effective cap:** the person's own cap; without one, the default cap; without that, no limit.
+- **Check, interactive work:** once, when the work starts: an answer, a Deep research answer, a suggestion, a draft, a provider test. Work that started always finishes, so a person can pass their cap by the size of one answer.
+- **Check, work in the background:** when the job starts, and again before each of its model calls. A model call is never cut off halfway.
+- **A refused call uses no tokens** and writes no usage row.
+- **Benchmarks** are never refused and never counted. They keep their own spend limit (`budgetUsd`, [`BENCHMARKS.md`](BENCHMARKS.md)).
+- **Administrators** have no exemption.
+- A change to a cap takes effect at the next model call.
+- Retention never changes today's count.
+
+The refusal:
+
+```json
+{
+  "statusCode": 429,
+  "code": "TOKEN_BUDGET_EXCEEDED",
+  "message": "You reached today's AI budget. You can try again at 12:00 AM UTC.",
+  "details": { "limit": 2000000, "used": 2000000, "resetsAt": "2026-12-26T00:00:00.000Z" }
+}
+```
+
+## Data
+
+### `ai_usage_events` (new)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | Primary key |
+| `occurred_at` | timestamptz | When the call ended |
+| `usage_date` | date | The UTC day of `occurred_at` |
+| `user_id` | uuid, null | The person; set to null when the person is deleted |
+| `feature` | varchar(40) | A code of [Features](#features) |
+| `kind` | varchar(10) | `chat` or `embedding` |
+| `provider` | varchar(30) | |
+| `model` | varchar(100) | |
+| `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `embedding_tokens` | integer, default 0 | Never negative |
+| `total_tokens` | integer | The sum of the five |
+| `counts_toward_cap` | boolean | False for benchmarks and for rows without a person |
+| `estimated` | boolean | True when the provider reported no usage |
+| `source_type` | varchar(40), null | For example `data_chat_message`, `semantic_model_run`, `benchmark` |
+| `source_id` | uuid, null | Not a foreign key: the row outlives what it points to |
+
+Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only added, and deleted by the retention job.
+
+### `users.daily_token_cap` (new)
+
+Integer, null. Null means the person has no cap of their own.
+
+## API
+
+All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-MM-DD`), both included, at most 366 days apart; left out, they are the last 30 days.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /api/ai-usage/summary?from&to&userId&feature&model` | `ai_usage:read` | Totals, the previous period's total, calls, active people, people with an account, the five token types, per day, per feature, per model, and how many people are at their cap or past the warning today |
+| `GET /api/ai-usage/users?from&to&feature&model&page&pageSize` | `ai_usage:read` | A page of people: calls, token types, total, today's use, the effective cap and its state |
+| `GET /api/ai-usage/export?from&to&userId&feature&model&detail&format` | `ai_usage:read` | A file. `detail`: `daily`, `daily_feature_model` or `calls`. `format`: `csv` or `json` |
+| `GET /api/ai-usage/me?from&to` | signed in | The caller's own summary and budget |
+| `GET /api/ai-usage/users/:userId/budget` | `ai_usage:read` | One person's budget, in the same shape as `me/budget` |
+| `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
+| `PATCH /api/users/:id` | `users:write` | Existing route; it gains `dailyTokenCap` (a whole number from 1,000 to 2,000,000,000, or null) |
+
+The three settings are read and saved through the existing system settings routes (`aiUsage` group, [`SETTINGS.md`](SETTINGS.md)).
+
+### The export file
+
+| `detail` | One row per | Columns |
+|---|---|---|
+| `daily` | Person and day | `date`, `user_email`, `calls`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `embedding_tokens`, `total_tokens` |
+| `daily_feature_model` | Person, day, feature, provider and model | The same, with `feature`, `provider` and `model` after `user_email` |
+| `calls` | Model call | `occurred_at`, `user_email`, `feature`, `kind`, `provider`, `model`, the five token columns, `total_tokens`, `counts_toward_cap`, `estimated` |
+
+- A deleted person's rows have an empty `user_email`.
+- `calls` holds at most 100,000 rows, newest first. The headers `X-AI-Usage-Count`, `X-AI-Usage-Total` and `X-AI-Usage-Truncated` say when it was cut.
+- JSON holds the same fields in camelCase, with `from`, `to`, `detail` and `generatedAt` at the top.
+- CSV cells are written as the benchmark export writes them, so a cell cannot be read as a formula.
+
+## Command line
+
+| Command | Does |
+|---|---|
+| `app ai-usage me` | The caller's use today, cap and last 30 days |
+| `app ai-usage summary [--from --to --user --feature --model]` | The administrator's totals |
+| `app ai-usage export [--detail --format --out] [filters]` | Saves the export file |
+
+Any command that calls a model prints the refusal as a sentence, with the time the count starts again.
+
+## Retention
+
+A job runs every night. It deletes usage rows older than `aiUsage.retentionDays` days, in batches, and writes how many it deleted to the audit log (`ai_usage.purged`). With 0 it deletes nothing. It never deletes a row of the current UTC day.
+
+## Audit and privacy
+
+| Event | When | Meta |
+|---|---|---|
+| `ai_usage.exported` | An export | Detail, format, filters, row count |
+| `user:update` (existing) | A person's cap changes | The new value |
+| `system_settings:patch` (existing) | A setting changes | As today |
+| `ai_usage.purged` | The nightly job deleted rows | The cutoff day and the count |
+
+- A usage row, a log line and an audit row never hold a prompt, an answer, a question, SQL or a data value.
+- A person's usage is shown to that person and to people with `ai_usage:read` only.
+- Usage rows are kept apart from traces: deleting an answer, a run or its traces does not delete usage.
+
+## Out of scope
+
+- Cost in money, on any screen, in any file or route of this feature.
+- Caps per role, per team, per feature or per model; weekly or monthly caps.
+- A cap in a person's own time zone.
+- A person with "no limit" while a default cap is set. The way to give one person more is a larger cap of their own.
+- Continuing a stopped job automatically after the count starts again.
+- Email or push notices about caps.
+- Filling in usage from the time before this feature.
+- Changing how benchmarks limit their spend.
+
+## Decisions
+
+| Decision | Reason | Decided by |
+|---|---|---|
+| The cap is in tokens, never in money | Prices change often and are hard to follow | Owner, 2026-12-25 |
+| No cap is the default: a person is unlimited until a cap is set | Owner's choice | Owner, 2026-12-25 |
+| Administrators are capped like anyone else | Owner's choice | Owner, 2026-12-25 |
+| Usage has a retention setting (365 days at first, 0 keeps everything) | Owner asked for a setting; the values follow the trace retention settings | Owner, 2026-12-25; values proposed in the design |
+| Administrators can download the figures | Owner's request | Owner, 2026-12-25 |
+| A usage table of its own, not the traces | Traces have no person, hold prompts, miss cached, reasoning and embedding tokens, and are deleted with their answer or run | Design |
+| An optional default cap for everyone, empty at first | One step to cap everyone; changes nothing until set | Design, shown in the approved mock |
+| The cap is set on the Users page | People are managed there | Design, shown in the approved mock |
+| The warning level is a setting (80) | Knecta's settings pages show limits with their ranges | Design, shown in the approved mock |
+| Every token type counts toward the cap, cached input in full | One number to explain. **Not yet confirmed by the owner** | Design |
+| The count starts again at 12:00 AM UTC | One clock for everyone, no time zone setting. **Not yet confirmed by the owner** | Design |
+| A stopped job is retried by the person | No job continues by itself today. **Not yet confirmed by the owner** | Design |
+| Benchmarks are counted in the statistics and never toward a cap | They are administrator work with their own limit | Design |

@@ -25,6 +25,8 @@ const isDescribed = (schema: any) =>
 const SETS_STATUS_ITSELF: Record<string, string> = {
   OAuthController_token: '200',
   OAuthController_revoke: '200',
+  // 200 for a dry run, 201 when the model was created
+  SemanticModelsController_createFromFile: '200,201',
 };
 
 /** Every returned field that is a credential. Each exists to hand one over, once or for the session. */

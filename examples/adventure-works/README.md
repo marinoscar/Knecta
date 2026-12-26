@@ -9,7 +9,7 @@ Load Microsoft's Adventure Works sample into PostgreSQL, give Knecta a reviewed 
 - **40 verified questions** (`verified-queries.yaml`): 31 name no date, 9 name a fixed year or quarter.
 - **A benchmark:** an ontology with verified questions is a benchmark suite.
 
-Loading the data and connecting it need no LLM key. Generating the model (step 3), adding the questions (step 5) and running the benchmark (step 6) do.
+Loading the data, connecting it and getting the model in (steps 1 to 3) need no LLM key. Adding the questions (step 5) and running the benchmark (step 6) do.
 
 ## What you need
 
@@ -18,7 +18,7 @@ Loading the data and connecting it need no LLM key. Generating the model (step 3
 - A running Knecta with:
   - an LLM provider (**Administration > LLM providers**);
   - `OPENAI_API_KEY` set in the API's environment. Knecta makes its embeddings with OpenAI, and a verified question cannot be saved without them.
-- An **Admin** account. Only Admin can run benchmarks by default (`benchmarks:run`). The other steps need `connections:write` and `connections:test`, `semantic_models:generate` and `semantic_models:write`, `ontologies:read` and `ontologies:write`.
+- An **Admin** account. Only Admin can run benchmarks by default (`benchmarks:run`). The other steps need `connections:write` and `connections:test`, `connections:read`, `semantic_models:write`, `ontologies:read` and `ontologies:write`.
 
 Run all commands from this folder:
 
@@ -30,7 +30,7 @@ Add your usual `-h`, `-p` and `-U` options to `createdb` and `psql` if the serve
 
 ## 1. Load the data
 
-The database name must be `adventureworks`: the semantic model names it.
+The database name must be `adventureworks`: the semantic model names it, also inside the query of the quota dataset.
 
 ```bash
 createdb adventureworks
@@ -67,18 +67,19 @@ In Knecta, open **Connections > New connection**:
 
 Select **Test connection**, then **Save**.
 
-With the name `Adventure Works`, the source key in the model matches and the import needs no mapping. With another name, the import asks you which connection the query dataset belongs to.
+With the name `Adventure Works` and the database `adventureworks`, step 3 can preselect your connection. With another name, you choose it there.
 
 ## 3. Get the model in
 
-An import needs a model that exists, so generate a small one first and replace it. This is a workaround until [#958](https://github.com/marinoscar/knecta/issues/958). It spends a few tokens.
+This needs no LLM key and spends no tokens. Your user needs `semantic_models:write` and `connections:read`.
 
-1. **Semantic models > New semantic model**.
-2. Choose one table: connection `Adventure Works`, database `adventureworks`, schema `main`, table `productcategory`. Select **Next: name and context**.
-3. In **Model name**, enter `Adventure Works`. Select **Next: generate**, then **Start Agent**.
-4. When it ends, open the model and select **Import**.
-5. Choose `semantic-model.yaml`, set **Mode** to **Replace**, and select **Dry run**. Nothing is saved yet. Expect 13 datasets added and 1 changed.
-6. Select **Apply import**.
+1. Open **Semantic models** and select **From a file**.
+2. Choose `semantic-model.yaml`. The name is filled in as `Adventure Works`.
+3. Select **Dry run**. The first time, the dialog asks **Which connection is each source?** The file has two names, `adventureworks` and `adventure-works`. Both are the connection `Adventure Works` and the database `adventureworks`. Check what is preselected.
+4. Select **Dry run** again. Nothing is saved yet. Expect 14 datasets, 12 relationships and 12 metrics.
+5. Select **Create model**.
+
+The database must be named `adventureworks`: the query of the quota dataset names it, and a query is never rewritten.
 
 Imported elements show as **Needs review**. They are part of the model and the ontology uses them, so accepting them is optional. To accept them:
 

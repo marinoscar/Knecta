@@ -27,13 +27,14 @@ vi.mock('react-router-dom', async () => {
 });
 
 // Mock usePermissions to control permissions. `connections:read` is on in the tests that name connections.
-const access = vi.hoisted(() => ({ connections: false, ontologies: false }));
+const access = vi.hoisted(() => ({ connections: false, ontologies: false, write: false }));
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     hasPermission: (perm: string) => {
       // Give all permissions by default
       if (perm === 'connections:read') return access.connections;
       if (perm === 'ontologies:read') return access.ontologies;
+      if (perm === 'semantic_models:write') return access.write;
       return ['semantic_models:read', 'semantic_models:generate', 'semantic_models:delete'].includes(perm);
     },
     isAdmin: true,
@@ -99,6 +100,62 @@ describe('SemanticModelsPage', () => {
     it('shows a loading skeleton initially', () => {
       render(<SemanticModelsPage />);
       expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
+    });
+  });
+
+  describe('From a file (#958)', () => {
+    afterEach(() => {
+      access.connections = false;
+      access.write = false;
+    });
+
+    it.each([
+      ['semantic_models:write', { connections: true, write: false }],
+      ['connections:read', { connections: false, write: true }],
+    ])('is hidden without %s', async (_, permissions) => {
+      Object.assign(access, permissions);
+      render(<SemanticModelsPage />);
+      await screen.findByText('Test Model');
+      expect(screen.queryByRole('button', { name: 'From a file' })).not.toBeInTheDocument();
+    });
+
+    it('opens the dialog, and goes to the model it created', async () => {
+      Object.assign(access, { connections: true, write: true });
+      const answer = {
+        dryRun: true, valid: true, problems: [], warnings: [], fixedIssues: [], counts: { dataset: 1, field: 0, relationship: 0, metric: 0 },
+        sources: { status: 'checked', checked: 1, missing: [], unchecked: [] }, modelSources: [], sourceMapping: [], databasesChanged: [], specVersion: '0.1.1', lossy: [], suggestedName: 'Ventas', semanticModel: null,
+      };
+      server.use(
+        http.get('*/api/catalog/connections', () => HttpResponse.json({ data: [] })),
+        http.post('*/api/semantic-models/import', async ({ request }) => {
+          const { dryRun } = (await request.json()) as { dryRun: boolean };
+          return HttpResponse.json({ data: dryRun ? answer : { ...answer, dryRun: false, semanticModel: { id: 'm-9', name: 'Ventas', modelVersion: 1 } } });
+        }),
+      );
+      const user = userEvent.setup();
+      render(<SemanticModelsPage />);
+      await user.click(screen.getByRole('button', { name: 'From a file' }));
+      const dialog = screen.getByRole('dialog', { name: 'New semantic model from a file' });
+      await user.click(within(dialog).getByRole('button', { name: 'Paste text' }));
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Ossie document text' }), { target: { value: 'semantic_model: [{ name: Ventas }]' } });
+      await user.click(within(dialog).getByRole('button', { name: 'Dry run' }));
+      await within(dialog).findByTestId('new-model-preview');
+      await user.click(within(dialog).getByRole('button', { name: 'Create model' }));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/m-9'));
+    });
+
+    it('is in the empty state too, and in the More menu on a phone', async () => {
+      Object.assign(access, { connections: true, write: true });
+      server.use(http.get('*/api/semantic-models', () => HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 20, totalPages: 0 } })));
+      const restore = mockViewportWidth(390);
+      const user = userEvent.setup();
+      render(<SemanticModelsPage />);
+      // The header keeps its main action in sight; the other one is in its menu
+      expect(await screen.findByText('No semantic models found')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'From a file' })).toHaveLength(1);
+      await user.click(screen.getByRole('button', { name: 'More' }));
+      expect(screen.getByRole('menuitem', { name: 'From a file' })).toBeInTheDocument();
+      restore();
     });
   });
 

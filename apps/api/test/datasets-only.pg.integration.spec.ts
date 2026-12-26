@@ -182,8 +182,14 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
     return { service, sent };
   }
 
-  /** One whole answer: the model writes `first`, and `repaired` for every repair. */
-  async function run(mode: 'simple' | 'full' | 'research', first: string, repaired: string, guard = true) {
+  /**
+   * One whole answer: the model writes `first`, and `repaired` for every repair.
+   * `research` is Deep research in mode `pipeline`, `tools` in mode `tools`, the
+   * default (#970): there the model probes `first`, submits it, then submits
+   * `repaired`, and after that gives up.
+   */
+  async function run(mode: 'simple' | 'full' | 'research' | 'tools', first: string, repaired: string, guard = true) {
+    const deep = mode === 'research' || mode === 'tools';
     const { service: discovery, sent } = warehouse();
     const prompts: string[] = [];
     let generated = 0;
@@ -211,7 +217,18 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
         const repair = String(messages?.[0]?.content ?? '').startsWith('You are a SQL repair expert');
         return { content: repair ? repaired : 'North leads revenue.', ...usage() };
       },
-      bindTools: () => ({ invoke: async () => new AIMessage('ready') }),
+      // The scope stage gets no tool call; the investigation loop is scripted
+      bindTools: (tools: Array<{ name: string }>) => ({
+        invoke: async (messages: any) => {
+          if (!tools.some((t) => t.name === 'submit')) return new AIMessage('ready');
+          prompts.push(JSON.stringify(messages));
+          const turn = messages.filter((m: any) => m._getType() === 'tool').length;
+          const submit = (sql: string) => ({ name: 'submit', args: { sql, measures: [], assumptions: [] } });
+          const call = [{ name: 'probe_sql', args: { sql: first, purpose: 'Look' } }, submit(first), submit(repaired)][turn]
+            ?? { name: 'submit', args: { cannotAnswer: { reason: 'no_matching_data', missing: ['region'] }, measures: [], assumptions: [] } };
+          return new AIMessage({ content: '', tool_calls: [{ ...call, id: `call_${turn}`, type: 'tool_call' as const }], ...usage() });
+        },
+      }),
     };
     const prisma = mockDeep<PrismaClient>();
     prisma.dataChat.findFirst.mockResolvedValue({
@@ -221,7 +238,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
     prisma.dataChatMessage.findMany.mockResolvedValue([]);
     const models: Record<string, unknown> = {};
     const info: Record<string, unknown> = {};
-    for (const k of ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'researchScope', 'researchReflect', 'researchReport']) {
+    for (const k of ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart', 'researchScope', 'researchReflect', 'researchReport', 'research_investigate']) {
       models[k] = llm;
       info[k] = { model: 'm', reasoningEffort: 'low' };
     }
@@ -252,7 +269,14 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
         createPreference: async () => undefined,
         persistTraces: async () => undefined,
       } as any,
-      { getSettings: async () => ({ dataAgent: resolveDataAgentSettings({ guards: { datasetsOnly: { enabled: guard } } }) }) } as any,
+      {
+        getSettings: async () => ({
+          dataAgent: resolveDataAgentSettings({
+            guards: { datasetsOnly: { enabled: guard } },
+            research: { investigation: { mode: mode === 'tools' ? 'tools' : 'pipeline' } },
+          }),
+        }),
+      } as any,
       { loadLayer: async () => layer, getConcept: async () => ({}) } as any,
       {
         summary: async () => ({ concepts: 1, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: {}, notConnected: 0, calculated: 0 }),
@@ -263,7 +287,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
       { embedQuery: async () => ({ vector: null, degraded: 'no_embedding_provider' }), search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
     );
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'research' ? { mode: 'deep_research' } : {});
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), undefined, undefined, false, deep ? { mode: 'deep_research' } : {});
     return { sent, events, prompts, metadata: stored.at(-1)?.metadata, everything: JSON.stringify([events, stored, prompts]) };
   }
 
@@ -286,13 +310,19 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
     expect((await admin(sql, { user: LOGIN, password: LOGIN_PASSWORD })).length).toBeGreaterThan(0);
   });
 
-  describe.each(['simple', 'full', 'research'] as const)('%s', (mode) => {
+  describe.each(['simple', 'full', 'research', 'tools'] as const)('%s', (mode) => {
     it.each(FORMS)('nothing is sent and nothing is read: %s', async (_name, sql, relation) => {
       const r = await run(mode, sql, sql);
       expect(r.sent.filter((s) => s.includes(relation))).toEqual([]);
       expect(r.everything).not.toContain(SECRET);
       expect(r.metadata).toBeDefined();
       expect(logged.join('\n')).not.toContain('SELECT ');
+      // Not vacuous: the loop ran, and both its probe and its submit were refused
+      if (mode === 'tools') {
+        expect(r.metadata.research.subQuestions[0].investigation).toMatchObject({ mode: 'tools', probes: 1 });
+        expect(r.metadata.research.subQuestions[0].investigation.rejected.length).toBeGreaterThan(0);
+        expect(r.sent).toEqual([]);
+      }
     });
 
     it('the refusal names the table, is repaired once, and the answer says so', async () => {

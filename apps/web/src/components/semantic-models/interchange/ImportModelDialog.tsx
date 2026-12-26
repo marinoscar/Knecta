@@ -18,7 +18,7 @@
  * #768: the dry run of a 0.3 document says which version was read, that the
  * model is stored as 0.1.1, and what of the document will be left out.
  */
-import { useState, type ChangeEvent, type DragEvent } from 'react';
+import { useState } from 'react';
 import {
   Alert,
   AlertTitle,
@@ -39,34 +39,28 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { UploadFileOutlined as FileIcon } from '@mui/icons-material';
 import { ApiError } from '../../../services/api';
 import { STALE_VERSION_MESSAGE, isStaleVersion, type ElementKind } from '../../../services/semanticModelElements';
 import {
   ELEMENT_KINDS,
   elementLink,
   importSemanticModel,
-  sourceCheckSentence,
   type ImportMode,
   type ImportResult,
-  type InterchangeFormat,
   type LocatedProblem,
 } from '../../../services/semanticModelInterchange';
-import { lineOfPointer } from '../../ontologies/business/yamlPointer';
 import type { SemanticModelSource } from '../../../types';
 import { severalSources } from '../modelSources';
+import { DocumentFormat, DocumentInput, MAX_IMPORT_CHARS, useImportDocument } from './DocumentInput';
+import { DatasetsPerConnection, FixedIssues, ImportProblems, ImportWarnings, lineInDocument, plural, SourceCheckAlert } from './ImportResultParts';
 import { ImportSourceStep } from './ImportSourceStep';
-import { datasetsPerSource, mergeSources, sourceCheckLines, unmappedSources, type UnmappedSources } from './importSources';
+import { datasetsPerSource, mergeSources, unmappedSources, type UnmappedSources } from './importSources';
 import { KeyList } from './KeyList';
 import { Ossie03Notice } from './Ossie03Notice';
-import { ProblemList } from './ProblemList';
 
 export interface ImportModelDialogProps {
   open: boolean;
@@ -82,32 +76,12 @@ export interface ImportModelDialogProps {
   onReload: () => void;
 }
 
-/** The API reads at most 1,000,000 characters (and a 1 MiB body). */
-export const MAX_IMPORT_CHARS = 1_000_000;
-
 const KIND_LABEL: Record<ElementKind, string> = {
   dataset: 'Datasets',
   field: 'Fields',
   relationship: 'Relationships',
   metric: 'Metrics',
 };
-
-function readText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error(`Could not read ${file.name}`));
-    reader.readAsText(file);
-  });
-}
-
-function formatOf(fileName: string): InterchangeFormat {
-  return /\.json$/i.test(fileName) ? 'json' : 'yaml';
-}
-
-function plural(n: number, word: string): string {
-  return `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
-}
 
 function DiffTitle({ word, n }: { word: string; n: number }) {
   return (
@@ -161,22 +135,15 @@ function DiffSummary({ result }: { result: ImportResult }) {
 export function ImportModelDialog({ open, modelId, modelVersion, sources: modelSources = [], onClose, onImported, onReload }: ImportModelDialogProps) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
-  const [source, setSource] = useState<'file' | 'paste'>('file');
-  const [file, setFile] = useState<{ name: string; text: string } | null>(null);
-  const [pasted, setPasted] = useState('');
-  const [format, setFormat] = useState<InterchangeFormat>('yaml');
   const [mode, setMode] = useState<ImportMode>('merge');
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [refused, setRefused] = useState<LocatedProblem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<'dry' | 'apply' | null>(null);
-  const [dragging, setDragging] = useState(false);
   /** #647: sources of this document the model does not have, and the connection chosen for each. */
   const [unmapped, setUnmapped] = useState<UnmappedSources | null>(null);
   const [sourceMap, setSourceMap] = useState<Record<string, string>>({});
-
-  const text = source === 'file' ? (file?.text ?? '') : pasted;
 
   /** Any change of input: the dry run no longer describes it. */
   const invalidate = () => {
@@ -193,49 +160,19 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
     setSourceMap({});
   };
 
+  const document = useImportDocument({ onDocument: changeDocument, onFormat: invalidate, onError: setError });
+  const { text, format } = document;
+
   /** Clear everything and close. */
   const finish = () => {
-    setFile(null);
-    setPasted('');
-    setSource('file');
-    setFormat('yaml');
+    document.reset();
     setMode('merge');
-    setDragging(false);
     changeDocument();
     onClose();
   };
 
   const close = () => {
     if (!busy) finish();
-  };
-
-  const pick = async (f: File | undefined) => {
-    if (!f) return;
-    changeDocument();
-    if (f.size > MAX_IMPORT_CHARS) {
-      setFile(null);
-      setError(`${f.name} is larger than 1 MB, the most an import reads.`);
-      return;
-    }
-    try {
-      setFile({ name: f.name, text: await readText(f) });
-      setFormat(formatOf(f.name));
-    } catch (err) {
-      setFile(null);
-      setError(err instanceof Error ? err.message : `Could not read ${f.name}`);
-    }
-  };
-
-  const onFileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    void pick(f);
-  };
-
-  const onDrop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    setDragging(false);
-    void pick(e.dataTransfer.files?.[0]);
   };
 
   const run = async (dryRun: boolean) => {
@@ -278,8 +215,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
     setBusy(null);
   };
 
-  const lineFor = (p: LocatedProblem): number | null =>
-    format === 'yaml' && p.document !== 'result' && text ? lineOfPointer(text, p.pointer) : null;
+  const lineFor = (p: LocatedProblem) => lineInDocument(text, format, p);
   // Jump only to elements the model has now: not to one the import would add.
   const linkFor = (p: LocatedProblem): string | null => {
     if (!p.element || !preview?.diff) return null;
@@ -290,8 +226,6 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
   const removals = preview?.counts?.total.removed ?? 0;
   const canApply = !!preview && preview.valid && preview.documentChanged && !busy;
   const several = severalSources(modelSources);
-  const sources = preview ? sourceCheckSentence(preview.sources, several) : null;
-  const checkLines = preview && several ? sourceCheckLines(preview.sources, preview.sourceMapping, modelSources) : [];
   const perSource = preview?.sourceMapping && several ? datasetsPerSource(preview.sourceMapping, modelSources) : [];
   /** A source of the document still without a connection. */
   const toChoose = unmapped?.sources.some((s) => !sourceMap[s.name]) ?? false;
@@ -305,83 +239,10 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
           elements need review again.
         </Typography>
 
-        <ToggleButtonGroup
-          exclusive
-          value={source}
-          onChange={(_e, v: 'file' | 'paste' | null) => {
-            if (!v) return;
-            setSource(v);
-            changeDocument();
-          }}
-          aria-label="Where the document comes from"
-          sx={{ '& .MuiToggleButton-root': { minHeight: 44, px: 2 } }}
-        >
-          <ToggleButton value="file">Choose a file</ToggleButton>
-          <ToggleButton value="paste">Paste text</ToggleButton>
-        </ToggleButtonGroup>
-
-        {source === 'file' ? (
-          <Box
-            data-testid="import-drop-zone"
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-            sx={{
-              border: 1,
-              borderStyle: 'dashed',
-              borderColor: dragging ? 'primary.main' : 'divider',
-              bgcolor: dragging ? 'action.hover' : 'transparent',
-              borderRadius: 1,
-              p: 2,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1.5,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Button component="label" variant="outlined" startIcon={<FileIcon />} sx={{ minHeight: 44 }}>
-              Choose file
-              <input hidden type="file" accept=".yaml,.yml,.json" onChange={onFileInput} aria-label="Ossie document file" />
-            </Button>
-            <Typography variant="body2" color={file ? 'text.primary' : 'text.secondary'} sx={{ overflowWrap: 'anywhere', flex: 1, minWidth: 0 }}>
-              {file ? file.name : 'or drop a .yaml, .yml or .json file here'}
-            </Typography>
-          </Box>
-        ) : (
-          <TextField
-            label="Ossie document"
-            multiline
-            minRows={8}
-            maxRows={16}
-            value={pasted}
-            onChange={(e) => {
-              setPasted(e.target.value);
-              changeDocument();
-            }}
-            inputProps={{ spellCheck: false, 'aria-label': 'Ossie document text' }}
-            InputProps={{ sx: { fontFamily: 'monospace', fontSize: '0.8125rem' } }}
-          />
-        )}
+        <DocumentInput document={document} />
 
         <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
-          <FormControl>
-            <FormLabel id="import-format-label">Format</FormLabel>
-            <RadioGroup
-              row
-              aria-labelledby="import-format-label"
-              value={format}
-              onChange={(e) => {
-                setFormat(e.target.value as InterchangeFormat);
-                invalidate();
-              }}
-            >
-              <FormControlLabel value="yaml" control={<Radio />} label="YAML" sx={{ minHeight: 44 }} />
-              <FormControlLabel value="json" control={<Radio />} label="JSON" sx={{ minHeight: 44 }} />
-            </RadioGroup>
-          </FormControl>
+          <DocumentFormat document={document} />
           <FormControl>
             <FormLabel id="import-mode-label">Mode</FormLabel>
             <RadioGroup
@@ -458,64 +319,14 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
               </Alert>
             )}
             <Ossie03Notice specVersion={preview.specVersion} lossy={preview.lossy} when="import" />
-            {perSource.length > 0 && (
-              <Box component="section" aria-label="Datasets per connection">
-                <Typography variant="subtitle2" component="h4">
-                  Datasets per connection
-                </Typography>
-                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                  {perSource.map((s) => (
-                    <Typography key={s.key} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-                      {s.label}: {plural(s.count, 'dataset')}
-                    </Typography>
-                  ))}
-                </Box>
-              </Box>
-            )}
+            <DatasetsPerConnection items={perSource} />
             <DiffSummary result={preview} />
-            {sources && (
-              <Alert severity={sources.severity} data-testid="import-source-check">
-                {sources.text}
-                {checkLines.length > 0 && (
-                  <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2 }}>
-                    {checkLines.map((line) => (
-                      <Box component="li" key={line.key} sx={{ overflowWrap: 'anywhere' }}>
-                        <strong>{line.label}</strong>
-                        {line.notes.map((note) => (
-                          <Box key={note}>{note}</Box>
-                        ))}
-                      </Box>
-                    ))}
-                  </Box>
-                )}
-              </Alert>
-            )}
-            {preview.warnings.length > 0 && (
-              <Alert severity="warning">
-                <AlertTitle>{plural(preview.warnings.length, 'warning')}</AlertTitle>
-                <ProblemList problems={preview.warnings} lineFor={lineFor} linkFor={linkFor} onNavigate={close} aria-label="Import warnings" />
-              </Alert>
-            )}
-            {preview.fixedIssues.length > 0 && (
-              <Alert severity="info">
-                <AlertTitle>Fixed automatically on import</AlertTitle>
-                <Box component="ul" sx={{ m: 0, pl: 2 }}>
-                  {preview.fixedIssues.map((f, i) => (
-                    <Typography key={i} component="li" variant="body2">
-                      {f}
-                    </Typography>
-                  ))}
-                </Box>
-              </Alert>
-            )}
+            <SourceCheckAlert check={preview.sources} mapping={preview.sourceMapping} sources={modelSources} />
+            <ImportWarnings problems={preview.warnings} lineFor={lineFor} linkFor={linkFor} onNavigate={close} />
+            <FixedIssues issues={preview.fixedIssues} />
           </Box>
         )}
-        {problems.length > 0 && (
-          <Alert severity="error">
-            <AlertTitle>{plural(problems.length, 'problem')}</AlertTitle>
-            <ProblemList problems={problems} lineFor={lineFor} linkFor={linkFor} onNavigate={close} aria-label="Import problems" />
-          </Alert>
-        )}
+        <ImportProblems problems={problems} lineFor={lineFor} linkFor={linkFor} onNavigate={close} />
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
         <Button onClick={close} disabled={!!busy} sx={{ minHeight: 44 }}>

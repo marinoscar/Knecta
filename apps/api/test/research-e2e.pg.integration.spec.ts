@@ -29,6 +29,10 @@
  *     warehouse), then submits the statement that answers
  * 12. no question text, sub-question text or SQL reached a log line
  *
+ * Scenarios 1 to 10 store `research.investigation.mode: pipeline`, whose model
+ * calls and statements they count; scenario 11 stores `tools`, the default
+ * (#970), which is stored again when the run is over.
+ *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
  * Neo4j (NEO4J_*) and BENCHMARK_DB_NAME naming a database the test may
@@ -55,12 +59,14 @@ import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.serv
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
 import { DiscoveryService } from '../src/discovery/discovery.service';
+import { DEFAULT_RESEARCH_SETTINGS } from '../src/common/schemas/settings.schema';
 import { FakeResearchLlm, PARTIAL_ANSWER, PROBE_PURPOSE, PROBE_SQL } from './helpers/fake-research-llm';
 
 const enabled = process.env.BENCHMARK_E2E_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
 
 const KEY = 'knecta-fixture';
+const DEFAULT_MODE = DEFAULT_RESEARCH_SETTINGS.investigation.mode;
 const BENCH_DB = process.env.BENCHMARK_DB_NAME || 'knecta_benchmark_research_e2e_it';
 const pg = {
   host: process.env.POSTGRES_HOST || '127.0.0.1',
@@ -321,7 +327,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   afterAll(async () => {
     restoreWrites.forEach((restore) => restore());
     if (!app) return;
-    await setResearch({ maxParallel: 3 }).catch(() => undefined);
+    await setResearch({ maxParallel: 3, investigation: { mode: DEFAULT_MODE } }).catch(() => undefined);
     await cleanSuite().catch(() => undefined);
     await prisma.dataChat.deleteMany({ where: { id: { in: chatIds } } });
     await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } });
@@ -331,8 +337,8 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   });
 
   it('1. installs the fixture suite and makes its ontology available to the Data Agent', async () => {
-    // Known caps in this database, whatever an earlier run left
-    await setResearch({ maxParallel: 3 });
+    // Known caps and mode in this database, whatever an earlier run left
+    await setResearch({ maxParallel: 3, investigation: { mode: 'pipeline' } });
 
     const accepted = await api('POST', `/benchmarks/suites/${KEY}/install`);
     expect(accepted.status).toBe(202);
@@ -398,6 +404,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const complete = httpStream.find((e) => e.type === 'message_complete');
     const metadata = complete.metadata;
     expect(metadata.mode).toBe('deep_research');
+    expect(metadata.research.limits.investigation.mode).toBe('pipeline');
     expect(metadata.research.scopeOutcome).toBe('brief');
     expect(metadata.research.brief.subQuestions.map((s: any) => s.id)).toEqual(['sq1', 'sq2']);
 
@@ -774,7 +781,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
       ]);
       expect(JSON.stringify(activity)).not.toMatch(/SELECT|marker/);
     } finally {
-      await setResearch({ investigation: { mode: 'pipeline' } });
+      await setResearch({ investigation: { mode: DEFAULT_MODE } });
     }
   });
 
