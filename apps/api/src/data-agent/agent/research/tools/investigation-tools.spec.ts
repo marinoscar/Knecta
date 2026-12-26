@@ -434,6 +434,37 @@ describe('submit (#859)', () => {
     expect(await searched.submit(args)).toEqual({ accepted: true });
   });
 
+  describe('a measure that does not exist (#1140)', () => {
+    const giveUp = async (cannotAnswer: Record<string, unknown>) => {
+      const t = submitSetup();
+      await t.retrieve.invoke({ query: 'returned goods' });
+      expect(await t.submit({ measures: [], assumptions: [], cannotAnswer: { missing: ['returns'], ...cannotAnswer } })).toEqual({ accepted: true });
+      return t.accepted[0] as Extract<AcceptedSubmit, { kind: 'cannot_answer' }>;
+    };
+
+    it('keeps the nearest measure of no_matching_data, as one line of at most 160 characters', async () => {
+      const accepted = await giveUp({ reason: 'no_matching_data', nearest: { what: `gross\n  amount ${'x'.repeat(250)}`, basis: 'per\torder' } });
+      expect(accepted.nearest!.what).toBe(`gross amount ${'x'.repeat(147)}`);
+      expect(accepted.nearest!.what).toHaveLength(160);
+      expect(accepted.nearest!.basis).toBe('per order');
+    });
+
+    it('drops it with another reason, and leaves it out when not given', async () => {
+      expect(await giveUp({ reason: 'no_join_path', nearest: { what: 'amount', basis: 'per order' } })).not.toHaveProperty('nearest');
+      expect(await giveUp({ reason: 'no_matching_data' })).not.toHaveProperty('nearest');
+    });
+
+    it('records the substitution declared with a statement, and none when not declared', async () => {
+      const sql = 'SELECT COUNT(*) AS n FROM public.orders';
+      const t = submitSetup();
+      expect(await t.submit({ sql, measures: [], assumptions: [], substitution: { asked: 'returns', used: 'order\ncount', basis: 'all orders' } })).toEqual({ accepted: true });
+      expect(t.accepted[0]).toMatchObject({ kind: 'statement', substitution: { asked: 'returns', used: 'order count', basis: 'all orders' } });
+      const plain = submitSetup();
+      await plain.submit({ sql, measures: [], assumptions: [] });
+      expect(plain.accepted[0]).not.toHaveProperty('substitution');
+    });
+  });
+
   it('takes a statement or a reason, never both or none', async () => {
     const t = submitSetup();
     for (const args of [{}, { sql: 'SELECT 1 AS n FROM public.orders', cannotAnswer: { reason: 'no_join_path', missing: [] } }]) {

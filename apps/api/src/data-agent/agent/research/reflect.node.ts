@@ -39,10 +39,30 @@ export const ReflectOutputSchema = z.object({
         purpose: z.string(),
         dependsOn: z.array(z.string()).describe('Ids of sub-questions whose result this one needs'),
         concepts: z.array(z.string()).describe('Concept names from the brief'),
+        substitutesFor: z
+          .string()
+          .nullable()
+          .optional()
+          .describe('Only for a replacement on another measure: the id of the sub-question that was not answered; else null'),
+        measure: z
+          .string()
+          .nullable()
+          .optional()
+          .describe('Only with "substitutesFor": the measure used in place of the one asked, by name with its unit or definition, never a value; else null'),
       }),
     )
     .describe('Only with "add"; else empty'),
   drop: z.array(z.string()).describe('Only with "drop": ids of planned sub-questions; else empty'),
+  restate: z
+    .array(
+      z.object({
+        id: z.string().describe('Id of a planned sub-question that needed a result that was not found'),
+        text: z.string().describe('Its new text, askable without that result; it says what it now covers'),
+      }),
+    )
+    .nullable()
+    .optional()
+    .describe('Only when a result a planned sub-question needs was not found; else empty'),
 });
 
 export type ReflectOutput = z.infer<typeof ReflectOutputSchema>;
@@ -60,6 +80,8 @@ export interface ResearchReflectResult {
   reason: string;
   add: ReflectOutput['add'];
   drop: string[];
+  /** Planned sub-questions to ask without a result that was not found (#1140); never with `stop`. */
+  restate: Array<{ id: string; text: string }>;
   /** The call failed twice: the loop continues with the plan. */
   fallback: boolean;
   /** The budget refused the call. */
@@ -116,6 +138,7 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
           reason: output.reason,
           add: output.decision === 'add' ? output.add : [],
           drop: output.decision === 'drop' ? output.drop : [],
+          restate: output.decision === 'stop' ? [] : (output.restate ?? []),
           fallback: false,
           tokensUsed: tokens,
         }
@@ -124,6 +147,7 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
           reason: stopped ? `stopped: ${stopped.cap}` : 'the reflection call returned no decision; the plan continues',
           add: [],
           drop: [],
+          restate: [],
           fallback: !stopped,
           ...(stopped ? { stopped } : {}),
           tokensUsed: tokens,
@@ -137,6 +161,7 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
         decision: result.decision,
         added: result.add.length,
         dropped: result.drop,
+        ...(result.restate.length ? { restated: result.restate.map((r) => r.id) } : {}),
         fallback: result.fallback,
       },
     });
@@ -145,7 +170,7 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
     logger.log(
       `Reflection after ${input.afterSubQuestionIds.join(',')}: ${result.decision}` +
         `${result.fallback ? ' (fallback)' : ''}${stopped ? ` stopped=${stopped.cap}` : ''}, ` +
-        `add=${result.add.length} drop=${result.drop.length} in ${Date.now() - started} ms`,
+        `add=${result.add.length} drop=${result.drop.length} restate=${result.restate.length} in ${Date.now() - started} ms`,
     );
     return result;
   };

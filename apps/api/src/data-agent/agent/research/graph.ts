@@ -39,6 +39,7 @@ import type {
   ResearchLimits,
   ResearchReflection,
   ResearchStop,
+  SubstitutedMeasure,
 } from './types';
 
 /**
@@ -138,6 +139,10 @@ export interface ResearchRunResult {
   located: LocatedSubQuestion[];
   reflections: ResearchReflection[];
   droppedSubQuestions: Array<{ subQuestionId: string; reason: string }>;
+  /** Measures used in place of the one asked for (#1140); absent or empty when none. */
+  substitutedMeasure?: SubstitutedMeasure[];
+  /** Planned sub-questions restated around a result that was not found (#1140). */
+  restatedSubQuestions?: Array<{ subQuestionId: string; without: string[] }>;
   /** Graph state: rows stay here, never in metadata. */
   findingsRaw: ResearchFindingRaw[];
   findings: Finding[];
@@ -466,6 +471,8 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       stop: stoppedBy,
       caveats: [...scope.caveats, ...investigated.caveats],
       startedAt,
+      ...(research.substitutedMeasure?.length ? { substitutedMeasure: research.substitutedMeasure } : {}),
+      ...(research.restatedSubQuestions?.length ? { restatedSubQuestions: research.restatedSubQuestions } : {}),
     });
     addTokens(tokensUsed, report.tokensUsed);
 
@@ -487,6 +494,8 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       located: research.located,
       reflections: research.reflections,
       droppedSubQuestions: research.droppedSubQuestions,
+      ...(research.substitutedMeasure?.length ? { substitutedMeasure: research.substitutedMeasure } : {}),
+      ...(research.restatedSubQuestions?.length ? { restatedSubQuestions: research.restatedSubQuestions } : {}),
       findingsRaw: research.findingsRaw,
       findings: report.report.findings,
       corroboration: corroborated.corroboration,

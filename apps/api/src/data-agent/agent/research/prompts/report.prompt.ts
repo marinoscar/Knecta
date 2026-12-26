@@ -69,6 +69,8 @@ export interface ReportPromptInput {
   stoppedLine: string | null;
   /** The sentence code writes above the report when the data has nothing for the period (#855). */
   noDataText?: string;
+  /** The sentence code writes first when the answer rests on another measure than the one asked for (#1140). */
+  substitutionText?: string;
 }
 
 const STATUS_WORDS: Record<FindingStatus, string> = {
@@ -154,7 +156,7 @@ ${input.question}
 Interpretation: ${input.brief.interpretation}
 Population: ${input.brief.population ?? 'not stated'}
 Time scope: ${input.brief.timeScope ?? 'not stated'}
-${input.stoppedLine ? `\nThe run stopped early: ${input.stoppedLine} Code writes this line above your report; do not repeat it, but say in "${REPORT_HEADINGS.unanswered}" what it leaves open.\n` : ''}${input.noDataText ? `\nCode writes this above your report; do not repeat it: ${input.noDataText} Do not present a zero or an empty value as a real result: it means that there is no data. Do not answer for another period.\n` : ''}
+${input.stoppedLine ? `\nThe run stopped early: ${input.stoppedLine} Code writes this line above your report; do not repeat it, but say in "${REPORT_HEADINGS.unanswered}" what it leaves open.\n` : ''}${input.noDataText ? `\nCode writes this above your report; do not repeat it: ${input.noDataText} Do not present a zero or an empty value as a real result: it means that there is no data. Do not answer for another period.\n` : ''}${input.substitutionText ? `\nCode writes this sentence first, above your report; do not repeat it: ${input.substitutionText} Your direct answer must be about the measure that was used: never present it as the measure that was asked for, and call it by its own name.\n` : ''}
 ## Findings
 ${input.findings.map(findingBlock).join('\n\n')}
 

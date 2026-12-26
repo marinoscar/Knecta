@@ -12,8 +12,10 @@
  * | Relationship (`from` many, `to` one) | A link on the `from` concept, `ManyToOne`, `"{From} relates to {To}"` (no verb is invented); a self-relationship gets a role name |
  * | Metric | Nothing: KPIs stay in the semantic model |
  * | Dataset domain (Knecta extension data, SMQ.19) | `knecta:domain` on the entity concept; a dataset without a domain gives none, and value types never get one |
+ * | Description | The description of the dataset or field, as it is; its SHA-256 is stored with the concept (`seed_description_hash`, #1139) |
  * | Mapping | One concept mapping per dataset: object mapping from the key, one link mapping with a child per field and per relationship. A dataset without any key is mapped by row identity: the object mapping names every field, and the concept gets no `identify_by`. Only a dataset without fields gets no mapping |
  */
+import { createHash } from 'crypto';
 import { expressionFieldRefs } from './business-expressions';
 import { buildMappingDocument } from './business-rows';
 import { datasetLabel, knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
@@ -881,6 +883,165 @@ export function planDomainFill(
     const name = spelling.get(domain.toLowerCase()) ?? domain;
     spelling.set(domain.toLowerCase(), name);
     plan.assign[c.document.name] = name;
+  }
+  return plan;
+}
+
+// ---------------------------------------------------------------------------
+// Descriptions of seeded concepts that follow the semantic model (#1139)
+// ---------------------------------------------------------------------------
+
+/**
+ * What the seed records about the description it gives a concept: the SHA-256
+ * (hex) of the text, of the empty text for a concept seeded without one.
+ */
+export function seedDescriptionHash(description: string | null | undefined): string {
+  return createHash('sha256').update(description ?? '', 'utf8').digest('hex');
+}
+
+/** Why `mode: "refresh_descriptions"` leaves a concept of the semantic model as it is. */
+export type DescriptionSkipReason = 'not_seeded' | 'reviewed' | 'edited' | 'no_seed_record' | 'unchanged';
+
+export const DESCRIPTION_SKIP_REASONS: DescriptionSkipReason[] = ['not_seeded', 'reviewed', 'edited', 'no_seed_record', 'unchanged'];
+
+/** What a description refresh reads of a stored concept. */
+export interface DescriptionRefreshConcept {
+  origin?: string;
+  reviewStatus?: string;
+  version?: number;
+  seedDescriptionHash?: string | null;
+  document: Pick<ConceptDocument, 'name' | 'description'>;
+}
+
+/**
+ * Whether a stored concept takes `wanted`, the description the seed gives it
+ * from the current semantic model, in this order:
+ *
+ * - `not_seeded`: its origin is not `seeded`;
+ * - `reviewed`: it is no longer a draft;
+ * - `unchanged`: it has that description already;
+ * - with a recorded seed hash: `refresh` when the stored description still has
+ *   that hash (nobody changed the text), else `edited`;
+ * - without one (seeded before #1139): `no_seed_record`, unless
+ *   `includeUnrecorded` and the concept is at version 1. Every write of a
+ *   concept raises its version, so version 1 means the row is as the seed
+ *   made it; a later version may be a person's edit and cannot be told from
+ *   one, so it stays `no_seed_record`.
+ */
+export function seededDescriptionState(
+  concept: DescriptionRefreshConcept,
+  wanted: string | undefined,
+  includeUnrecorded = false,
+): 'refresh' | DescriptionSkipReason {
+  if (concept.origin !== 'seeded') return 'not_seeded';
+  if (concept.reviewStatus !== 'draft') return 'reviewed';
+  const stored = concept.document.description ?? '';
+  if (stored === (wanted ?? '')) return 'unchanged';
+  if (typeof concept.seedDescriptionHash === 'string') {
+    return concept.seedDescriptionHash === seedDescriptionHash(stored) ? 'refresh' : 'edited';
+  }
+  return includeUnrecorded && concept.version === 1 ? 'refresh' : 'no_seed_record';
+}
+
+const datasetKey = (dataset: string) => `d\u0000${dataset.toLowerCase()}`;
+const fieldKey = (dataset: string, field: string) => `f\u0000${dataset.toLowerCase()}\u0000${field.toLowerCase()}`;
+
+/**
+ * The model elements the mappings tie each concept to: the datasets an entity
+ * concept's object mappings read, and the `dataset.field` an attribute of a
+ * link mapping gives its value type.
+ */
+function mappedElements(mappings: ConceptMapping[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (concept: string, key: string) => {
+    const set = out.get(concept);
+    if (set) set.add(key);
+    else out.set(concept, new Set([key]));
+  };
+  for (const cm of mappings) {
+    if (!isObject(cm) || typeof cm.concept !== 'string') continue;
+    for (const r of mappingFieldRefs(cm, 'object')) add(cm.concept, datasetKey(r.dataset));
+    for (const lm of Array.isArray(cm.link_mappings) ? cm.link_mappings : []) {
+      for (const child of isObject(lm) && Array.isArray(lm.children) ? lm.children : []) {
+        const om = isObject(child) ? child.object_mapping : undefined;
+        if (!isObject(om) || typeof om.concept !== 'string' || typeof om.expression !== 'string') continue;
+        for (const r of expressionFieldRefs(om.expression)) add(om.concept, fieldKey(r.dataset, r.field));
+      }
+    }
+  }
+  return out;
+}
+
+export interface DescriptionRefreshPlan {
+  /** Concepts to refresh, with the description to store (absent: none). */
+  refresh: Array<{ concept: string; description?: string }>;
+  /** Concepts of the semantic model left as they are, per reason. */
+  skipped: Record<DescriptionSkipReason, number>;
+  /**
+   * Seeded drafts whose description differs from the text of their model
+   * element: those refreshed, `edited` and `no_seed_record` together.
+   */
+  behind: number;
+}
+
+/**
+ * The descriptions `mode: "refresh_descriptions"` would write (#1139). Pure
+ * and deterministic.
+ *
+ * A stored concept stands for a dataset or field when it has the name a seed
+ * of the current semantic model gives that element (the pairing of
+ * `planMappingRepair`) and the stored mappings do not tie it to another
+ * element: an entity concept whose object mapping reads other datasets, or a
+ * value type that the stored link mappings fill from other fields, is not that
+ * element's concept. A concept that stands for no element of the model (its
+ * dataset or field is gone, or it was renamed) is left alone and not counted.
+ */
+export function planDescriptionRefresh(input: {
+  semanticModel: unknown;
+  ontologyName: string;
+  semanticModelName?: string | null;
+  /** The stored concepts with their mappings (`BusinessLayer.concepts`). */
+  concepts: Array<DescriptionRefreshConcept & { mapping: ConceptMapping | null }>;
+  includeUnrecorded?: boolean;
+}): DescriptionRefreshPlan {
+  const seed = seedBusinessModel({
+    semanticModel: input.semanticModel,
+    ontologyName: input.ontologyName,
+    semanticModelName: input.semanticModelName,
+  });
+  // The element of each seeded concept: the dataset of an entity, the field of a value type.
+  const elementOf = new Map<string, string>();
+  for (const o of seed.datasets) if (o.concept) elementOf.set(o.concept, datasetKey(o.dataset));
+  for (const [concept, keys] of mappedElements(seed.mapping.concept_mappings)) {
+    if (!elementOf.has(concept) && keys.size === 1) elementOf.set(concept, [...keys][0]);
+  }
+  const stored = mappedElements(input.concepts.map((c) => c.mapping).filter((m): m is ConceptMapping => m !== null));
+
+  const plan: DescriptionRefreshPlan = {
+    refresh: [],
+    skipped: { not_seeded: 0, reviewed: 0, edited: 0, no_seed_record: 0, unchanged: 0 },
+    behind: 0,
+  };
+  const names = new Set(input.concepts.map((c) => c.document.name));
+  for (const wanted of seed.ontology.concepts) {
+    if (!names.has(wanted.name)) continue;
+    const element = elementOf.get(wanted.name);
+    const tied = stored.get(wanted.name);
+    // A dataset without fields has no mapping: its concept is paired by name alone.
+    if (tied && tied.size > 0 && (element === undefined || !tied.has(element))) names.delete(wanted.name);
+  }
+  const wantedOf = new Map(seed.ontology.concepts.filter((c) => names.has(c.name)).map((c) => [c.name, c.description]));
+  for (const c of input.concepts) {
+    if (!wantedOf.has(c.document.name)) continue;
+    const wanted = wantedOf.get(c.document.name);
+    const state = seededDescriptionState(c, wanted, input.includeUnrecorded === true);
+    if (state === 'refresh') {
+      plan.refresh.push({ concept: c.document.name, ...(wanted !== undefined ? { description: wanted } : {}) });
+      plan.behind += 1;
+    } else {
+      plan.skipped[state] += 1;
+      if (state === 'edited' || state === 'no_seed_record') plan.behind += 1;
+    }
   }
   return plan;
 }
