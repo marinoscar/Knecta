@@ -58,7 +58,7 @@ export interface UsageModelRow {
 export interface UsageFigures {
   from: string;
   to: string;
-  /** The first day still kept when `from` is before it, else null. */
+  /** The day of the oldest usage row in the ledger when `from` is before it, else null. The same for everyone. */
   historyStartsOn: string | null;
   totals: UsageTotals;
   /** The period of the same length right before `from`. */

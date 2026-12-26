@@ -217,10 +217,10 @@ describe('AiUsagePage', () => {
     expect(screen.queryByText('By person')).not.toBeInTheDocument();
   });
 
-  it('says from when usage is kept', async () => {
+  it('says from when usage is recorded', async () => {
     vi.mocked(getUsageSummary).mockResolvedValue(summaryOf({ historyStartsOn: '2026-12-20' }));
     renderPage();
-    expect(await screen.findByText('Usage is kept from Dec 20, 2026')).toBeInTheDocument();
+    expect(await screen.findByText('Usage is recorded from Dec 20, 2026')).toBeInTheDocument();
   });
 
   it('shows a failure and tries again', async () => {

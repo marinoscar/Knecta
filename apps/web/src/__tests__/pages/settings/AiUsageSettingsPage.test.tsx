@@ -135,10 +135,10 @@ describe('AiUsageSettingsPage', () => {
     expect(screen.queryByRole('heading', { name: 'Tokens per day' })).not.toBeInTheDocument();
   });
 
-  it('says from which day usage is kept', async () => {
+  it('says from which day usage is recorded', async () => {
     getMyUsage.mockResolvedValue(mine({}, { historyStartsOn: '2026-12-01' }));
     renderPage();
-    expect(await screen.findByText('Usage is kept from Dec 1, 2026')).toBeInTheDocument();
+    expect(await screen.findByText('Usage is recorded from Dec 1, 2026')).toBeInTheDocument();
   });
 
   it('shows a skeleton until the figures arrive', () => {
