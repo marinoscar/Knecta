@@ -470,7 +470,7 @@ describe('filters', () => {
   it('shows where the history starts only when the API says so', async () => {
     vi.mocked(getOntologyAnswers).mockResolvedValue(list([row()], 1, { historyFrom: '2026-09-26T12:00:00Z' }));
     renderPage();
-    expect(await screen.findByText(/^History starts on .*2026/)).toBeInTheDocument();
+    expect(await screen.findByText(/^History starts on/)).toHaveTextContent('History starts on Sep 26, 2026');
   });
   it('shows no history line without historyFrom', async () => {
     renderPage();

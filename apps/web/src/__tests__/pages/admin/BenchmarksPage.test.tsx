@@ -218,7 +218,7 @@ describe('BenchmarksPage', () => {
     const gold = within(tiles).getByRole('listitem', { name: 'Semantic model against gold' });
     expect(gold).toHaveTextContent('Not part of these checks: it calls the model');
     expect(within(gold).queryByText('Passed')).toBeNull();
-    expect(screen.getByText(/last run .* on commit 1473ff3 · 48 s/)).toBeInTheDocument();
+    expect(screen.getByText(/last run.* on commit 1473ff3 · 48 s/)).toHaveTextContent(/last run \S.* on commit 1473ff3 · 48 s/);
     expect(getLatestBenchmarkChecks).toHaveBeenCalledWith('knecta-fixture');
   });
 

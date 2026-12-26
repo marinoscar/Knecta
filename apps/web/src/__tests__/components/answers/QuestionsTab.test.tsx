@@ -7,7 +7,6 @@ import { useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
 import AnswersPage from '../../../pages/admin/AnswersPage';
-import { dayText } from '../../../components/answers/format';
 import { tokensByTier } from '../../../components/answers/QuestionsTab';
 import { usedText } from '../../../components/answers/ElementsUsed';
 import { ELEMENT_WORDS, gapText, patternStatusText, roleText, suggestionReasonText } from '../../../components/answers/usageText';
@@ -349,10 +348,4 @@ it('gives every code its sentence, and an unknown one its own words', () => {
   expect(gapText('brand_new_code')).toBe('Brand new code');
   expect(roleText('group_by')).toBe('Used to group results');
   expect(suggestionReasonText('asked_often')).toBe('Asked often');
-});
-
-it('names the year of a day only when it is another year', () => {
-  const today = new Date('2026-12-26T12:00:00Z');
-  expect(dayText('2026-12-20T12:00:00Z', today)).not.toContain('2026');
-  expect(dayText('2025-12-20T12:00:00Z', today)).toContain('2025');
 });

@@ -10,7 +10,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import ReplayIcon from '@mui/icons-material/Replay';
 import { Alert, Checkbox, Chip, FormControlLabel, Stack, Typography } from '@mui/material';
-import { useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { Fragment, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { benchmarkStatusChip } from '../../components/benchmarks/BenchmarksTable';
@@ -21,7 +21,7 @@ import { BenchmarkTrialsList, NO_TRIAL_FILTERS, type TrialFilters } from '../../
 import { NotAlwaysPassedList } from '../../components/benchmarks/detail/NotAlwaysPassedList';
 import { QuestionGrid } from '../../components/benchmarks/detail/QuestionGrid';
 import { useArms } from '../../components/benchmarks/detail/arms';
-import { formatElapsed, formatStarted, suiteName, type SuiteTitle } from '../../components/benchmarks/format';
+import { formatElapsed, suiteName, type SuiteTitle } from '../../components/benchmarks/format';
 import { benchmarkComparePath, runAgainPath } from '../../components/benchmarks/paths';
 import { SemanticsChip } from '../../components/benchmarks/suite/SuiteBenchmarksList';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
@@ -30,7 +30,7 @@ import { useBenchmarkSuiteTitles } from '../../hooks/useBenchmarkSuiteTitles';
 import { usePermissions } from '../../hooks/usePermissions';
 import { cancelBenchmark, deleteBenchmark, exportBenchmark } from '../../services/benchmarks';
 import type { BenchmarkDetail, BenchmarkExportFormat } from '../../types/benchmarks';
-import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction } from '../../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, useConfirm, type PageAction, DateTime, formatDateTime, toValidDate, useDisplayTimeZone } from '../../ui';
 import { BENCHMARKS_PATH } from './BenchmarksPage';
 
 const BACK = { to: BENCHMARKS_PATH, label: 'Benchmarks' };
@@ -61,11 +61,11 @@ function DeleteChatsOption({ choice }: { choice: MutableRefObject<boolean> }) {
 }
 
 /**
- * "Suite Knecta fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min";
+ * "Suite Knecta fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started Dec 21, 2026, 09:14 · 1 h 52 min";
  * a public pack adds "hints given to every arm" or "no hints" after the trials.
  */
-function factsLine(b: BenchmarkDetail, questions: number | null, suites: readonly SuiteTitle[] | undefined): string {
-  const parts = [`Suite ${suiteName(suites, b.suiteKey, b.suiteVersion)}`];
+function factsLine(b: BenchmarkDetail, questions: number | null, suites: readonly SuiteTitle[] | undefined): ReactNode {
+  const parts: ReactNode[] = [`Suite ${suiteName(suites, b.suiteKey, b.suiteVersion)}`];
   if (questions !== null) parts.push(`${questions} ${questions === 1 ? 'question' : 'questions'}`);
   parts.push(`${b.arms.length} ${b.arms.length === 1 ? 'arm' : 'arms'}`);
   if (b.trialsPerQuestion) parts.push(`${b.trialsPerQuestion} ${b.trialsPerQuestion === 1 ? 'trial' : 'trials'} each`);
@@ -73,14 +73,24 @@ function factsLine(b: BenchmarkDetail, questions: number | null, suites: readonl
   if (b.hints === true) parts.push('hints given to every arm');
   else if (b.hints === false) parts.push('no hints');
   parts.push(b.commit ? `commit ${b.commit.slice(0, 7)}` : 'commit not recorded');
-  const started = formatStarted(b.startedAt);
-  if (started) parts.push(`started ${started}`);
+  if (toValidDate(b.startedAt)) {
+    parts.push(
+      <>
+        started <DateTime value={b.startedAt} />
+      </>,
+    );
+  }
   if (b.startedAt) {
     const end = b.completedAt ? new Date(b.completedAt).getTime() : Date.now();
     const ms = end - new Date(b.startedAt).getTime();
     if (Number.isFinite(ms) && ms >= 0) parts.push(b.completedAt ? formatElapsed(ms) : `running for ${formatElapsed(ms)}`);
   }
-  return parts.join(' · ');
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && ' · '}
+      {part}
+    </Fragment>
+  ));
 }
 
 /** Saves a downloaded file. */
@@ -100,6 +110,7 @@ export default function BenchmarkDetailPage() {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { isPhone } = useBreakpoint();
+  const timeZone = useDisplayTimeZone();
   const { hasPermission } = usePermissions();
   const { benchmark, scorecard, questionText, compareCandidates, live, failing, reload } = useBenchmarkDetail(id);
   const suiteTitles = useBenchmarkSuiteTitles();
@@ -183,7 +194,7 @@ export default function BenchmarkDetailPage() {
       Icon: CompareArrowsIcon,
       hidden: !b,
       disabled: live,
-      menu: compareCandidates.map((o) => ({ key: o.id, label: `${o.name} · ${formatStarted(o.startedAt ?? o.createdAt) ?? ''}`.replace(/ · $/, ''), to: benchmarkComparePath(id, o.id) })),
+      menu: compareCandidates.map((o) => ({ key: o.id, label: [o.name, toValidDate(o.startedAt ?? o.createdAt) ? formatDateTime(o.startedAt ?? o.createdAt, { timeZone }) : null].filter(Boolean).join(' · '), to: benchmarkComparePath(id, o.id) })),
     },
     {
       key: 'export',
@@ -247,7 +258,14 @@ export default function BenchmarkDetailPage() {
           )}
           {b.status === 'cancelled' && (
             <Alert severity="info">
-              Cancelled{formatStarted(b.cancelledAt) ? ` on ${formatStarted(b.cancelledAt)}` : ''}. Trials that had not run were skipped; the judged ones are kept below.
+              Cancelled
+              {toValidDate(b.cancelledAt) && (
+                <>
+                  {' on '}
+                  <DateTime value={b.cancelledAt} />
+                </>
+              )}
+              . Trials that had not run were skipped; the judged ones are kept below.
             </Alert>
           )}
 

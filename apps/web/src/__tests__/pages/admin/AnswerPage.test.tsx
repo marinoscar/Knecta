@@ -94,6 +94,8 @@ function open(value: AnswerDetail | Error = detail(), { user = admin, route = '/
 }
 const card = async (name: string | RegExp) => screen.findByRole('region', { name });
 const SAVE = { name: 'Save as verified query' };
+/** The paragraph whose whole text this is: the time inside it is its own element. */
+const wholeText = (text: string) => (_: string, el: Element | null) => el?.tagName === 'P' && el.textContent === text;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -348,7 +350,7 @@ describe('the Verified query card', () => {
     vi.mocked(getOntologyAnswer).mockResolvedValue(detail({ verifiedQuery: { ...saved, createdByUserId: 'me' }, summary: { verified: 'saved' } }));
     await user.click(within(dialog).getByRole('button', { name: 'Save as verified' }));
     await waitFor(() => expect(createVerifiedQuery).toHaveBeenCalledWith('o1', { question: QUESTION, sql: SQL, notes: null, sourceMessageId: 'm1' }));
-    expect(await screen.findByText('Saved by you, just now')).toBeInTheDocument();
+    expect(await screen.findByText(wholeText('Saved by you, just now'))).toBeInTheDocument();
     expect(screen.getByText('Saved as a verified query for this ontology')).toBeInTheDocument();
     expect(getOntologyAnswer).toHaveBeenCalledTimes(2);
   });
@@ -360,7 +362,7 @@ describe('the Verified query card', () => {
     vi.mocked(getOntologyAnswer).mockRejectedValue(new ApiError('Too many requests', 429));
     await user.click(await screen.findByRole('button', { name: 'Save as verified' }));
     expect(await screen.findByText(/could not be refreshed/)).toBeInTheDocument();
-    expect(screen.getByText('Saved by you, just now')).toBeInTheDocument();
+    expect(screen.getByText(wholeText('Saved by you, just now'))).toBeInTheDocument();
     expect(screen.queryByRole('button', SAVE)).not.toBeInTheDocument();
   });
 
@@ -373,7 +375,7 @@ describe('the Verified query card', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('A verified query was already saved from this answer')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByText('Saved by Diego Herrera, just now')).toBeInTheDocument();
+    expect(await screen.findByText(wholeText('Saved by Diego Herrera, just now'))).toBeInTheDocument();
     expect(screen.queryByRole('button', SAVE)).not.toBeInTheDocument();
     expect(screen.queryByText('Saved as a verified query for this ontology')).not.toBeInTheDocument();
   });

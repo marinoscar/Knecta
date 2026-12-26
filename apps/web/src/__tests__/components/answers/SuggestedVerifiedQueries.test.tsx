@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { SuggestedVerifiedQueries } from '../../../components/answers/SuggestedVerifiedQueries';
-import { dayText } from '../../../components/answers/format';
+import { formatDate, formatRelative } from '../../../ui';
 import { ApiError } from '../../../services/http';
 import type { DismissedSuggestion, DismissedSuggestionsResponse, QuerySuggestion, QuerySuggestionsResponse } from '../../../types/answers';
 
@@ -74,7 +74,7 @@ describe('the list', () => {
     setup();
     const first = await row('net_sales by category, per month');
     expect(first).toHaveTextContent('“What were net sales by category?”');
-    for (const text of ['1,240 answers', '5 people', '7 helpful', 'the same query 5 of 7 times', `last asked ${dayText('2026-12-22T12:00:00Z')}`]) expect(first).toHaveTextContent(text);
+    for (const text of ['1,240 answers', '5 people', '7 helpful', 'the same query 5 of 7 times', `last asked ${formatRelative('2026-12-22T12:00:00Z')}`]) expect(first).toHaveTextContent(text);
     const reasons = within(within(first).getByRole('list', { name: 'Why it is suggested' })).getAllByRole('listitem');
     expect(reasons).toHaveLength(4);
     for (const reason of reasons) expect(reason.textContent).not.toMatch(/_/);
@@ -194,7 +194,7 @@ describe('dismissing', () => {
     const user = setup();
     await user.click(await screen.findByRole('button', { name: 'Dismissed (2)' }));
     const rows = within(screen.getByRole('list', { name: 'Dismissed suggestions' })).getAllByRole('listitem');
-    const day = dayText(gone.dismissedAt);
+    const day = formatDate(gone.dismissedAt);
     expect(rows[0]).toHaveTextContent(`quota_rate by quarterDismissed by Lucía Fernández on ${day}`);
     expect(rows[1]).toHaveTextContent(`A question whose answers are no longer recordedDismissed on ${day}`);
     expect(screen.getByText('A dismissed question is not suggested again until someone restores it.')).toBeInTheDocument();

@@ -4,6 +4,7 @@
 import type { AnswerInsights, InsightsDataset, InsightsTopic, InsightsWeek } from '../../types/answers';
 import { SOURCE_REFUSAL_TEXT } from '../data-agent/answerSources';
 import { UNANSWERED_REASON_TEXT } from '../data-agent/researchView';
+import { formatCalendarDay } from '../../ui/time';
 import { percentText } from './format';
 import { ANSWERS_PATH } from './paths';
 import { LIST_FILTER_KEYS, TO_VERIFY, type ListFilters } from './useAnswersAddress';
@@ -91,10 +92,8 @@ export function topicText({ topic, kind }: Pick<InsightsTopic, 'topic' | 'kind'>
   return words ? sentence(words) : 'Another reason';
 }
 
-/** "24 Nov" for a Monday; a UTC day, so it is written in UTC. */
-export function weekText(weekStart: string): string {
-  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${weekStart}T00:00:00Z`));
-}
+/** "Nov 24" for a Monday; a calendar day, never converted. */
+export const weekText = (weekStart: string): string => formatCalendarDay(weekStart, { year: false });
 
 /** The weeks the chart and its table show. */
 export const chartWeeks = (weekly: readonly InsightsWeek[]): readonly InsightsWeek[] => weekly.slice(-MAX_CHART_WEEKS);
