@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Button } from '@mui/material';
 import { CATCHES_UP, ConnectionNotice, ErrorBanner, StepProgressCard, useConfirm } from '../../../ui';
 import type { BulkSynonymsJob } from '../../../services/semanticModelBulkSynonyms';
-import { currentStep, fieldTotal, plural, progressSteps, stepOf } from './synonymJob';
+import { BudgetRetryButton } from '../../ai-usage/BudgetRetryButton';
+import { currentStep, endedEarlyText, fieldTotal, plural, progressSteps, stepOf } from './synonymJob';
 import type { SynonymJobs } from './useSynonymJob';
 
 export interface SynonymJobCardProps {
@@ -65,5 +66,25 @@ export function SynonymJobCard({ job: { progress }, jobs, onClose }: SynonymJobC
     >
       <ErrorBanner error={error} />
     </StepProgressCard>
+  );
+}
+
+/** A job that stopped at the person's daily AI budget (#998): why, what is kept, and the retry. */
+export function SynonymBudgetStopCard({ job, onRetry }: { job: BulkSynonymsJob; onRetry: () => void }) {
+  return (
+    <StepProgressCard
+      label="Synonym suggestions"
+      title="The suggestions stopped"
+      status={endedEarlyText(job) ?? ''}
+      tone="warning"
+      percentLabel="Progress of the suggestions"
+      steps={progressSteps(job.progress)}
+      stepsLabel="Steps of the suggestions"
+      actions={
+        <BudgetRetryButton budgetStop onClick={onRetry}>
+          {job.result?.items.length ? 'Ask again' : 'Retry'}
+        </BudgetRetryButton>
+      }
+    />
   );
 }

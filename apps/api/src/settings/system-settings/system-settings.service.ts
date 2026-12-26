@@ -20,9 +20,11 @@ import {
   resolveSemanticModelSettings,
   resolveOntologyDoctorSettings,
   resolveApiDocsSettings,
+  resolveAiUsageSettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
+  type AiUsageSettings,
 } from '../../common/schemas/settings.schema';
 import { cancelValueRefreshes } from '../../ontologies/value-index/value-refresh';
 
@@ -120,6 +122,7 @@ export class SystemSettingsService {
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
+      aiUsage: resolveAiUsageSettings(value.aiUsage),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -140,6 +143,11 @@ export class SystemSettingsService {
   /** `semanticModel.traces.retentionDays` as stored (#741), unresolved for the same reason. */
   async getStoredSemanticModelTraceRetentionDays(): Promise<unknown> {
     return ((await this.readStoredValue()) as any)?.semanticModel?.traces?.retentionDays;
+  }
+
+  /** `aiUsage.retentionDays` as stored (#994), unresolved for the same reason. */
+  async getStoredAiUsageRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.aiUsage?.retentionDays;
   }
 
   /**
@@ -203,6 +211,7 @@ export class SystemSettingsService {
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
+      aiUsage: resolveAiUsageSettings(value.aiUsage),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -369,6 +378,9 @@ export class SystemSettingsService {
       merged.apiDocs = current.apiDocs;
     }
 
+    // AI usage block (#991): shallow merge over the current (resolved) values
+    merged.aiUsage = { ...current.aiUsage, ...(dto.aiUsage ?? {}) };
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -411,6 +423,7 @@ export class SystemSettingsService {
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
+      aiUsage: resolveAiUsageSettings(value.aiUsage),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -427,6 +440,12 @@ export class SystemSettingsService {
   async getApiDocsSetting(): Promise<boolean> {
     const value = await this.readStoredValue();
     return resolveApiDocsSettings(value?.apiDocs).enabled;
+  }
+
+  /** The stored `aiUsage` block (#991), with its defaults: read before model work, so nothing else is resolved. */
+  async getAiUsageSettings(): Promise<AiUsageSettings> {
+    const value = await this.readStoredValue();
+    return resolveAiUsageSettings(value?.aiUsage);
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */

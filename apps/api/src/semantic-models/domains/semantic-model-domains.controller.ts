@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -88,7 +89,7 @@ export class SemanticModelDomainsController {
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED or MODEL_EMPTY' })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
-  @ApiResponse({ status: 429, description: 'Too many suggestions (details.retryAfterSeconds)' })
+  @ApiResponse({ status: 429, description: `Too many suggestions (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiBody({ type: SuggestDomainsDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   async suggest(

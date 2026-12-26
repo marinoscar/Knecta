@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { component, dateTime, pageOf } from '../openapi/response-schema';
 
+const dailyTokenCap = () => z.number().nullable().describe('Most AI tokens in a UTC day; null: no cap of their own.');
+
 export const UserDetailSchema = component(
   'UserDetail',
   z.object({
@@ -11,6 +13,7 @@ export const UserDetailSchema = component(
     profileImageUrl: z.string().nullable(),
     providerProfileImageUrl: z.string().nullable(),
     isActive: z.boolean(),
+    dailyTokenCap: dailyTokenCap(),
     roles: z.array(z.string()),
     identities: z.array(z.object({
       createdAt: dateTime(),
@@ -32,6 +35,7 @@ export const UpdatedUserSchema = component(
     profileImageUrl: z.string().nullable(),
     providerProfileImageUrl: z.string().nullable(),
     isActive: z.boolean(),
+    dailyTokenCap: dailyTokenCap(),
     roles: z.array(z.string()),
     createdAt: dateTime(),
     updatedAt: dateTime(),
@@ -65,6 +69,7 @@ export const UserListItemSchema = component(
     profileImageUrl: z.string().nullable(),
     providerProfileImageUrl: z.string().nullable(),
     isActive: z.boolean(),
+    dailyTokenCap: dailyTokenCap(),
     roles: z.array(z.string()),
     createdAt: dateTime(),
     updatedAt: dateTime(),

@@ -1,3 +1,5 @@
+import { assertAiBudgetForCall, setAiBudgetGate } from '../../../ai-usage/ai-usage-context';
+import { capReached } from '../../../../test/helpers/budget-gate';
 import { Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { JobRunner } from '../../../common/jobs/job-runner';
@@ -278,5 +280,39 @@ describe('Bulk synonym suggestions (SMS.4)', () => {
     expect(() => service.checkBulkRateLimit('u1')).toThrow(expect.objectContaining({ status: 429 }));
     expect(() => service.checkRateLimit('u1')).not.toThrow();
     expect(() => service.checkBulkRateLimit('u2')).not.toThrow();
+  });
+
+  describe('the daily token cap (#991)', () => {
+    afterEach(() => setAiBudgetGate(null));
+
+    it('a job is refused before anything is stored', async () => {
+      const gate = capReached();
+      useLlm(echo);
+      await expect(jobs.start(MODEL_ID, { mode: 'grounded' }, 'user-1')).rejects.toMatchObject({ status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } });
+      expect(gate.mock.calls).toEqual([['user-1']]);
+      await expect(jobs.latest(MODEL_ID, 'user-1')).rejects.toMatchObject({ status: 404 });
+      expect(fake.prompts).toEqual([]);
+      expect(audits()).toEqual([]);
+    });
+
+    it('a job that reaches it ends with the code, keeps the answered batches and asks no more', async () => {
+      settings = { semanticModel: { describe: { columnsPerCall: 5 } } };
+      // As the recorder of a real model does before each call; the start and two calls pass
+      const gate = capReached(3);
+      useLlm(echo);
+      const { withStructuredOutput } = fake.llm;
+      fake.llm.withStructuredOutput = (...args: any[]) => {
+        const { invoke } = withStructuredOutput(...args);
+        return { invoke: async (messages: any) => (await assertAiBudgetForCall(), invoke(messages)) };
+      };
+      const { progress, result } = await run({ mode: 'grounded' }, 'user-1');
+      expect(progress).toMatchObject({ status: 'failed', errorCode: 'TOKEN_BUDGET_EXCEEDED' });
+      expect(fake.prompts).toHaveLength(2);
+      expect(result!.items.map((i) => i.field)).toEqual(fake.prompts.flatMap(bulkPromptFields));
+      expect(traces).toHaveLength(2);
+      // 5 batches: at most the two under way are refused
+      expect(gate.mock.calls.length).toBeLessThanOrEqual(5);
+      expect(audits()[0].meta).toMatchObject({ outcome: 'failed', errorCode: 'TOKEN_BUDGET_EXCEEDED' });
+    });
   });
 });

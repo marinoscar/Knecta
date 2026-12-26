@@ -31,6 +31,7 @@ import { visuallyHidden } from '@mui/utils';
 
 import { methodLabel, ssoList } from '../account-security/signInLabels';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
+import { formatTokensFull } from '../../utils/formatTokens';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSignInMethods } from '../../hooks/useSignInMethods';
@@ -41,6 +42,7 @@ import type { SystemSettings, UserListItem } from '../../types';
 import { PASSWORD_POLICY_DEFAULTS } from '../../types/account-security';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column } from '../../ui';
 import { AddUserDialog } from './users/AddUserDialog';
+import { DailyTokenCapDialog } from './users/DailyTokenCapDialog';
 import { SetPasswordDialog, roleLabel, userName } from './users/SetPasswordDialog';
 
 const AVAILABLE_ROLES = ['admin', 'contributor', 'viewer'];
@@ -85,7 +87,8 @@ function StateChip({ user }: { user: UserListItem }) {
   const { label, color, Icon } = STATE[state];
   const note = stateNote(user, state);
   return (
-    <Box sx={{ minWidth: 0 }}>
+    // In the table the note wraps, so that every column and the row menu fit from `md`.
+    <Box sx={{ minWidth: 0, whiteSpace: 'normal', width: { md: 130, lg: 170 } }}>
       <Chip size="small" variant="outlined" color={color} label={label} icon={<Icon aria-hidden />} data-state={state} />
       {note && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
@@ -117,7 +120,9 @@ export function UserList() {
   const [rolesMenuOpen, setRolesMenuOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [passwordFor, setPasswordFor] = useState<UserListItem | null>(null);
+  const [capFor, setCapFor] = useState<UserListItem | null>(null);
   const [minLength, setMinLength] = useState(PASSWORD_POLICY_DEFAULTS.minLength);
+  const [defaultCap, setDefaultCap] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const reload = useCallback(
@@ -129,14 +134,18 @@ export function UserList() {
     void reload().then(() => setLoaded(true));
   }, [reload]);
 
-  // The policy's minimum length, for the live checklist, when the viewer may read system settings.
+  // The policy's minimum length, for the live checklist, and the default daily cap, when the viewer may read system settings.
   const canReadSettings = hasPermission('system_settings:read');
   useEffect(() => {
     if (!canReadSettings) return;
     let live = true;
     api
       .get<SystemSettings>('/system-settings')
-      .then((s) => live && s?.auth?.password?.minLength && setMinLength(s.auth.password.minLength))
+      .then((s) => {
+        if (!live) return;
+        if (s?.auth?.password?.minLength) setMinLength(s.auth.password.minLength);
+        setDefaultCap(s?.aiUsage?.defaultDailyTokenCap ?? null);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -230,7 +239,7 @@ export function UserList() {
   const methodsCell = (user: UserListItem) => {
     if (isInvitation(user)) {
       return (
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'normal' }}>
           {methods.sso.length > 0 ? `${ssoList(methods.sso)}, at first sign-in` : 'At first sign-in'}
         </Typography>
       );
@@ -250,6 +259,13 @@ export function UserList() {
         ))}
       </Box>
     );
+  };
+
+  /** An invitation is not a person yet, so it has no cap to show. */
+  const capText = (user: UserListItem) => {
+    if (isInvitation(user)) return '—';
+    if (user.dailyTokenCap != null) return formatTokensFull(user.dailyTokenCap);
+    return defaultCap === null ? 'No limit' : `${formatTokensFull(defaultCap)} (default)`;
   };
 
   const nameCell = (user: UserListItem) => (
@@ -277,6 +293,20 @@ export function UserList() {
     { key: 'role', header: 'Role', render: (u) => u.roles.map((r) => roleLabel([r])).join(', ') },
     { key: 'methods', header: 'Sign-in methods', render: methodsCell },
     { key: 'status', header: 'Status', render: (u) => <StateChip user={u} /> },
+    {
+      key: 'cap',
+      header: (
+        <Box component="span" sx={{ display: 'inline-block', whiteSpace: { md: 'normal', lg: 'nowrap' }, width: { md: 84, lg: 'auto' } }}>
+          Daily token cap
+        </Box>
+      ),
+      align: 'right',
+      render: (u) => (
+        <Typography variant="body2" component="span" color={u.dailyTokenCap == null ? 'text.secondary' : undefined}>
+          {capText(u)}
+        </Typography>
+      ),
+    },
     { key: 'added', header: 'Added', hideBelow: 'lg', render: (u) => formatDate(u.createdAt) },
     { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: menuButton },
   ];
@@ -294,6 +324,11 @@ export function UserList() {
       <Box sx={{ mt: 1.5 }}>
         <StateChip user={user} />
       </Box>
+      {!isInvitation(user) && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+          Daily token cap: {capText(user)}
+        </Typography>
+      )}
     </Paper>
   );
 
@@ -377,6 +412,16 @@ export function UserList() {
           <MenuItem key="roles" onClick={() => setRolesMenuOpen(true)} sx={{ minHeight: 44 }}>
             Edit roles
           </MenuItem>,
+          <MenuItem
+            key="cap"
+            onClick={() => {
+              setCapFor(selected);
+              closeMenu();
+            }}
+            sx={{ minHeight: 44 }}
+          >
+            Set daily token cap
+          </MenuItem>,
           passwordItems && <Divider key="d1" />,
           passwordItems && !selectedIsMe && (
             <MenuItem
@@ -448,6 +493,14 @@ export function UserList() {
           void reload();
         }}
       />
+      {capFor && (
+        <DailyTokenCapDialog
+          open
+          user={{ id: capFor.id, email: capFor.email, displayName: capFor.displayName || capFor.providerDisplayName, dailyTokenCap: capFor.dailyTokenCap ?? null }}
+          onClose={() => setCapFor(null)}
+          onSaved={() => void act(async () => setCapFor(null), 'Daily token cap saved', "Couldn't save the daily token cap")}
+        />
+      )}
       {feedback}
     </Box>
   );

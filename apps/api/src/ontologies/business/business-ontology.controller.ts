@@ -12,8 +12,10 @@ import {
   Put,
   Query,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -25,6 +27,7 @@ import { BusinessOntologyReadService, businessExportFileName, fileStem, serializ
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
 import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
+import { BusinessUsageInterceptor } from './business-usage.interceptor';
 import { BusinessSearchService } from './business-search.service';
 import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import { DomainSuggestionService } from './domain-suggestion.service';
@@ -73,6 +76,7 @@ function etag(version: number): string {
  */
 @ApiTag('BUSINESS_CONCEPTS')
 @Controller('ontologies/:id/business')
+@UseInterceptors(BusinessUsageInterceptor)
 export class BusinessOntologyController {
   constructor(
     private readonly service: BusinessOntologyService,
@@ -584,7 +588,7 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED: a model call is needed and no provider is configured' })
-  @ApiResponse({ status: 429, description: 'Too many suggestions (details.retryAfterSeconds)' })
+  @ApiResponse({ status: 429, description: `Too many suggestions (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   async suggestDomains(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
@@ -605,7 +609,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Search the business layer by meaning',
     description:
-      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). conceptKind (entity or value) limits the concept results to entity concepts or value types; other types are not affected. 60 searches per user per minute. The query text is never logged or audited.',
+      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, when the embedding or graph read fails, or when your daily AI budget is used up, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). conceptKind (entity or value) limits the concept results to entity concepts or value types; other types are not affected. 60 searches per user per minute. The query text is never logged or audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(BusinessSearchPageSchema, {
@@ -621,6 +625,6 @@ export class BusinessOntologyController {
     @CurrentUser('id') userId: string,
   ) {
     this.searchService.checkRateLimit(userId);
-    return this.searchService.search(id, query);
+    return this.searchService.searchFor(userId, id, query);
   }
 }

@@ -56,13 +56,21 @@ The ontology and the questions need embeddings, so `OPENAI_API_KEY`. Without it,
 
 Asking a question also needs an LLM provider. The install does not.
 
+## At the daily token cap
+
+The embeddings count toward the [daily cap](AI-USAGE.md#daily-caps) of the administrator who installs, as `ontology_build` and `verified_queries`.
+
+- **At the start:** 429 `TOKEN_BUDGET_EXCEEDED`, and nothing is created. Not when nothing is left to embed, or without an OpenAI key.
+- **During the install:** `build_ontology` or `add_questions` fails with `TOKEN_BUDGET_EXCEEDED`, and so does the job. What was made stays. **Try again** is off until the budget is open again; then it goes on. An ontology whose build stopped at the cap is built again from the start; the questions already added stay.
+- **A removal** is never refused for it.
+
 ## Going on after a failure or a crash
 
 Each thing that is made is written to the row at once. **Try again** (or **Finish installing**) starts a new install that goes on from there.
 
 - When the data was loaded and the database is still ours, `download`, `verify`, `create_database` and `load_data` are skipped (`unchanged`). Otherwise the schema is dropped and loaded again.
 - The connection gets a new password each time. A new name that a person gave it stays; its address and login are set again.
-- A semantic model that is there is not touched. An ontology that is ready and fully embedded is not touched; otherwise it is rebuilt. A question that is there is left alone. A person's edits to the model or the ontology are never overwritten.
+- A semantic model that is there is not touched. An ontology that is ready and fully embedded, and whose last build did not stop at the daily cap, is not touched; otherwise it is rebuilt. A question that is there is left alone. A person's edits to the model or the ontology are never overwritten.
 - A connection, model or ontology made just before a crash, and not yet written to the row, is found again. The connection is found by its server, database and login. The model and the ontology are found by name, by what they are built on, by the same person and by the time of that install.
 
 A process that stops leaves the job `failed` with `interrupted`. It is not resumed by itself. A job cannot be cancelled.
@@ -133,10 +141,11 @@ The read-only login is created `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NO
 | `ontology_failed` | The ontology could not be built |
 | `questions_refused` | A verified question was refused |
 | `in_use` | A removal step found something that still uses it |
+| `TOKEN_BUDGET_EXCEEDED` | The administrator who started the install reached their daily token cap |
 | `interrupted` | The API stopped while the job ran |
 | `internal` | Anything else, for example a connection test that failed |
 
-A `POST` can also be refused with 409 `SEMANTIC_MODEL_NAME_TAKEN`, when the model must be created and another has its name.
+A `POST` can also be refused with 409 `SEMANTIC_MODEL_NAME_TAKEN`, when the model must be created and another has its name, or with 429 `TOKEN_BUDGET_EXCEEDED`.
 
 ## Permissions and audit
 

@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
+import { assertAiBudget } from '../ai-usage/ai-usage-context';
+import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -96,6 +98,15 @@ export class AgentStreamController {
         code: 'ANSWER_IN_PROGRESS',
         message: 'This answer is already being written, or has ended. Read the chat to see it.',
       });
+    }
+
+    // The daily token cap (#991), once: an answer that has started always finishes.
+    // Also before any SSE header: a plain 429 TOKEN_BUDGET_EXCEEDED with Retry-After.
+    try {
+      await assertAiBudget({ userId, feature: 'data_agent' });
+    } catch (error) {
+      await this.dataAgentService.failAnswer(messageId, error instanceof TokenBudgetExceededException ? 'budget_exceeded' : 'setup_failed');
+      throw error;
     }
 
     const { emit, end } = openSseStream(res);

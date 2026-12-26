@@ -416,7 +416,7 @@ export class SuiteInstallService {
   // ─── Background tasks ─────────────────────────────────────────────────────
 
   private launch(key: string, op: Operation, userId: string, rowId: string, job: SuiteJob, task: () => Promise<void>): void {
-    this.jobs.start(key, job, task, async (error) => {
+    this.jobs.start(key, userId, job, task, async (error) => {
       this.logger.error(`Benchmark suite ${key}: ${op} failed: ${errorText(error)}`);
       const code = suiteErrorCode(error);
       const data = { status: 'failed', errorMessage: installErrorMessage(error) };

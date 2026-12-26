@@ -4,6 +4,7 @@
 // the hub never shows a card whose page would deny the viewer.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
+import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
@@ -15,6 +16,7 @@ import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
+import SpeedOutlinedIcon from '@mui/icons-material/SpeedOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
@@ -23,6 +25,8 @@ import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
 export const ADMIN_HUB_PATH = '/admin/settings';
+/** Tokens by person; a person's page is `/users/:userId` under it. */
+export const AI_USAGE_PATH = '/admin/settings/ai-usage';
 /** Home links here while there is no connection (#1007). */
 export const SAMPLE_DATA_PATH = '/admin/settings/sample-data';
 export const ADMIN_HUB_TITLE = 'Administration';
@@ -144,6 +148,21 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         path: '/admin/settings/answers',
         // `data_agent:diagnostics` is what GET /api/ontologies/:id/answers and its downloads enforce.
         permission: 'data_agent:diagnostics',
+      },
+      {
+        title: 'AI usage',
+        description: 'Tokens by person, feature, model and token type.',
+        Icon: BarChartOutlinedIcon,
+        path: AI_USAGE_PATH,
+        // `ai_usage:read` is what GET /api/ai-usage/summary, /users and /export enforce.
+        permission: 'ai_usage:read',
+      },
+      {
+        title: 'Token budgets',
+        description: 'Daily token caps and how long usage is kept.',
+        Icon: SpeedOutlinedIcon,
+        path: '/admin/settings/token-budgets',
+        permission: 'system_settings:read',
       },
     ],
   },

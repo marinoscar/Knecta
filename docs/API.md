@@ -790,6 +790,7 @@ List all users with pagination and filtering.
         "providerDisplayName": "John Doe",
         "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
         "isActive": true,
+        "dailyTokenCap": null,
         "createdAt": "2024-01-01T00:00:00.000Z",
         "roles": [
           {
@@ -830,6 +831,7 @@ Get user by ID.
   "providerDisplayName": "John Doe",
   "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
   "isActive": true,
+  "dailyTokenCap": null,
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "roles": [
@@ -856,7 +858,7 @@ Get user by ID.
 ---
 
 #### PATCH /users/:id
-Update user properties (activation status, display name).
+Update user properties (activation status, display name, daily token cap).
 
 **Requires:** `users:write` permission
 
@@ -867,7 +869,8 @@ Update user properties (activation status, display name).
 ```json
 {
   "isActive": false,
-  "displayName": "New Name"
+  "displayName": "New Name",
+  "dailyTokenCap": 2000000
 }
 ```
 
@@ -876,6 +879,7 @@ Update user properties (activation status, display name).
 |-------|------|----------|-------------|
 | `isActive` | boolean | No | Activate or deactivate user |
 | `displayName` | string | No | Update user's display name |
+| `dailyTokenCap` | integer or null | No | Most AI tokens the user may use in a UTC day, 1,000 to 2,000,000,000; `null` removes the cap, so the default cap (`aiUsage.defaultDailyTokenCap`) applies if there is one. A change takes effect at once. See [AI usage](#ai-usage) |
 
 **Response:**
 ```json
@@ -884,6 +888,7 @@ Update user properties (activation status, display name).
   "email": "user@example.com",
   "displayName": "New Name",
   "isActive": false,
+  "dailyTokenCap": 2000000,
   "roles": [
     {
       "id": "uuid",
@@ -894,6 +899,7 @@ Update user properties (activation status, display name).
 ```
 
 **Error Cases:**
+- 400 Bad Request - Invalid body, for example a `dailyTokenCap` outside its range or not a whole number
 - 404 Not Found - User not found
 
 ---
@@ -2888,7 +2894,7 @@ Synonyms for many fields. The request answers at once; the job goes on without t
 | POST | `/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }`; answered batches are kept |
 
 - **Body:** `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[], mode?: grounded|creative (default grounded), context? (any length, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated` true when more matched).
-- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `interrupted` (the API restarted) or `internal`.
+- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up during the job), `interrupted` (the API restarted) or `internal`.
 - **`result`:** null while the job runs. `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|llm_timeout|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`. A job that failed, was cancelled or was interrupted holds what was answered until then.
 - A job and its suggestions are deleted 24 hours after it ended. One audit entry `semantic_model.suggestions_requested` (`bulk: true`, ids, counts and outcome) when it ends.
 
@@ -3230,7 +3236,7 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
 | `steps` | Always five, in this order: `load_graph`, `embed_graph`, `seed_concepts`, `project_concepts`, `embed_concepts` |
 | `steps[].state` | `waiting`, `running`, `done`, `failed` or `skipped` |
 | `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
-| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
+| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up; retry the build once the count starts again), `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
 | `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
 | `updatedAt` | Last progress or sign of life of the build |
 | `startedBy` | `{ id, name }` of who started it; `null` when nobody is recorded or their name is not known |
@@ -4750,8 +4756,9 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | 404 | The chat is unknown or belongs to another user | unchanged |
 | 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
+| 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -5432,6 +5439,7 @@ The Adventure Works sample that an administrator installs to try Knecta, and rem
 | 409 | `DATABASE_EXISTS` | The database or its login exists and the sample did not create it |
 | 409 | `INSUFFICIENT_PRIVILEGE` | `details.missing` and `details.adminSql` |
 | 409 | `SEMANTIC_MODEL_NAME_TAKEN` | The model must be created and another has its name |
+| 429 | `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Not when nothing is left to embed, or without an embeddings key |
 
 A refused request creates nothing.
 
@@ -5651,6 +5659,212 @@ The background jobs the caller started: those that run, and those that ended in 
 - A benchmark is not listed: it is not a background job of this kind, and its page has its own progress.
 - An administrator sees only their own jobs. Scheduled and triggered check-ups, and the value refresh after a build, are listed for nobody. Answers of the Data Agent are not listed.
 - Never returned: a question, SQL, a value, a description, a suggestion or the name of a table.
+
+---
+
+### AI usage
+
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes. Only the export is audited.
+
+**At the daily cap** these routes answer 429 `TOKEN_BUDGET_EXCEEDED` with `details: { limit, used, resetsAt }` and `Retry-After`. No model is called and nothing is created:
+
+- `POST /semantic-models/runs`, `POST /semantic-models/:id/runs`, `POST /semantic-models/:id/suggestions/synonyms`
+- `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
+- `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `POST /ontologies/:id/business/domains/suggest`
+- `POST /sample-data/install`, when it has something to embed
+- `POST /llm/providers/:id/test`
+- `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
+
+The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).
+
+A generation run, a synonym job, an ontology build or an install of the sample data that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
+
+#### GET /ai-usage/me/budget
+The caller's own daily budget. **Any signed-in user** (JWT or personal access token).
+
+**Response:**
+```json
+{
+  "data": {
+    "limit": 2000000,
+    "source": "user",
+    "used": 1640000,
+    "remaining": 360000,
+    "resetsAt": "2026-12-26T00:00:00.000Z",
+    "warnAtPercent": 80,
+    "state": "warning"
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `limit` | The cap that applies: the user's own (`dailyTokenCap`), else the default (`aiUsage.defaultDailyTokenCap`), else `null` (no limit) |
+| `source` | Where it comes from: `user`, `default` or `none` |
+| `used` | Tokens counted toward the cap today, a UTC day. Benchmarks do not count |
+| `remaining` | `limit` minus `used`, never below 0; `null` without a limit |
+| `resetsAt` | The next 12:00 AM UTC, when the count starts again |
+| `warnAtPercent` | The warning level (`aiUsage.warnAtPercent`) |
+| `state` | `none` without a limit; `ok`; `warning` from `warnAtPercent` of the limit; `reached` at the limit |
+
+#### GET /ai-usage/users/:userId/budget
+The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Error Cases:**
+- 400 Bad Request - `userId` is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown user
+
+#### GET /ai-usage/summary
+The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Query Parameters** (also of `me`, `users` and `export`, where they say so):
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `from`, `to` | `YYYY-MM-DD` | UTC days, both included. Default: `to` is today and `from` 29 days before `to`. At most 366 days, none before 2000-01-01 |
+| `userId` | uuid | One person. `summary` and `export` only |
+| `feature` | string | A code of [Features](specs/AI-USAGE.md#features) |
+| `model` | string | The exact name of a model, at most 100 characters |
+
+**Response** (`byDay` cut to its last item):
+```json
+{
+  "data": {
+    "from": "2026-12-24",
+    "to": "2026-12-25",
+    "historyStartsOn": null,
+    "totals": { "calls": 3, "inputTokens": 68000, "cachedInputTokens": 17000, "outputTokens": 7500, "reasoningTokens": 2700, "embeddingTokens": 40, "totalTokens": 95240 },
+    "previousTotalTokens": 0,
+    "byDay": [
+      { "date": "2026-12-25", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+    ],
+    "byFeature": [
+      { "feature": "deep_research", "calls": 1, "totalTokens": 52500, "countsTowardCap": true },
+      { "feature": "data_agent", "calls": 2, "totalTokens": 42740, "countsTowardCap": true }
+    ],
+    "byModel": [
+      { "provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "chat", "calls": 1, "totalTokens": 52500 },
+      { "provider": "openai", "model": "gpt-5-mini", "kind": "chat", "calls": 1, "totalTokens": 42700 },
+      { "provider": "openai", "model": "text-embedding-3-small", "kind": "embedding", "calls": 1, "totalTokens": 40 }
+    ],
+    "activeUsers": 1,
+    "totalUsers": 2,
+    "capsToday": { "reached": 0, "warning": 1 },
+    "person": {
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "email": "lucia.fernandez@example.com",
+      "displayName": "Lucía Fernández",
+      "budget": { "limit": 50000, "source": "user", "used": 42740, "remaining": 7260, "resetsAt": "2026-12-26T00:00:00.000Z", "warnAtPercent": 80, "state": "warning" },
+      "daysAtCap": 1
+    }
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `historyStartsOn` | The day of the oldest recorded usage, when `from` is before it; else `null` |
+| `totals` | Calls and tokens. The five token types never overlap, and their sum is `totalTokens`, here and in every item |
+| `previousTotalTokens` | The period of the same length right before `from`, with the same filters |
+| `byDay` | Every day of the period, days without usage included |
+| `byFeature`, `byModel` | Most tokens first. `countsTowardCap` is false for benchmarks and for calls of no known feature |
+| `activeUsers` | People with at least one call that matches the filters |
+| `totalUsers` | Active accounts |
+| `capsToday` | People at their cap, and past the warning level, today. No filter narrows it |
+| `person` | Only with `userId`, else `null`. `daysAtCap`: the days of the period on which the tokens counted toward the cap reached the cap of today; 0 without a cap |
+
+**Error Cases:**
+- 400 Bad Request - A day that does not exist, `from` after `to`, more than 366 days, an unknown `feature`, a `userId` that is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+
+#### GET /ai-usage/users
+The usage by person, most tokens first. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `feature` and `model` as above, `page` (default 1) and `pageSize` (default 25, at most 100). People without usage in the period are not listed. The calls without a person (a deleted user, or a call nobody started) are one last item with `userId`, `email` and `displayName` `null`.
+
+**Response:**
+```json
+{
+  "data": {
+    "items": [
+      {
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "email": "lucia.fernandez@example.com",
+        "displayName": "Lucía Fernández",
+        "calls": 3,
+        "inputTokens": 68000,
+        "cachedInputTokens": 17000,
+        "outputTokens": 7500,
+        "reasoningTokens": 2700,
+        "embeddingTokens": 40,
+        "totalTokens": 95240,
+        "today": { "used": 42740, "limit": 50000, "state": "warning" }
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 25,
+    "totalPages": 1
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+`today` has the `used`, `limit` and `state` of the person's budget. No filter narrows it.
+
+**Error Cases:** 400 as `summary`, or a bad `page` or `pageSize`; 403 without `ai_usage:read`.
+
+#### GET /ai-usage/export
+Downloads the usage as a file. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `userId`, `feature` and `model` as `summary`, and:
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `detail` | `daily` (one row per person and day), `daily_feature_model` (also per feature, provider and model), `calls` (one row per model call, newest first, at most 100,000) | `daily` |
+| `format` | `csv`, `json` | `csv` |
+
+The columns are in [The export file](specs/AI-USAGE.md#the-export-file). The file holds token counts only: no prompt, answer or question.
+
+**Response:** an attachment named `knecta-ai-usage-<detail>-<from>-to-<to>.<csv|json>`, not in the `{ data }` envelope, streamed, with `Cache-Control: no-store` and:
+
+| Header | Description |
+|--------|-------------|
+| `X-AI-Usage-Count` | Rows in the file |
+| `X-AI-Usage-Total` | Rows that matched |
+| `X-AI-Usage-Truncated` | `true` when more rows matched than the file holds (`calls` only), else `false` |
+
+```csv
+date,user_email,calls,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,embedding_tokens,total_tokens
+2026-12-25,lucia.fernandez@example.com,2,30000,8000,3500,1200,40,42740
+```
+
+```json
+{
+  "from": "2026-12-25",
+  "to": "2026-12-25",
+  "detail": "daily",
+  "generatedAt": "2026-12-25T18:00:00.000Z",
+  "filters": { "userId": null, "feature": null, "model": null },
+  "truncated": false,
+  "rows": [
+    { "date": "2026-12-25", "userEmail": "lucia.fernandez@example.com", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+  ]
+}
+```
+
+Audited as `ai_usage.exported` with the detail, the format, the filters and the number of rows.
+
+**Error Cases:**
+- 400 Bad Request - As `summary`, or an unknown `detail` or `format`
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+- 429 Too Many Requests - `TOO_MANY_REQUESTS`: more than 20 exports by one person in a minute; `Retry-After` says when to try again
+
+#### GET /ai-usage/me
+The caller's own usage. **Any signed-in user** (JWT or personal access token). Takes `from`, `to`, `feature` and `model` as above and ignores `userId`. The response is the one of `summary` for the caller only, without `activeUsers`, `totalUsers`, `capsToday` and `person`, and with `budget` as in `GET /ai-usage/me/budget`.
+
+**Error Cases:** 400 as `summary`.
 
 ---
 
@@ -5881,6 +6095,7 @@ The common codes; routes with their own codes list them in their sections.
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
+| `TOKEN_BUDGET_EXCEEDED` | 429 | The person reached their daily token cap; `details` has `limit`, `used` and `resetsAt`, and `Retry-After` the seconds until then. See [AI usage](#ai-usage) |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |

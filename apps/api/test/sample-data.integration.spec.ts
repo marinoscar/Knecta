@@ -6,13 +6,16 @@
  */
 import { randomBytes } from 'crypto';
 import request from 'supertest';
+import { DEFAULT_SYSTEM_SETTINGS } from '../src/common/types/settings.types';
 import { PERMISSIONS } from '../src/common/constants/roles.constants';
+import { EmbeddingService } from '../src/embedding/embedding.service';
 import { JobRunner } from '../src/common/jobs/job-runner';
 import { sampleQuestions } from '../src/sample-data/adventure-works/kit';
 import { SampleDatabase } from '../src/sample-data/sample-database';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockContributorUser, createMockViewerUser, type TestUser } from './helpers/auth-mock.helper';
 import { closeTestApp, createTestApp, type TestContext } from './helpers/test-app.helper';
+import { prismaRow } from './helpers/prisma-row.helper';
 import { resetPrismaMock } from './mocks/prisma.mock';
 
 type Method = 'get' | 'post' | 'delete';
@@ -95,6 +98,16 @@ describe('Sample data routes (#1007)', () => {
     ...values,
   });
 
+  /** The daily cap of everyone, used up (#1043). */
+  const atCap = () => {
+    const embeddings = context.module.get(EmbeddingService, { strict: false });
+    jest.spyOn(embeddings, 'getEnabledProviders').mockReturnValue([{ name: embeddings.getDefaultProvider() }] as any);
+    db.systemSettings.findUnique.mockResolvedValue(
+      prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { defaultDailyTokenCap: 10_000 } }, updatedByUser: null }),
+    );
+    db.aiUsageEvent.aggregate.mockResolvedValue({ _sum: { totalTokens: 10_000 } });
+  };
+
   /** A refused request: nothing was written and no job started. */
   async function refused(method: Method, path: string, status: number, body: Record<string, unknown>) {
     const response = await call(method, path).expect(status);
@@ -161,6 +174,29 @@ describe('Sample data routes (#1007)', () => {
     it('409 SAMPLE_DATA_BUSY while a job runs', async () => {
       db.sampleDataInstall.findUnique.mockResolvedValue(installed({ status: 'installing', jobStatus: 'running' }));
       await refused('post', install, 409, { code: 'SAMPLE_DATA_BUSY' });
+    });
+  });
+
+  describe('at the daily token cap (#1043)', () => {
+    beforeEach(() => atCap());
+
+    it('429 TOKEN_BUDGET_EXCEEDED for an install, with nothing created', async () => {
+      await refused('post', '/api/sample-data/install', 429, { code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: 10_000, used: 10_000 } });
+    });
+
+    it('202 for an install that is complete, and for a removal', async () => {
+      db.sampleDataInstall.findUnique.mockResolvedValue(installed());
+      db.dataAgentVerifiedQuery.findMany.mockResolvedValue(sampleQuestions());
+      await call('post', '/api/sample-data/install').expect(202);
+      expect(started).not.toHaveBeenCalled();
+
+      db.semanticModel.findMany.mockResolvedValue([]);
+      db.semanticModelRun.count.mockResolvedValue(0);
+      db.ontology.findMany.mockResolvedValue([]);
+      db.benchmark.count.mockResolvedValue(0);
+      db.sampleDataInstall.updateMany.mockResolvedValue({ count: 1 });
+      await call('delete', '/api/sample-data').expect(202);
+      expect(started).toHaveBeenCalledTimes(1);
     });
   });
 

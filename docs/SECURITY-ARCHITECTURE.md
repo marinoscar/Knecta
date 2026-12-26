@@ -575,9 +575,10 @@ erDiagram
 | `system_settings:read` | View system-wide settings | ✅ | ❌ | ❌ |
 | `system_settings:write` | Modify system-wide settings | ✅ | ❌ | ❌ |
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
-| `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
+| `users:write` | Modify user accounts (activate/deactivate, assign roles, set a daily token cap) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
 | `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users, and read every user's answers and questions (see "Diagnostics downloads" and "Answers") | ✅ | ❌ | ❌ |
+| `ai_usage:read` | Read the AI usage and the daily token budget of all users ([`AI-USAGE.md`](specs/AI-USAGE.md)). Everyone reads their own without it | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
@@ -1162,7 +1163,9 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Answers reads and downloads (`data_agent.answers_listed`, `data_agent.answer_viewed`, `data_agent.answers_exported`), with ids, filters, page numbers, format and counts only (see "Answers")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
+- AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
+- AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
 
 **Audit Event Structure:**
 ```typescript

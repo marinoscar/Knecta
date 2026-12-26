@@ -1,6 +1,8 @@
 import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -23,6 +25,13 @@ import {
   type BusinessSearchResult,
   type VectorHit,
 } from './business-search-ranking';
+
+const searchUsage = (ontologyId: string, userId: string | null): AiUsageContext => ({
+  userId,
+  feature: 'business_search',
+  sourceType: 'ontology',
+  sourceId: ontologyId,
+});
 
 export interface BusinessSearchResponse {
   results: BusinessSearchResult[];
@@ -173,6 +182,10 @@ export class BusinessSearchService {
    * that searches the same text more than once passes the result to `search`.
    */
   async embedQuery(ontologyId: string, q: string): Promise<QueryEmbedding> {
+    return withAiUsageDefault(searchUsage(ontologyId, null), () => this.embed(ontologyId, q));
+  }
+
+  private async embed(ontologyId: string, q: string): Promise<QueryEmbedding> {
     if (this.embeddingService.getEnabledProviders().length === 0) return { vector: null, degraded: 'no_embedding_provider' };
     try {
       const vector = await this.embeddingService.getProvider().generateEmbedding(q);
@@ -185,6 +198,23 @@ export class BusinessSearchService {
       );
       return { vector: null, degraded: 'embedding_failed' };
     }
+  }
+
+  /**
+   * `search` for a person's request: its embedding call is theirs (#990). At
+   * their daily cap (#991) the search makes no call and answers from lexical
+   * matching, as without an embedding provider: it is never refused.
+   */
+  async searchFor(userId: string, ontologyId: string, query: BusinessSearchQuery): Promise<BusinessSearchResponse> {
+    const usage = searchUsage(ontologyId, userId);
+    const overBudget = await assertAiBudget(usage).then(
+      () => undefined,
+      (error): QueryEmbedding => {
+        if (error instanceof TokenBudgetExceededException) return { vector: null, degraded: 'budget_exceeded' };
+        throw error;
+      },
+    );
+    return startAiUsage({ ...usage, countOnly: true }, () => this.search(ontologyId, query, overBudget));
   }
 
   /** `queryEmbedding`: the embedding of `query.q` from `embedQuery`; without it the search makes its own call. */

@@ -1,5 +1,8 @@
+import { capReached } from '../../../test/helpers/budget-gate';
 import { HttpException, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { fakeEmbeddingProvider, recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
+import { setAiBudgetGate, startAiUsage } from '../../ai-usage/ai-usage-context';
 import { fakeFindMany } from '../../../test/helpers/business-concept-reads.fake';
 import { buildCandidates, rankBusinessSearch, type NestedConceptRow as ConceptRow } from '../../../test/helpers/whole-layer-search';
 import { ANN_CANDIDATES, BusinessSearchService, MIN_VECTOR_SCORE, SEARCH_CYPHER, SEARCH_PAGE_SIZE } from './business-search.service';
@@ -213,7 +216,7 @@ function setup(opts: {
   });
   const embeddingService = {
     getEnabledProviders: jest.fn(() => (opts.provider === 'off' ? [] : [{ name: 'stub', enabled: true, dimensions: 5, isDefault: true }])),
-    getProvider: jest.fn(() => ({ generateEmbedding })),
+    getProvider: jest.fn((): any => ({ generateEmbedding })),
   };
   const projection = { retryIfStale: jest.fn().mockResolvedValue(false) };
   const service = new BusinessSearchService(prisma as any, neo.neoGraph as any, embeddingService as any, projection as any);
@@ -231,6 +234,51 @@ describe('BusinessSearchService (BO.8)', () => {
     );
   });
   afterEach(() => logSpies.forEach((s) => s.mockRestore()));
+
+  describe('usage of the embedding call (#990)', () => {
+    const recorded = () => {
+      const t = setup();
+      const { embeddings, rows } = recordingEmbeddings(fakeEmbeddingProvider(() => vec({ people: 1 })));
+      t.embeddingService.getProvider.mockImplementation(() => embeddings.getProvider());
+      return { ...t, rows };
+    };
+
+    it("a person's search is theirs, whatever the request ran as", async () => {
+      const { service, rows } = recorded();
+      const res = await startAiUsage({ userId: 'user-1', feature: 'ontology_build' }, () => service.searchFor('user-1', ONTOLOGY_ID, query('staff')));
+      expect(res.mode).toBe('hybrid');
+      expect(rows).toEqual([
+        expect.objectContaining({ kind: 'embedding', userId: 'user-1', feature: 'business_search', sourceType: 'ontology', sourceId: ONTOLOGY_ID, countsTowardCap: true }),
+      ]);
+    });
+
+    it('in a Deep research answer both ways to embed keep the answer', async () => {
+      const { service, rows } = recorded();
+      const answer = { userId: 'user-1', feature: 'deep_research' as const, sourceType: 'data_chat_message', sourceId: 'message-1' };
+      await startAiUsage(answer, async () => {
+        await service.search(ONTOLOGY_ID, query('staff'), await service.embedQuery(ONTOLOGY_ID, 'staff'));
+        await service.search(ONTOLOGY_ID, query('staff'));
+      });
+      expect(rows).toEqual([expect.objectContaining(answer), expect.objectContaining(answer)]);
+    });
+
+    it('at the daily cap it answers from words, with no call, and is not refused (#991)', async () => {
+      const gate = capReached();
+      const { service, rows, embeddingService } = recorded();
+      const res = await service.searchFor('user-1', ONTOLOGY_ID, query('staff'));
+      setAiBudgetGate(null);
+      expect(res.mode).toBe('lexical');
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(embeddingService.getProvider).not.toHaveBeenCalled();
+      expect(rows).toEqual([]);
+    });
+
+    it('is a business search of nobody without a context', async () => {
+      const { service, rows } = recorded();
+      await service.search(ONTOLOGY_ID, query('staff'));
+      expect(rows).toEqual([expect.objectContaining({ userId: null, feature: 'business_search', countsTowardCap: false })]);
+    });
+  });
 
   it('ranks the intended concept first for a query that matches only by meaning', async () => {
     const { service, generateEmbedding } = setup();

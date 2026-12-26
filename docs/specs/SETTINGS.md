@@ -253,8 +253,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `auth` | Password sign-in | [Password settings](#password-settings-authpassword-auth8-epic-381) |
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
+| `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor` and `apiDocs` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs` and `aiUsage` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -695,6 +696,37 @@ The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `app
 { "apiDocs": { "enabled": false } }
 ```
 
+### Token budgets (`aiUsage`, #991)
+
+The optional `aiUsage` block of system settings (`aiUsageSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the default daily token cap, the warning level and how long usage is kept. What a cap does is in [AI-USAGE.md](AI-USAGE.md#daily-caps).
+
+| Key | Default | Type and range | Effect |
+|-----|---------|----------------|--------|
+| `defaultDailyTokenCap` | `null` | `null`, or a whole number, 1,000 to 2,000,000,000 | Most tokens a UTC day for everyone without a cap of their own. `null`: no limit |
+| `warnAtPercent` | `80` | whole number, 50 to 95 | Percent of the cap at which a person's budget is in the state `warning` |
+| `retentionDays` | `365` | `0`, or 7 to 3650 | Days usage is kept. `0` keeps everything |
+
+- **No cap is the default.** A row without the block, or without a key, reads the defaults above, so nobody is limited until an administrator sets a cap.
+- The cap of one person is not a setting: it is `dailyTokenCap` of the user (`PATCH /api/users/:id`), and it wins over the default, also when it is larger.
+- A changed cap applies at once.
+- PATCH merges the block: a patch of one key keeps the others. `null` removes the default cap. A PUT that leaves `aiUsage` out returns it to the defaults.
+- A stored block that is invalid falls back to the defaults as a whole.
+
+```json
+{ "aiUsage": { "defaultDailyTokenCap": 2000000 } }
+```
+
+#### Retention (`aiUsage.retentionDays`, #994)
+
+A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`) deletes the rows of the UTC days before today minus `retentionDays`.
+
+- A row of the current UTC day is never deleted, so a run does not change what a person has used of today's budget.
+- Without a stored value the job uses 365. When the settings cannot be read, or the stored value is not valid, nothing is deleted and a warning is logged.
+- A change applies from the next run. Raising the value does not bring deleted rows back.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `ai_usage.purged` (no actor; `cutoff`, `deleted`).
+
+See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
@@ -944,7 +976,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel` and `ontologyDoctor` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs` and `aiUsage` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 
@@ -1007,13 +1039,13 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **AI clients (MCP)**, **Answers** (its Settings tab) and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **Token budgets**, **AI clients (MCP)**, **Answers** (its Settings tab) and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*
@@ -1089,6 +1121,19 @@ If-Match: 13
 **Features**:
 - One switch, **Allow web search**
 - **Save Changes** sends `PATCH { features: { webSearchEnabled } }`; the server merges `features`, so other stored keys are kept
+
+---
+
+### Token Budgets Component
+
+**Location**: `apps/web/src/components/admin/TokenBudgetsForm.tsx`
+
+**Purpose**: Set the `aiUsage` group (Administration > AI > Token budgets, `/admin/settings/token-budgets`, `TokenBudgetsPage.tsx`; [`AI-USAGE.md`](AI-USAGE.md))
+
+**Features**:
+- **Default daily cap (tokens)**, **Warn people at (% of the cap)** and **Keep usage for (days)**. An empty default cap is saved as `null`: no limit
+- A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/aiUsageLimits.ts`
+- **Save Changes** sends `PATCH { aiUsage: { defaultDailyTokenCap, warnAtPercent, retentionDays } }`
 
 ---
 

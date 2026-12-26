@@ -10,7 +10,7 @@ export const OntologyBuildStepSchema = component(
     state: z.enum(['failed', 'running', 'skipped', 'waiting', 'done']),
     done: z.number(),
     total: z.number().describe('Nodes for load_graph, texts for embed_graph and embed_concepts, concepts for the other two'),
-    errorCode: z.enum(['timeout', 'graph_out_of_memory', 'graph_unavailable', 'embedding_failed', 'invalid_model', 'interrupted', 'internal', 'no_embedding_provider', 'no_datasets']).nullable().describe('Why the step failed or was skipped; null otherwise.'),
+    errorCode: z.enum(['timeout', 'graph_out_of_memory', 'graph_unavailable', 'embedding_failed', 'invalid_model', 'interrupted', 'internal', 'TOKEN_BUDGET_EXCEEDED', 'no_embedding_provider', 'no_datasets']).nullable().describe('Why the step failed or was skipped; null otherwise.'),
   }),
 );
 

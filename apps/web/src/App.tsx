@@ -30,6 +30,7 @@ const UserSettingsHubPage = lazy(() => import('./pages/settings/UserSettingsHubP
 const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'));
 const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
+const AiUsageSettingsPage = lazy(() => import('./pages/settings/AiUsageSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
 const SignInSecurityPage = lazy(() => import('./pages/settings/SignInSecurityPage'));
@@ -65,6 +66,9 @@ const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage')
 const AnswerPage = lazy(() => import('./pages/admin/AnswerPage'));
 const OntologyAnswerPage = lazy(() => import('./pages/OntologyAnswerPage'));
 const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
+const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage'));
+const AiUsagePersonPage = lazy(() => import('./pages/admin/AiUsagePersonPage'));
+const TokenBudgetsPage = lazy(() => import('./pages/admin/TokenBudgetsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SampleDataPage = lazy(() => import('./pages/admin/SampleDataPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -128,6 +132,7 @@ function AppRoutes() {
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                 <Route path="/settings/security" element={<SignInSecurityPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
+                <Route path="/settings/ai-usage" element={<AiUsageSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
@@ -171,6 +176,9 @@ function AppRoutes() {
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
                   <Route path="/admin/settings/answers" element={<AnswersPage />} />
                   <Route path="/admin/settings/answers/:ontologyId/:messageId" element={<AnswerPage />} />
+                  <Route path="/admin/settings/ai-usage" element={<AiUsagePage />} />
+                  <Route path="/admin/settings/ai-usage/users/:userId" element={<AiUsagePersonPage />} />
+                  <Route path="/admin/settings/token-budgets" element={<TokenBudgetsPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
                   <Route path="/admin/settings/sample-data" element={<SampleDataPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />

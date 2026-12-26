@@ -21,6 +21,8 @@ import { tmpdir } from 'os';
 import { basename, resolve } from 'path';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
+import { AiUsageRecorder } from '../src/ai-usage/ai-usage-recorder';
+import { RecordingEmbeddingProvider } from '../src/ai-usage/recording-embedding-provider';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { EmbeddingService } from '../src/embedding/embedding.service';
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
@@ -30,6 +32,7 @@ import { TABLES } from '../src/sample-data/adventure-works/tables';
 import { SampleDatabase } from '../src/sample-data/sample-database';
 import { SampleDataService } from '../src/sample-data/sample-data.service';
 import type { SampleDataView } from '../src/sample-data/sample-data.responses';
+import { fakeEmbeddingProvider } from './helpers/recording-embeddings';
 import { closeTestApp, createTestApp, type TestContext } from './helpers/test-app.helper';
 
 jest.mock('../src/sample-data/adventure-works/tables', () => {
@@ -165,10 +168,13 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
       getGroundingCatalog: async () => ({ datasets: [{ embedded: true }], fieldCount: 1, embeddedFieldCount: 1 }),
     });
     const vector = () => Array(1536).fill(0.1);
-    const provider = { generateEmbedding: async () => vector(), generateEmbeddings: async (texts: unknown[]) => texts.map(vector), getDimensions: () => 1536 };
+    const provider = new RecordingEmbeddingProvider(
+      { ...fakeEmbeddingProvider(vector), generateEmbeddingsWithUsage: async (texts) => ({ vectors: texts.map(vector), tokens: 1 }) },
+      ctx.module.get(AiUsageRecorder, { strict: false }),
+    );
     const embedding = ctx.module.get(EmbeddingService);
     jest.spyOn(embedding, 'getEnabledProviders').mockImplementation(() => (embeddings ? [{ name: embedding.getDefaultProvider() }] : []) as any);
-    jest.spyOn(embedding, 'getProvider').mockReturnValue(provider as any);
+    jest.spyOn(embedding, 'getProvider').mockReturnValue(provider);
 
     const connections = ctx.module.get(ConnectionsService);
     const create = connections.create.bind(connections);
@@ -323,7 +329,55 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     }
   });
 
-  it('is finished once there are embeddings, without loading the data again', async () => {
+  it('is held to the daily token cap of the administrator, and goes on afterwards (#1043)', async () => {
+    embeddings = true;
+    const cap = 1000;
+    /** What the administrator used today, and nothing else. */
+    const used = async (totalTokens: number) => {
+      await db.aiUsageEvent.deleteMany({});
+      const usageDate = new Date(new Date().toISOString().slice(0, 10));
+      await db.aiUsageEvent.create({
+        data: { userId, usageDate, feature: 'data_agent', kind: 'chat', provider: 'openai', model: 'm', inputTokens: totalTokens, totalTokens, countsTowardCap: true },
+      });
+    };
+    await db.user.update({ where: { id: userId }, data: { dailyTokenCap: cap } });
+    await used(cap);
+    const [before, install0] = [await made(), await row()];
+    expect(await refusal(service.install(userId))).toMatchObject({ code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: cap, used: cap } });
+    expect(await made()).toEqual(before);
+    expect((await row()).updatedAt).toEqual(install0.updatedAt);
+
+    // Reached during the build: the ontology is kept, and is built again
+    await used(0);
+    const connections = ctx.module.get(ConnectionsService);
+    const test = connections.testExisting.bind(connections);
+    const beforeBuild = jest.spyOn(connections, 'testExisting').mockImplementation(async (id, by) => {
+      const result = await test(id, by);
+      await used(cap);
+      return result;
+    });
+    let view = await install();
+    expect(view).toMatchObject({ state: 'failed', errorCode: 'TOKEN_BUDGET_EXCEEDED', ontology: { status: 'ready' }, questionsAdded: 0 });
+    expect(stepsOf(view)).toMatchObject({ build_ontology: 'TOKEN_BUDGET_EXCEEDED', add_questions: 'waiting' });
+    beforeBuild.mockRestore();
+    const { ontologyId } = await row();
+
+    // Reached during the questions: those already added are kept
+    await used(cap - 20);
+    view = await install();
+    expect(view).toMatchObject({ state: 'failed', errorCode: 'TOKEN_BUDGET_EXCEEDED' });
+    expect(stepsOf(view)).toMatchObject({ build_ontology: 'done', add_questions: 'TOKEN_BUDGET_EXCEEDED' });
+    expect(view.questionsAdded).toBeGreaterThan(0);
+    expect(view.questionsAdded).toBeLessThan(40);
+    expect((await row()).ontologyId).toBe(ontologyId);
+    const calls = await db.aiUsageEvent.groupBy({ by: ['feature', 'sourceType', 'sourceId'], where: { kind: 'embedding', userId }, orderBy: { feature: 'asc' } });
+    const source = { sourceType: 'sample_data_install', sourceId: (await row()).id };
+    expect(calls).toEqual([{ feature: 'ontology_build', ...source }, { feature: 'verified_queries', ...source }]);
+
+    await db.user.update({ where: { id: userId }, data: { dailyTokenCap: null } });
+  });
+
+  it('is finished once there are embeddings and tokens, without loading the data again', async () => {
     const { connectionId, semanticModelId } = await row();
     embeddings = true;
     const view = await install();
@@ -334,7 +388,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
       load_data: 'unchanged',
       create_connection: 'done',
       create_model: 'unchanged',
-      build_ontology: 'done',
+      build_ontology: 'unchanged',
       add_questions: 'done',
     });
     expect(await row()).toMatchObject({ connectionId, semanticModelId });

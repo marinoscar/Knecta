@@ -41,9 +41,9 @@ import {
   Refresh as AgainIcon,
 } from '@mui/icons-material';
 import { useBreakpoint } from '../../../ui';
+import { hasErrorStatus } from '../../../services/errorCodes';
 import {
   requestSuggestions,
-  retryAfterSeconds,
   suggestionErrorMessage,
   type Suggestion,
   type SuggestionMode,
@@ -122,7 +122,7 @@ export function SuggestionPanel({
       } catch (err) {
         if (mine !== seq.current) return;
         setError(suggestionErrorMessage(err));
-        setRateLimited(retryAfterSeconds(err) !== null || (err as { status?: number })?.status === 429);
+        setRateLimited(hasErrorStatus(err, 429));
       } finally {
         if (mine === seq.current) setLoading(false);
       }

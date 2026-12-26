@@ -88,6 +88,7 @@ const TABLE = {
   USERS: tag('Administration', 'Users', 'Add, invite and manage users, their roles, passwords and sessions.'),
   ALLOWLIST: tag('Administration', 'Allowlist', 'Email addresses that may sign in.'),
   LLM_PROVIDERS: tag('Administration', 'LLM providers', 'The AI providers Knecta can use, and tests of their settings.'),
+  AI_USAGE: tag('Administration', 'AI usage', 'The AI tokens people used and their daily caps: your own, or for administrators those of any user.'),
   SYSTEM_SETTINGS: tag('Administration', 'System settings', 'Settings of the whole application.'),
   SIGN_IN_METHODS: tag('Administration', 'Sign-in methods', 'Which sign-in methods are on, and the switch for email and password.'),
   SAMPLE_DATA: tag('Administration', 'Sample data', 'Adventure Works, installed to try Knecta, and removed again.'),

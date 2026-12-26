@@ -26,7 +26,7 @@ import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
 import { contextBlock } from '../../context/context-block';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { checkOssieDocument } from '../osi/ossie-document';
 import { summarizeOssieProblems } from '../osi/ossie-schema-validator';
 import { candidateFromRaw } from '../describe/describe-table';
@@ -290,7 +290,7 @@ export function createVerifyModelNode(
         entry.droppedFindings += sanitised.dropped;
         entry.invalidFindings += sanitised.invalid;
       } catch (err: any) {
-        if (err instanceof ContextExceedsModelWindowError) throw err;
+        if (endsAllCalls(err)) throw err;
         entry.failedCalls += 1;
         failureReason ??= REVIEW_SKIPPED.reviewError;
         logger.warn(`Reviewer call ${entry.calls} of run ${runId} failed (${err?.name ?? 'Error'})`);

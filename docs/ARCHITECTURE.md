@@ -507,6 +507,7 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
+| AI usage | `apps/api/src/ai-usage/` | One usage row per chat or embedding model call, recorded where `LlmService` builds the chat model and around the embedding provider, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
@@ -548,6 +549,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
+| AI usage retention | Daily | `ai-usage/retention/` |
 
 #### The job module
 
@@ -881,7 +883,7 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 | `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
 | `storage` | read, write, delete_any | read, write | read |
 | `llm_providers` | read, write, delete | read | read |
-| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics` | all | none | none |
+| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics`, `ai_usage:read` | all | none | none |
 
 ### 7.4 Access Control Layers
 
@@ -1841,7 +1843,7 @@ Feature specs in `docs/specs/`:
 | Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md), [SAMPLE-DATA](specs/SAMPLE-DATA.md) |
 | Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
 | Data Agent | [DATA_AGENT](specs/DATA_AGENT.md), [DATA_AGENT_CHARTS](specs/DATA_AGENT_CHARTS.md), [DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md), [BENCHMARKS](specs/BENCHMARKS.md) |
-| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
+| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [AI-USAGE](specs/AI-USAGE.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
 
 ---
 

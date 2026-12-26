@@ -1,5 +1,6 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -53,7 +54,7 @@ export class DatasetQueryDraftController {
       'SOURCE_REQUIRED (several sources and no sourceKeys), SOURCE_NOT_FOUND (no such ' +
       'source key), QUERY_TOO_LONG (currentSql over semanticModel.queryDatasets.maxQueryLength), or CONTEXT_EXCEEDS_MODEL_WINDOW',
   })
-  @ApiResponse({ status: 429, description: `RATE_LIMITED: over ${QUERY_DRAFT_RATE_LIMIT} requests per minute (details.retryAfterSeconds)` })
+  @ApiResponse({ status: 429, description: `RATE_LIMITED: over ${QUERY_DRAFT_RATE_LIMIT} requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
   @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE: the catalog of the source cannot be read (details.reason)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryDraftDto, @CurrentUser('id') userId: string) {

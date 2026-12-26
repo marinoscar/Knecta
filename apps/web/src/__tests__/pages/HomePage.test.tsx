@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, type MockUser } from '../utils/test-utils';
+import { aiBudget, nearBudget } from '../helpers/aiBudget';
 import HomePage, { HOME_ONTOLOGY_STORAGE_KEY } from '../../pages/HomePage';
 import { NotificationContext } from '../../contexts/NotificationContext';
 import type { HomeSummary } from '../../types';
@@ -14,6 +15,7 @@ import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
 vi.mock('../../hooks/useHomeSummary');
 vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
+vi.mock('../../services/aiUsage', () => ({ getMyBudget: vi.fn() }));
 vi.mock('../../services/api', () => ({
   createDataChat: vi.fn(),
   // No starter questions unless a test says otherwise (HOME.10).
@@ -28,6 +30,7 @@ import { useHomeSummary } from '../../hooks/useHomeSummary';
 import { useLlmProviders } from '../../hooks/useLlmProviders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import * as api from '../../services/api';
+import { getMyBudget } from '../../services/aiUsage';
 import { useNavigate } from 'react-router-dom';
 
 // ---------------------------------------------------------------------------
@@ -754,5 +757,83 @@ describe('HomePage, starter questions (HOME.10)', () => {
     await act(async () => {});
     expect(screen.queryByTestId('home-starter-questions')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your question')).toBeInTheDocument();
+  });
+});
+
+describe('HomePage and the daily AI budget (#998)', () => {
+  it('shows and switches off nothing without a cap', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(aiBudget({ limit: null, source: 'none', state: 'none' }));
+    renderAs();
+    await waitFor(() => expect(getMyBudget).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('Your question')).toBeEnabled();
+    expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
+  });
+
+  const OPEN = [
+    ['none', aiBudget({ limit: null, source: 'none', state: 'none' })],
+    ['ok', aiBudget({ used: 10, remaining: 1_999_990, state: 'ok' })],
+  ] as const;
+
+  it('shows and switches off nothing under a cap that is far off', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(OPEN[1][1]);
+    vi.mocked(api.getStarterQuestions).mockResolvedValueOnce({ ontologyId: 'ont-sales', questions: [{ text: 'Revenue by region', source: 'template' }] } as any);
+    renderAs();
+    expect(await screen.findByRole('button', { name: /Revenue by region/ })).toBeEnabled();
+    await act(async () => {});
+    expect(screen.getByLabelText('Your question')).toBeEnabled();
+    expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
+  });
+
+  it.each(OPEN)('first run with state %s: no notice, and the box keeps its own reason', async (_state, budget) => {
+    vi.mocked(getMyBudget).mockResolvedValue(budget);
+    mockSummary(readySummary({ state: 'setup', ontologies: [], setup: { step: 'ontology', connection: null, run: null } }));
+    renderAs();
+    await waitFor(() => expect(getMyBudget).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
+    expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
+    // Off before the first ontology for any budget; the budget adds nothing to it.
+    expect(screen.getByText('Unlocks when your first ontology is ready')).toBeInTheDocument();
+    expect(screen.queryByText(/You can ask again/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create the ontology' })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('warning: above the box, which stays open', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(nearBudget());
+    renderAs();
+    expect(await screen.findByText(/You used 86% of today's AI budget/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeEnabled();
+  });
+
+  it('reached: the box and the starter questions are off, with the reason', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(aiBudget());
+    vi.mocked(api.getStarterQuestions).mockResolvedValueOnce({ ontologyId: 'ont-sales', questions: [{ text: 'Revenue by region', source: 'template' }] } as any);
+    renderAs();
+    expect(await screen.findByText("You reached today's AI budget.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+    expect(screen.getByText('You can ask again at 12:00 AM UTC')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Revenue by region/ })).toBeDisabled();
+  });
+
+  it('a refused chat shows the notice, not an error, and keeps the question', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(aiBudget({ state: 'ok', used: 10 }));
+    vi.mocked(api.createDataChat).mockRejectedValueOnce(Object.assign(new Error('No'), { status: 429, code: 'TOKEN_BUDGET_EXCEEDED', details: {} }));
+    renderAs();
+    await waitFor(() => expect(getMyBudget).toHaveBeenCalledTimes(1));
+    await userEvent.type(screen.getByLabelText('Your question'), 'Top customers');
+    vi.mocked(getMyBudget).mockResolvedValue(aiBudget());
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText("You reached today's AI budget.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toHaveValue('Top customers');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('is on the first-run home too', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(aiBudget());
+    mockSummary(readySummary({ state: 'setup', ontologies: [] }));
+    renderAs();
+    expect(await screen.findByText("You reached today's AI budget.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+    expect(screen.getByText('You can ask again at 12:00 AM UTC')).toBeInTheDocument();
   });
 });

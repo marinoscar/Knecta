@@ -24,6 +24,7 @@ import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
@@ -81,7 +82,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics', 'ai_usage:read',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -1946,15 +1947,15 @@ const llmProviders = [
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
-  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, ...extra,
+  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, dailyTokenCap: null, ...extra,
 });
 const users = [
-  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set'),
+  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set', { dailyTokenCap: 1_000_000 }),
   fixtureUser('u-2', 'daniel.rojas@example.com', 'Daniel Rojas', 'contributor', ['local'], 'set'),
-  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change'),
+  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change', { dailyTokenCap: 2_000_000 }),
   fixtureUser('invite:a-3', 'lucas.herrera@example.com', null, 'viewer', [], 'none', { status: 'invited' }),
-  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none'),
-  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
+  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none', { dailyTokenCap: 5_000_000 }),
+  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { dailyTokenCap: 2_000_000, lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
 // #477: password sign-in is switched in Administration by the first administrator.
@@ -1981,6 +1982,8 @@ const accessTokens = [
 ];
 const systemSettings = {
   apiDocs: { enabled: true },
+  // Token budgets (#995): as the API starts, with no default cap.
+  aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2883,7 +2886,10 @@ const openDiagnosticsMenu = async (p) => {
 };
 
 /** The response for one request, or `undefined` for the generic fallback. */
+const AI_USAGE = aiUsageFixtures(now);
 function respond(method, path) {
+  const aiUsage = method === 'GET' ? AI_USAGE.respond(path) : undefined;
+  if (aiUsage !== undefined) return aiUsage;
   const bench = BENCH.respond(method, path);
   if (bench !== undefined) return bench;
   const doctor = DOCTOR.respondNever(method, path);
@@ -2915,6 +2921,7 @@ function respond(method, path) {
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/jobs\/mine$/, () => ({ items: [], unavailable: [] })],
+    [/^\/ai-usage\/me\/budget$/, () => aiBudget('none')],
     // Mock 10's deployment: password and Google on, Microsoft not configured.
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
     [/^\/admin\/auth-status$/, () => AUTH_STATUS],
@@ -3067,6 +3074,19 @@ const MY_JOBS = {
   unavailable: [],
 };
 const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
+// #998: a person's daily AI budget; the count starts again in 2 h 14 min.
+const aiBudget = (state) => ({
+  ...(state === 'none' ? { limit: null, source: 'none', used: 0, remaining: null } : { limit: 2_000_000, source: 'default', used: state === 'reached' ? 2_003_412 : 1_724_180, remaining: state === 'reached' ? 0 : 275_820 }),
+  resetsAt: new Date(Date.now() + (2 * 60 + 14) * 60_000).toISOString(),
+  warnAtPercent: 80,
+  state,
+});
+const budgetRespond = (state) => (method, path) => {
+  if (/\/ai-usage\/me\/budget$/.test(path)) return aiBudget(state);
+  // An answer with no figure in money, under its own name
+  if (/\/data-agent\/chats\/ch-2$/.test(path)) return { ...feedbackChatDetail, ...chats.find((c) => c.id === 'ch-2') };
+  return undefined;
+};
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
 // #1007: Administration > Sample data. `at` is the key of the step that runs or failed.
 const SAMPLE_STEPS = {
@@ -3104,6 +3124,8 @@ const SHOTS = [
   // Nothing is connected yet: an administrator may start with the sample data (#1007).
   { name: 'home-first-run-connect', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? { ...HOME_SUMMARY_FIRST_RUN, state: 'new', setup: { step: 'connect', connection: null, run: null } } : undefined) },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
+  // #998: the daily AI budget is used up
+  { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -3670,6 +3692,9 @@ const SHOTS = [
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  // #998: near the daily AI budget, and at it
+  { name: 'chat-budget-warning', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
+  { name: 'chat-budget-reached', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
@@ -3845,7 +3870,7 @@ const SHOTS = [
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -3853,6 +3878,8 @@ const SHOTS = [
   { name: 'admin-add-user-sso', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByLabel('Email', { exact: true }).fill('lucas.herrera@example.com'); await p.waitForTimeout(200); } },
   { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  // The cap of one person (#995, mock 04 of docs/ux/mocks/ai-usage).
+  { name: 'admin-users-token-cap', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set daily token cap' }).click(); await p.getByText(/^Used today/).waitFor(); await p.waitForTimeout(400); } },
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // #477: another administrator sees the switch read-only; the first administrator is asked before turning it off.
   {
@@ -3877,8 +3904,16 @@ const SHOTS = [
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).
+  { name: 'settings-ai-usage', path: '/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true, respond: AI_USAGE.respondMine(1_620_000, 2_000_000) },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // AIU.9 (#996): Administration > AI usage, its export menu and the page of one person.
+  { name: 'admin-ai-usage', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  { name: 'admin-ai-usage-export', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { const more = p.getByRole('button', { name: 'More', exact: true }); if (await more.isVisible()) { await more.click(); await p.getByRole('menuitem', { name: 'Export' }).click(); } else { await p.getByRole('button', { name: 'Export' }).click(); } await p.getByRole('menuitemradio', { name: /^Daily totals per person/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-ai-usage-person', path: '/admin/settings/ai-usage/users/u-6', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  // Token budgets (#995, mock 05 of docs/ux/mocks/ai-usage).
+  { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // ANS.5 (#976): Administration > Answers: the list, "To verify", no ontology chosen, and the Download menu.
   { name: 'admin-answers', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },

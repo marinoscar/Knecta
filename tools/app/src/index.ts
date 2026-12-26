@@ -15,6 +15,7 @@ import { registerSyncCommands } from './commands/sync.js';
 import { registerBenchmarkCommands } from './commands/benchmarks.js';
 import { registerDataAgentCommands } from './commands/data-agent.js';
 import { registerDoctorCommands } from './commands/doctor.js';
+import { registerAiUsageCommands } from './commands/ai-usage.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
@@ -55,6 +56,7 @@ registerSyncCommands(program);
 registerBenchmarkCommands(program);
 registerDataAgentCommands(program);
 registerDoctorCommands(program);
+registerAiUsageCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -127,6 +129,11 @@ Examples:
     $ app doctor status --ontology <id>      # Latest verdict, next check-up
     $ app doctor history --ontology <id>
     $ app doctor report --ontology <id> --format md --out report.md
+
+  AI usage:
+    $ app ai-usage me                        # Your tokens today, your cap, the last 30 days
+    $ app ai-usage summary --from 2026-12-01 # Everyone's tokens (administrator)
+    $ app ai-usage export --detail calls --format json --out calls.json
 
   Interactive:
     $ app                    # Launch interactive menu

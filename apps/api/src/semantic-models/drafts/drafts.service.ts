@@ -15,6 +15,7 @@ import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../co
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { AgentService } from '../agent/agent.service';
@@ -154,6 +155,12 @@ export class DraftsService {
   }
 
   async draft(modelId: string, req: DraftRequest, userId: string): Promise<DraftResponse> {
+    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftElement(modelId, req, userId),
+    );
+  }
+
+  private async draftElement(modelId: string, req: DraftRequest, userId: string): Promise<DraftResponse> {
     const model = await this.loadModel(modelId);
     const stored = req.elementId ? await this.loadElement(model, req.kind, req.elementId) : null;
     const form = req.fragment ?? stored?.fragment ?? null;

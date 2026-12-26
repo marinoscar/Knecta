@@ -14,6 +14,8 @@ import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceS
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
+import { ASK_AGAIN_TEXT } from '../components/ai-usage/budgetText';
 import { FirstRun } from '../components/home/FirstRun';
 import { useNotifications } from '../contexts/NotificationContext';
 import { getHomeSummary } from '../services/api';
@@ -22,6 +24,7 @@ import { ChatsPage } from './ChatsPage';
 import { useChatListPreference } from '../components/data-agent/chatListPreference';
 import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
 import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
+import { useAiBudget } from '../hooks/useAiBudget';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
@@ -96,6 +99,8 @@ export default function DataAgentPage() {
     error: chatError,
     ontologyUnavailable,
     ontologyDeleting,
+    budgetRefusal,
+    answersInProgress,
     loadChat,
     sendMessage,
     changeProvider,
@@ -378,6 +383,21 @@ export default function DataAgentPage() {
   // no ontology is ready yet (first-run guidance instead). It is an ordinary padded page
   // that scrolls; a chat (and the first-run guidance beside the rail) renders edge to edge.
   const showHistory = noChatOpen && !needsSetup;
+  // The person's daily AI budget (#998), where the page has a question box
+  const { budget, reached: budgetReached, refresh: refreshBudget, refused: budgetRefused } = useAiBudget({ enabled: !showHistory });
+  const writing = useRef(answersInProgress);
+  useEffect(() => {
+    const before = writing.current;
+    writing.current = answersInProgress;
+    if (answersInProgress < before) refreshBudget();
+  }, [answersInProgress, refreshBudget]);
+  const seenRefusal = useRef(budgetRefusal);
+  useEffect(() => {
+    if (!budgetRefusal || seenRefusal.current === budgetRefusal) return;
+    seenRefusal.current = budgetRefusal;
+    budgetRefused(budgetRefusal.details);
+  }, [budgetRefusal, budgetRefused]);
+  const noQuestions = ontologyUnavailable || budgetReached;
   useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
 
   if (showHistory) {
@@ -441,6 +461,7 @@ export default function DataAgentPage() {
             <Box data-testid="agent-setup" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
               <FirstRun
                 setup={setup}
+                budget={budget}
                 welcomeLine="Chats ask an ontology that is ready."
                 onRefresh={refreshSummary}
                 notifyWhenReady={notifyWhenReady}
@@ -467,8 +488,8 @@ export default function DataAgentPage() {
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
-              onFollowUp={ontologyUnavailable ? undefined : (question) => sendMessage(question)}
-              onInvestigateFurther={ontologyUnavailable ? undefined : handleInvestigateFurther}
+              onFollowUp={noQuestions ? undefined : (question) => sendMessage(question)}
+              onInvestigateFurther={noQuestions ? undefined : handleInvestigateFurther}
               onAnswerNow={answerNow}
               answerNowState={answerNowState}
               onViewFindingQueries={handleViewFindingQueries}
@@ -492,10 +513,13 @@ export default function DataAgentPage() {
                 />
               )}
               {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
+              <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />
               <ChatInput
                 onSend={sendMessage}
+                returnedQuestion={budgetRefusal}
                 isStreaming={isStreaming}
-                disabled={chatLoading || !chat || ontologyUnavailable}
+                disabled={chatLoading || !chat || noQuestions}
+                disabledReason={budgetReached && !ontologyUnavailable ? ASK_AGAIN_TEXT : undefined}
                 webSearchEnabled={chat?.webSearchEnabled === true}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}

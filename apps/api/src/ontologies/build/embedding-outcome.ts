@@ -1,3 +1,4 @@
+import { TOKEN_BUDGET_EXCEEDED } from '../../ai-usage/token-budget.exception';
 import type { EmbedInBatchesResult } from '../../embedding/embed-in-batches';
 import type { BuildErrorCode } from './build-error-code';
 
@@ -24,9 +25,11 @@ export interface EmbeddingOutcome {
 export type EmbeddingProgress = (done: number, total: number) => void;
 
 /**
- * The outcome of a run of `embedInBatches`. Any failure is `embedding_failed`:
- * the kind of error is for the log only.
+ * The outcome of a run of `embedInBatches`. Any failure is `embedding_failed`,
+ * and the kind of error is for the log only; the daily cap of the person has
+ * its own code (#991).
  */
-export function embeddingOutcome({ total, stored, failed }: EmbedInBatchesResult): EmbeddingOutcome {
-  return { total, stored, failed, noProvider: false, errorCode: failed > 0 ? 'embedding_failed' : null };
+export function embeddingOutcome({ total, stored, failed, errorKind }: EmbedInBatchesResult): EmbeddingOutcome {
+  const errorCode = errorKind === 'budget_exceeded' ? TOKEN_BUDGET_EXCEEDED : 'embedding_failed';
+  return { total, stored, failed, noProvider: false, errorCode: failed > 0 ? errorCode : null };
 }

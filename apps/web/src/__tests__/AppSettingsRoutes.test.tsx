@@ -49,6 +49,7 @@ vi.mock('../pages/HomePage', () => stub('home'));
 vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
 vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
 vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
+vi.mock('../pages/settings/AiUsageSettingsPage', () => stub('my-ai-usage'));
 vi.mock('../pages/settings/ConnectedAppsPage', () => stub('connected-apps'));
 vi.mock('../pages/settings/AccessTokensPage', () => stub('tokens'));
 vi.mock('../pages/admin/AiClientsPage', () => stub('ai-clients'));
@@ -62,6 +63,9 @@ vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
 vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
+vi.mock('../pages/admin/TokenBudgetsPage', () => stub('token-budgets'));
+vi.mock('../pages/admin/AiUsagePage', () => stub('ai-usage'));
+vi.mock('../pages/admin/AiUsagePersonPage', () => stub('ai-usage-person'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 vi.mock('../pages/admin/AnswersPage', () => stub('answers'));
 vi.mock('../pages/admin/AnswerPage', () => stub('answer'));
@@ -92,6 +96,7 @@ describe('settings routes', () => {
     ['/settings/profile', 'profile'],
     ['/settings/appearance', 'appearance'],
     ['/settings/ai-provider', 'ai-provider'],
+    ['/settings/ai-usage', 'my-ai-usage'],
     ['/settings/connected-apps', 'connected-apps'],
     ['/settings/tokens', 'tokens'],
   ])('routes %s to its card page', async (route, name) => {
@@ -133,6 +138,7 @@ describe('settings routes', () => {
     ['/admin/settings/answers/o1/m1', 'answer'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/web-search', 'web-search'],
+    ['/admin/settings/token-budgets', 'token-budgets'],
     ['/admin/settings/api-reference', 'api-reference'],
   ])('routes %s for an admin', async (route, name) => {
     await visit(route, fullAdmin);
@@ -186,6 +192,7 @@ describe('settings routes', () => {
     '/admin/settings',
     '/admin/settings/users',
     '/admin/settings/web-search',
+    '/admin/settings/token-budgets',
     '/admin/settings/feature-flags',
     '/admin/settings/advanced',
     '/admin/users',
@@ -196,6 +203,21 @@ describe('settings routes', () => {
       expect(await screen.findByTestId('page')).toHaveTextContent('home /');
     },
   );
+
+  const AI_USAGE_ROUTES = [
+    ['/admin/settings/ai-usage', 'ai-usage'],
+    ['/admin/settings/ai-usage/users/u-6', 'ai-usage-person'],
+  ];
+
+  it.each(AI_USAGE_ROUTES)('routes %s with ai_usage:read', async (route, name) => {
+    await visit(route, { ...mockAdminUser, permissions: [...mockAdminUser.permissions, 'ai_usage:read'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
+  });
+
+  it.each(AI_USAGE_ROUTES)('refuses %s without ai_usage:read', async (route) => {
+    await visit(route, mockAdminUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
 
   it('sends an admin without allowlist:read from the allowlist page to the hub', async () => {
     await visit('/admin/settings/allowlist', mockAdminUser);

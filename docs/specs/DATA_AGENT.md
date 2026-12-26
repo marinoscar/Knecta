@@ -943,7 +943,7 @@ The content is the sentence for the code, and the metadata holds `error` (the co
 
 ### Ending, stopping and catching up (#817)
 
-**Every request ends its message.** The stream route claims the message first. From there, a run that cannot store its own end leaves it `failed`, with the sentence for the code as content and `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else, such as an ontology that is not ready). A switched-off ontology is refused with 409 `ONTOLOGY_NOT_AVAILABLE` before the stream opens, and the message ends `setup_failed` too. A message that has ended is never overwritten. An unknown chat, or another user's, is 404.
+**Every request ends its message.** The stream route claims the message first. From there, a run that cannot store its own end leaves it `failed`, with the sentence for the code as content and `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else, such as an ontology that is not ready). At the daily token cap of the person the route answers 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens and the message ends `budget_exceeded`; an answer that has started is not checked again ([AI-USAGE.md](AI-USAGE.md#daily-caps)). A switched-off ontology is refused with 409 `ONTOLOGY_NOT_AVAILABLE` before the stream opens, and the message ends `setup_failed` too. A message that has ended is never overwritten. An unknown chat, or another user's, is 404.
 
 **Stop.** `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` (`data_agent:write`, chat owner) answers 202 `{ status: 'stopping' }`, or 409 `ANSWER_NOT_RUNNING` when the answer has ended, is not of this chat or is a benchmark trial. It is audited `data_agent.answer_stopped` (ids only). Code: `answer-end.ts`, `LiveAnswersService`, `AnswerRun` in `agent.service.ts`.
 
@@ -998,7 +998,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `resolvedQuestion` | `isReply`, `rounds`: whether the message replied to a clarification, and the rounds of its chain; never the text (section 10, #850) | new |
-| `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned`, `setup_failed`, `no_user_message` on failed messages | changed |
+| `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned`, `setup_failed`, `budget_exceeded`, `no_user_message` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the time limit (DA5.1; no `limitSeconds` when the model stopped making progress) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |

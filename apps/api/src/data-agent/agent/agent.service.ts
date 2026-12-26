@@ -3,6 +3,7 @@ import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } 
 import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
 import { LiveAnswersService } from '../live-answers.service';
 import { ActivityProgress } from './utils/activity-progress';
+import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
@@ -241,7 +242,16 @@ export class DataAgentAgentService {
         run.progress?.close();
       }
     };
-    return this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, work) : work(new AbortController().signal);
+    // A benchmark trial has set its own (#989)
+    return withAiUsageDefault(
+      {
+        userId,
+        feature: options.mode === 'deep_research' ? 'deep_research' : 'data_agent',
+        sourceType: 'data_chat_message',
+        sourceId: messageId,
+      },
+      () => (this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, work) : work(new AbortController().signal)),
+    );
   }
 
   private async runAgent(

@@ -206,7 +206,10 @@ export class UsersController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.USERS_WRITE] })
-  @ApiOperation({ summary: 'Update a user' })
+  @ApiOperation({
+    summary: 'Update a user',
+    description: 'dailyTokenCap is the most AI tokens the user may use in a UTC day; null removes it. A change takes effect at once.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(UpdatedUserSchema, { description: 'Updated user' })
   @ApiResponse({ status: 404, description: 'User not found' })

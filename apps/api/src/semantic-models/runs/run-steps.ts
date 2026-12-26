@@ -4,6 +4,7 @@
  * beside them. Names, codes and counts only.
  */
 import { JobSteps, interruptSteps, isFinished, type JobProgressView, type JobStarter, type JobStatus, type JobStep, type CommonJobCode } from '../../common/jobs/job-steps';
+import { TOKEN_BUDGET_EXCEEDED } from '../../ai-usage/token-budget.exception';
 import type { CheckedRelationship } from '../agent/relationships/relationship-progress';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { isRegenerationPlan } from '../regeneration/regeneration-types';
@@ -24,6 +25,8 @@ export const RUN_CODES = [
   'merge_failed',
   'model_not_found',
   'context_exceeds_model_window',
+  /** The person who started it reached their daily cap (#991). */
+  TOKEN_BUDGET_EXCEEDED,
   /** A run of an older version that never started. */
   'abandoned',
 ] as const;

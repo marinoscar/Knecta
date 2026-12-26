@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -62,6 +63,7 @@ export class SemanticModelRegenerationController {
     status: 409,
     description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys) or SEMANTIC_MODEL_DELETING',
   })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async createRun(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CreateRegenerationRunDto,

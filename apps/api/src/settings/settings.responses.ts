@@ -312,6 +312,11 @@ export const SystemSettingsSchema = component(
     apiDocs: z.object({
       enabled: z.boolean().describe('Off: /api/docs and the OpenAPI document answer 404.'),
     }),
+    aiUsage: z.object({
+      defaultDailyTokenCap: z.number().nullable().describe('Daily token cap of everyone without one of their own; null: no limit.'),
+      warnAtPercent: z.number(),
+      retentionDays: z.number().describe('Days AI usage is kept; 0 keeps everything.'),
+    }),
     updatedAt: dateTime(),
     updatedBy: z.object({
       id: z.string(),

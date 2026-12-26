@@ -353,6 +353,19 @@ describe('SystemSettingsService', () => {
       await expect(service.getStoredSemanticModelTraceRetentionDays()).resolves.toBeUndefined();
     });
 
+    it('should return the AI usage retention as stored, not resolved (#994)', async () => {
+      const stored = (value: object) => mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value } as any);
+
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { retentionDays: 0, warnAtPercent: 1 } });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBe(0);
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { retentionDays: 3 } });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBe(3);
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: undefined });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBeUndefined();
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(null);
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBeUndefined();
+    });
+
     it('should accept a patch holding the removed businessOntology key and not store it (#538)', async () => {
       // A row saved before #538 still holds the key
       mockPrisma.systemSettings.findUnique.mockResolvedValue({
