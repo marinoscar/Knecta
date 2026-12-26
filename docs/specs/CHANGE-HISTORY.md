@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)), with the pages of one version, of two versions compared and of one element ([#1174](https://github.com/marinoscar/knecta/issues/1174)); restoring and the other screens are not built yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)), with the pages of one version, of two versions compared and of one element ([#1174](https://github.com/marinoscar/knecta/issues/1174)); the other screens are not built yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)); a whole model not yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -279,7 +279,7 @@ The code is `change-history/business-history.ts`:
 - **Lineage is computed, not looked up.** The lineage of a concept is its row id, which a rename keeps. That of a relationship or a mapping comes from the concept's id and the relationship's name, because their rows are written anew (F14). So the earlier state is never read back. A concept that is added again under the name of a deleted one gets the row id of the deleted one back, and with it its whole history. After a version with `detail_omitted`, which lists no removals, it is a new concept.
 - **A renamed relationship** is a removed and an added one: nothing in the document says that it is the same.
 - **`ensureBusinessHistory(tx, ontologyId)`** stores the `baseline` of a layer without history, outside a write. It takes the same lock as a write and does nothing for a layer with history, an ontology without a layer, or one that is missing or `deleting`.
-- **Reading a state back:** `businessDocumentsOf(state)` gives the Ossie documents, `conceptFromState(state, lineageId)` one concept with its mapping, origin and review status. `seed_description_hash` is not in a state.
+- **Reading a state back:** `businessDocumentsOf(state)` gives the Ossie documents, `conceptFromState(state, lineageId)` one concept with its mapping, origin and review status. `seed_description_hash` is not in a state; [what a restored concept carries](#business-layer-1) follows from that.
 - A large layer is hashed, compared and packed in slices, so it does not hold the main thread. On a layer of 3,000 concepts and 9,000 relationships, one edit took 0.5 to 0.6 s instead of 0.3 to 0.4 s, the import of the new layer 1.2 to 1.6 s instead of 0.7 s, and an import that changes every concept 6.8 to 7.2 s instead of 4.7 to 5.4 s (2026-12-26, a shared machine with 4 cores).
 
 ### Action codes
@@ -398,9 +398,13 @@ Dry run, 200, writes nothing:
 ```json
 {
   "canRestore": true, "refusals": [], "fromVersion": 47, "nextVersion": 49,
-  "changes": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"], "before": {}, "after": {} }],
+  "changes": [{
+    "kind": "metric", "lineageId": "…", "parentLineageId": null, "key": "net_revenue", "previousKey": null,
+    "change": "changed", "fields": ["expression", "description"], "before": {}, "after": {}
+  }],
+  "changesTotal": 1,
   "impact": {
-    "check": { "type": "metric_dry_run", "status": "passed" },
+    "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
     "dependents": [{ "kind": "metric", "key": "revenue_by_store", "effect": "check_reset" }],
     "verifiedQueries": [{ "ontologyId": "…", "id": "…", "question": "Net revenue by month" }],
     "concepts": [{ "ontologyId": "…", "name": "Net revenue", "effect": "mapping_affected" }],
@@ -409,6 +413,19 @@ Dry run, 200, writes nothing:
   }
 }
 ```
+
+Both layers answer this shape; the schemas are in `apps/api/src/change-history/history.responses.ts` (`RestorePreview`, `RestoreImpact`, `RestoreRefusal`, `RestoreWarning`). What differs is only which values they use:
+
+| | Semantic model | Business layer |
+|---|---|---|
+| `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
+| `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
+| `impact.concepts[].effect` | `mapping_affected` | `not_connected` |
+| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `VERSION_NOT_LISTED` |
+| `changes` | The element and its own parts. What else changes is in `impact.dependents` only | Every element that changes |
+| `element` of a done restore | The element row with its `fragment`, and `lineageId`, `kind`, `key`; `null` for the model, the domains and the context | `lineageId`, `kind`, `key` |
+
+`changes` holds the restored element first, then its own parts, and at most 200 elements; `changesTotal` counts all. `change` is `added`, `removed` or `changed`, as the new version will list it; only a changed element has `fields`. With refusals the answer is still 200 and `canRestore` is false. A business layer then has no `changes`, except for `RESTORE_INVALID`, where they show what would be written; a model shows what it had worked out. The restore itself answers the first refusal as an error. An unknown version or element, a stale `If-Match` and the rate limit are errors in both.
 
 Apply: 200 `{ version, element, impact }`. Errors: [Restore of one element](#restore-of-one-element). Audit `semantic_model.restored` or `ontology.business_restored`.
 
@@ -441,6 +458,16 @@ A restore brings back the element **as it was after the chosen version**: its fr
 
 A dataset restores its own properties. Its current fields stay. A removed dataset comes back with the fields it had at that version; relationships and metrics are restored one by one.
 
+As built ([#1167](https://github.com/marinoscar/knecta/issues/1167), `apps/api/src/semantic-models/history/element-restore.service.ts`):
+
+- **Same** means the same content, name and review state. A difference in the stored check alone is not a reason to restore: a recheck does that.
+- **Names today.** A field, or a metric inside a dataset, comes back into its dataset under the name the dataset has now. The ends of a relationship are not translated: a dataset renamed since then is `RESTORE_PARENT_MISSING`.
+- **An element that comes back** goes to the end of its list. The domain of a removed dataset is not given back; the domains are an element of their own.
+- **Accepted or rejected** again is the decision of the person who restores, at the time of the restore.
+- **A column that a field of a dataset in the model lost** does not refuse the restore of the dataset, which keeps that field: the failed check is stored. A missing table does.
+- **A changed dataset query** is run first with zero rows, as in a replace, and counts toward the 20 query tests per minute (429 `RATE_LIMITED`). A connection that does not answer is then 503 `CONNECTION_UNAVAILABLE`, on a dry run too. A field the older query does not return is `RESTORE_COLUMN_MISSING`.
+- **Rejected in both versions:** nothing is checked (`impact.check` is null), and the stored check is the one of that version.
+
 **The check runs before the write and is stored in the same version** (as `elements/from-query` does): a relationship is proven, a metric is dry-run, a field is checked against its column, a query dataset against its query. All read-only.
 
 | Result of the check | Effect |
@@ -455,16 +482,18 @@ A dataset restores its own properties. Its current fields stay. A removed datase
 | `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
 | `RESTORE_REFERENCE_MISSING` | 409 | A field or dataset the old expression or join names is not in the model (`details.missing`) |
 | `RESTORE_COLUMN_MISSING` | 409 | The warehouse no longer has the table or column |
-| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name, or uses the old table or query |
+| `RESTORE_NAME_TAKEN` | 409 | Another element, in the model or rejected, now has the old name, or uses the old table or query (`details.kind`, `details.key`) |
 | `RESTORE_SOURCE_MISSING` | 422 | The dataset names a source the model does not have |
 | `RESTORE_INVALID` | 422 | The resulting document is not valid (`details.problems`) |
 | `QUERY_DATASETS_DISABLED` | 403 | A query dataset while the switch is off |
-| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules, or no longer runs |
 | `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE` | 409 | See above |
 | `HISTORY_UNREADABLE` | 409 | The version cannot be rebuilt |
 | `MODEL_VERSION_STALE` / 428 | 409 / 428 | As other element writes |
 
-A **context** restore replaces the whole context with the list of parts of that version. The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
+A dry run lists the refusals in its 200 answer. It answers with an error only when there is nothing to preview: 404 for an unknown model, version or element, 409 `HISTORY_UNREADABLE`, `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, 429 and 503.
+
+A **context** restore replaces the whole context with the list of parts of that version. A part added later does the same, unless that version had no context at all (`RESTORE_ELEMENT_ABSENT`). The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
 
 ### Business layer
 
@@ -481,13 +510,22 @@ A concept restore covers the concept, its relationships and its mapping. A singl
 
 | Refusal | Status | When |
 |---|---|---|
-| `RESTORE_REFERENCE_MISSING` | 409 | `extends`, a role or a rule names a concept that does not exist |
-| `RESTORE_NAME_TAKEN` | 409 | Another concept now has the old name |
+| `RESTORE_REFERENCE_MISSING` | 409 | `extends`, a role, a rule or a link names a concept that does not exist, or the concept of a single relationship or mapping does not (`details.missing`) |
+| `RESTORE_NAME_TAKEN` | 409 | Another concept now has the old name (`details.name`) |
 | `RESTORE_INVALID` | 422 | The validator finds an error (`details.problems`) |
 | `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE`, `HISTORY_UNREADABLE` | 409 | As above |
+| `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` | 409 | The ontology is being built or deleted. Checked before the work and again in the transaction |
 | Layer version stale / absent | 409 / 428 | As other business writes |
 
 A mapping that names a dataset or field that is gone is **not** refused: the business layer already accepts it with a warning, and its status reads "Not connected". The preview says so. Origin and review status of the concept are those of the chosen version.
+
+How it is built (`ontologies/business/business-restore.ts`, pure; `change-history/business-references.ts` reads the removed relationships):
+
+- **Names follow lineage.** An old document names other concepts as they were called then. Each is brought to the name that its concept has now, so a rename since, or two concepts that swapped names, does not break a restore. When the concept itself is gone and another has its name, that one is taken; when none has it, the restore is refused.
+- **Place.** A concept that is added again goes to the end of the list. A relationship goes to its old place.
+- **A relationship of another concept that comes back** has no link mapping: that is part of the other concept's mapping, which is restored by itself. Warnings: `RELATIONSHIP_NOT_RESTORED` (its concept or another one it names is gone, its name is taken, or the validator refuses it), `VERSION_NOT_LISTED` (a version in the range has `detail_omitted`), `MAPPING_TARGET_MISSING`.
+- **What the seed wrote is not brought back.** A concept that still exists keeps its `seed_description_hash`: a restored text that a person wrote differs from it, so `refresh_descriptions` skips it as `edited`. A concept that is added again has no hash and starts at concept version 2, so it is skipped as `no_seed_record`, also with `includeUnrecorded`. A restored text is never replaced by the seed unless it is the seed's own text on a concept that never went away.
+- **Audit** `ontology.business_restored`: `ontologyId`, `fromVersion`, `layerVersion`, `concepts` (at most 100 names) and `counts` per kind. The reason is only in the version.
 
 ## Restore of a whole subject
 
@@ -503,7 +541,7 @@ Used to undo a bulk review, an import in replace mode or a regeneration.
 | Blocked by | `RESTORE_INVALID`, `RESTORE_SOURCE_MISSING`, query rules, `QUERY_DATASETS_DISABLED`, `RUN_IN_PROGRESS` (a regeneration run of the model is live), `SEMANTIC_MODEL_DELETING`, `HISTORY_UNREADABLE`, stale version | `RESTORE_INVALID`, `ONTOLOGY_DELETING`, `ONTOLOGY_BUILDING`, `HISTORY_UNREADABLE`, stale version |
 | Never blocked by | Broken mappings or verified queries (warnings) | Mappings over missing fields (warnings) |
 
-The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched by lineage, then by kind and key.
+The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched by lineage, then by kind and key; concepts by lineage, then by name. `counts` and `impact` of the dry run are those of the restore.
 
 ## After a restore
 

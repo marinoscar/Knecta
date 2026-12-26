@@ -37,6 +37,8 @@ import {
   AssignDomainDto,
   RemoveDomainDto,
   RenameDomainDto,
+  RestoreBusinessElementDto,
+  RestoreBusinessLayerDto,
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
   ImportBusinessDto,
@@ -46,6 +48,8 @@ import {
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
 import { BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema } from './business.responses';
+import { ElementRestoreSchema, WholeRestoreSchema } from '../../change-history/history.responses';
+import { ParseVersionPipe } from '../../change-history/history-query';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const CONCEPT_BODY = {
@@ -59,6 +63,11 @@ const PROBLEMS_422 = {
   description:
     'The resulting business model has errors: details.problems = [{ severity, code, message, path (JSON pointer), document, suggestion?, concept?, conceptPath? }]',
 };
+
+const RESTORE_HEADER = { name: 'If-Match', description: 'The layer version, e.g. "7". Required to restore; optional on a dry run, which is 409 when it is stale.', required: false };
+const RESTORE_404 = 'Ontology not found, or HISTORY_VERSION_NOT_FOUND: the version was never recorded, or retention removed it';
+const RESTORE_409 = 'the layer changed since it was read; ONTOLOGY_BUILDING, ONTOLOGY_DELETING; HISTORY_UNREADABLE: that version cannot be rebuilt exactly';
+const RESTORE_422 = 'RESTORE_INVALID: the business model would have errors, in details.problems';
 
 function etag(version: number): string {
   return `"${version}"`;
@@ -629,5 +638,67 @@ export class BusinessOntologyController {
   ) {
     this.searchService.checkRateLimit(userId);
     return this.searchService.searchFor(userId, id, query);
+  }
+
+  // CH.8 (#1169). The reads are in history/business-history.controller.ts; these write, so they are here.
+
+  @Post('history/:version/elements/:lineageId/restore')
+  @RequestBudget()
+  @ApiTag('BUSINESS_HISTORY')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore one element of the business layer',
+    description:
+      'Brings one concept (with its mapping and relationships), one relationship, one mapping or the root record back to how it was after the version, as a new version. A concept that was renamed gets its old name back, and the references to it are rewritten. A deleted concept is added again under its old lineage, with the relationships of other concepts that named it and were removed within the 10 versions before its deletion (includeReferences, default true); one that cannot come back is a warning. A mapping over a dataset or field that the semantic model does not have is a warning too. dryRun answers what would change and writes nothing; there a refusal is part of the answer. The reason is kept with the version. 30 per user per minute, dry runs included. Audited as ontology.business_restored (names and counts).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader(RESTORE_HEADER)
+  @ApiData(ElementRestoreSchema, { description: 'Dry run: { canRestore, refusals, fromVersion, nextVersion, changes, changesTotal, impact }. Restored: { version, element, impact }' })
+  @ApiResponse({ status: 404, description: `${RESTORE_404}. HISTORY_ELEMENT_NOT_FOUND: no version has the element` })
+  @ApiResponse({
+    status: 409,
+    description: `RESTORE_ELEMENT_ABSENT: it did not exist at that version; RESTORE_NOTHING_TO_CHANGE; RESTORE_REFERENCE_MISSING: it names concepts that do not exist now (details.missing), or its own concept does not; RESTORE_NAME_TAKEN: another concept has its name; ${RESTORE_409}`,
+  })
+  @ApiResponse({ status: 422, description: RESTORE_422 })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 429, description: 'Too many restores (details.retryAfterSeconds)' })
+  async restoreElement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('version', ParseVersionPipe) version: number,
+    @Param('lineageId', ParseUUIDPipe) lineageId: string,
+    @Body() dto: RestoreBusinessElementDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.restoreElement(id, version, lineageId, dto, parseIfMatch(ifMatch), userId);
+  }
+
+  @Post('history/:version/restore')
+  @RequestBudget()
+  @ApiTag('BUSINESS_HISTORY')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore the whole business layer',
+    description:
+      'Brings every concept, relationship and mapping and the root record back to how they were after the version, as a new version. The ontology itself, its name and its data graph stay. dryRun lists the versions that would be undone and the counts, and writes nothing; there a refusal is part of the answer. The reason is kept with the version. 10 per user per minute, dry runs included. Audited as ontology.business_restored (names and counts).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader(RESTORE_HEADER)
+  @ApiData(WholeRestoreSchema, { description: 'Dry run: { canRestore, refusals, fromVersion, nextVersion, undone, undoneTotal, counts, impact }. Restored: { version, counts, impact }' })
+  @ApiResponse({ status: 404, description: RESTORE_404 })
+  @ApiResponse({ status: 409, description: `RESTORE_NOTHING_TO_CHANGE: it is already as at that version; ${RESTORE_409}` })
+  @ApiResponse({ status: 422, description: RESTORE_422 })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 429, description: 'Too many restores (details.retryAfterSeconds)' })
+  async restoreLayer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('version', ParseVersionPipe) version: number,
+    @Body() dto: RestoreBusinessLayerDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.restoreLayer(id, version, dto, parseIfMatch(ifMatch), userId);
   }
 }

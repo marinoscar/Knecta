@@ -49,7 +49,8 @@ export const HistoryPageSchema = component(
 
 export const HistoryAuthorsSchema = component('HistoryAuthors', z.object({ items: z.array(PersonSchema) }));
 
-const ElementSideSchema = component(
+/** An element as a version has it. */
+export const ElementSideSchema = component(
   'HistoryElementState',
   z.object({
     fragment: openObject(
@@ -117,4 +118,148 @@ export const HistoryTimelineSchema = component(
       }),
     ),
   }),
+);
+
+// ---------------------------------------------------------------- restores: one shape for both layers (CH.6, #1167; CH.8, #1169)
+
+/** Why an older state cannot come back. A layer that refuses for a new reason adds its code here: `tsc` asks for it. */
+const REFUSAL_CODES = [
+  'RESTORE_PARENT_MISSING',
+  'RESTORE_REFERENCE_MISSING',
+  'RESTORE_COLUMN_MISSING',
+  'RESTORE_NAME_TAKEN',
+  'RESTORE_SOURCE_MISSING',
+  'RESTORE_INVALID',
+  'RESTORE_ELEMENT_ABSENT',
+  'RESTORE_NOTHING_TO_CHANGE',
+  'HISTORY_UNREADABLE',
+  'QUERY_DATASETS_DISABLED',
+  'QUERY_NOT_READ_ONLY',
+  'QUERY_TABLE_NOT_FOUND',
+  'QUERY_TOO_LONG',
+  'QUERY_FAILS',
+  'PRIMARY_KEY_REQUIRED',
+  'ONTOLOGY_BUILDING',
+  'ONTOLOGY_DELETING',
+] as const;
+
+const RestoreRefusalSchema = component(
+  'RestoreRefusal',
+  z.object({
+    code: z.enum(REFUSAL_CODES),
+    message: z.string(),
+    details: openObject(
+      'Names only: `missing` (datasets, fields, columns or concepts), `kind` and `key`, or `name`, of what has the name now, or `problems` of the model or layer.',
+    ).optional(),
+  }),
+);
+
+const RestoreWarningSchema = component(
+  'RestoreWarning',
+  z.object({
+    code: z
+      .enum([
+        'CHECK_FAILED',
+        'CHECK_NOT_RUN',
+        'DATASET_GONE',
+        'plain_aggregate',
+        'rows_without_match',
+        'MAPPING_TARGET_MISSING',
+        'RELATIONSHIP_NOT_RESTORED',
+        'VERSION_NOT_LISTED',
+      ])
+      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer.'),
+    message: z.string(),
+    details: openObject('Names, codes and counts').optional(),
+  }),
+);
+
+export const RestoreImpactSchema = component(
+  'RestoreImpact',
+  z.object({
+    check: z
+      .object({
+        type: z.enum(['relationship_proof', 'metric_dry_run', 'dataset_query', 'catalog']),
+        status: z.enum(['passed', 'failed', 'inconclusive', 'not_checked']),
+        reasonCode: z.string().nullable(),
+      })
+      .nullable()
+      .describe('The check that ran on the older version, read-only. Null when nothing is checked: a business layer, or the properties, domains, context or a rejected element of a model.'),
+    dependents: z
+      .array(z.object({ kind, key: z.string(), effect: z.enum(['rewritten', 'check_reset', 'needs_edit', 'reference_rewritten', 'restored']) }))
+      .describe(
+        'Other elements of the same subject that change with it. In a model: `rewritten`, `check_reset`, `needs_edit` (a person has to look at its formula). In a business layer: `reference_rewritten`, `restored` (a relationship that came back with its concept).',
+      ),
+    verifiedQueries: z
+      .array(z.object({ ontologyId: z.string(), id: z.string(), question: z.string() }))
+      .describe('Active verified queries that use the element. A restore never changes them. Empty for a business layer.'),
+    concepts: z
+      .array(z.object({ ontologyId: z.string(), name: z.string(), effect: z.enum(['mapping_affected', 'not_connected']) }))
+      .describe('`mapping_affected`: mapped to the restored element of a model, never changed. `not_connected`: its mapping names data that the semantic model does not have.'),
+    ontologiesOutOfDate: z
+      .array(z.object({ id: z.string(), name: z.string(), builtFromVersion: z.number().nullable() }))
+      .describe('Ontologies on the model that need a rebuild after the restore. Empty for a business layer.'),
+    warnings: z.array(RestoreWarningSchema),
+  }),
+);
+
+const preview = {
+  canRestore: z.boolean(),
+  refusals: z.array(RestoreRefusalSchema).describe('Why it cannot be restored. The restore itself answers the first one as an error.'),
+  fromVersion: z.number(),
+  nextVersion: z.number().describe('The number the restore would get.'),
+};
+
+const RestoreCountsSchema = z.record(z.object({ removed: z.number(), changedBack: z.number(), addedBack: z.number() })).describe('Per kind of element.');
+
+const RestoreChangeSchema = component(
+  'RestoreChange',
+  z.object({
+    kind,
+    lineageId: z.string(),
+    parentLineageId: z.string().nullable(),
+    key: z.string(),
+    previousKey: z.string().nullable().describe('The name it has today, when the restore renames it.'),
+    change: z.enum(['added', 'removed', 'changed']),
+    fields: z.array(z.enum(CHANGED_FIELDS)).describe('Names of what differs, for a `changed` element.'),
+    before: ElementSideSchema.nullable().describe('How it is now. Null for one that is added again.'),
+    after: ElementSideSchema.nullable().describe('How it would be, with the check that ran now. Null for one that is removed.'),
+  }),
+);
+
+/** The dry run of a restore of one element, the same for both layers. */
+export const RestorePreviewSchema = component(
+  'RestorePreview',
+  z.object({
+    ...preview,
+    changes: z.array(RestoreChangeSchema).describe('The restored element first, then its own parts, at most 200. Other elements of a semantic model that change with it are in `impact.dependents` only.'),
+    changesTotal: z.number().describe('All changes, also those over the 200 shown.'),
+    impact: RestoreImpactSchema,
+  }),
+);
+
+export const restoredVersion = z.number().describe('The new version.');
+
+/** One element of a business layer: the first is a dry run. That of a model is in semantic-models/history/restore.responses.ts. */
+export const ElementRestoreSchema = component(
+  'ElementRestore',
+  z.union([
+    RestorePreviewSchema,
+    z.object({ version: restoredVersion, element: z.object({ lineageId: z.string(), kind, key: z.string() }), impact: RestoreImpactSchema }),
+  ]),
+);
+
+/** A whole model or business layer: the first is a dry run. */
+export const WholeRestoreSchema = component(
+  'WholeRestore',
+  z.union([
+    z.object({
+      ...preview,
+      undone: z.array(HistoryVersionSchema).describe('The versions after the chosen one, newest first, at most 50.'),
+      undoneTotal: z.number(),
+      counts: RestoreCountsSchema,
+      impact: RestoreImpactSchema,
+    }),
+    z.object({ version: restoredVersion, counts: RestoreCountsSchema, impact: RestoreImpactSchema }),
+  ]),
 );
