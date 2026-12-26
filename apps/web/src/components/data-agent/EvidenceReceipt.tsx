@@ -23,6 +23,7 @@ import { VERIFICATION_STATUS_DISPLAY } from './verificationStatus';
 import { JOINED_IN_KNECTA, evidenceSourceKeys, matchText } from './answerSources';
 import { useConnectionName } from './ConnectionNames';
 import { queryDatasetsNote, queryDatasetsOfStatement } from './executedQueries';
+import { DateTime, toValidDate } from '../../ui';
 
 /** The evidence of a message: the owner's (`Evidence`) or the share view's (`SharedEvidence`, no ids, timings or names). */
 export type ReceiptEvidence = Evidence | SharedEvidence;
@@ -47,13 +48,6 @@ const FILTER_ORIGIN: Record<string, string> = {
 function checkName(name: string): string {
   const text = name.replace(/_/g, ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function formatDate(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function filterText(f: ReceiptEvidence['filters'][number]): string {
@@ -180,10 +174,7 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered', com
   const declared = evidence.source === 'declared';
 
   const verifiedBy = verified && 'verifiedBy' in verified ? verified.verifiedBy : null;
-  const verifiedAt = formatDate(verified?.verifiedAt);
-  const verifiedLine = [verifiedBy ? `Verified by ${verifiedBy}` : 'Verified', verifiedAt ? `on ${verifiedAt}` : null]
-    .filter(Boolean)
-    .join(' ');
+  const verifiedAt = toValidDate(verified?.verifiedAt);
 
   return (
     <Accordion
@@ -340,7 +331,13 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered', com
           <Part title="Verified query">
             <Typography variant="body2">“{verified.question}”</Typography>
             <Typography variant="caption" color="text.secondary">
-              {verifiedLine}
+              {verifiedBy ? `Verified by ${verifiedBy}` : 'Verified'}
+              {verifiedAt && (
+                <>
+                  {' on '}
+                  <DateTime value={verifiedAt} format="date" />
+                </>
+              )}
             </Typography>
           </Part>
         )}

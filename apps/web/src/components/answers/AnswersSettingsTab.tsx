@@ -13,7 +13,7 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { ANSWERS_EXPORT_MAX, exportAllAnswers } from '../../services/answers';
 import type { SystemSettings } from '../../types';
 import type { AnswersExportFormat } from '../../types/answers';
-import { CardSkeleton, ErrorBanner, useConfirm } from '../../ui';
+import { CardSkeleton, DateTime, ErrorBanner, useConfirm } from '../../ui';
 import { retentionDaysError, shortensHistory, usageDaysError } from '../admin/retentionDays';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
@@ -269,7 +269,7 @@ export function AnswersSettingsTab({ onSwitchesChanged }: Pick<AnswersTabProps, 
           )}
           {settings.updatedBy && (
             <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-              Last updated by {settings.updatedBy.email} on {new Date(settings.updatedAt).toLocaleString()}
+              Last updated by {settings.updatedBy.email} on <DateTime value={settings.updatedAt} />
             </Typography>
           )}
         </Box>

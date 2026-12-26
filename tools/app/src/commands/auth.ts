@@ -17,6 +17,7 @@ import { loginWithDeviceFlow } from '../lib/device-flow.js';
 import { getCurrentUser } from '../lib/api-client.js';
 import { validateUrl, normalizeUrl } from '../lib/validators.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, localTimeOptions } from '../utils/time.js';
 
 /**
  * Login using device authorization flow
@@ -127,8 +128,9 @@ async function authStatus(): Promise<void> {
     output.keyValue('Roles', user.roles.join(', '));
   }
 
-  const expiresAt = new Date(tokens.expiresAt);
-  output.keyValue('Token expires', expiresAt.toLocaleString());
+  // Asking for the profile with an expired token would renew the session: a status only looks.
+  const time = expired ? localTimeOptions() : await cliTimeOptions();
+  output.keyValue('Token expires', formatCliTime(tokens.expiresAt, time));
 }
 
 /**

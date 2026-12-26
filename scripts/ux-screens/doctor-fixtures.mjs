@@ -181,7 +181,7 @@ export function doctorFixtures({ ago }) {
   };
   const never = overview();
 
-  // OD.13: a tier's next time in the future, at the UTC time of the settings.
+  // OD.13: a tier's next time in the future, at the UTC time of the schedule (06:00 Mexico City; Sunday 02:00 Madrid in winter).
   const nextUtc = (h, weekday) => {
     const d = new Date();
     d.setUTCHours(h, 0, 0, 0);
@@ -190,7 +190,8 @@ export function doctorFixtures({ ago }) {
   };
   const schedule = {
     quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
-    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: nextUtc(2, 0),
+    quickTime: '06:00', quickTimeZone: 'America/Mexico_City', fullWeekday: 0, fullTime: '02:00', fullTimeZone: 'Europe/Madrid',
+    nextQuickAt: nextUtc(12), nextFullAt: nextUtc(1, 0),
   };
 
   /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */

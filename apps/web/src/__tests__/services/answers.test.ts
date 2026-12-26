@@ -68,7 +68,7 @@ describe('the figures of Insights', () => {
 
   it('asks for all time when the period has no dates', async () => {
     await getAnswerInsights('o/1', { from: undefined, to: undefined });
-    expect(pathOf()).toBe('/ontologies/o%2F1/answers/insights?allTime=true');
+    expect(pathOf()).toBe('/ontologies/o%2F1/answers/insights?allTime=true&timeZone=America%2FCosta_Rica');
   });
 
   it.each([
@@ -76,12 +76,12 @@ describe('the figures of Insights', () => {
     [{ from: '2026-12-01' }, { from: '2026-12-01T06:00:00.000Z' }],
   ])('never sends allTime with a first day: %o', async (period, sent) => {
     await getAnswerInsights('o1', period);
-    expect(paramsOf()).toEqual(sent);
+    expect(paramsOf()).toEqual({ ...sent, timeZone: 'America/Costa_Rica' });
   });
 
   it('asks for all time up to the last day when only that is set', async () => {
     await getAnswerInsights('o1', { to: '2026-12-01' });
-    expect(paramsOf()).toEqual({ to: '2026-12-02T06:00:00.000Z', allTime: 'true' });
+    expect(paramsOf()).toEqual({ to: '2026-12-02T06:00:00.000Z', allTime: 'true', timeZone: 'America/Costa_Rica' });
   });
 
   it('sends allTime to no other route', async () => {

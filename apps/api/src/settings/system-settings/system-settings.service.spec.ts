@@ -885,7 +885,16 @@ describe('SystemSettingsService', () => {
     });
     const custom = {
       enabled: false,
-      schedule: { enabled: false, quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' },
+      schedule: {
+        enabled: false,
+        quickTime: '07:15',
+        quickTimeZone: 'UTC',
+        fullWeekday: 3,
+        fullTime: '03:30',
+        fullTimeZone: 'UTC',
+        quickTimeUtc: '07:15',
+        fullTimeUtc: '03:30',
+      },
       quick: { timeoutSeconds: 60, maxQueryDatasets: 25 },
       full: {
         timeoutSeconds: 1200,
@@ -897,6 +906,11 @@ describe('SystemSettingsService', () => {
       },
       retention: { runsPerOntology: 50 },
       renameSuggestion: { enabled: false },
+    };
+    /** The defaults as responses carry them, with the deprecated UTC times. */
+    const defaults = {
+      ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
+      schedule: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.schedule, quickTimeUtc: '06:00', fullTimeUtc: '02:00' },
     };
     const written = (): any => (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
 
@@ -919,7 +933,7 @@ describe('SystemSettingsService', () => {
 
       const result = await service.getSettings();
 
-      expect(result.ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+      expect(result.ontologyDoctor).toEqual(defaults);
     });
 
     it('get returns the stored block, and the defaults for an invalid one', async () => {
@@ -929,7 +943,7 @@ describe('SystemSettingsService', () => {
       mockPrisma.systemSettings.findUnique.mockResolvedValue(
         stored({ ...custom, quick: { timeoutSeconds: 1 } }) as any,
       );
-      expect((await service.getSettings()).ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+      expect((await service.getSettings()).ontologyDoctor).toEqual(defaults);
     });
 
     it('get fills maxQueryDatasets for a block stored without it (#675)', async () => {
@@ -962,8 +976,13 @@ describe('SystemSettingsService', () => {
       await service.patchSettings({ ontologyDoctor: { schedule: { fullWeekday: 5 } } } as any, mockUserId);
 
       expect(written().ontologyDoctor).toEqual({
-        ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
-        schedule: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.schedule, fullWeekday: 5 },
+        ...defaults,
+        schedule: {
+          ...defaults.schedule,
+          fullWeekday: 5,
+          fullChangedByUserId: mockUserId,
+          fullChangedAt: expect.any(String),
+        },
       });
     });
 
@@ -996,7 +1015,18 @@ describe('SystemSettingsService', () => {
         mockUserId,
       );
 
-      const expected = { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS, retention: { runsPerOntology: 20 } };
+      // The stored times were others: the reset to the defaults is a change
+      const expected = {
+        ...defaults,
+        schedule: {
+          ...defaults.schedule,
+          quickChangedByUserId: mockUserId,
+          quickChangedAt: expect.any(String),
+          fullChangedByUserId: mockUserId,
+          fullChangedAt: expect.any(String),
+        },
+        retention: { runsPerOntology: 20 },
+      };
       const upsert = (mockPrisma.systemSettings.upsert as jest.Mock).mock.calls[0][0];
       expect(upsert.update.value.ontologyDoctor).toEqual(expected);
       expect(result.ontologyDoctor).toEqual(expected);
@@ -1012,7 +1042,7 @@ describe('SystemSettingsService', () => {
 
       const upsert = (mockPrisma.systemSettings.upsert as jest.Mock).mock.calls[0][0];
       expect(upsert.update.value.ontologyDoctor).toBeUndefined();
-      expect(result.ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+      expect(result.ontologyDoctor).toEqual(defaults);
     });
   });
 

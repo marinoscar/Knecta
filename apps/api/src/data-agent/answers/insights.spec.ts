@@ -50,6 +50,7 @@ describe('buildInsights', () => {
   it('returns zeros, nulls and every week for an empty period', () => {
     expect(buildInsights([], options({ verifiedQueries: 4 }))).toEqual({
       period: { from: '2026-11-30T00:00:00.000Z', to: '2026-12-21T00:00:00.000Z' },
+      timeZone: 'UTC',
       truncated: false,
       totals: {
         answers: 0,
@@ -179,6 +180,35 @@ describe('buildInsights', () => {
         { weekStart: '2026-12-07', helpful: 0, notRight: 1 },
         { weekStart: '2026-12-14', helpful: 1, notRight: 0 },
       ]);
+    });
+
+    it('cuts weeks on the Monday of the zone: late on a Sunday local time counts in that week', () => {
+      // Sunday 2026-12-13 20:00 in Mexico City, Monday 02:00 in UTC
+      const rows = [row({ createdAt: at('2026-12-14T02:00:00Z'), ratings: [up()] })];
+      const period = { from: at('2026-11-30T06:00:00Z'), to: at('2026-12-21T06:00:00Z') };
+      const local = buildInsights(rows, options({ period, timeZone: 'America/Mexico_City' }));
+      expect(local.timeZone).toBe('America/Mexico_City');
+      expect(local.weekly.map((w) => [w.weekStart, w.helpful])).toEqual([['2026-11-30', 0], ['2026-12-07', 1], ['2026-12-14', 0]]);
+      expect(buildInsights(rows, options({ period })).weekly.map((w) => [w.weekStart, w.helpful])).toEqual([
+        ['2026-11-30', 0],
+        ['2026-12-07', 0],
+        ['2026-12-14', 1],
+        ['2026-12-21', 0],
+      ]);
+    });
+
+    it('lists each week once across a clock change, east of UTC', () => {
+      // Europe/Madrid goes forward on 2027-03-28; the period is its Monday 03-22 to Monday 04-05
+      const period = { from: at('2027-03-21T23:00:00Z'), to: at('2027-04-04T22:00:00Z') };
+      const rows = [row({ createdAt: at('2027-03-28T22:00:00Z'), ratings: [down()] })];
+      const { weekly } = buildInsights(rows, options({ period, timeZone: 'Europe/Madrid' }));
+      expect(weekly.map((w) => [w.weekStart, w.notRight])).toEqual([['2027-03-22', 0], ['2027-03-29', 1]]);
+    });
+
+    it('is unchanged without a time zone', () => {
+      const rows = [row({ createdAt: at('2026-12-14T02:00:00Z'), ratings: [up()] })];
+      expect(buildInsights(rows, options())).toEqual(buildInsights(rows, options({ timeZone: 'UTC' })));
+      expect(buildInsights(rows, options()).timeZone).toBe('UTC');
     });
 
     it('uses the week of the answer, not of the rating', () => {
@@ -416,6 +446,15 @@ describe('isoWeekStart', () => {
     ['2028-03-01T12:00:00Z', '2028-02-28'],
   ])('%s is in the week of %s', (time, monday) => {
     expect(day(isoWeekStart(at(time)))).toBe(monday);
+  });
+
+  it.each([
+    ['2026-12-14T05:59:59Z', 'America/Mexico_City', '2026-12-07'],
+    ['2026-12-14T06:00:00Z', 'America/Mexico_City', '2026-12-14'],
+    ['2026-12-13T18:29:59Z', 'Asia/Kolkata', '2026-12-07'],
+    ['2026-12-13T18:30:00Z', 'Asia/Kolkata', '2026-12-14'],
+  ])('%s in %s is in the week of %s', (time, zone, monday) => {
+    expect(day(isoWeekStart(at(time), zone))).toBe(monday);
   });
 });
 

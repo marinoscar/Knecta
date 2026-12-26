@@ -41,6 +41,7 @@ import {
   ResponsiveList,
   useConfirm,
   type Column,
+  RelativeTime,
 } from '../ui';
 
 const DB_TYPE_CONFIG: Record<
@@ -224,10 +225,7 @@ export default function ConnectionsPage() {
     />
   );
 
-  const formatLastTested = (lastTestedAt: string | null) => {
-    if (!lastTestedAt) return '-';
-    return new Date(lastTestedAt).toLocaleString();
-  };
+  const formatLastTested = (lastTestedAt: string | null) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
 
   const rowActions = (connection: DataConnection) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>

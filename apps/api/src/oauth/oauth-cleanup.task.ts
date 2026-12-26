@@ -24,7 +24,7 @@ export class OAuthCleanupTask {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_4AM, { name: 'oauth-cleanup' })
+  @Cron(CronExpression.EVERY_DAY_AT_4AM, { timeZone: 'UTC', name: 'oauth-cleanup' })
   async handleCron(): Promise<void> {
     try {
       const result = await this.cleanup();

@@ -9,7 +9,6 @@ import { useState } from 'react';
 
 import { CreatePatDialog } from '../../components/pat/CreatePatDialog';
 import { PatTokenRevealDialog } from '../../components/pat/PatTokenRevealDialog';
-import { formatPatDate } from '../../components/pat/patExpiry';
 import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
@@ -18,15 +17,24 @@ import { useApiReferenceEnabled } from '../../hooks/useApiReferenceEnabled';
 import { usePersonalAccessTokens } from '../../hooks/usePersonalAccessTokens';
 import { API_REFERENCE_PATH } from '../../services/apiDocs';
 import { patStatus, type CreatePatResponse, type PatStatus, type PersonalAccessToken } from '../../types/pat';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import {
+  DateTime,
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  RelativeTime,
+  ResponsiveList,
+  StatusChip,
+  useConfirm,
+  type Column,
+} from '../../ui';
 
 const PATH = '/settings/tokens';
 
 const STATUS_LABEL: Record<PatStatus, string> = { active: 'Active', expired: 'Expired', revoked: 'Revoked' };
 
-function lastUsed(token: PersonalAccessToken): string {
-  return token.lastUsedAt ? formatRelativeTime(token.lastUsedAt) : 'Never';
+function LastUsed({ token, never }: { token: PersonalAccessToken; never: string }) {
+  return token.lastUsedAt ? <RelativeTime value={token.lastUsedAt} /> : <>{never}</>;
 }
 
 function Prefix({ token }: { token: PersonalAccessToken }) {
@@ -145,9 +153,9 @@ export default function AccessTokensPage() {
     },
     { key: 'status', header: 'Status', render: (t) => <Status token={t} /> },
     { key: 'prefix', header: 'Token', render: (t) => <Prefix token={t} /> },
-    { key: 'created', header: 'Created', render: (t) => formatPatDate(t.createdAt) },
-    { key: 'expires', header: 'Expires', render: (t) => formatPatDate(t.expiresAt) },
-    { key: 'used', header: 'Last used', render: lastUsed },
+    { key: 'created', header: 'Created', render: (t) => <DateTime value={t.createdAt} format="date" /> },
+    { key: 'expires', header: 'Expires', render: (t) => <DateTime value={t.expiresAt} format="date" /> },
+    { key: 'used', header: 'Last used', render: (t) => <LastUsed token={t} never="Never" /> },
     { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: (t) => actionButtons(t) },
   ];
 
@@ -159,7 +167,8 @@ export default function AccessTokensPage() {
       </Stack>
       <Prefix token={t} />
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 1.5 }}>
-        Created {formatPatDate(t.createdAt)} · Expires {formatPatDate(t.expiresAt)} · Last used {lastUsed(t).toLowerCase()}
+        Created <DateTime value={t.createdAt} format="date" /> · Expires <DateTime value={t.expiresAt} format="date" /> · Last used{' '}
+        <LastUsed token={t} never="never" />
       </Typography>
       {actionButtons(t, true)}
     </Paper>

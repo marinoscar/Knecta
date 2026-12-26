@@ -151,6 +151,7 @@ export const userSettingsSchema = z.object({
   defaultProvider: z.string().max(50).optional(),
   notifications: z.object({ browser, email, sms }).optional(), // each an optional boolean
   dataAgent: z.object({ activityLogOpen: z.boolean().optional() }).optional(),
+  timeZone: timeZoneSchema.optional(), // apps/api/src/common/time/time-zone.ts
 });
 ```
 
@@ -165,6 +166,7 @@ export const userSettingsSchema = z.object({
 | `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
 | `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
 | `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
+| `timeZone` | String | `undefined` (not chosen) | The person's time zone: an IANA id or `UTC`; an offset, an abbreviation or an unknown name is 400. PATCH `null` removes it; PUT without it removes it. Returned by `GET /api/auth/me` (`null` when absent). Personal data: never logged with content, never in user lists or exports (`docs/specs/TIME-ZONES.md`) |
 
 ### Default Values
 
@@ -226,7 +228,8 @@ const merged = {
 
 Special handling:
 - `undefined` (field left out) = don't change
-- `profile.customImageUrl: null` = clear the custom image URL (the only nullable field)
+- `profile.customImageUrl: null` = clear the custom image URL
+- `timeZone: null` = remove the time zone (with `profile.customImageUrl`, the only nullable fields)
 - `profile.displayName: ""` = clear the display name (`users.display_name` becomes `null`)
 - `defaultProvider` cannot be cleared with `null` or by leaving it out; PATCH keeps the stored value
 
@@ -666,9 +669,13 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 |-----|---------|-------|---------|
 | `enabled` | `true` | boolean | The Doctor as a whole; off, no check-up can be started, by a person, the schedule or a change |
 | `schedule.enabled` | `true` | boolean | Scheduled check-ups; off, check-ups after a change still run |
-| `schedule.quickTimeUtc` | `"06:00"` | `HH:mm`, 00:00-23:59 (UTC) | Time of the daily quick check-up |
-| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
-| `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
+| `schedule.quickTime` | `"06:00"` | `HH:mm`, 00:00-23:59 | Time of the daily quick check-up, in `quickTimeZone` |
+| `schedule.quickTimeZone` | `"UTC"` | IANA id or `UTC` | Zone of the quick check-up |
+| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination, a weekday in `fullTimeZone` |
+| `schedule.fullTime` | `"02:00"` | `HH:mm` | Time of the full examination on that day, in `fullTimeZone` |
+| `schedule.fullTimeZone` | `"UTC"` | IANA id or `UTC` | Zone of the full examination |
+| `schedule.quickChangedByUserId`, `quickChangedAt`, `fullChangedByUserId`, `fullChangedAt` | absent | written by the server only | Who last changed the time, weekday or zone of that schedule, and when; a client's values are dropped |
+| `schedule.quickTimeUtc`, `schedule.fullTimeUtc` | computed | `HH:mm` (UTC) | Deprecated, kept for one release: the UTC clock of the next slot |
 | `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
 | `quick.maxQueryDatasets` | `50` | integer 1-500 | Most datasets from a query that one check-up runs with zero rows, and that a full examination proves keys for; the rest is reported as not checked (#675) |
 | `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
@@ -683,11 +690,14 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 - Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).
 - PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
 - The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table and changed with `PUT /api/ontologies/{id}/doctor/schedule`.
-- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today and no quick check-up has run since, one starts at that tick.
+- Time zones of a write: a set schedule keeps its zone unless the write names one. A change of the time or weekday of a default schedule that names none gives it the writer's profile zone, else `UTC`. A PUT that sends `ontologyDoctor` gives an omitted time or weekday its default, but keeps the zone unless the rule above applies.
+- A stored block with only `quickTimeUtc` or `fullTimeUtc` is read as that time in `UTC`. A write of one without the new time and zone keys of that schedule sets the time in `UTC`; with either of them in the body it is ignored.
+- A save also stores `quickTimeUtc` and `fullTimeUtc`, so a rollback runs at the right time. Limit: the old code reads `fullWeekday` as a UTC weekday, so a full examination whose zone puts it on another UTC day runs one day off until it is saved again.
+- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today in its zone and no quick check-up has run since, one starts at that tick.
 - No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
 
 ```json
-{ "ontologyDoctor": { "schedule": { "quickTimeUtc": "05:30" }, "full": { "concurrency": 4 } } }
+{ "ontologyDoctor": { "schedule": { "quickTime": "05:30", "quickTimeZone": "Europe/Madrid" }, "full": { "concurrency": 4 } } }
 ```
 
 ### API reference (`apiDocs`, #808)
