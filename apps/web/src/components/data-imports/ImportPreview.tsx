@@ -10,13 +10,18 @@ import {
   TableBody,
   Paper,
   Divider,
+  Alert,
+  CircularProgress,
 } from '@mui/material';
 
-interface TablePreviewEntry {
+export interface TablePreviewEntry {
   tableName: string;
   /** The sheet of an Excel file it comes from. */
   sheetName?: string;
-  columns: Array<{ name: string; type: string }>;
+  /** Absent while they are not known: still loading, or `error`. */
+  columns?: Array<{ name: string; type: string }>;
+  /** Why the columns could not be read. */
+  error?: string;
   sampleRows: unknown[][];
   estimatedRowCount?: number;
 }
@@ -34,6 +39,8 @@ function getTypeColor(type: string): 'default' | 'primary' | 'secondary' | 'info
   return 'default';
 }
 
+const counted = (count: number, one: string) => `${count.toLocaleString()} ${one}${count === 1 ? '' : 's'}`;
+
 export function ImportPreview({ tables }: ImportPreviewProps) {
   if (tables.length === 0) {
     return (
@@ -46,7 +53,7 @@ export function ImportPreview({ tables }: ImportPreviewProps) {
   return (
     <Box>
       {tables.map((table, idx) => (
-        <Box key={idx} sx={{ mb: idx < tables.length - 1 ? 4 : 0 }}>
+        <Box key={idx} role="group" aria-label={table.tableName} sx={{ mb: idx < tables.length - 1 ? 4 : 0 }}>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 0.5, mb: 1 }}>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h6" sx={{ overflowWrap: 'anywhere' }}>{table.tableName}</Typography>
@@ -56,23 +63,36 @@ export function ImportPreview({ tables }: ImportPreviewProps) {
                 </Typography>
               )}
             </Box>
-            <Chip
-              label={`${table.columns.length} columns`}
-              size="small"
-              variant="outlined"
-            />
-            {table.estimatedRowCount != null && (
+            {!!table.columns?.length && (
+              <Chip label={counted(table.columns.length, 'column')} size="small" variant="outlined" />
+            )}
+            {!!table.columns?.length && table.estimatedRowCount != null && (
               <Chip
-                label={`~${table.estimatedRowCount.toLocaleString()} rows`}
+                label={`~${counted(table.estimatedRowCount, 'row')}`}
                 size="small"
                 variant="outlined"
               />
             )}
           </Box>
 
+          {table.error ? (
+            <Alert severity="warning">The columns could not be shown: {table.error}</Alert>
+          ) : !table.columns ? (
+            <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <CircularProgress size={20} aria-hidden />
+              <Typography variant="body2" color="text.secondary">
+                Loading the columns…
+              </Typography>
+            </Box>
+          ) : (
+            table.columns.length === 0 && (
+              <Alert severity="info">No data here, so this sheet will be left out of the import.</Alert>
+            )
+          )}
+
           {/* Column chips */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2 }}>
-            {table.columns.map((col, colIdx) => (
+            {table.columns?.map((col, colIdx) => (
               <Chip
                 key={colIdx}
                 label={`${col.name}: ${col.type}`}
@@ -88,7 +108,7 @@ export function ImportPreview({ tables }: ImportPreviewProps) {
           {table.sampleRows.length > 0 && (
             <>
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
-                Sample data (first {table.sampleRows.length} rows)
+                Sample data (first {counted(table.sampleRows.length, 'row')})
               </Typography>
               <TableContainer
                 component={Paper}
@@ -98,7 +118,7 @@ export function ImportPreview({ tables }: ImportPreviewProps) {
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
-                      {table.columns.map((col, colIdx) => (
+                      {table.columns?.map((col, colIdx) => (
                         <TableCell key={colIdx} sx={{ fontWeight: 'bold', whiteSpace: 'nowrap' }}>
                           {col.name}
                         </TableCell>

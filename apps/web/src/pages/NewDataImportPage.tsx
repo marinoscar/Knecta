@@ -13,10 +13,11 @@ import {
 import { DataImportFileUpload } from '../components/data-imports/DataImportFileUpload';
 import { CsvConfigPanel } from '../components/data-imports/CsvConfigPanel';
 import { ExcelSheetSelector } from '../components/data-imports/ExcelSheetSelector';
-import { ImportPreview } from '../components/data-imports/ImportPreview';
+import { ImportPreview, type TablePreviewEntry } from '../components/data-imports/ImportPreview';
 import { ImportProgressCard } from '../components/data-imports/ImportProgressCard';
 import { fileProblemText, runsWithoutPreview } from '../components/data-imports/importText';
 import { useDataImportRun } from '../hooks/useDataImportRun';
+import { sheetPreviewKey, useSheetPreviews, type SheetPreviewState } from '../hooks/useSheetPreviews';
 import {
   uploadDataImportFile,
   getDataImportPreview,
@@ -29,7 +30,6 @@ import type {
   FailedParseResult,
   PlannedTable,
   SheetConfig,
-  SheetPreviewResult,
 } from '../types';
 import { ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
 
@@ -46,15 +46,6 @@ const ACTIONS_SX = {
   mt: 3,
   '& > .MuiButton-root': { minHeight: { xs: 44, sm: 'auto' } },
 } as const;
-
-// Helper to build table preview entries for the Review step
-interface TablePreviewEntry {
-  tableName: string;
-  sheetName?: string;
-  columns: Array<{ name: string; type: string }>;
-  sampleRows: unknown[][];
-  estimatedRowCount?: number;
-}
 
 function buildCsvTablePreview(
   name: string,
@@ -76,19 +67,21 @@ function buildCsvTablePreview(
 /** The names come from the API, which gives two sheets that would share one a name each. */
 function buildExcelTablePreviews(
   plannedTables: PlannedTable[],
-  previews: Record<string, SheetPreviewResult>,
+  sheetConfigs: SheetConfig[],
+  previews: Record<string, SheetPreviewState>,
 ): TablePreviewEntry[] {
   return plannedTables.map(({ tableName, sheetName }) => {
+    const config = sheetConfigs.find((c) => c.sheetName === sheetName);
     const preview = sheetName ? previews[sheetName] : undefined;
-    const columns = preview
-      ? preview.detectedTypes.map((dt) => ({ name: dt.name, type: dt.type }))
-      : [{ name: '...', type: '...' }];
+    // Only a preview of the chosen range and header option says what the table holds
+    const current = config && preview?.key === sheetPreviewKey(config) ? preview : undefined;
     return {
       tableName,
       sheetName,
-      columns,
-      sampleRows: preview ? preview.rows.slice(0, 20) : [],
-      estimatedRowCount: preview?.totalRows,
+      columns: current?.data?.detectedTypes,
+      error: current?.error ?? undefined,
+      sampleRows: current?.data?.rows.slice(0, 20) ?? [],
+      estimatedRowCount: current?.data?.totalRows,
     };
   });
 }
@@ -129,8 +122,9 @@ export default function NewDataImportPage() {
 
   // Excel config
   const [sheetConfigs, setSheetConfigs] = useState<SheetConfig[]>([]);
-  // Collect previews from ExcelSheetSelector for use in Review step
-  const [excelPreviews] = useState<Record<string, SheetPreviewResult>>({});
+  // Kept here: ExcelSheetSelector reads them and the Review step shows them
+  const sheetPreviews = useSheetPreviews(dataImport?.id);
+  const { previews: excelPreviews, load: loadSheetPreview } = sheetPreviews;
 
   // Step 2: Name
   const [importName, setImportName] = useState('');
@@ -141,7 +135,7 @@ export default function NewDataImportPage() {
     if (parseResult.type === 'csv') {
       return [buildCsvTablePreview(importName || dataImport.name, parseResult)];
     } else {
-      return buildExcelTablePreviews(dataImport.plannedTables ?? [], excelPreviews);
+      return buildExcelTablePreviews(dataImport.plannedTables ?? [], sheetConfigs, excelPreviews);
     }
   };
 
@@ -197,11 +191,12 @@ export default function NewDataImportPage() {
     if (!dataImport || !parseResult) return;
     setError(null);
 
-    // Collect Excel previews for display in review
-    // The ExcelSheetSelector already loaded them internally; we do a final re-fetch here
-    // using the sheet configs to ensure we have data for Review step.
-    // For simplicity, the ExcelSheetSelector exposes previews via the parent state.
-    // (See onSheetConfigsChange and excelPreviews state above)
+    // A change made just before Continue has no preview yet
+    if (parseResult.type === 'excel') {
+      for (const config of sheetConfigs) {
+        if (excelPreviews[config.sheetName]?.key !== sheetPreviewKey(config)) void loadSheetPreview(config);
+      }
+    }
 
     // Build the config to save
     const config =
@@ -221,7 +216,7 @@ export default function NewDataImportPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save configuration');
     }
-  }, [dataImport, parseResult, csvDelimiter, csvHasHeader, csvEncoding, sheetConfigs]);
+  }, [dataImport, parseResult, csvDelimiter, csvHasHeader, csvEncoding, sheetConfigs, excelPreviews, loadSheetPreview]);
 
   const handleStartImport = useCallback(async () => {
     if (!dataImport) return;
@@ -312,6 +307,7 @@ export default function NewDataImportPage() {
                   onSheetConfigsChange={(configs) => {
                     setSheetConfigs(configs);
                   }}
+                  sheetPreviews={sheetPreviews}
                 />
               )}
 
