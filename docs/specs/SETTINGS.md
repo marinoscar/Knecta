@@ -1147,6 +1147,21 @@ If-Match: 13
 
 ---
 
+### Change History Component
+
+**Location**: `apps/web/src/components/admin/ChangeHistoryForm.tsx`
+
+**Purpose**: Set the `changeHistory` group (Administration > Platform > Change history, `/admin/settings/change-history`, `ChangeHistoryPage.tsx`; [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md))
+
+**Features**:
+- **Keep history for (days)** (0, which keeps everything, or 30 to 3,650) and **Full copy every (versions)** (5 to 200)
+- A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/changeHistoryLimits.ts`
+- **Save Changes** sends `PATCH { changeHistory: { retentionDays, fullCopyEvery } }`. A shorter history is confirmed first: older versions are deleted at the next daily run, and this cannot be undone
+- **Stored today** shows the numbers of `GET /api/change-history/stats`. When they cannot be read, the page says so and the settings still work
+- Without `system_settings:write` the fields are read-only
+
+---
+
 ### Data Agent Settings Component
 
 **Location**: `apps/web/src/components/admin/DataAgentSettings.tsx`
