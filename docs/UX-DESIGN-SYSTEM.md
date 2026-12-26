@@ -1399,6 +1399,28 @@ Below `md` the list of elements opens from **All N elements**, and the compariso
 </tr>
 </table>
 
+**Restore** (#1175; the same folder). Everything that restores opens a preview first (`RestoreElementDialog`, `RestoreModelDialog`; full screen below `sm`), and nothing is written before its button is pressed. `useRestore` holds the open preview and what the last restore did; a page places its `dialog` and `notice`. Needs the write permission: without it no restore is shown.
+
+- **Where it starts:** "Restore this metric" on the page of a version (as it was before or after that change), "Restore this one" in the history of an element, "Restore the whole model to version N" on the page of a version, and **Restore** on a row marked "Before import". None is offered for how the element is now, or from a version where it was not there.
+- **Preview:** the version it comes from, "What will change" (`DiffView`, now against then) or "Changes that will be undone" with the counts per kind, "What else it touches", a reason, and "Restore as version N". A whole restore has a warning button, and **Open version N** for a person who wants single elements only.
+- **What else it touches:** one row each, an outlined word and a sentence (`restoreText.ts`). A check that did not run or did not finish says so. Verified queries are never called valid here: a restore does not validate them.
+- **Refused:** the reason in plain words, with what to do first, and the button off. **Changed meanwhile:** the preview is made again and says so; nothing is restored without a new click. **No answer:** it says that it is not known whether it was stored, with **Look again**.
+- **After it** (`RestoredNotice`, above the page, takes the focus): the new version with **Undo**, a warning per ontology that is out of date with **Rebuild ontology** (asks first), and the verified queries with **Validate now**, each then "Passed", "Disabled" or "Not validated". Rebuilding and validating need `ontologies:write`; others read who can do it. Undo opens a preview of the version before. An element that was not there before has no Undo, because no version can bring back its absence: the notice says to reject or delete it.
+
+![The preview of restoring a metric: the formula, description and synonyms now and then, and what else it touches, dark](ux/screenshots/web-semantic-model-restore-element-desktop-dark.png)
+*What a restore would do.*
+
+![After a restore: the new version with Undo, an ontology to rebuild and two verified queries, one passed and one disabled, dark](ux/screenshots/web-semantic-model-restored-validated-desktop-dark.png)
+*After it, with the verified queries validated.*
+
+<table>
+<tr>
+<td align="center"><b>The whole model, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-whole-desktop-dark.png" width="420" alt="The preview of restoring a whole model, with the versions it undoes and the counts per kind, dark"></td>
+<td align="center"><b>Preview, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-element-phone-dark.png" width="200" alt="The preview of a restore on a phone, full screen, dark"></td>
+<td align="center"><b>Refused, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-refused-phone-dark.png" width="200" alt="A restore that cannot be done, with the reason, on a phone, dark"></td>
+</tr>
+</table>
+
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
@@ -2478,6 +2500,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-compare` | `/semantic-models/m-1/history/compare?from=44&to=48` | desktop, phone | light, dark |
 | `semantic-model-element-history` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | light, dark |
 | `semantic-model-element-history-compare` | `/semantic-models/m-1/history/elements/l-net?version=44` | phone | light, dark |
+| `semantic-model-restore-element`, `semantic-model-restored` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | light, dark |
+| `semantic-model-restore-refused`, `semantic-model-restored-validated` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | dark |
+| `semantic-model-restore-whole` | `/semantic-models/m-1/history` | desktop, phone | light, dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
 | `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |

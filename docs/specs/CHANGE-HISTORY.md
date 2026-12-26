@@ -648,7 +648,7 @@ Route `/semantic-models/{id}/history`, a tab after Metrics.
 
 **Built** (#1173, `apps/web/src/components/history/`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "History tab"):
 
-- `semantic_models:read` is enough. The list shows no action of its own.
+- `semantic_models:read` is enough. With `semantic_models:write`, a row marked "Before import" has "Restore" (#1175, `RestorableHistory`).
 - The filters and the page are in the address: `who` (person id), `change` (type), `period` (`30`, `365` or `all`; without it the last 90 days), `find` (part of an element's name) and `page`. A period starts at midnight in the person's time zone.
 - The list names an element that was renamed by its new name only, and a review without its decision: the list route returns codes and names, and the version page has the detail.
 - "Compare two versions" and "View" (#1174) only read, so everyone who sees the list has them. `HistoryList` takes them through `tools` and `renderAction`.
@@ -661,9 +661,10 @@ Route `/semantic-models/{id}/history/{version}`.
 
 *What changed and what was only affected, side by side before and after, with "Restore this metric", "Restore the whole model to an earlier version", "Pin this version" and "Used by".*
 
-**Built** (#1174, `VersionView`, `DiffView`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Version, comparison and element history"), without the restore actions, which have places of their own (`actions`, `renderElementAction`):
+**Built** (#1174, `VersionView`, `DiffView`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Version, comparison and element history"):
 
 - The open element and the page of elements are in the address: `element` (lineage id) and `page`.
+- "Restore this metric" (#1175) offers the versions before and after the change shown; on the current version only the one before. "Restore the whole model to version N" is this version, or on the current one the version before.
 - "Pin this version", "Rename the pin" and "Unpin" need `semantic_models:write`.
 - "Used by" is what uses the element today, not at that version. A count the API does not know is named as not known.
 - A version that changed too many elements to list them says so, and its list comes from the stored copies. One that cannot be read back says that and shows nothing.
@@ -677,10 +678,11 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 *One element through time, each entry with "Compare with current" and "Restore this one".*
 
-**Built** (#1174, `ElementHistoryView`), without "Restore this one" (its place is `renderEntryAction`):
+**Built** (#1174, `ElementHistoryView`):
 
 - `version` in the address is the version compared with the current one; without it the page compares the one before.
-- Red lines, marked "−", are how the element is now; green lines, marked "+", how it was.
+- Red lines, marked "−", are how the element is now; green lines, marked "+", how it was. Where a restore is offered, the sentence says that it takes the red ones away and brings the green ones back.
+- "Restore this one" (#1175) is on every entry but the current one and those where the element was not there.
 - Versions that do not list their elements are named above the timeline. When one of them is newer than the last entry, how the element is now is not known here, so nothing is compared with it.
 - The panels of a dataset, field, relationship and metric link to `/semantic-models/{id}/elements/{elementId}/history`, which finds the lineage and goes on to this page.
 
@@ -690,17 +692,32 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 *The dry run: the change, the checks, the verified queries and ontologies it touches, an optional reason. Nothing is written yet.*
 
+**Built** (#1175, `RestoreElementDialog`, `useRestoreFlow`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Restore"), for either layer:
+
+- It opens with a dry run, sent with the version the page shows. The restore is sent with the version that was previewed. When either is stale, the dry run runs again without a version, the dialog says so, and the person presses the button again.
+- Refusals and errors are worded in `restoreText.ts`. An unknown code shows the API's own message. A refusal that comes only with the restore turns the button off too.
+- When no answer comes to the restore, the dialog does not say that nothing was restored: it offers a new preview.
+
 ### 5. After the restore
 
 ![Mock of the version list after a restore with a success notice, a warning that the ontology is out of date and the new version on top](../ux/mocks/change-history/05-after-restore-dark.png)
 
 *The restore is version 49. "Undo" restores the element from the version before. The warning offers "Rebuild ontology".*
 
+**Built** (#1175, `RestoredNotice`):
+
+- The notice is on the page where the restore was made, which reads its history again. It is gone when the page is left.
+- "Undo" is a restore from the version before, through the same preview. It is not offered when the element was not in the model before, or was rejected: the API answers `RESTORE_ELEMENT_ABSENT` for such a version. The notice says to reject the element (a concept: to delete it).
+- "Validate now" calls the existing validate route for each listed query, one after the other. A query that does not run is disabled by the API and shown so. One whose connection cannot be told stays "Not validated", with a link to Verified queries.
+- "Rebuild ontology" and "Validate now" need `ontologies:write`.
+
 ### 6. Restore of the whole model
 
 ![Mock of the whole-model restore preview listing the versions that will be undone, counts removed, changed back and added back, and the mappings, query and ontology affected](../ux/mocks/change-history/06-restore-whole-model-dark.png)
 
 *The dry run of a whole restore: undone versions, counts per kind, what else it touches.*
+
+**Built** (#1175, `RestoreModelDialog`): the undone versions open in a new tab, at most 50 are listed, and "Open version N" goes to the first one that would be undone. The rest is as for one element; "Undo" is always offered.
 
 ### 7. The business ontology
 
@@ -728,6 +745,8 @@ Below `sm`: the version list is cards (`ResponsiveList`); filters open in a shee
 - The ontology page has the tabs Graph, Glossary, Verified queries, Review and Doctor. `History` is added before Doctor; the tab names in mock 07 are not those of the product.
 - "Verified queries that use this metric" means: verified queries that read a field the metric reads (F18). A restore does not validate them by itself; the web offers it.
 - "A business concept maps to this metric" means a concept mapping over a field the metric reads.
+- Mock 05 says that verified queries are still valid after a restore. The product does not: they are "Not validated" until somebody validates them.
+- Mock 02 names no version on "Restore the whole model to an earlier version". The product names it.
 - In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so it was removed in an earlier version; `includeReferences` brings it back.
 
 ## Command line
