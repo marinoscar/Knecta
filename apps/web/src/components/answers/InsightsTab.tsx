@@ -31,7 +31,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { getAnswerInsights } from '../../services/answers';
 import { BRAND_SERIES } from '../../theme';
 import type { AnswerInsights, InsightsDataset, InsightsModel, InsightsTopic } from '../../types/answers';
-import { CardSkeleton, EmptyState, ErrorBanner, ResponsiveList, type Column, useDisplayTimeZone } from '../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, ResponsiveList, type Column } from '../../ui';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { AnswersDownloadMenu } from './AnswersDownloadMenu';
 import { daysText, durationText, NOT_RECORDED, percentText, RATING_LABELS, REASON_LABELS, tokensText } from './format';
@@ -350,10 +350,9 @@ function NotAnswered({ topics, questions }: { topics: readonly InsightsTopic[]; 
 }
 
 export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: AnswersTabProps) {
-  // The period's days are written as text: render again when the zone changes.
-  useDisplayTimeZone();
   const { params, period, setValues } = useAnswersAddress();
-  const { from, to, error: rangeError } = period;
+  // Its zone also renders the days written as text again when it changes.
+  const { from, to, timeZone, error: rangeError } = period;
   const [insights, setInsights] = useState<AnswerInsights | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -365,7 +364,7 @@ export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: Answe
     setError(null);
     setNote(null);
     if (rangeError) return;
-    getAnswerInsights(ontologyId, { from, to })
+    getAnswerInsights(ontologyId, { from, to, timeZone })
       .then((res) => {
         if (!cancelled) setInsights(res);
       })
@@ -375,7 +374,7 @@ export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: Answe
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, from, to, rangeError, attempt]);
+  }, [ontologyId, from, to, timeZone, rangeError, attempt]);
 
   if (rangeError) return null;
   if (error) return <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />;
@@ -403,7 +402,7 @@ export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: Answe
         <AnswersDownloadMenu
           dataOnly
           ontologyId={ontologyId}
-          filters={{ from, to }}
+          filters={{ from, to, timeZone }}
           // Cut figures do not say how many answers the period has
           total={insights.truncated ? null : insights.totals.answers}
           disabled={busy}

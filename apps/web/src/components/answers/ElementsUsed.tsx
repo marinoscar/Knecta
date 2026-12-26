@@ -114,7 +114,7 @@ function UnusedList({ data, words, loading, onPage }: { data: UsageElementsRespo
   );
 }
 
-export function ElementsUsed({ ontologyId, from, to, onMissing }: QuestionsBlockProps) {
+export function ElementsUsed({ ontologyId, from, to, timeZone, onMissing }: QuestionsBlockProps) {
   const { params, setValues } = useAnswersAddress();
   const asked = params.get('kind');
   const kind: UsageElementKind = isKind(asked) ? asked : 'metric';
@@ -122,8 +122,8 @@ export function ElementsUsed({ ontologyId, from, to, onMissing }: QuestionsBlock
   const page = pageOf(params.get('elementsPage'));
   const words = ELEMENT_WORDS[kind];
   const read = useCallback(
-    async () => ({ kind, used, list: await listUsageElements(ontologyId, { from, to, kind, used, page, pageSize: used ? PAGE_SIZE : UNUSED_PAGE_SIZE }) }),
-    [ontologyId, from, to, kind, used, page],
+    async () => ({ kind, used, list: await listUsageElements(ontologyId, { from, to, timeZone, kind, used, page, pageSize: used ? PAGE_SIZE : UNUSED_PAGE_SIZE }) }),
+    [ontologyId, from, to, timeZone, kind, used, page],
   );
   const { data, loading, error, reload } = useUsageRead(read, onMissing, { keep: true });
   // While a page loads the last one stays; another kind starts from nothing.

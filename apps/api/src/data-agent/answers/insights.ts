@@ -1,3 +1,4 @@
+import { zoneOffsetMinutes } from '../../common/time/time-zone';
 import { datasetsReferencedBySql } from '../../ontologies/verified-queries/verified-query-match';
 import { DIAGNOSTIC_OUTCOMES, deriveOutcome, type DiagnosticOutcome } from '../diagnostics/outcome';
 import { KNOWN_CODES } from '../diagnostics/redact';
@@ -76,6 +77,8 @@ export interface InsightsOptions {
    * An answer before `from` is one that a review keeps (ANS.4): it is counted like any other.
    */
   period: { from: Date; to: Date };
+  /** The zone ISO weeks are cut in (#1157); `UTC` when absent. */
+  timeZone?: string;
   /** More than `INSIGHTS_MAX_ANSWERS` answers matched and `rows` holds the newest. */
   truncated: boolean;
   /** Active verified queries of the ontology. */
@@ -87,7 +90,7 @@ export interface InsightsOptions {
 // ─── Response ───
 
 export interface InsightsWeek {
-  /** The Monday (UTC), as `YYYY-MM-DD`. */
+  /** The Monday, as the `YYYY-MM-DD` calendar day of the response's `timeZone`. */
   weekStart: string;
   helpful: number;
   notRight: number;
@@ -121,6 +124,7 @@ export interface InsightsCannotAnswer {
 
 export interface AnswerInsights {
   period: { from: string; to: string };
+  timeZone: string;
   truncated: boolean;
   totals: {
     answers: number;
@@ -166,10 +170,16 @@ const sum = (values: readonly number[]): number => values.reduce((total, v) => t
 const average = (values: readonly number[]): number | null =>
   values.length === 0 ? null : Math.round(sum(values) / values.length);
 
-/** The first instant of the ISO week (Monday, UTC) of a time, in milliseconds. */
-export function isoWeekStart(time: Date): number {
-  const day = Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), time.getUTCDate());
-  return day - ((time.getUTCDay() + 6) % 7) * 24 * 60 * 60 * 1000;
+/**
+ * The Monday of the ISO week a time falls in, in a zone. It stands for a
+ * calendar day, not an instant: the milliseconds of that date at 00:00 UTC, so
+ * that weeks are 7 x 24 h apart across a clock change.
+ */
+export function isoWeekStart(time: Date, zone = 'UTC'): number {
+  // The wall clock of the zone, read through the UTC getters
+  const local = zone === 'UTC' ? time : new Date(time.getTime() + zoneOffsetMinutes(zone, time) * 60_000);
+  const day = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
+  return day - ((local.getUTCDay() + 6) % 7) * 24 * 60 * 60 * 1000;
 }
 
 /**
@@ -296,6 +306,7 @@ function weeklyRatings(
   options: InsightsOptions,
 ): InsightsWeek[] {
   const { from, to } = options.period;
+  const weekOf = (time: Date) => isoWeekStart(time, options.timeZone);
   const weeks = [...rated.keys()].sort((a, b) => a - b);
   const listed = (starts: readonly number[]): InsightsWeek[] =>
     starts.map((week) => ({
@@ -306,11 +317,11 @@ function weeklyRatings(
   // Nothing of the period is shown but what is kept
   if (to.getTime() <= from.getTime()) return listed(weeks);
 
-  let first = isoWeekStart(from);
-  let last = isoWeekStart(new Date(to.getTime() - 1));
+  let first = weekOf(from);
+  let last = weekOf(new Date(to.getTime() - 1));
   // The answers before the oldest one read are unknown, not zero
   if (options.truncated && rows.length > 0) {
-    first = Math.max(first, isoWeekStart(rows.reduce((oldest, r) => (r.createdAt < oldest ? r.createdAt : oldest), rows[0].createdAt)));
+    first = Math.max(first, weekOf(rows.reduce((oldest, r) => (r.createdAt < oldest ? r.createdAt : oldest), rows[0].createdAt)));
   }
   const before = weeks.filter((week) => week < first);
   if ((last - first) / WEEK_MS >= MAX_WEEKS) {
@@ -346,7 +357,7 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
     if (outcome === 'answer' && rating === 'up' && !row.verified && row.savable === true) toVerify++;
 
     if (rating) {
-      const week = entry(weeks, isoWeekStart(row.createdAt), () => ({ helpful: 0, notRight: 0 }));
+      const week = entry(weeks, isoWeekStart(row.createdAt, options.timeZone), () => ({ helpful: 0, notRight: 0 }));
       if (rating === 'up') week.helpful++;
       else week.notRight++;
     }
@@ -371,6 +382,7 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
 
   return {
     period: { from: options.period.from.toISOString(), to: options.period.to.toISOString() },
+    timeZone: options.timeZone ?? 'UTC',
     truncated: options.truncated,
     totals: {
       ...all.counts,

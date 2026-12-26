@@ -37,7 +37,6 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  * list only shrinks.
  */
 const PENDING: string[] = [
-  'components/answers/useAnswersAddress.ts',
   'components/data-agent/ChatSidebar.tsx',
   'components/data-agent/EvidenceReceipt.tsx',
   'components/data-agent/ShareDialog.tsx',
@@ -67,7 +66,6 @@ const PENDING: string[] = [
   'pages/SemanticModelDetailPage.tsx',
   'pages/SemanticModelsPage.tsx',
   'pages/settings/SignInSecurityPage.tsx',
-  'services/diagnostics.ts',
   'services/semanticModelSuggestions.ts',
   'ui/StepProgressCard.tsx',
   'utils/formatRelativeTime.ts',

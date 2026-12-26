@@ -191,6 +191,7 @@ export class AnswersService {
     const asked = { from: from ?? answers.at(-1)?.createdAt ?? to, to };
     const insights = buildInsights(answers, {
       period: clampPeriod(asked, history),
+      timeZone: query.timeZone,
       truncated,
       verifiedQueries: activeQueries.length,
       verifiedQueriesByDataset: datasets && countVerifiedQueriesByDataset(activeQueries, datasets),
