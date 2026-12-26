@@ -30,11 +30,12 @@ import {
   type UsagePatternsQuery,
   type UsageSummaryQuery,
 } from './dto/usage-query.dto';
-import { modelElementNames } from './model-elements';
+import { modelElements, type ModelElements } from './model-elements';
 import { patternLabel } from './pattern-label';
 import { USAGE_GAPS, type ElementKind, type ElementRole, type PeriodKind, type UsageGap } from './usage-codes';
 import { USAGE_EXPORT_CONTENT_TYPES, USAGE_EXPORT_MAX, usageFileHead, usageFileLine } from './usage-export';
 import { UsageGroupsReader, type GroupAnswer } from './usage-groups.reader';
+import { UsageModelFactsReader } from './usage-model-facts';
 import type { UsagePattern } from './usage.types';
 
 /** Most fields in the list of those no answer used. */
@@ -81,6 +82,8 @@ export interface Page<T> {
 export interface UsageElementsPage extends Page<UsageElementItem> {
   modelTotal: number | null;
   usedInModel: number | null;
+  /** Fields of the model whose use is not recorded: in no count and no list. */
+  untracked: number;
   truncated: boolean;
 }
 
@@ -114,6 +117,7 @@ export class AnswerUsageService {
     private readonly systemSettings: SystemSettingsService,
     private readonly groups: UsageGroupsReader,
     private readonly businessOntology: BusinessOntologyReadService,
+    private readonly modelFacts: UsageModelFactsReader,
   ) {}
 
   async summary(ontologyId: string, query: UsageSummaryQuery): Promise<UsageSummary> {
@@ -151,14 +155,14 @@ export class AnswerUsageService {
       this.prisma.$queryRaw<Array<{ total: number }>>(groupCountSql(scope, status)),
     ]);
     const members = await this.groups.members(scope, rows.map((r) => r.patternKey));
-    const examples = await this.examplesOf(scope, members);
+    const [examples, paired] = await Promise.all([this.examplesOf(scope, members), this.modelFacts.pairedRelationships(ontologyId)]);
     const items = rows.map(({ tokens: _sortedBy, pattern, gaps, ...row }): QuestionGroup => {
       const answers = members.get(row.patternKey) ?? [];
       return {
         ...row,
         pattern: pattern as UsagePattern,
         gaps: USAGE_GAPS.filter((code) => gaps?.includes(code)),
-        label: patternLabel(pattern as UsagePattern),
+        label: patternLabel(pattern as UsagePattern, paired),
         helpful: answers.filter((a) => a.rating === 'up').length,
         notRight: answers.filter((a) => a.rating === 'down').length,
         example: examples.get(row.patternKey) ?? null,
@@ -177,18 +181,19 @@ export class AnswerUsageService {
     return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }
 
-  /** What the answers used, or what of the current model none of them did. */
+  /** What the answers used, or what of the current model none of them did. A field no record can name is only counted (`untracked`). */
   async elements(ontologyId: string, query: UsageElementsQuery): Promise<UsageElementsPage> {
     const scope = await this.scopeOf(ontologyId, query);
     const { kind, used, page, pageSize } = query;
     const skip = (page - 1) * pageSize;
     const [current, usedPairs] = await Promise.all([
-      this.currentNames(ontologyId, kind),
+      this.currentElements(ontologyId, kind),
       this.prisma.$queryRaw<Array<{ name: string; role: string }>>(usedNamesSql(kind, scope)),
     ]);
     const usedNames = new Set(usedPairs.map((p) => p.name));
-    const unused = current?.filter((name) => !usedNames.has(name)) ?? [];
-    const counts = { modelTotal: current?.length ?? null, usedInModel: current && current.length - unused.length };
+    const names = current?.names ?? null;
+    const unused = names?.filter((name) => !usedNames.has(name)) ?? [];
+    const counts = { modelTotal: names?.length ?? null, usedInModel: names && names.length - unused.length, untracked: current?.untracked ?? 0 };
     const paged = (items: UsageElementItem[], total: number, truncated = false): UsageElementsPage => ({
       items,
       total,
@@ -266,12 +271,12 @@ export class AnswerUsageService {
     }));
   }
 
-  /** The names of one kind in the current model; null when it cannot be read. */
-  private async currentNames(ontologyId: string, kind: ElementKind): Promise<string[] | null> {
+  /** The elements of one kind in the current model; null when it cannot be read. */
+  private async currentElements(ontologyId: string, kind: ElementKind): Promise<ModelElements | null> {
     try {
-      if (kind === 'concept') return await this.businessOntology.conceptNames(ontologyId);
+      if (kind === 'concept') return { names: await this.businessOntology.conceptNames(ontologyId), untracked: 0 };
       const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { semanticModel: { select: { model: true } } } });
-      return modelElementNames(ontology?.semanticModel?.model, kind);
+      return modelElements(ontology?.semanticModel?.model, kind);
     } catch (error) {
       this.logger.warn(`The ${kind} names of ontology ${ontologyId} could not be read (${errorKind(error)})`);
       return null;

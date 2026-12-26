@@ -11,6 +11,8 @@ export interface UsageModelFacts {
   columns: ReadonlyMap<string, string>;
   /** `dataset.field` of the time fields. */
   timeFields: ReadonlySet<string>;
+  /** Relationships of a pair of datasets that has several: a label names them. */
+  pairedRelationships: ReadonlySet<string>;
 }
 
 export interface DeriveInput {
@@ -35,6 +37,8 @@ export interface UsagePattern {
   filters: Array<{ field: string; op: string }>;
   time: { field: string; grain: string | null } | null;
   datasets: string[];
+  /** The declared relationships the datasets are joined through, by name. */
+  relationships: string[];
   /** Partial patterns only: the statements that make the answer, as one hash. */
   sqlFingerprint?: string;
 }

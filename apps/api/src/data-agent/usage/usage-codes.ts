@@ -18,6 +18,7 @@ export const USAGE_GAPS = [
   'adapted_metric',
   'extra_calculation',
   'undeclared_join',
+  'repeated_dataset',
   'unmapped_column',
   'grain_untyped',
   'filter_after_aggregation',

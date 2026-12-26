@@ -1,5 +1,7 @@
-import { datasetOfTable, datasetsIn, sqlDialectOf, tableKey, type DatasetTableRef } from '../agent/sql/sql-analysis';
-import { hasExtraCalculation } from './extra-calculation';
+import { normalizeSql } from '../../ontologies/verified-queries/verified-query-match';
+import { datasetsIn, sqlDialectOf, tableKey, type DatasetTableRef, type SqlDialect } from '../agent/sql/sql-analysis';
+import { columnPlaces, datasetOfKey } from './column-places';
+import { formulaUses, hasExtraCalculation, type Source } from './extra-calculation';
 import { readGrouping, type Grain, type StatementGrouping } from './read-grouping';
 import { list, record, text, texts, type Meta } from './read-metadata';
 import type { FieldRole, MetricRole, UsageGap } from './usage-codes';
@@ -40,11 +42,8 @@ export function derivePattern(meta: Meta, statementCount: number, sql: string | 
   if (!evidence) return { pattern: null, gaps: [...gaps, 'unreadable'], elements: [] };
 
   const datasets = sorted(texts(evidence.datasets));
-  const metrics = readMetrics(evidence, gaps);
-  // Without a metric as defined, `no_model_metric` says it already
-  const formulas = metrics.filter((m) => m.role === 'verbatim').map((m) => m.expression);
-  if (sql !== null && formulas.length > 0 && hasExtraCalculation(sql, formulas)) gaps.add('extra_calculation');
-  const relationships = readJoins(evidence, gaps);
+  const metrics = readMetrics(evidence, sql, datasets, model, gaps);
+  const relationships = sorted(readJoins(evidence, gaps));
   const fields = new FieldReader(datasets, model, gaps);
   const { sourceKey, grouping } = readFinalStatement(evidence, sql, model);
   // The unit of `DATEADD(month, …)` and the alias of `ORDER BY total` are no columns of the dataset
@@ -78,6 +77,7 @@ export function derivePattern(meta: Meta, statementCount: number, sql: string | 
           filters: sortedFilters(rowFilters),
           time,
           datasets,
+          relationships,
         };
 
   const roles: Array<[string, FieldRole]> = [
@@ -108,19 +108,52 @@ interface UsedMetric {
   expression: string;
 }
 
-function readMetrics(evidence: Meta, gaps: Set<UsageGap>): UsedMetric[] {
-  const metrics = list(evidence.metrics).flatMap((m) => {
+/**
+ * The metrics of the evidence, without one that is only a part of another (an
+ * average order value does not also use its revenue) and without one whose
+ * formula reads a column of the same name in another dataset.
+ */
+function readMetrics(evidence: Meta, sql: string | null, datasets: string[], model: UsageModelFacts | null, gaps: Set<UsageGap>): UsedMetric[] {
+  const named = list(evidence.metrics).flatMap((m): UsedMetric[] => {
     const metric = record(m);
     const name = text(metric?.name);
     if (!metric || !name) return [];
     const fingerprint = typeof metric.fingerprint === 'string' && SHA256.test(metric.fingerprint) ? metric.fingerprint : null;
     // Anything but "verbatim" is not the metric as defined
-    return [{ name, role: metric.usage === 'verbatim' ? ('verbatim' as const) : ('adapted' as const), fingerprint, expression: text(metric.expression) ?? '' }];
+    return [{ name, role: metric.usage === 'verbatim' ? 'verbatim' : 'adapted', fingerprint, expression: text(metric.expression) ?? '' }];
   });
-  if (!metrics.some((m) => m.role === 'verbatim')) gaps.add('no_model_metric');
-  if (metrics.some((m) => m.role === 'adapted')) gaps.add('adapted_metric');
+  const places = model ? columnPlaces(model, datasets, texts(evidence.columns)) : null;
+  const formula = (m: UsedMetric): Source => ({ sql: m.expression, placeOf: places?.metric });
+  const statement = (text: string, query: Meta | null): Source => {
+    const { sourceKey, dialect } = connectionOf(query, model);
+    return { sql: text, placeOf: places?.statement(text, dialect, sourceKey) };
+  };
+  const queries = list(evidence.queries).map(record).filter((q) => text(q?.sql) !== null);
+  const final = sql === null ? null : statement(sql, queries[queries.length - 1] ?? null);
+  const statements = queries.length > 0 ? queries.map((q) => statement(q!.sql as string, q)) : final ? [final] : [];
+
+  const verbatim = named.filter((m) => m.role === 'verbatim');
+  const { uses, certain } = formulaUses(statements, verbatim.map(formula));
+  if (!certain) gaps.add('unmapped_column');
+  const useOf = new Map(verbatim.map((m, i) => [m, uses[i]]));
+  const metrics = named.flatMap((m): UsedMetric[] => {
+    const use = useOf.get(m);
+    if (use === 'part') return [];
+    if (use !== 'other_dataset') return [m];
+    // Under the name of the metric it is the metric computed differently, as the evidence has it for any other formula
+    return statements.some((s) => namesResult(s.sql, m.name)) ? [{ ...m, role: 'adapted' }] : [];
+  });
+
+  const applied = metrics.filter((m) => m.role === 'verbatim');
+  if (applied.length === 0) gaps.add('no_model_metric');
+  if (applied.length < metrics.length) gaps.add('adapted_metric');
+  // Without a metric as defined, `no_model_metric` says it already
+  if (final && applied.length > 0 && hasExtraCalculation(final, applied.map(formula))) gaps.add('extra_calculation');
   return metrics;
 }
+
+/** Whether a statement gives a result this name, read as the evidence reads it. */
+const namesResult = (sql: string, name: string): boolean => ` ${normalizeSql(sql)} `.includes(` as ${name.toLowerCase()} `);
 
 /** The declared relationships; a join through several is written `a + b`. */
 function readJoins(evidence: Meta, gaps: Set<UsageGap>): string[] {
@@ -180,14 +213,19 @@ interface GroupedField {
   grain: Grain | null;
 }
 
-/** The parse of the final SQL, on the connection it ran on. Null without the model, whose connection gives the dialect. */
+/** The connection a query of the evidence ran on. The dialect is null without the model, whose connection gives it. */
+function connectionOf(query: Meta | null, model: UsageModelFacts | null): { sourceKey: string | null; dialect: SqlDialect | null } {
+  const sourceKey = text(query?.sourceKey);
+  if (!model) return { sourceKey, dialect: null };
+  const { common, bySourceKey } = model.databaseTypes;
+  return { sourceKey, dialect: sqlDialectOf(query?.engine === 'duckdb' ? 'duckdb' : ((sourceKey ? bySourceKey[sourceKey] : null) ?? common)) };
+}
+
+/** The parse of the final SQL, on the connection it ran on. */
 function readFinalStatement(evidence: Meta, sql: string | null, model: UsageModelFacts | null): { sourceKey: string | null; grouping: StatementGrouping | null } {
   const last = list(evidence.queries).map(record).filter((q) => text(q?.sql) !== null).pop();
-  const sourceKey = text(last?.sourceKey);
-  if (!model || !sql) return { sourceKey, grouping: null };
-  const { common, bySourceKey } = model.databaseTypes;
-  const dialect = sqlDialectOf(last?.engine === 'duckdb' ? 'duckdb' : ((sourceKey ? bySourceKey[sourceKey] : null) ?? common));
-  return { sourceKey, grouping: dialect ? readGrouping(sql, dialect) : null };
+  const { sourceKey, dialect } = connectionOf(last ?? null, model);
+  return { sourceKey, grouping: sql && dialect ? readGrouping(sql, dialect) : null };
 }
 
 /** The group-by of the final SQL as fields. What cannot be read or traced is a gap, never an empty group-by in silence. */
@@ -197,16 +235,18 @@ function readGroupBy(grouping: StatementGrouping | null, refs: DatasetTableRef[]
     return [];
   }
   if (!grouping.certain) gaps.add('unmapped_column');
-  if (!grouping.conditionsRead) gaps.add('sql_not_parsed');
+  if (!grouping.conditionsRead || grouping.rowsCutBefore) gaps.add('sql_not_parsed');
+  // Which of the two a key or a condition is of is not in the pattern
+  if (grouping.repeatsRelation) gaps.add('repeated_dataset');
   if (grouping.filtersAfterAggregation) gaps.add('filter_after_aggregation');
 
   return grouping.keys.flatMap((key) => {
-    const table = grouping.tables.find((t) => key.table !== null && tableKey(t).toLowerCase() === key.table.toLowerCase());
-    if (!table || !key.column) {
+    const read = datasetOfKey(key.table, grouping.tables, refs);
+    if (!read || !key.column) {
       gaps.add('unmapped_column');
       return [];
     }
-    const field = fields.read(`${datasetOfTable(table, refs) ?? tableKey(table)}.${key.column}`);
+    const field = fields.read(`${read.dataset ?? tableKey(read.table)}.${key.column}`);
     // Only a date is read through a time step; any other computed key is not the field
     if (!fields.isTime(field) && key.grain !== 'raw') gaps.add('unmapped_column');
     return [{ field, grain: key.grain }];

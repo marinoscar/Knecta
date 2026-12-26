@@ -15,6 +15,7 @@ import { SUGGESTIONS_DEFAULT_DAYS, type DismissedQuery, type SuggestionsQuery } 
 import { patternLabel } from './pattern-label';
 import { rankSuggestions, type RankedSuggestion, type VerifiedCoverage } from './suggestions';
 import { UsageGroupsReader, type GroupAnswer } from './usage-groups.reader';
+import { UsageModelFactsReader } from './usage-model-facts';
 import type { UsagePattern } from './usage.types';
 
 /** 404 code: no usage record of the ontology has the pattern key. */
@@ -55,6 +56,7 @@ export class AnswerSuggestionsService {
     private readonly systemSettings: SystemSettingsService,
     private readonly groups: UsageGroupsReader,
     private readonly verifiedQueries: VerifiedQueryAnswersService,
+    private readonly modelFacts: UsageModelFactsReader,
   ) {}
 
   /** One page of suggestions, best first. Audited: it returns question text. */
@@ -75,15 +77,16 @@ export class AnswerSuggestionsService {
     const suggested = ranked.filter((s) => openable.has(s.patternKey));
 
     const shown = suggested.slice((page - 1) * pageSize, page * pageSize);
-    const [patterns, answers] = await Promise.all([
+    const [patterns, answers, paired] = await Promise.all([
       this.groups.patterns(ontologyId, shown.map((s) => s.patternKey)),
       this.groups.withQuestions(shown.map((s) => openable.get(s.patternKey)!)),
+      this.modelFacts.pairedRelationships(ontologyId),
     ]);
     const items = shown.flatMap(({ openable: _answers, ...suggestion }): QuerySuggestion[] => {
       const pattern = patterns.get(suggestion.patternKey);
       const answer = answers.get(openable.get(suggestion.patternKey)!);
       // Deleted since it was found
-      return pattern && answer ? [{ ...suggestion, label: patternLabel(pattern), pattern, answer }] : [];
+      return pattern && answer ? [{ ...suggestion, label: patternLabel(pattern, paired), pattern, answer }] : [];
     });
     const total = suggested.length;
     await this.audit(userId, 'data_agent.query_suggestions_listed', ontologyId, {
@@ -113,10 +116,10 @@ export class AnswerSuggestionsService {
       }),
       this.prisma.dataAgentQuerySuggestionDismissal.count({ where: { ontologyId } }),
     ]);
-    const patterns = await this.groups.patterns(ontologyId, rows.map((r) => r.patternKey));
+    const [patterns, paired] = await Promise.all([this.groups.patterns(ontologyId, rows.map((r) => r.patternKey)), this.modelFacts.pairedRelationships(ontologyId)]);
     const items = rows.map(({ patternKey, createdAt, dismissedBy }): DismissedSuggestion => {
       const pattern = patterns.get(patternKey);
-      return { patternKey, label: pattern ? patternLabel(pattern) : null, dismissedBy: personName(dismissedBy), dismissedAt: createdAt };
+      return { patternKey, label: pattern ? patternLabel(pattern, paired) : null, dismissedBy: personName(dismissedBy), dismissedAt: createdAt };
     });
     return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }

@@ -9,6 +9,7 @@ import { finalSql } from '../feedback/answer-feedback.types';
 import { derivePattern, type PatternResult } from './derive-pattern';
 import { list, record, text, type Meta } from './read-metadata';
 import { EVIDENCE_SOURCES, USAGE_DERIVE_VERSION, USAGE_GAPS, type PeriodKind, type UsageGap } from './usage-codes';
+import { withNamedUnits } from './named-units';
 import type { AnswerUsage, DeriveInput } from './usage.types';
 
 /**
@@ -120,12 +121,12 @@ function answerStatements(meta: Meta): { count: number; fingerprint: string | nu
   return { count: made.length, fingerprint: texts.every((t) => t !== null) ? fingerprint(texts as string[]) : null };
 }
 
-/** The `sql_fingerprint` of one statement: equal for statements that differ only in literals and layout. */
+/** The `sql_fingerprint` of one statement: equal for statements that differ only in values and layout. */
 export const sqlFingerprint = (sql: string): string | null => fingerprint([sql]);
 
-/** The hash of statements without their literals, in order; null when they have no text. */
+/** The hash of statements without their values, in order; null when they have no text. */
 function fingerprint(statements: string[]): string | null {
-  const normalized = statements.map(normalizeSql);
+  const normalized = statements.map((sql) => normalizeSql(withNamedUnits(sql)));
   return normalized.length > 0 && normalized.every(Boolean) ? sha256(normalized.join('\n')) : null;
 }
 
