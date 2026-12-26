@@ -10,7 +10,7 @@
  * model and ontologies and deletes them (cascade) at the end. Neo4j is not
  * needed: the graph and the projection are stubs. CI: job "Semantic Model and
  * Ontology Integration".
- *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=<password> \
  *     npx jest --config ./test/jest.config.js business-seed-descriptions.pg
  */
 import { ConflictException } from '@nestjs/common';
