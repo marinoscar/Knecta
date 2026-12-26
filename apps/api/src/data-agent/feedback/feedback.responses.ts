@@ -50,7 +50,10 @@ export const CanSaveVerifiedSchema = component(
   'CanSaveVerified',
   z.object({
     allowed: z.boolean(),
-    reason: z.enum(['not_finished', 'verification_failed', 'cross_connection', 'no_sql']).nullable(),
+    reason: z
+      .enum(['already_verified', 'not_finished', 'verification_failed', 'cross_connection', 'no_sql'])
+      .nullable()
+      .describe('Why not. `already_verified`: an active verified query was saved from this answer; a disabled one does not count.'),
     sql: z.string().nullable(),
   }).describe('Whether the answer has a query that can be saved as a verified query. It does not say whether you may save one.'),
 );

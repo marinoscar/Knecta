@@ -420,6 +420,32 @@ describe('Answer feedback (Integration)', () => {
       expect(res.body.data.items.map((i: any) => i.sql)).toEqual(cases.map(() => SQL));
     });
 
+    it('an item whose answer has an active verified query saved from it cannot be saved again (#1062)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      const otherId = '12121212-1212-4212-8212-121212121212';
+      const metadata = { ...assistantMessage.metadata, toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: SQL } }] };
+      const row = (id: string) => ({ ...queueRow({ id: `f-${id}`, messageId: id }), message: { id, status: 'complete', metadata, createdAt: answerCreatedAt } });
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([row(messageId), row(otherId)]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(2);
+      context.prismaMock.dataChatMessage.findMany.mockResolvedValue([]);
+      // Only active ones are read; the other answer has none, or a disabled one
+      context.prismaMock.dataAgentVerifiedQuery.findMany.mockResolvedValue([{ sourceMessageId: messageId }]);
+
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+
+      expect(res.body.data.items.map((i: any) => i.canSaveVerified)).toEqual([
+        { allowed: false, reason: 'already_verified', sql: null },
+        { allowed: true, reason: null, sql: SQL },
+      ]);
+      // The query is still shown
+      expect(res.body.data.items.map((i: any) => i.sql)).toEqual([SQL, SQL]);
+      expect(context.prismaMock.dataAgentVerifiedQuery.findMany.mock.calls[0][0]).toEqual({
+        where: { sourceMessageId: { in: [messageId, otherId] }, status: 'active' },
+        select: { sourceMessageId: true },
+      });
+    });
+
     it('each item carries the review of its answer and whether its traces were purged (#545)', async () => {
       const reviewer = await createMockContributorUser(context);
       const otherId = '12121212-1212-4212-8212-121212121212';

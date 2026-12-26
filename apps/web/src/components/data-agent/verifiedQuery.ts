@@ -28,7 +28,11 @@ export function executedSqlOf(message: DataChatMessage): string | null {
  * several connections: no single statement gives its result (#649).
  *
  * `canSaveVerified` in apps/api/src/data-agent/answers/answers.types.ts is the
- * server form of this function: keep the two in step.
+ * server form of this function: keep the two in step. Its `already_verified`
+ * (#1062) has no form here: a chat message does not say that a verified query
+ * was saved from it. The chat stops offering the save after one in the session
+ * (`isVerified` of `useSaveVerifiedQuery`), and the API refuses a second with
+ * 409 `ANSWER_ALREADY_VERIFIED`.
  */
 export function savableSqlOf(message: DataChatMessage): string | null {
   if (message.role !== 'assistant' || message.status !== 'complete') return null;

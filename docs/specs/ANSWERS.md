@@ -249,14 +249,14 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - `fullAccess` is true when the caller read the answer as an administrator (the "whole conversation" cells above), else false.
 - Without `fullAccess`, `message.metadata` has no `diagnostics` and no `activity`, the technical record of the run, unless the chat is the caller's own. `summary` is the same for every caller, with its signal codes, model, tokens and duration.
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
-- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
+- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `already_verified`, `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. `already_verified` comes first: an active verified query was saved from this answer ([#1062](https://github.com/marinoscar/knecta/issues/1062)). A disabled one does not count, nor does an answer that only used a verified query (`verified: matched`). It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
 - 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
 - Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
 
 **Also**
 
-- Saving uses the existing `POST /api/ontologies/:id/verified-queries`.
+- Saving uses the existing `POST /api/ontologies/:id/verified-queries`. A second save from an answer that has an active verified query is 409 `ANSWER_ALREADY_VERIFIED`, with `details.verifiedQueryId` of the existing one; nothing is created. After that one is disabled or deleted, the answer can be saved again. Enabling a disabled one while another from the same answer is active is the same 409.
 - The existing `/api/ontologies/:id/diagnostics` routes, the owner's diagnostics routes, the bundle format and the CLI (`app data-agent diagnostics`) do not change.
 
 ## Settings

@@ -740,7 +740,7 @@ describe('Real responses match the API reference', () => {
       db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
       const path = '/api/ontologies/{id}/answers/{messageId}';
       const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
-      expect(data).toMatchObject({ fullAccess: true, verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
+      expect(data).toMatchObject({ fullAccess: true, verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: false, reason: 'already_verified', sql: null } });
       expect(data.feedback).toHaveLength(1);
 
       // A reviewer: the same shape, without the technical record of the run

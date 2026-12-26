@@ -100,7 +100,7 @@ export interface AnswerConversationItem {
   current: boolean;
 }
 
-export type CannotSaveReason = 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
+export type CannotSaveReason = 'already_verified' | 'not_finished' | 'verification_failed' | 'cross_connection' | 'no_sql';
 
 export interface CanSaveVerified {
   allowed: boolean;
@@ -241,9 +241,15 @@ function executedSqlOf(meta: Meta): string | null {
  * apps/web/src/components/data-agent/verifiedQuery.ts, which the chat uses:
  * keep the two in step. It says why not; it does not say whether the caller
  * may save (`ontologies:write`), and saving checks the SQL again.
+ *
+ * `alreadyVerified`: an active verified query was saved from this answer
+ * (ANS.16, #1062). It comes first, as the save is refused whatever the answer
+ * holds. A disabled one, or an answer that only used a verified query, does not count.
+ * `savableSqlOf` has no form of it: the chat does not know what was saved.
  */
-export function canSaveVerified(message: { status: string; metadata: unknown }): CanSaveVerified {
+export function canSaveVerified(message: { status: string; metadata: unknown }, alreadyVerified = false): CanSaveVerified {
   const no = (reason: CannotSaveReason): CanSaveVerified => ({ allowed: false, reason, sql: null });
+  if (alreadyVerified) return no('already_verified');
   const meta = asMeta(message.metadata);
   if (message.status !== 'complete') return no('not_finished');
   const report = meta.verificationReport ? asMeta(meta.verificationReport) : null;

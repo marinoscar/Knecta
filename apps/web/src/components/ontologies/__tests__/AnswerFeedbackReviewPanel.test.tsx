@@ -62,6 +62,8 @@ describe('AnswerFeedbackReviewPanel', () => {
     ['verification_failed', item.sql],
     ['cross_connection', item.sql],
     ['not_finished', item.sql],
+    // #1062: an active verified query was saved from the answer
+    ['already_verified', item.sql],
   ] as const)('offers no "Save as verified query" when the API says %s (SQL: %s)', async (reason, sql) => {
     useQueue([{ ...item, sql, canSaveVerified: { allowed: false, reason, sql: null } }]);
     render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
@@ -140,6 +142,44 @@ describe('AnswerFeedbackReviewPanel', () => {
         sourceMessageId: 'm-1',
       }),
     );
+  });
+
+  // #1062: an answer takes one verified query
+  it('offers no second save after a save, for every item of that answer, and keeps it for the others', async () => {
+    useQueue([item, { ...item, id: 'fb-3', user: { id: 'u-3', displayName: 'Diego Herrera' } }, { ...item, id: 'fb-2', messageId: 'm-2', question: 'Assets by region' }]);
+    server.use(http.post('*/api/ontologies/:id/verified-queries', () => HttpResponse.json({ data: { id: 'vq-1' } }, { status: 201 })));
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Assets by region');
+    const offers = () => screen.queryAllByRole('button', { name: /save as verified query/i }).length;
+    const before = offers();
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Two of the three items are of the saved answer
+    expect(offers()).toBe(before / 3);
+    expect(offers()).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    expect(within(await screen.findByRole('dialog')).getByLabelText(/question/i)).toHaveValue('Assets by region');
+  });
+
+  it('says the API\'s sentence when the answer already has one, and offers the save no longer', async () => {
+    useQueue([item]);
+    server.use(
+      http.post('*/api/ontologies/:id/verified-queries', () =>
+        HttpResponse.json({ code: 'ANSWER_ALREADY_VERIFIED', message: 'A verified query was already saved from this answer', details: { verifiedQueryId: 'vq-0' } }, { status: 409 }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A verified query was already saved from this answer');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /save as verified query/i })).not.toBeInTheDocument();
   });
 
   it('links the verified query to the answer it was opened from, also with an edited SQL (#1017)', async () => {
