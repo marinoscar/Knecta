@@ -4792,7 +4792,7 @@ Questions worth saving as verified queries, from the same usage records (tag **A
 
 The order of checks and the period are those of [Question usage](#question-usage-qu5), except that without `from` the period starts 90 days before its end.
 
-**List.** 20 per page, at most 50. Most helpful answers first, then most people, most answers, and the latest.
+**List.** 20 per page, at most 50. Groups with 2 or more answers first, then those with one; inside each part most helpful answers first, then most people, most answers, and the latest.
 
 ```json
 {
@@ -4829,7 +4829,7 @@ The order of checks and the period are those of [Question usage](#question-usage
 }
 ```
 
-- `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
+- `answer` is the answer to open: the latest helpful one with the most common query that can be saved and found data, else the latest that can and did. An answer found no data when its period and the data do not overlap, or its last statement returned no row or one row of only nulls; one with nothing recorded about this counts as having data. A group with no such answer is not listed. Answers to "latest", "recent" or "current" questions with no unit are tried after the others; "last month" or "this year" is not moved back. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
 - `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query by its [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint): the values of conditions do not count, the literals of a calculation do.
 - `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
 
