@@ -416,7 +416,7 @@ Every feature that opens the warehouse uses the connection and database of the d
 
 **Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read`; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
 
-**Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel. The source check lists at most 20 database and schema pairs for each source.
+**Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel; a [batch of columns](#schema-drift) is one read. The source check lists at most 20 database and schema pairs for each source.
 
 ### The Data Agent
 
@@ -3195,6 +3195,8 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
 ```
 
 A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`.
+
+**Column reads.** On PostgreSQL and Snowflake, the names and types of the columns are read for up to 500 tables of a schema in one statement. A table that the batch does not answer for, or that is in a failed batch, is read on its own, so it gets its own columns or its own reason code. Data lake connections (S3, Azure Blob) read one table at a time, so the check of a very large data lake model can still pass the [time budget](#time-budget-of-a-request-828) and end with 504 `REQUEST_TIMED_OUT`. On a local PostgreSQL 16, a model of 2,000 tables with 40,000 columns took about 1 s, against about 13.5 s table by table.
 
 **Several sources.** The response adds `sources: [{ key, status, reasonCode? }]`, and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` carries `sourceKey`, and `database` when the source has several databases. A source's `status` is `checked`; `partial` when some of its reads failed; `unavailable` when none answered. A source with nothing to read (no dataset in the model and no schema from a run) is left out of `sources`. The datasets of an unavailable source are in `inconclusiveTables`: nothing is said about their changes. A dataset whose source cannot be told is there with `source_unknown`, and makes the overall status `partial` (or `inconclusive` when nothing was read). With one source there is no `sources` and no `sourceKey`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
 
