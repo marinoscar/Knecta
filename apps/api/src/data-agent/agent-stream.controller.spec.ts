@@ -128,6 +128,76 @@ describe('AgentStreamController', () => {
     });
   });
 
+  describe('the Agent configuration of the run (#1093)', () => {
+    const openai = {
+      model: 'gpt-configured',
+      phases: {
+        sql: { model: 'gpt-sql', reasoningLevel: 'high' },
+        research_scope: { model: 'gpt-scope' },
+        research_reflect: { model: 'gpt-reflect' },
+        research_investigate: { model: 'gpt-investigate' },
+      },
+    };
+    const anthropic = { model: 'claude-configured' };
+
+    async function run(llmProvider: string | null, dataAgent: unknown, mode = 'standard') {
+      const dataAgentService = {
+        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider }),
+        assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
+        claimMessage: jest.fn().mockResolvedValue(true),
+        getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
+        getMessageMode: jest.fn().mockResolvedValue(mode),
+        failAnswer: jest.fn().mockResolvedValue(undefined),
+      };
+      const agentService = {
+        executeAgent: jest.fn().mockResolvedValue(undefined),
+        getDefaultProviderType: jest.fn().mockResolvedValue('openai'),
+      };
+      const settings = {
+        getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: dataAgent ? { dataAgent } : {} }),
+      };
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
+      await controller.streamResponse(chatId, messageId, 'user-1', fakeReply().reply);
+      expect(dataAgentService.failAnswer).not.toHaveBeenCalled();
+      expect(agentService.executeAgent).toHaveBeenCalledTimes(1);
+      const args = agentService.executeAgent.mock.calls[0] as unknown[];
+      return { args, provider: args[5], providerConfig: args[6], agentService };
+    }
+
+    it('a chat with no provider gets the entry of the default provider, phases included', async () => {
+      const { provider, providerConfig } = await run(null, { openai, anthropic });
+      expect(providerConfig).toEqual(openai);
+      // which provider runs is not changed: none is named
+      expect(provider).toBeUndefined();
+    });
+
+    it('a chat with no provider and no Agent configuration runs with none, as before', async () => {
+      const { provider, providerConfig, agentService } = await run(null, undefined);
+      expect(providerConfig).toBeUndefined();
+      expect(provider).toBeUndefined();
+      expect(agentService.getDefaultProviderType).not.toHaveBeenCalled();
+    });
+
+    it('a chat that names a provider gets its own entry', async () => {
+      const { provider, providerConfig, agentService } = await run('anthropic', { openai, anthropic });
+      expect(providerConfig).toEqual(anthropic);
+      expect(provider).toBe('anthropic');
+      expect(agentService.getDefaultProviderType).not.toHaveBeenCalled();
+    });
+
+    it('a chat that names a provider with no entry does not get the default provider entry', async () => {
+      const { providerConfig } = await run('anthropic', { openai });
+      expect(providerConfig).toBeUndefined();
+    });
+
+    it('a Deep research message in a chat with no provider runs with the same entry', async () => {
+      const { args, provider, providerConfig } = await run(null, { openai }, 'deep_research');
+      expect(providerConfig).toEqual(openai);
+      expect(provider).toBeUndefined();
+      expect(args[8]).toEqual({ mode: 'deep_research' });
+    });
+  });
+
   describe('the daily token cap (#991)', () => {
     afterEach(() => setAiBudgetGate(null));
 
