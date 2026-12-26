@@ -37,7 +37,7 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 
 - **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers that are not yet verified and can be saved as a verified query. It sets the filters `outcome=answer`, `rating=up`, `verified=no` and `savable=yes`, so the list shows exactly what the tile counts. Its caption is "helpful, not verified yet, can be saved". A helpful answer that can never be saved is not counted: a Deep research report, an answer whose verification failed, one that read several connections, or one that ran no query ([#1061](https://github.com/marinoscar/knecta/issues/1061)).
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
-- **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
+- **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time". Days are those of the display zone (the profile time zone, else the browser's): last N days start at the beginning of today minus N - 1 days, and chosen days run from the start of From to the start of the day after To. The lists, figures and downloads of the page send these instants ([Time zones](TIME-ZONES.md#date-filters)); the address keeps `YYYY-MM-DD`.
 - **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. Verified "Not yet" returns only rows that read "Not yet": answers of outcome `answer` that are not verified ([#1063](https://github.com/marinoscar/knecta/issues/1063)). There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its four; pressed again it clears them. It shows as pressed only when exactly those four are set, so an old link without `savable` shows the wider list with the tile not pressed. Only the tile and the Insights link set `savable`: nothing in the filter bar does. While the address holds it, the bar shows a remove-only button "Can be saved: Yes" (or "No") next to Verified, on a phone also without opening Filters. A click removes that filter alone; "Clear filters" removes it with the others.
 - **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified, Can be saved and Model filters do not apply to them; the menu's note names Can be saved when that filter is set. Their route has no [history window](#history-window), so when the history cuts the period the page sends its start as `from`. The menu then says from which day the files start, not how many answers they hold, and that older answers marked "keep" are not in them. These two choices wait until the list has loaded.
 - **Open** on each row opens that answer ([One answer](#one-answer)).
@@ -118,7 +118,7 @@ After saving, the card shows the "Verified" state:
 
 ![The Insights tab with its figures, ratings per week, reasons, quality by dataset and by AI model, unanswered topics and next steps (sample data)](../ux/screenshots/web-admin-answers-insights-desktop-dark.png)
 
-For the ontology and period of the page header (the last 30 days by default), at `?tab=insights`. A period without a first day (All time, or chosen days with no From) sends `allTime=true`; the figures then start at the first answer counted. The figures come from the insights route; the web divides them and builds the lines of text ([Insights](#how-insights-counts) says what is counted).
+For the ontology and period of the page header (the last 30 days by default), at `?tab=insights`. A period without a first day (All time, or chosen days with no From) sends `allTime=true`; the figures then start at the first answer counted. The figures come from the insights route, which the web asks with the display zone as `timeZone`; the web divides them and builds the lines of text ([Insights](#how-insights-counts) says what is counted).
 
 From top to bottom:
 
@@ -218,7 +218,7 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` | Built (ANS.2) |
 | `GET /api/ontologies/:id/answers/export?format=xlsx\|csv` (list filters) | `data_agent:diagnostics` | 10, one counter with the diagnostics export | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
-| `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
+| `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
 The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
@@ -308,7 +308,7 @@ One row per answer, newest first. Columns, in order:
 
 | Block | How it is counted |
 |---|---|
-| Ratings per week | ISO weeks, Monday, UTC. A week with no rating shows zeros |
+| Ratings per week | ISO weeks starting on Monday in the `timeZone` of the request (default `UTC`), each named by its Monday as a calendar day of that zone. The zone changes only this grouping. A week with no rating shows zeros |
 | Why answers were not right | By the five reason codes, most first |
 | Quality by dataset | By the datasets in the answer's evidence. An answer counts under **each** dataset it read, so rows can add up to more than the total. The lowest helpful rate with at least 5 rated answers is marked "Weakest" |
 | Verified queries per dataset | The API counts the ontology's active verified queries whose SQL reads the dataset (the SQL is only read in code, and sent nowhere). A query counts under each dataset it reads. Null when it cannot be told (the semantic model could not be read, or no longer has the dataset), never 0. The total of verified queries ignores the period |

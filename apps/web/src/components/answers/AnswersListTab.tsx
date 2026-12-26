@@ -10,7 +10,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { getOntologyAnswers } from '../../services/answers';
 import type { AnswersFilters, AnswersListResponse, AnswerSummary } from '../../types/answers';
-import { DateTime, EmptyState, ErrorBanner, formatDateTime, ListSkeleton, RelativeTime, ResponsiveList, TimeZoneNote, useBreakpoint, useDisplayTimeZone, type Column } from '../../ui';
+import { DateTime, EmptyState, ErrorBanner, formatDateTime, ListSkeleton, RelativeTime, ResponsiveList, TimeZoneNote, useBreakpoint, type Column } from '../../ui';
 import { MODE_LABELS, OUTCOME_LABELS, SIGNAL_CODES, signalLabel } from '../diagnostics/signals';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { ModelName, OutcomeChip, Rating, VerifiedState } from './AnswerCells';
@@ -37,9 +37,9 @@ const NO_QUESTION = 'No question recorded';
 export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
   const { params, period, setValues } = useAnswersAddress();
   const { isDesktop } = useBreakpoint();
-  const { from, to, error: rangeError } = period;
+  const { from, to, timeZone, error: rangeError } = period;
   const listFilters = useMemo(() => filtersFromParams(params), [params]);
-  const filters = useMemo<AnswersFilters>(() => ({ ...listFilters, from, to }), [listFilters, from, to]);
+  const filters = useMemo<AnswersFilters>(() => ({ ...listFilters, from, to, timeZone }), [listFilters, from, to, timeZone]);
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
   const pageSizeParam = Number(params.get('pageSize'));
   const pageSize = PAGE_SIZES.includes(pageSizeParam) ? pageSizeParam : DEFAULT_PAGE_SIZE;
@@ -125,7 +125,6 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
   useEffect(() => setNote(null), [ontologyId, filters]);
 
   // ─── Rows ─────────────────────────────────────────────────────────────────
-  const timeZone = useDisplayTimeZone();
   // Plain text, for the name of the row's link.
   const askedBy = (row: AnswerSummary) => `${personName(row, userNames)} · ${formatDateTime(row.createdAt, { timeZone })}`;
 

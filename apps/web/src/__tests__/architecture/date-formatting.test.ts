@@ -37,9 +37,7 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  * list only shrinks.
  */
 const PENDING: string[] = [
-  'components/answers/useAnswersAddress.ts',
   'components/ontologies/doctor/doctorScheduleTime.ts',
-  'services/diagnostics.ts',
   'utils/formatRelativeTime.ts',
 ];
 
