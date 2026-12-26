@@ -507,7 +507,7 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
-| AI usage | `apps/api/src/ai-usage/` | One usage row per chat model call, attached where `LlmService` builds the model, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
+| AI usage | `apps/api/src/ai-usage/` | One usage row per chat or embedding model call, recorded where `LlmService` builds the chat model and around the embedding provider, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
