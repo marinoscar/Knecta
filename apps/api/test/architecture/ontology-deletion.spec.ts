@@ -37,9 +37,10 @@ describe('deletion of an ontology (architecture)', () => {
 
   it('no MCP tool and no Data Agent code reaches a deletion', () => {
     const reaches = /ontologies\/deletion\/|continueDeletion|deleteAndWait|ontologyDeletion\b|\bontologies(Service)?\.delete\(/;
-    // The usage store writes rows of an ontology, so it takes the check that keeps every writer away from one being deleted (#1053)
+    // They write rows of an ontology, so they take the check that keeps every writer away from one being deleted (#1053, #1057)
+    const writers = ['data-agent/usage/answer-usage.store.ts', 'data-agent/usage/answer-suggestions.service.ts'];
     const guard = "'../../ontologies/deletion/deletion-guard'";
-    const textOf = (f: { path: string; text: string }) => (f.path === 'data-agent/usage/answer-usage.store.ts' ? f.text.replace(guard, '') : f.text);
+    const textOf = (f: { path: string; text: string }) => (writers.includes(f.path) ? f.text.replace(guard, '') : f.text);
     const offending = files.filter((f) => /^(mcp|oauth|data-agent)\//.test(f.path) && reaches.test(textOf(f))).map((f) => f.path);
     expect(offending).toEqual([]);
   });

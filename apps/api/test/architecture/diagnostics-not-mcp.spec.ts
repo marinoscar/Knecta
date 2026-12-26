@@ -47,10 +47,10 @@ describe('MCP never reaches diagnostics (architecture)', () => {
 
   it('no file under src/mcp/ imports from data-agent/usage or reads its tables', () => {
     const offenders = mcpFiles.flatMap((f) =>
-      [...f.text.matchAll(IMPORT)].filter((m) => /data-agent\/usage(\/|$)|(^|\/)answer-usage/.test(m[1])).map((m) => `${f.path} -> ${m[1]}`),
+      [...f.text.matchAll(IMPORT)].filter((m) => /data-agent\/usage(\/|$)|(^|\/)answer-(usage|suggestions)/.test(m[1])).map((m) => `${f.path} -> ${m[1]}`),
     );
     expect(offenders).toEqual([]);
-    expect(mcpFiles.filter((f) => /\b(AnswerUsageRecorder|dataAgentAnswerUsage\w*)\b|data_agent_answer_usage/.test(f.text)).map((f) => f.path)).toEqual([]);
+    expect(mcpFiles.filter((f) => /\b(AnswerUsageRecorder|AnswerUsageService|AnswerSuggestionsService|UsageGroupsReader|dataAgentAnswerUsage\w*|dataAgentQuerySuggestionDismissal)\b|data_agent_(answer_usage|query_suggestion)/.test(f.text)).map((f) => f.path)).toEqual([]);
   });
 
   it('no MCP file names the diagnostics service', () => {

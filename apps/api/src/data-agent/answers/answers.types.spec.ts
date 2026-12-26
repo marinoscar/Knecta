@@ -1,4 +1,4 @@
-import { canSaveVerified, personName, summariseFeedback, toAnswerSummary, type FeedbackFacts } from './answers.types';
+import { canSaveVerified, personName, SAVABLE_METADATA_KEYS, summariseFeedback, toAnswerSummary, type FeedbackFacts } from './answers.types';
 import type { AnswerRow } from './answers.sql';
 
 /** The pure helpers of Answers (ANS.2, #973). */
@@ -190,5 +190,17 @@ describe('canSaveVerified', () => {
     for (const metadata of [null, {}, { toolCalls: [] }, { toolCalls: 'x' }]) {
       expect(complete(metadata)).toEqual({ allowed: false, reason: 'no_sql', sql: null });
     }
+  });
+});
+
+describe('SAVABLE_METADATA_KEYS', () => {
+  it('are every key canSaveVerified reads', () => {
+    const read = new Set<PropertyKey>();
+    const watched = (stored: object) => new Proxy(stored, { get: (target: any, key) => (read.add(key), target[key]) });
+    const toolCalls = [{ name: 'query_database', args: { sql: 'SELECT 1' } }];
+    for (const stored of [{ toolCalls }, { toolCalls, crossSource: {} }, { toolCalls, verificationReport: { status: 'failed' } }, {}]) {
+      canSaveVerified({ status: 'complete', metadata: watched(stored) });
+    }
+    expect([...read].sort()).toEqual([...SAVABLE_METADATA_KEYS].sort());
   });
 });
