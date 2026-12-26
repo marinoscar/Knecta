@@ -97,6 +97,12 @@ function tookText({ startedAt, finishedAt }: DataImportProgress): string {
   return Number.isNaN(ms) ? '' : ` · Took ${formatElapsed(Math.max(0, ms))}`;
 }
 
+/** " 1 sheet has no data and was left out."; empty when there is none. */
+function leftOutText({ sheetsWithoutData: count = 0 }: DataImportProgress): string {
+  if (count === 0) return '';
+  return count === 1 ? ' 1 sheet has no data and was left out.' : ` ${formatCount(count)} sheets have no data and were left out.`;
+}
+
 export interface ImportCardText {
   title: string;
   status: string;
@@ -116,14 +122,15 @@ export function importCardText({ progress, errorMessage }: Pick<DataImportRun, '
     case 'partial':
       return {
         title: 'Some tables were not imported',
-        status: `${tables ? `${countOf(tables)} tables were imported.` : 'The others were imported.'} Check the sheets that are missing, then try again.`,
+        status: `${tables ? `${countOf(tables)} tables were imported.` : 'The others were imported.'} Check the sheets that are missing, then try again.${leftOutText(progress)}`,
         statusDetail: null,
         tone: 'warning',
       };
     case 'completed': {
       if (tables?.total === 0) return { title: 'Nothing was imported', status: 'The file has no table to import.', statusDetail: null, tone: 'warning' };
       const counts = tables?.total ? `${formatCount(tables.total)} ${tables.total === 1 ? 'table' : 'tables'} · ${formatCount(progress.rowsDone)} rows` : 'All tables were imported';
-      return { title: 'The import is complete', status: `${counts}${tookText(progress)}`, statusDetail: null, tone: null };
+      const leftOut = leftOutText(progress);
+      return { title: 'The import is complete', status: `${counts}${tookText(progress)}${leftOut && `.${leftOut}`}`, statusDetail: null, tone: null };
     }
     default:
       return { title: 'Importing this file', status: stepOf(progress), statusDetail: currentStep(progress), tone: null };

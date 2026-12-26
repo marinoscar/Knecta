@@ -24,6 +24,9 @@ import type { ExcelParseResult, ExcelSheetInfo, SheetPreviewResult, SheetConfig 
 import { getExcelSheetPreview } from '../../services/api';
 import { colToLetter, letterToCol, isValidColLetter } from '../../utils/excelColumns';
 
+/** The API gives a sheet without a value 0 rows and 0 columns; it makes no table. */
+const hasNoData = ({ rowCount, colCount }: ExcelSheetInfo): boolean => rowCount === 0 && colCount === 0;
+
 interface ExcelSheetSelectorProps {
   importId: string;
   parseResult: ExcelParseResult;
@@ -157,6 +160,7 @@ export function ExcelSheetSelector({
 
       {parseResult.sheets.map((sheet) => {
         const selected = isSheetSelected(sheet.name);
+        const empty = hasNoData(sheet);
         const config = getSheetConfig(sheet.name);
         const preview = previews[sheet.name];
 
@@ -169,13 +173,19 @@ export function ExcelSheetSelector({
           <Accordion
             key={sheet.name}
             expanded={selected}
+            disabled={empty}
             onChange={() => toggleSheet(sheet)}
             sx={{ mb: 1 }}
           >
-            <AccordionSummary expandIcon={selected ? <ExpandMoreIcon /> : null}>
+            <AccordionSummary
+              expandIcon={selected ? <ExpandMoreIcon /> : null}
+              // Its text says why the sheet cannot be chosen, so it stays readable
+              sx={{ '&.Mui-disabled': { opacity: 1 } }}
+            >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%' }}>
                 <Checkbox
                   checked={selected}
+                  disabled={empty}
                   onChange={(e) => {
                     e.stopPropagation();
                     toggleSheet(sheet);
@@ -188,8 +198,9 @@ export function ExcelSheetSelector({
                     {sheet.name}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    {sheet.rowCount.toLocaleString()} rows &times; {sheet.colCount} columns
-                    {sheet.hasMergedCells ? ' (has merged cells)' : ''}
+                    {empty
+                      ? 'No data, so there is nothing to import'
+                      : `${sheet.rowCount.toLocaleString()} rows × ${sheet.colCount} columns${sheet.hasMergedCells ? ' (has merged cells)' : ''}`}
                   </Typography>
                 </Box>
               </Box>
@@ -346,7 +357,12 @@ export function ExcelSheetSelector({
                     Preview failed: {preview.error}
                   </Alert>
                 )}
-                {preview?.data && !preview.isLoading && (
+                {preview?.data?.columns.length === 0 && (
+                  <Alert severity="info">
+                    There is no data here, so this sheet will be left out of the import. Choose another range to import it.
+                  </Alert>
+                )}
+                {preview?.data && preview.data.columns.length > 0 && (
                   <Box>
                     <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
                       Preview ({preview.data.rows.length} of {preview.data.totalRows.toLocaleString()} rows)
@@ -395,10 +411,16 @@ export function ExcelSheetSelector({
         );
       })}
 
-      {sheetConfigs.length === 0 && (
-        <Alert severity="info" sx={{ mt: 1 }}>
-          Select at least one sheet to continue.
+      {parseResult.sheets.every(hasNoData) ? (
+        <Alert severity="warning" sx={{ mt: 1 }}>
+          This file has no data to import. Upload another file.
         </Alert>
+      ) : (
+        sheetConfigs.length === 0 && (
+          <Alert severity="info" sx={{ mt: 1 }}>
+            Select at least one sheet to continue.
+          </Alert>
+        )
       )}
     </Box>
   );

@@ -362,4 +362,38 @@ describe('ExcelSheetSelector', () => {
       }
     });
   });
+
+  describe('Without data', () => {
+    const empty = (name: string) => ({ name, rowCount: 0, colCount: 0, hasMergedCells: false });
+
+    it('says that a sheet has no data and does not let it be chosen', () => {
+      render(<ExcelSheetSelector {...buildProps({ parseResult: { type: 'excel', sheets: [mockParseResult.sheets[0], empty('Notas')] } })} />);
+
+      expect(screen.getByText('No data, so there is nothing to import')).toBeInTheDocument();
+      expect(screen.queryByText(/0 columns/)).not.toBeInTheDocument();
+      const [sales, notas] = screen.getAllByRole('checkbox');
+      expect(sales).toBeEnabled();
+      expect(notas).toBeDisabled();
+      const row = screen.getByRole('button', { name: /Notas/ });
+      expect(row).toHaveAttribute('aria-disabled', 'true');
+      // No pointer reaches the row, so a click on it chooses nothing
+      expect(row).toHaveStyle({ pointerEvents: 'none' });
+      expect(screen.getByText('Select at least one sheet to continue.')).toBeInTheDocument();
+    });
+
+    it('does not ask for a sheet when none has data', () => {
+      render(<ExcelSheetSelector {...buildProps({ parseResult: { type: 'excel', sheets: [empty('Hoja1'), empty('Hoja2')] } })} />);
+
+      expect(screen.getByText(/This file has no data to import/)).toBeInTheDocument();
+      expect(screen.queryByText('Select at least one sheet to continue.')).not.toBeInTheDocument();
+    });
+
+    it('says that a chosen range without data is left out', async () => {
+      server.use(http.post('*/api/data-imports/*/preview', () => HttpResponse.json({ columns: [], rows: [], totalRows: 0, detectedTypes: [] })));
+      render(<ExcelSheetSelector {...buildProps({ sheetConfigs: [{ sheetName: 'Sales', hasHeader: true, range: { startRow: 900, startCol: 20 } }] })} />);
+
+      expect(await screen.findByText(/this sheet will be left out of the import/)).toBeInTheDocument();
+      expect(screen.queryByText(/^Preview \(/)).not.toBeInTheDocument();
+    });
+  });
 });

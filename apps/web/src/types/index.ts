@@ -2383,6 +2383,8 @@ export type ImportStepKey = 'parsing' | 'converting' | 'uploading' | 'connecting
 export interface DataImportProgress extends JobProgressView {
   /** Rows converted so far, of all tables. */
   rowsDone: number;
+  /** Sheets, or chosen ranges, left out because they have no data (#907): no failure. Absent means 0. */
+  sheetsWithoutData?: number;
 }
 
 export interface DataImportsResponse {
