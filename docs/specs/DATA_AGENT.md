@@ -843,19 +843,19 @@ Deep research reads the same conversation context. Its scope stage gets it with 
 
 ### Known limits and plan
 
-**Every change named in the "Planned in" column is planned in epic [#1101](https://github.com/marinoscar/Knecta/issues/1101) and is NOT built.** The epic changes no screen. The new behaviour will ship behind switches that default off until it is measured.
+**Nothing in the "Plan" column is built.** Two issues of epic [#1101](https://github.com/marinoscar/Knecta/issues/1101) are being built now, [#1104](https://github.com/marinoscar/Knecta/issues/1104) and [#1107](https://github.com/marinoscar/Knecta/issues/1107). The others are on hold until a review of the [#1104](https://github.com/marinoscar/Knecta/issues/1104) chain results and of the Answers data on long chats; after that review each is built or closed as not planned. The epic changes no screen. Behaviour changes ship behind a switch or setting whose default keeps today's behaviour.
 
-| Limit: what a person does, and what happens | Cause | Planned in |
+| Limit: what a person does, and what happens | Cause | Plan |
 |---|---|---|
-| 1. Sets a filter ("only the West region"), asks something unrelated, then returns: the filter is not carried forward | A filter lives in each turn's summary and carries only while each follow-up carries it | Accepted, not planned: the person restates the filter, as in the other data agents read. [#1108](https://github.com/marinoscar/Knecta/issues/1108) lets them return to the earlier turn instead |
-| 2. Says "go back to the monthly breakdown" some questions later: the agent has to rebuild it from the words | `followUpOf` accepts only `'previous'` (`nodes/planner.node.ts`, `nodes/router.node.ts`) | [#1108](https://github.com/marinoscar/Knecta/issues/1108) |
-| 3. Asks "why is the third one so low?": it works only if the name is in the message text that is kept (500 characters) | A turn summary holds no result row | [#1109](https://github.com/marinoscar/Knecta/issues/1109): a design and an owner decision, nothing built |
-| 4. Answers two clarifications, then asks a follow-up: the first messages are close to leaving the history | The history is cut to 10 messages before the token budget is applied; one clarified question takes four | [#1107](https://github.com/marinoscar/Knecta/issues/1107) |
-| 5. Keeps a session going past five or six questions: early framing disappears with no sign | Dropped content leaves nothing behind and the answer has no caveat | [#1107](https://github.com/marinoscar/Knecta/issues/1107) |
-| 6. Asks a Deep research follow-up to a Standard answer: the investigation gets the text, not the structured previous turn | Sub-runs get `previousTurn: null` (not traced end to end) | [#1105](https://github.com/marinoscar/Knecta/issues/1105) |
-| 7. Asks a follow-up such as "now by region": it is grounded on the words typed, not on the whole question | Grounding searches on the message as typed; only the previous datasets keep a follow-up on its tables | [#1105](https://github.com/marinoscar/Knecta/issues/1105): one consolidated question, built in code, stated in the answer |
+| 1. Sets a filter ("only the West region"), asks something unrelated, then returns: the filter is not carried forward | A filter lives in each turn's summary and carries only while each follow-up carries it | Accepted, not planned: the person restates the filter, as in the other data agents read. [#1108](https://github.com/marinoscar/Knecta/issues/1108), on hold, would let them return to the earlier turn instead |
+| 2. Says "go back to the monthly breakdown" some questions later: the agent has to rebuild it from the words | `followUpOf` accepts only `'previous'` (`nodes/planner.node.ts`, `nodes/router.node.ts`) | On hold: [#1108](https://github.com/marinoscar/Knecta/issues/1108) |
+| 3. Asks "why is the third one so low?": it works only if the name is in the message text that is kept (500 characters) | A turn summary holds no result row | On hold: [#1109](https://github.com/marinoscar/Knecta/issues/1109): a design and an owner decision, nothing built |
+| 4. Answers two clarifications, then asks a follow-up: the first messages are close to leaving the history | The history is cut to 10 messages before the token budget is applied; one clarified question takes four | [#1107](https://github.com/marinoscar/Knecta/issues/1107): the number of messages read becomes a setting (default 10) |
+| 5. Keeps a session going past five or six questions: early framing disappears with no sign | Dropped content leaves nothing behind and the answer has no caveat | [#1107](https://github.com/marinoscar/Knecta/issues/1107): the answer says so. Keeping older turns in short form is deferred, with no issue |
+| 6. Asks a Deep research follow-up to a Standard answer: the investigation gets the text, not the structured previous turn | Sub-runs get `previousTurn: null` (not traced end to end) | On hold: [#1105](https://github.com/marinoscar/Knecta/issues/1105) |
+| 7. Asks a follow-up such as "now by region": it is grounded on the words typed, not on the whole question | Grounding searches on the message as typed; only the previous datasets keep a follow-up on its tables | On hold: [#1105](https://github.com/marinoscar/Knecta/issues/1105): one consolidated question, built in code, stated in the answer |
 
-Longer follow-up chains for the benchmark come first, in [#1104](https://github.com/marinoscar/Knecta/issues/1104), so that each change can be measured; [#1110](https://github.com/marinoscar/Knecta/issues/1110) proves the conversation context end to end and updates these documents.
+Longer follow-up chains for the benchmark, [#1104](https://github.com/marinoscar/Knecta/issues/1104), are built first. [#1110](https://github.com/marinoscar/Knecta/issues/1110), which proves the conversation context end to end and updates these documents, is on hold.
 
 ### References
 
