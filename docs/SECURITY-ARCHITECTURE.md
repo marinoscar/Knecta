@@ -1583,6 +1583,14 @@ These rules hold for every statement `read-only-sql.ts` checks, not only dataset
 
 **S3 credentials of a data lake session.** They are a DuckDB secret, not session settings ([#741](https://github.com/marinoscar/knecta/issues/741)). DuckDB shows settings in clear, and redacts the secret access key of a secret. When DuckDB loads `httpfs`, it copies `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` of the API's environment (Knecta's own storage keys) into its settings, so the session resets these three settings right after the load, and does not open when a reset fails. The refusal of the functions above stays as the first layer. When DuckDB does not accept the credentials, its message can quote the statement with the key, so only the kind of the error is kept. Details: [CLOUD-STORAGE-CONNECTIONS.md](specs/CLOUD-STORAGE-CONNECTIONS.md#s3-credentials).
 
+### The sample data database
+
+The sample data install ([SAMPLE-DATA.md](specs/SAMPLE-DATA.md)) creates a database on Knecta's own PostgreSQL server, as the Knecta database user.
+
+- **Ownership.** It writes to or drops that database only when the install row says it created it and the database carries the comment with the row's id. A database or login of the same name that is not ours is refused and never changed.
+- **Read-only login.** The connection uses a login of its own: no superuser, database or role rights, read-only transactions by default, `SELECT` on the sample's tables only, and a random password stored only in the encrypted connection. The install checks that it cannot write. There is no fallback to a read-write login.
+- **Downloads.** Only on an administrator's request, from one pinned GitHub commit, each file checked by SHA-256 before anything is created.
+
 ### Validation before execution (Data Agent v2)
 
 The Data Agent adds two checks in front of the read-only layers above. Neither replaces them.

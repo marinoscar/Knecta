@@ -122,7 +122,7 @@ describe('the app registries', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
       ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics', 'AI usage', 'Token budgets']],
-      ['Platform', ['Interface', 'API reference', 'About']],
+      ['Platform', ['Interface', 'Sample data', 'API reference', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
   });
@@ -140,6 +140,8 @@ describe('the app registries', () => {
     expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
     expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });
     expect(byTitle('API reference')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/api-reference' });
+    // GET /api/sample-data enforces system_settings:read (#1007).
+    expect(byTitle('Sample data')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/sample-data' });
     expect(byTitle('Deep research')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/deep-research' });
     expect(byTitle('Web search')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/web-search' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });

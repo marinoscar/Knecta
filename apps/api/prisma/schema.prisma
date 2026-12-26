@@ -82,6 +82,7 @@ model User {
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
   benchmarkSuiteJobs BenchmarkSuiteJob[] @relation("UserBenchmarkSuiteJobs")
+  sampleDataInstalls SampleDataInstall[] @relation("UserSampleDataInstalls")
   benchmarkCheckRuns BenchmarkCheckRun[] @relation("UserBenchmarkCheckRuns")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
   startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
@@ -634,6 +635,7 @@ model DataConnection {
   semanticModelSources SemanticModelSource[] @relation("ConnectionSemanticModelSources")
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
 
   @@index([createdByUserId])
   @@index([dbType])
@@ -691,6 +693,7 @@ model SemanticModel {
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -946,6 +949,7 @@ model Ontology {
   fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallOntology")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedOntology")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataOntology")
   businessModel        OntologyBusinessModel?        @relation("OntologyBusinessModel")
   concepts             OntologyConcept[]             @relation("OntologyConcepts")
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
@@ -1934,6 +1938,49 @@ model BenchmarkSuiteJob {
   @@unique([installId, slot])
   @@index([status])
   @@map("benchmark_suite_jobs")
+}
+
+// The sample data an administrator installed from the admin pages (#1007): one
+// row per sample, with the latest background operation on it. Ids, codes,
+// counts and times only.
+model SampleDataInstall {
+  id        String @id @default(uuid()) @db.Uuid
+  sampleKey String @unique @map("sample_key") @db.VarChar(50)
+  /// installing | ready | failed | removing
+  status    String @default("installing") @db.VarChar(20)
+
+  databaseName    String    @map("database_name") @db.VarChar(63)
+  // This feature created the database: only then may it be loaded, or dropped
+  databaseOwned   Boolean   @default(false) @map("database_owned")
+  dataLoadedAt    DateTime? @map("data_loaded_at") @db.Timestamptz
+  connectionId    String?   @map("connection_id") @db.Uuid
+  semanticModelId String?   @map("semantic_model_id") @db.Uuid
+  ontologyId      String?   @map("ontology_id") @db.Uuid
+  installedAt     DateTime? @map("installed_at") @db.Timestamptz
+
+  /// install | remove
+  kind            String    @db.VarChar(20)
+  /// running | completed | partial | failed
+  jobStatus       String    @default("running") @map("job_status") @db.VarChar(20)
+  // Entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json      @db.JsonB
+  errorCode       String?   @map("error_code") @db.VarChar(50)
+  startedByUserId String?   @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life and claim of the process that runs it
+  heartbeatAt     DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?   @map("claim_token") @db.Uuid
+
+  connection    DataConnection? @relation("SampleDataConnection", fields: [connectionId], references: [id], onDelete: SetNull)
+  semanticModel SemanticModel?  @relation("SampleDataSemanticModel", fields: [semanticModelId], references: [id], onDelete: SetNull)
+  ontology      Ontology?       @relation("SampleDataOntology", fields: [ontologyId], references: [id], onDelete: SetNull)
+  startedByUser User?           @relation("UserSampleDataInstalls", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("sample_data_installs")
 }
 
 model Benchmark {

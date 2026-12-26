@@ -50,9 +50,11 @@ describe('element authoring is a person\'s action (architecture)', () => {
     expect(users().filter((p) => p.startsWith('mcp/') || p.startsWith('data-agent/'))).toEqual([]);
   });
 
-  it('a new model from a file is made by its route only (#958)', () => {
+  // The sample data (#1007) makes its model from the file that Knecta ships, when a signed-in administrator installs it
+  it('a new model from a file is made by its route and by an install of the sample data only (#958)', () => {
     const found = files.filter((f) => /model-from-file\.service['"]|\bModelFromFileService\b/.test(f.text)).map((f) => f.path);
     expect(found.sort()).toEqual([
+      'sample-data/sample-data.service.ts',
       'semantic-models/interchange/model-from-file.service.ts',
       'semantic-models/semantic-models.controller.ts',
       'semantic-models/semantic-models.module.ts',

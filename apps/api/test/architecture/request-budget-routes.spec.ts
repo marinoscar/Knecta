@@ -33,6 +33,7 @@ const NO_BUDGET: Record<string, string> = {
   'POST /benchmarks/suites/:key/restore': BACKGROUND,
   'POST /benchmarks/suites/:key/generated': BACKGROUND,
   'POST /benchmarks/public-packs/:key/install': BACKGROUND,
+  'POST /sample-data/install': BACKGROUND,
   'POST /ontologies': BACKGROUND,
   'POST /ontologies/:id/rebuild': BACKGROUND,
   'POST /ontologies/:id/build/retry': BACKGROUND,
@@ -186,6 +187,7 @@ const NO_BUDGET_LONG_WRITE: Record<string, string> = {
   'DELETE /benchmarks/suites/:key': BACKGROUND,
   'DELETE /benchmarks/suites/:key/generated': BACKGROUND,
   'DELETE /benchmarks/public-packs/:key': BACKGROUND,
+  'DELETE /sample-data': BACKGROUND,
 };
 
 /**

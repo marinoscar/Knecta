@@ -1,0 +1,2465 @@
+version: 0.1.1
+semantic_model:
+  - name: Adventure Works
+    metrics:
+      - name: net_sales_revenue
+        ai_context:
+          examples:
+            - How much sales revenue did orders generate after discounts?
+          synonyms:
+            - net sales
+            - discounted sales
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount))
+        description: Sales value after line-item discounts, excluding tax and freight.
+      - name: estimated_gross_profit
+        ai_context:
+          examples:
+            - How much estimated gross profit did product sales generate?
+          synonyms:
+            - estimated product profit
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(salesorderdetail.orderqty * (salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount) -
+                product.standardcost))
+        description: >-
+          Sales value after discounts less product standard cost. Profit is estimated using the product's recorded
+          standard cost, not historical transaction cost.
+      - name: estimated_gross_margin_rate
+        ai_context:
+          examples:
+            - What percentage of net sales is estimated gross profit?
+          synonyms:
+            - estimated gross margin percentage
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(salesorderdetail.orderqty * (salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount) -
+                product.standardcost)) / NULLIF(SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * (1 -
+                salesorderdetail.unitpricediscount)), 0)
+        description: >-
+          Numerator: sales value after discounts less product standard cost. Denominator: sales value after discounts.
+          Uses recorded standard costs rather than historical transaction costs.
+      - name: average_order_value
+        ai_context:
+          examples:
+            - How much net sales revenue does an order generate on average?
+          synonyms:
+            - aov
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount)) /
+                NULLIF(COUNT(DISTINCT salesorderdetail.salesorderid), 0)
+        description: >-
+          Numerator: sales value after line-item discounts. Denominator: distinct orders with line items. Excludes tax
+          and freight.
+      - name: units_per_order
+        ai_context:
+          examples:
+            - How many units does an order contain on average?
+          synonyms:
+            - average units per order
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(salesorderdetail.orderqty) * 1.0 / NULLIF(COUNT(DISTINCT salesorderdetail.salesorderid), 0)
+        description: "Numerator: units ordered. Denominator: distinct orders with line items."
+      - name: discount_amount
+        ai_context:
+          examples:
+            - How much value was given in line-item discounts?
+          synonyms:
+            - sales discounts
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * salesorderdetail.unitpricediscount)
+        description: Value of line-item discounts applied to ordered units.
+      - name: discount_rate
+        ai_context:
+          examples:
+            - What percentage of pre-discount sales value was discounted?
+          synonyms:
+            - effective discount rate
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * salesorderdetail.unitpricediscount) /
+                NULLIF(SUM(salesorderdetail.orderqty * salesorderdetail.unitprice), 0)
+        description: "Numerator: value of line-item discounts. Denominator: sales value before line-item discounts."
+      - name: online_sales_share
+        ai_context:
+          examples:
+            - What share of net sales revenue comes from online orders?
+          synonyms:
+            - e-commerce sales share
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(CASE WHEN salesorderheader.onlineorderflag THEN salesorderdetail.orderqty *
+                salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount) END) /
+                NULLIF(SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * (1 -
+                salesorderdetail.unitpricediscount)), 0)
+        description: >-
+          Numerator: sales value after line-item discounts from online orders. Denominator: sales value after line-item
+          discounts from all orders.
+      - name: on_time_shipment_rate
+        ai_context:
+          examples:
+            - What share of shipped orders shipped by their due date?
+          synonyms:
+            - on-time shipping rate
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                COUNT(DISTINCT CASE WHEN salesorderheader.shipdate <= salesorderheader.duedate THEN
+                salesorderheader.salesorderid END) * 1.0 / NULLIF(COUNT(DISTINCT CASE WHEN salesorderheader.shipdate IS
+                NOT NULL THEN salesorderheader.salesorderid END), 0)
+        description: "Numerator: shipped orders with a ship date on or before the due date. Denominator: shipped orders."
+      - name: freight_to_sales_ratio
+        ai_context:
+          examples:
+            - How large are freight charges relative to sales subtotals?
+          synonyms:
+            - freight as a percentage of sales
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(salesorderheader.freight) / NULLIF(SUM(salesorderheader.subtotal), 0)
+        description: "Numerator: freight charged on orders. Denominator: order subtotals before tax and freight."
+      - name: positive_review_rate
+        ai_context:
+          examples:
+            - What share of product reviews have a rating of at least four?
+          synonyms:
+            - high-rating review share
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                COUNT(CASE WHEN productreview.rating >= 4 THEN productreview.productreviewid END) * 1.0 /
+                NULLIF(COUNT(productreview.productreviewid), 0)
+        description: "Numerator: product reviews rated four or higher. Denominator: all product reviews."
+      - name: quota_attainment_rate
+        ai_context:
+          synonyms:
+            - quota attainment
+            - attainment rate
+            - percent of quota
+            - sales vs target rate
+          instructions: Always divide the totals; never average the rate of each row. For quarters, group by quota_start_date.
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: >-
+                SUM(salesperson_quota_performance.actual_sales) /
+                NULLIF(SUM(salesperson_quota_performance.quota_amount), 0)
+        description: >-
+          Share of sales quota achieved: total actual sales divided by total quota, across the quota periods in scope.
+          1.0 means the quota was met exactly. Only orders assigned to a salesperson count.
+    datasets:
+      - name: countryregioncurrency
+        fields:
+          - name: countryregioncode
+            label: Country/Region Code
+            ai_context:
+              synonyms:
+                - country code
+                - region code
+                - country region code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: countryregioncode
+            description: Code identifying a country or region in the currency mapping.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: currencycode
+            label: Currency Code
+            ai_context:
+              synonyms:
+                - currency
+                - currency code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: currencycode
+            description: Code identifying a currency associated with the country or region.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - date modified
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the mapping record was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.countryregioncurrency
+        ai_context:
+          synonyms:
+            - country currency mapping
+            - regional currencies
+          instructions: Do not assume that either country/region code or currency code is unique in this table.
+        description: Associates country or region codes with currency codes.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Identifies the currencies associated with sales
+              regions.","label":"Country/Region Currency"}}
+            vendor_name: COMMON
+      - name: currencyrate
+        fields:
+          - name: currencyrateid
+            label: Currency Rate ID
+            ai_context:
+              synonyms:
+                - currency rate ID
+                - exchange rate ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: currencyrateid
+            description: Unique identifier for a currency rate record.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: currencyratedate
+            label: Currency Rate Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - rate date
+                - exchange rate date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: currencyratedate
+            description: Date associated with the currency rates.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: fromcurrencycode
+            label: From Currency Code
+            ai_context:
+              synonyms:
+                - source currency
+                - base currency code
+                - from currency
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: fromcurrencycode
+            description: Code for the source currency in the currency pair.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"USD\"]}}"
+                vendor_name: COMMON
+          - name: tocurrencycode
+            label: To Currency Code
+            ai_context:
+              synonyms:
+                - destination currency
+                - target currency code
+                - to currency
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: tocurrencycode
+            description: Code for the destination currency in the currency pair.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"ARS\",\"AUD\",\"BRL\",\"CAD\",\"CNY\"]}}"
+                vendor_name: COMMON
+          - name: averagerate
+            label: Average Rate
+            ai_context:
+              synonyms:
+                - average exchange rate
+                - mean rate
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: averagerate
+            description: Average exchange rate for the currency pair.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: endofdayrate
+            label: End-of-Day Rate
+            ai_context:
+              synonyms:
+                - closing exchange rate
+                - end-of-day exchange rate
+                - closing rate
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: endofdayrate
+            description: End-of-day exchange rate for the currency pair.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - update date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the currency rate record was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.currencyrate
+        ai_context:
+          synonyms:
+            - exchange rates
+            - currency exchange rates
+            - foreign exchange rates
+          instructions: >-
+            Use the from and to currency codes to identify the currency pair. All sampled rows have USD as the source
+            currency; this may not hold for the full table.
+        description: Currency exchange rates by date and source and destination currency, including average and end-of-day rates.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Provides exchange rates for sales transactions in different
+              currencies.","label":"Currency Rate"}}
+            vendor_name: COMMON
+      - name: product
+        fields:
+          - name: productid
+            label: Product ID
+            ai_context:
+              synonyms:
+                - product identifier
+                - item ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productid
+            description: Unique identifier for a product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: NAME
+            label: Product Name
+            ai_context:
+              synonyms:
+                - product name
+                - item name
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: NAME
+            description: Name of the product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: productnumber
+            label: Product Number
+            ai_context:
+              synonyms:
+                - item number
+                - product code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productnumber
+            description: Unique product number.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: makeflag
+            label: Make Flag
+            ai_context:
+              synonyms:
+                - make flag
+                - manufactured product
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: makeflag
+            description: Indicates whether the product is manufactured in-house rather than purchased.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"boolean\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: finishedgoodsflag
+            label: Finished Goods Flag
+            ai_context:
+              synonyms:
+                - finished good
+                - finished goods flag
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: finishedgoodsflag
+            description: Indicates whether the product is a finished good.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"boolean\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: color
+            label: Color
+            ai_context:
+              synonyms:
+                - product color
+                - colour
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: color
+            description: Product color, when recorded.
+            custom_extensions:
+              - data: >-
+                  {"knecta":{"data_type":"text","is_primary_key":false,"sample_data":["Black","Silver","Red","Yellow","Blue"]}}
+                vendor_name: COMMON
+          - name: safetystocklevel
+            label: Safety Stock Level
+            ai_context:
+              synonyms:
+                - safety stock
+                - minimum stock level
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: safetystocklevel
+            description: Safety stock level for the product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: reorderpoint
+            label: Reorder Point
+            ai_context:
+              synonyms:
+                - reorder threshold
+                - replenishment point
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: reorderpoint
+            description: Stock level used as the product's reorder point.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: standardcost
+            label: Standard Cost
+            ai_context:
+              synonyms:
+                - product cost
+                - standard unit cost
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: standardcost
+            description: Standard cost of the product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: listprice
+            label: List Price
+            ai_context:
+              synonyms:
+                - product price
+                - catalog price
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: listprice
+            description: Listed price of the product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: size
+            label: Size
+            ai_context:
+              synonyms:
+                - product size
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: size
+            description: Product size, when recorded.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"44\",\"48\",\"52\",\"42\",\"58\"]}}"
+                vendor_name: COMMON
+          - name: sizeunitmeasurecode
+            label: Size Unit Measure Code
+            ai_context:
+              synonyms:
+                - size unit
+                - size unit code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: sizeunitmeasurecode
+            description: Unit-of-measure code for product size, when recorded; sampled values include CM.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"CM \"]}}"
+                vendor_name: COMMON
+          - name: weightunitmeasurecode
+            label: Weight Unit Measure Code
+            ai_context:
+              synonyms:
+                - weight unit
+                - weight unit code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: weightunitmeasurecode
+            description: Unit-of-measure code for product weight, when recorded; sampled values include LB and G.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"LB \",\"G  \"]}}"
+                vendor_name: COMMON
+          - name: weight
+            label: Weight
+            ai_context:
+              synonyms:
+                - product weight
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: weight
+            description: Product weight, when recorded; interpret using the weight unit measure code.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: daystomanufacture
+            label: Days to Manufacture
+            ai_context:
+              synonyms:
+                - manufacturing days
+                - production lead time
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: daystomanufacture
+            description: Number of days to manufacture the product.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productline
+            label: Product Line
+            ai_context:
+              synonyms:
+                - product line
+                - product line code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productline
+            description: Product line code; sampled values include R, M, T, and S, but their meanings are not documented.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"R \",\"M \",\"T \",\"S \"]}}"
+                vendor_name: COMMON
+          - name: class
+            label: Class
+            ai_context:
+              synonyms:
+                - product class
+                - class code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: class
+            description: Product class code; sampled values include L, H, and M, but their meanings are not documented.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"L \",\"H \",\"M \"]}}"
+                vendor_name: COMMON
+          - name: style
+            label: Style
+            ai_context:
+              synonyms:
+                - product style
+                - style code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: style
+            description: Product style code; sampled values include U, W, and M, but their meanings are not documented.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"U \",\"W \",\"M \"]}}"
+                vendor_name: COMMON
+          - name: productsubcategoryid
+            label: Product Subcategory ID
+            ai_context:
+              synonyms:
+                - subcategory ID
+                - product subcategory
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productsubcategoryid
+            description: Identifier of the product's subcategory, when assigned.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productmodelid
+            label: Product Model ID
+            ai_context:
+              synonyms:
+                - model ID
+                - product model
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productmodelid
+            description: Identifier of the product's model, when assigned.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: sellstartdate
+            label: Sell Start Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - sales start date
+                - selling start date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: sellstartdate
+            description: Date the product starts being sold.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: sellenddate
+            label: Sell End Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - sales end date
+                - selling end date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: sellenddate
+            description: Date the product stops being sold, when recorded.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: discontinueddate
+            label: Discontinued Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - discontinuation date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: discontinueddate
+            description: "No description: the column is empty in every row"
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - record GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique GUID for the product row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - update date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the product record was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.product
+        ai_context:
+          synonyms:
+            - products
+            - product catalog
+            - items
+          instructions: >-
+            Some product attributes are unpopulated for many products. The meanings of the product line, class, and
+            style codes are not documented.
+        description: >-
+          Product catalog containing identifiers, names, prices, costs, physical attributes, inventory thresholds,
+          manufacturing attributes, and selling dates.
+        primary_key: []
+        unique_keys:
+          - - NAME
+          - - productnumber
+          - - rowguid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Contains product specifications, prices, costs,
+              and selling dates.","label":"Product"}}
+            vendor_name: COMMON
+      - name: productcategory
+        fields:
+          - name: productcategoryid
+            label: Product Category ID
+            ai_context:
+              synonyms:
+                - category ID
+                - product category identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productcategoryid
+            description: Identifier for a product category.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: name
+            label: Name
+            ai_context:
+              synonyms:
+                - category name
+                - product category name
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: name
+            description: Name of the product category.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row GUID
+                - record GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique identifier for the product category row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - date modified
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the product category record was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.productcategory
+        ai_context:
+          synonyms:
+            - product categories
+            - categories
+        description: Product categories used to classify Adventure Works products.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Classifies products into
+              categories.","label":"Product Category"}}
+            vendor_name: COMMON
+      - name: productdescription
+        fields:
+          - name: productdescriptionid
+            label: Product Description ID
+            ai_context:
+              synonyms:
+                - product description ID
+                - description ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productdescriptionid
+            description: Identifier for a product description.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: description
+            label: Description
+            ai_context:
+              synonyms:
+                - product description
+                - description text
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: description
+            description: Text of the product description.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row GUID
+                - row identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique identifier for the row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - modified date
+                - last modified date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the row was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.productdescription
+        ai_context:
+          synonyms:
+            - product descriptions
+            - item descriptions
+        description: Product descriptions and their identifiers.
+        primary_key: []
+        unique_keys:
+          - - rowguid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Provides descriptions for
+              products.","label":"Product Description"}}
+            vendor_name: COMMON
+      - name: productmodelproductdescriptionculture
+        fields:
+          - name: productmodelid
+            label: Product Model ID
+            ai_context:
+              synonyms:
+                - product model ID
+                - model ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productmodelid
+            description: Identifier of the product model associated with the description and culture.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productdescriptionid
+            label: Product Description ID
+            ai_context:
+              synonyms:
+                - product description ID
+                - description ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productdescriptionid
+            description: Identifier of the product description associated with the model and culture.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: cultureid
+            label: Culture ID
+            ai_context:
+              synonyms:
+                - culture code
+                - language code
+                - locale
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: cultureid
+            description: Culture code associated with the product description; sampled values include ar, en, fr, he and th.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"ar\",\"en\",\"fr\",\"he\",\"th\"]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - modified date
+                - last modified date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the record was last modified. All sampled records have the date 2013-04-30.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.productmodelproductdescriptionculture
+        ai_context:
+          synonyms:
+            - product model descriptions by culture
+            - localized product descriptions
+          instructions: Join to product models or product descriptions for their details. All sampled modified dates are 2013-04-30.
+        description: >-
+          Associates product models with product descriptions and culture codes. The table contains IDs, not description
+          text.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Links product model descriptions to languages
+              and cultures.","label":"Product Model Description Culture"}}
+            vendor_name: COMMON
+      - name: productreview
+        fields:
+          - name: productreviewid
+            label: Product Review ID
+            ai_context:
+              synonyms:
+                - review ID
+                - product review identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productreviewid
+            description: Identifier for the product review.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productid
+            label: Product ID
+            ai_context:
+              synonyms:
+                - reviewed product ID
+                - product identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productid
+            description: Identifier of the product being reviewed.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: reviewername
+            label: Reviewer Name
+            ai_context:
+              synonyms:
+                - reviewer
+                - reviewer name
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: reviewername
+            description: Name of the reviewer.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: reviewdate
+            label: Review Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - review date
+                - date reviewed
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: reviewdate
+            description: Date of the product review.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: emailaddress
+            label: Email Address
+            ai_context:
+              synonyms:
+                - reviewer email
+                - email
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: emailaddress
+            description: Email address associated with the review.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: rating
+            label: Rating
+            ai_context:
+              synonyms:
+                - review rating
+                - product rating
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rating
+            description: Numeric rating given in the product review.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: comments
+            label: Comments
+            ai_context:
+              synonyms:
+                - review comments
+                - review text
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: comments
+            description: Text comments in the product review.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - modification date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the review record was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.productreview
+        ai_context:
+          synonyms:
+            - product reviews
+            - customer reviews
+        description: Product reviews with reviewer details, review dates, ratings, and comments.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Captures customer ratings and comments about
+              products.","label":"Product Reviews"}}
+            vendor_name: COMMON
+      - name: productsubcategory
+        fields:
+          - name: productsubcategoryid
+            label: Product Subcategory ID
+            ai_context:
+              synonyms:
+                - subcategory ID
+                - product subcategory identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productsubcategoryid
+            description: Unique identifier for a product subcategory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productcategoryid
+            label: Product Category ID
+            ai_context:
+              synonyms:
+                - category ID
+                - product category identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productcategoryid
+            description: Identifier of the product category associated with the subcategory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: name
+            label: Name
+            ai_context:
+              synonyms:
+                - subcategory name
+                - product subcategory name
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: name
+            description: Name of the product subcategory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - row GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique row identifier stored as text.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - date modified
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the product subcategory record was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.productsubcategory
+        ai_context:
+          synonyms:
+            - product subcategories
+            - product types
+        description: Product subcategories and their associated product category IDs.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Product Management","domain_reason":"Classifies products within
+              categories.","label":"Product Subcategory"}}
+            vendor_name: COMMON
+      - name: salesorderdetail
+        fields:
+          - name: salesorderid
+            label: Sales Order ID
+            ai_context:
+              synonyms:
+                - order ID
+                - sales order identifier
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesorderid
+            description: Identifier of the sales order containing this line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: salesorderdetailid
+            label: Sales Order Detail ID
+            ai_context:
+              synonyms:
+                - order line ID
+                - line item ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesorderdetailid
+            description: Identifier of the sales order line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: carriertrackingnumber
+            label: Carrier Tracking Number
+            ai_context:
+              synonyms:
+                - tracking number
+                - shipment tracking number
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: carriertrackingnumber
+            description: Carrier tracking number associated with the line item; some rows have no value.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: orderqty
+            label: Order Quantity
+            ai_context:
+              synonyms:
+                - quantity ordered
+                - order quantity
+                - units ordered
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: orderqty
+            description: Quantity of the product ordered on this line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: productid
+            label: Product ID
+            ai_context:
+              synonyms:
+                - product identifier
+                - item ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: productid
+            description: Identifier of the product on this line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: specialofferid
+            label: Special Offer ID
+            ai_context:
+              synonyms:
+                - offer ID
+                - promotion ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: specialofferid
+            description: Identifier of the special offer associated with this line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: unitprice
+            label: Unit Price
+            ai_context:
+              synonyms:
+                - price per unit
+                - item price
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: unitprice
+            description: Price per unit of the product on this line item.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: unitpricediscount
+            label: Unit Price Discount
+            ai_context:
+              synonyms:
+                - price discount
+                - unit discount
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: unitpricediscount
+            description: Decimal fraction of the unit price discounted on this order line, not a currency amount.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique identifier recorded for this row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - date modified
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date this row was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.salesorderdetail
+        ai_context:
+          synonyms:
+            - sales order lines
+            - order line items
+            - sales order items
+          instructions: >-
+            Each row represents a sales order line item. Use salesorderid to group lines by order; salesorderdetailid
+            identifies an individual line.
+        description: >-
+          Line-item details for sales orders, including products, quantities, unit prices, discounts, and tracking
+          numbers.
+        primary_key: []
+        unique_keys:
+          - - rowguid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Records products, quantities, prices, and discounts on
+              orders.","label":"Sales Order Detail"}}
+            vendor_name: COMMON
+      - name: salesorderheader
+        fields:
+          - name: salesorderid
+            label: Sales Order ID
+            ai_context:
+              synonyms:
+                - order ID
+                - sales order number
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesorderid
+            description: Unique identifier for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: revisionnumber
+            label: Revision Number
+            ai_context:
+              synonyms:
+                - order revision
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: revisionnumber
+            description: Revision number recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: orderdate
+            label: Order Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - date ordered
+                - purchase date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: orderdate
+            description: Date of the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: duedate
+            label: Due Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - order due date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: duedate
+            description: Due date recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: shipdate
+            label: Ship Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - shipping date
+                - date shipped
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: shipdate
+            description: Shipping date recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: STATUS
+            label: Status
+            ai_context:
+              synonyms:
+                - order status
+                - status code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: STATUS
+            description: Sales order status code. The sampled value is 5; its meaning is not documented.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"5\"]}}"
+                vendor_name: COMMON
+          - name: onlineorderflag
+            label: Online Order Flag
+            ai_context:
+              synonyms:
+                - online order
+                - e-commerce order
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: onlineorderflag
+            description: Boolean indicator of whether the sales order was placed online.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"boolean\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: purchaseordernumber
+            label: Purchase Order Number
+            ai_context:
+              synonyms:
+                - PO number
+                - purchase order
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: purchaseordernumber
+            description: Purchase order number associated with the sales order, when present.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: accountnumber
+            label: Account Number
+            ai_context:
+              synonyms:
+                - account ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: accountnumber
+            description: Account number recorded on the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: customerid
+            label: Customer ID
+            ai_context:
+              synonyms:
+                - customer number
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: customerid
+            description: Identifier of the customer associated with the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: salespersonid
+            label: Salesperson ID
+            ai_context:
+              synonyms:
+                - salesperson
+                - sales representative ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salespersonid
+            description: Identifier of the salesperson associated with the sales order, when present.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: territoryid
+            label: Territory ID
+            ai_context:
+              synonyms:
+                - sales territory ID
+                - territory
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: territoryid
+            description: Identifier of the sales territory associated with the order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: billtoaddressid
+            label: Bill-To Address ID
+            ai_context:
+              synonyms:
+                - billing address ID
+                - bill-to address
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: billtoaddressid
+            description: Identifier of the order's billing address.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: shiptoaddressid
+            label: Ship-To Address ID
+            ai_context:
+              synonyms:
+                - shipping address ID
+                - ship-to address
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: shiptoaddressid
+            description: Identifier of the order's shipping address.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: shipmethodid
+            label: Ship Method ID
+            ai_context:
+              synonyms:
+                - shipping method ID
+                - delivery method ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: shipmethodid
+            description: Identifier of the shipping method for the order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: creditcardid
+            label: Credit Card ID
+            ai_context:
+              synonyms:
+                - payment card ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: creditcardid
+            description: Identifier of a credit card associated with the order, when present.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: creditcardapprovalcode
+            label: Credit Card Approval Code
+            ai_context:
+              synonyms:
+                - card approval code
+                - payment authorization code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: creditcardapprovalcode
+            description: Credit card approval code recorded for the order, when present.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: currencyrateid
+            label: Currency Rate ID
+            ai_context:
+              synonyms:
+                - exchange rate ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: currencyrateid
+            description: Identifier of a currency rate associated with the order, when present.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: subtotal
+            label: Subtotal
+            ai_context:
+              synonyms:
+                - order subtotal
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: subtotal
+            description: Subtotal amount recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: taxamt
+            label: Tax Amount
+            ai_context:
+              synonyms:
+                - sales tax
+                - order tax
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: taxamt
+            description: Tax amount recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: freight
+            label: Freight
+            ai_context:
+              synonyms:
+                - freight charge
+                - shipping cost
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: freight
+            description: Freight amount recorded for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: totaldue
+            label: Total Due
+            ai_context:
+              synonyms:
+                - order total
+                - amount due
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: totaldue
+            description: Total amount due for the sales order.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: comment
+            label: Comment
+            ai_context:
+              synonyms:
+                - order comment
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: comment
+            description: "No description: the column is empty in every row"
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - row UUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique row identifier stored as text.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - update date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the sales order record was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.salesorderheader
+        ai_context:
+          synonyms:
+            - sales orders
+            - customer orders
+            - order headers
+          instructions: >-
+            Each row represents a sales order header, not an individual order item. The meaning of status code 5 is not
+            documented in the evidence.
+        description: Order-level sales records with order dates, customer and fulfillment references, and order amounts.
+        primary_key: []
+        unique_keys:
+          - - rowguid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Records order dates, customers, and order
+              amounts.","label":"Sales Order Header"}}
+            vendor_name: COMMON
+      - name: salesperson
+        fields:
+          - name: businessentityid
+            label: Business Entity ID
+            ai_context:
+              synonyms:
+                - business entity ID
+                - salesperson ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: businessentityid
+            description: Identifier of the salesperson's business entity.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: territoryid
+            label: Territory ID
+            ai_context:
+              synonyms:
+                - sales territory ID
+                - territory
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: territoryid
+            description: Identifier of the salesperson's sales territory; it can be empty.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: salesquota
+            label: Sales Quota
+            ai_context:
+              synonyms:
+                - sales target
+                - quota
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesquota
+            description: Sales quota assigned to the salesperson; it can be empty.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: bonus
+            label: Bonus
+            ai_context:
+              synonyms:
+                - sales bonus
+                - bonus amount
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: bonus
+            description: Bonus amount for the salesperson.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: commissionpct
+            label: Commission Percentage
+            ai_context:
+              synonyms:
+                - commission rate
+                - commission percentage
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: commissionpct
+            description: Salesperson's commission rate, stored as a decimal fraction.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: salesytd
+            label: Sales Year to Date
+            ai_context:
+              synonyms:
+                - year-to-date sales
+                - YTD sales
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesytd
+            description: Year-to-date sales figure for the salesperson.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: saleslastyear
+            label: Sales Last Year
+            ai_context:
+              synonyms:
+                - last year's sales
+                - prior-year sales
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: saleslastyear
+            description: Prior-year sales figure for the salesperson.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - row GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique identifier for the row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - update date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the record was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.salesperson
+        ai_context:
+          synonyms:
+            - salespeople
+            - sales representatives
+            - sales reps
+          instructions: Territory ID and sales quota are absent for some sampled salespeople.
+        description: >-
+          Salesperson records with territory assignments, sales quotas, bonuses, commission percentages, and current and
+          prior-year sales figures.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Tracks sales assignments, compensation incentives, and
+              performance.","label":"Salesperson"}}
+            vendor_name: COMMON
+      - name: SalesPersonQuotaHistory
+        fields:
+          - name: BusinessEntityID
+            label: Business Entity ID
+            ai_context:
+              synonyms:
+                - salesperson ID
+                - business entity ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: BusinessEntityID
+            description: Identifier of the salesperson associated with the quota record.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: QuotaDate
+            label: Quota Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - quota date
+                - target date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: QuotaDate
+            description: Date associated with the sales quota.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: SalesQuota
+            label: Sales Quota
+            ai_context:
+              synonyms:
+                - sales target
+                - quota amount
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: SalesQuota
+            description: Sales quota amount recorded for the salesperson.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - record ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique identifier for the quota history row.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: ModifiedDate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - update date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: ModifiedDate
+            description: Date the quota history record was last modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.SalesPersonQuotaHistory
+        ai_context:
+          synonyms:
+            - sales quota history
+            - salesperson targets
+            - sales targets
+          instructions: A salesperson can have multiple quota records; use QuotaDate to distinguish them.
+        description: Historical sales quota records for salespeople, with a quota date and modification date.
+        primary_key: []
+        unique_keys:
+          - - rowguid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Tracks historical sales quotas for
+              salespeople.","label":"Salesperson Quota History"}}
+            vendor_name: COMMON
+      - name: salesterritory
+        fields:
+          - name: territoryid
+            label: Territory ID
+            ai_context:
+              synonyms:
+                - territory identifier
+                - sales territory ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: territoryid
+            description: Identifier for the sales territory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: name
+            label: Territory Name
+            ai_context:
+              synonyms:
+                - territory name
+                - sales territory name
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: name
+            description: Name of the sales territory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: countryregioncode
+            label: Country or Region Code
+            ai_context:
+              synonyms:
+                - country code
+                - region code
+                - country region code
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: countryregioncode
+            description: Country or region code associated with the sales territory, such as US or AU.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[\"US\",\"AU\",\"CA\",\"DE\",\"FR\"]}}"
+                vendor_name: COMMON
+          - name: group
+            label: Territory Group
+            ai_context:
+              synonyms:
+                - geographic group
+                - territory group
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: group
+            description: Broad geographic group for the territory, such as North America, Europe or Pacific.
+            custom_extensions:
+              - data: >-
+                  {"knecta":{"data_type":"text","is_primary_key":false,"sample_data":["North
+                  America","Europe","Pacific"]}}
+                vendor_name: COMMON
+          - name: salesytd
+            label: Sales Year to Date
+            ai_context:
+              synonyms:
+                - YTD sales
+                - year-to-date sales
+                - sales this year
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesytd
+            description: Year-to-date sales figure for the territory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: saleslastyear
+            label: Sales Last Year
+            ai_context:
+              synonyms:
+                - prior-year sales
+                - last-year sales
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: saleslastyear
+            description: Last-year sales figure for the territory.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: costytd
+            label: Cost Year to Date
+            ai_context:
+              synonyms:
+                - YTD cost
+                - year-to-date cost
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: costytd
+            description: Year-to-date cost figure for the territory; all profiled values are zero.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: costlastyear
+            label: Cost Last Year
+            ai_context:
+              synonyms:
+                - prior-year cost
+                - last-year cost
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: costlastyear
+            description: Last-year cost figure for the territory; all profiled values are zero.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: rowguid
+            label: Row GUID
+            ai_context:
+              synonyms:
+                - row identifier
+                - GUID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: rowguid
+            description: Unique row identifier stored as text.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false,\"sample_data\":[]}}"
+                vendor_name: COMMON
+          - name: modifieddate
+            label: Modified Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - last modified date
+                - modification date
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: modifieddate
+            description: Date the territory record was modified.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: adventureworks.main.salesterritory
+        ai_context:
+          synonyms:
+            - sales regions
+            - sales territories
+            - territories
+          instructions: >-
+            Both cost columns are zero in all 10 profiled rows; check their suitability before using them for cost or
+            profitability analysis.
+        description: >-
+          Sales territories with country or region codes, geographic groups, and year-to-date and last-year sales and
+          cost figures.
+        primary_key: []
+        custom_extensions:
+          - data: >-
+              {"knecta":{"domain":"Sales","domain_reason":"Tracks geographic sales territories and their
+              performance.","label":"Sales Territory"}}
+            vendor_name: COMMON
+      - name: salesperson_quota_performance
+        fields:
+          - name: salesperson_id
+            label: Salesperson ID
+            ai_context:
+              synonyms:
+                - salesperson
+                - sales rep ID
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: salesperson_id
+            description: Identifier of the salesperson the quota belongs to.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"integer\",\"is_primary_key\":true}}"
+                vendor_name: COMMON
+          - name: quota_start_date
+            label: Quota Start Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - quota date
+                - period start
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: quota_start_date
+            description: First day of the quota period, included.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":true}}"
+                vendor_name: COMMON
+          - name: quota_end_date
+            label: Quota End Date
+            dimension:
+              is_time: true
+            ai_context:
+              synonyms:
+                - period end
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: quota_end_date
+            description: >-
+              End of the quota period, not included: the start of the next quota, or three months after the start for
+              the latest one.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"date\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: quota_amount
+            label: Quota Amount
+            ai_context:
+              synonyms:
+                - sales quota
+                - sales target
+                - target
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: quota_amount
+            description: Sales quota set for the salesperson for the period.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: actual_sales
+            label: Actual Sales
+            ai_context:
+              synonyms:
+                - sales achieved
+                - actual revenue
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: actual_sales
+            description: >-
+              Sum of order subtotals, before tax and freight, of the orders the salesperson took in the period. Zero
+              when there are none.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: order_count
+            label: Order Count
+            ai_context:
+              synonyms:
+                - number of orders
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: order_count
+            description: Number of orders the salesperson took in the period.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"bigint\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: variance_to_quota
+            label: Variance to Quota
+            ai_context:
+              synonyms:
+                - quota gap
+                - over or under target
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: variance_to_quota
+            description: Actual sales minus quota. Negative when the quota was missed.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"numeric\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+          - name: quota_status
+            label: Quota Status
+            ai_context:
+              synonyms:
+                - met quota
+                - missed quota
+                - quota result
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: quota_status
+            description: Met when actual sales reached the quota, otherwise Missed.
+            custom_extensions:
+              - data: "{\"knecta\":{\"data_type\":\"text\",\"is_primary_key\":false}}"
+                vendor_name: COMMON
+        source: |
+          WITH quota_period AS (
+            SELECT
+              "BusinessEntityID"                  AS salesperson_id,
+              CAST("QuotaDate" AS date)           AS quota_start_date,
+              COALESCE(
+                LEAD(CAST("QuotaDate" AS date)) OVER (
+                  PARTITION BY "BusinessEntityID"
+                  ORDER BY CAST("QuotaDate" AS date)),
+                CAST(CAST("QuotaDate" AS date) + INTERVAL '3 months' AS date)
+              )                                   AS quota_end_date,
+              CAST("SalesQuota" AS numeric(18,2)) AS quota_amount
+            FROM adventureworks.main."SalesPersonQuotaHistory"
+          ),
+          period_sales AS (
+            SELECT
+              q.salesperson_id,
+              q.quota_start_date,
+              q.quota_end_date,
+              q.quota_amount,
+              COALESCE(SUM(CAST(h.subtotal AS numeric(18,2))), 0) AS actual_sales,
+              COUNT(h.salesorderid)               AS order_count
+            FROM quota_period q
+            LEFT JOIN adventureworks.main.salesorderheader h
+              ON  h.salespersonid = q.salesperson_id
+              AND h.orderdate >= q.quota_start_date
+              AND h.orderdate <  q.quota_end_date
+            GROUP BY q.salesperson_id, q.quota_start_date, q.quota_end_date, q.quota_amount
+          )
+          SELECT
+            salesperson_id,
+            quota_start_date,
+            quota_end_date,
+            quota_amount,
+            actual_sales,
+            order_count,
+            actual_sales - quota_amount           AS variance_to_quota,
+            CASE WHEN actual_sales >= quota_amount THEN 'Met' ELSE 'Missed' END AS quota_status
+          FROM period_sales
+        ai_context:
+          synonyms:
+            - quota attainment
+            - sales vs target
+            - quota performance
+            - sales against quota
+          instructions: >-
+            Use this dataset to compare sales with quota. For attainment, divide total actual_sales by total
+            quota_amount; never average percentages per row. Do not join quota history to orders for this.
+        description: >-
+          Quota against actual sales, one row per salesperson and quota period. A period starts on the quota date and
+          ends when that salesperson's next quota starts; the latest one is assumed to last three months. Only orders
+          assigned to a salesperson count, so online orders without one are left out.
+        primary_key:
+          - salesperson_id
+          - quota_start_date
+        custom_extensions:
+          - data: >-
+              {"knecta":{"label":"Salesperson Quota
+              Performance","source_kind":"query","source_keys":["adventure-works"],"domain":"Sales"}}
+            vendor_name: COMMON
+    ai_context:
+      synonyms:
+        - bicycle
+        - bike
+        - cycling gear
+        - sales order
+        - order line
+        - product category
+        - sales territory
+        - sales representative
+        - sales quota
+        - exchange rate
+      instructions: >-
+        This model covers Adventure Works sales orders and order lines, products and categories, salespeople and
+        territories, quotas, product reviews, and currency rates. Use the relationships to connect order lines to orders
+        and products, and orders to their sales context. Some broader business entities are not included in this model.
+    description: Semantic model for adventureworks
+    relationships:
+      - to: productcategory
+        from: productsubcategory
+        name: productsubcategory_to_productcategory
+        ai_context: {}
+        to_columns:
+          - productcategoryid
+        from_columns:
+          - productcategoryid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"productcategoryid":{"data_type":"integer"}},"to_columns":{"productcategoryid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: productsubcategory
+        from: product
+        name: product_to_productsubcategory
+        ai_context: {}
+        to_columns:
+          - productsubcategoryid
+        from_columns:
+          - productsubcategoryid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"productsubcategoryid":{"data_type":"integer"}},"to_columns":{"productsubcategoryid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: product
+        from: productreview
+        name: productreview_to_product
+        ai_context: {}
+        to_columns:
+          - productid
+        from_columns:
+          - productid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"productid":{"data_type":"integer"}},"to_columns":{"productid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: productdescription
+        from: productmodelproductdescriptionculture
+        name: productmodelproductdescriptionculture_to_productdescription
+        ai_context: {}
+        to_columns:
+          - productdescriptionid
+        from_columns:
+          - productdescriptionid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"one_to_one","check_status":"passed","column_types":{"from_columns":{"productdescriptionid":{"data_type":"integer"}},"to_columns":{"productdescriptionid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesorderheader
+        from: salesorderdetail
+        name: salesorderdetail_to_salesorderheader
+        ai_context: {}
+        to_columns:
+          - salesorderid
+        from_columns:
+          - salesorderid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"salesorderid":{"data_type":"integer"}},"to_columns":{"salesorderid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: product
+        from: salesorderdetail
+        name: salesorderdetail_to_product
+        ai_context: {}
+        to_columns:
+          - productid
+        from_columns:
+          - productid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"productid":{"data_type":"integer"}},"to_columns":{"productid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesperson
+        from: salesorderheader
+        name: salesorderheader_to_salesperson
+        ai_context: {}
+        to_columns:
+          - businessentityid
+        from_columns:
+          - salespersonid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"salespersonid":{"data_type":"integer"}},"to_columns":{"businessentityid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesterritory
+        from: salesorderheader
+        name: salesorderheader_to_salesterritory
+        ai_context: {}
+        to_columns:
+          - territoryid
+        from_columns:
+          - territoryid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"territoryid":{"data_type":"integer"}},"to_columns":{"territoryid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: currencyrate
+        from: salesorderheader
+        name: salesorderheader_to_currencyrate
+        ai_context: {}
+        to_columns:
+          - currencyrateid
+        from_columns:
+          - currencyrateid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"currencyrateid":{"data_type":"integer"}},"to_columns":{"currencyrateid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesterritory
+        from: salesperson
+        name: salesperson_to_salesterritory
+        ai_context: {}
+        to_columns:
+          - territoryid
+        from_columns:
+          - territoryid
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"territoryid":{"data_type":"integer"}},"to_columns":{"territoryid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesperson
+        from: SalesPersonQuotaHistory
+        name: SalesPersonQuotaHistory_to_salesperson
+        ai_context: {}
+        to_columns:
+          - businessentityid
+        from_columns:
+          - BusinessEntityID
+        custom_extensions:
+          - data: >-
+              {"knecta":{"source":"model_suggested","cardinality":"many_to_one","check_status":"passed","column_types":{"from_columns":{"BusinessEntityID":{"data_type":"integer"}},"to_columns":{"businessentityid":{"data_type":"integer"}}}}}
+            vendor_name: COMMON
+      - to: salesperson
+        from: salesperson_quota_performance
+        name: salesperson_quota_performance_to_salesperson
+        ai_context:
+          synonyms:
+            - quota performance of a salesperson
+          instructions: >-
+            Many quota periods belong to one salesperson. Use it to reach the salesperson and, through it, the sales
+            territory.
+        to_columns:
+          - businessentityid
+        from_columns:
+          - salesperson_id
+        custom_extensions:
+          - data: "{\"knecta\":{\"check_status\":\"passed\",\"cardinality\":\"many_to_one\"}}"
+            vendor_name: COMMON
+    custom_extensions:
+      - data: >-
+          {"knecta":{"domains":[{"name":"Product Management","description":"Covers the product catalog, classifications,
+          descriptions, and customer reviews.","origin":"ai","status":"accepted"},{"name":"Sales","description":"Covers
+          sales orders, sales performance, territories, and currencies used in
+          transactions.","origin":"ai","status":"accepted"}]}}
+        vendor_name: COMMON

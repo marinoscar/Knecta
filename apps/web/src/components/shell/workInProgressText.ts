@@ -13,6 +13,7 @@ import { stepTitle as doctorStepTitle } from '../ontologies/doctor/doctorProgres
 import { refreshLine, refreshPercent } from '../ontologies/valueRefreshText';
 import { modelDeletionStepTitle } from '../semantic-models/deletion/deletionText';
 import { currentStep as synonymStepTitle } from '../semantic-models/review/synonymJob';
+import { stepTitle as sampleStepTitle } from '../sample-data/sampleDataText';
 import { stepTitle as runStepTitle } from '../semantic-models/runs/runText';
 
 export const WORK_TEXT = {
@@ -52,6 +53,8 @@ const WORDS: Record<string, JobWords> = {
   remove_generated: { running: 'Deleting generated semantics', done: 'Generated semantics deleted', noun: 'Deletion' },
   pack_install: { running: 'Installing a public pack', done: 'Public pack installed', noun: 'Install' },
   pack_uninstall: { running: 'Uninstalling a public pack', done: 'Public pack uninstalled', noun: 'Uninstall' },
+  'sample_data:install': { running: 'Installing sample data', done: 'Sample data installed', noun: 'Install' },
+  'sample_data:remove': { running: 'Removing sample data', done: 'Sample data removed', noun: 'Removal' },
   component_checks: { running: 'Running component checks', done: 'Component checks finished', noun: 'Component checks' },
 };
 const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work' };
@@ -72,6 +75,7 @@ function stepTitle(job: MyJob): string | null {
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);
   if (type === 'data_import_run') return importStepTitle(key);
+  if (type === 'sample_data') return sampleStepTitle(key);
   if (type.startsWith('benchmark_')) return suiteStepTitle(key, progress);
   if (progress.kind === 'suggest_synonyms') return synonymStepTitle(progress);
   if (type === 'semantic_model_run') return runStepTitle(key, progress.steps);

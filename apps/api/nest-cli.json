@@ -8,7 +8,8 @@
     "deleteOutDir": true,
     "assets": [
       { "include": "benchmarks/packs/**/*.{sql,yaml,txt}", "watchAssets": true },
-      { "include": "semantic-models/agent/osi/schema/*.json", "watchAssets": true }
+      { "include": "semantic-models/agent/osi/schema/*.json", "watchAssets": true },
+      { "include": "sample-data/adventure-works/*.{yaml,md}", "watchAssets": true }
     ]
   }
 }
