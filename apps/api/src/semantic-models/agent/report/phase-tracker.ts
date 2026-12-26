@@ -4,11 +4,12 @@
  *
  * The graph runs its nodes one after another, so a call is attributed to the
  * phase that is running when it ends. Model calls are seen through a LangChain
- * callback attached to the chat model of the run (it fires for structured
- * output and bound retries too); warehouse queries through a counting wrapper
+ * callback attached to the chat model of the run and to the fields it builds its
+ * bound models from (so structured output and bound retries count too); warehouse queries through a counting wrapper
  * around the discovery service.
  */
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
+import type { Callbacks } from '@langchain/core/callbacks/manager';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { usageOfLlmOutput } from '../../utils/run-usage';
 import type { RunPhaseReport, RunPhaseStatus } from './run-report';
@@ -24,6 +25,8 @@ const emptyTally = (): Tally => ({ llmCalls: 0, promptTokens: 0, completionToken
 
 export class PhaseTracker extends BaseCallbackHandler {
   name = 'SemanticModelPhaseTracker';
+  /** A call is counted before it returns: never later, in a phase that has begun since. */
+  awaitHandlers = true;
   private current: string | null = null;
   private readonly tallies = new Map<string, Tally>();
 
@@ -61,16 +64,25 @@ export class PhaseTracker extends BaseCallbackHandler {
     t.completionTokens += usage.completionTokens;
   }
 
-  /** Add this tracker to the callbacks of a chat model (calls through `withStructuredOutput` and `bind` included). */
+  /**
+   * Add this tracker to the callbacks of a chat model. The OpenAI clients build
+   * a new model from their constructor fields for `bindTools`,
+   * `withStructuredOutput` and `withConfig`, so the fields get it as well
+   * (#1009). The fields and lists are replaced, never changed in place: another
+   * model may hold the same ones. Attaching twice counts once.
+   */
   attachTo(llm: BaseChatModel): void {
-    const existing = (llm as any).callbacks;
-    if (!existing) {
-      (llm as any).callbacks = [this];
-    } else if (Array.isArray(existing)) {
-      if (!existing.includes(this)) (llm as any).callbacks = [...existing, this];
-    } else if (typeof existing.addHandler === 'function') {
-      existing.addHandler(this, true);
-    }
+    const target = llm as any;
+    target.callbacks = this.addedTo(target.callbacks);
+    if (target.fields) target.fields = { ...target.fields, callbacks: this.addedTo(target.fields.callbacks) };
+  }
+
+  /** `callbacks` with this tracker in it once: a new list or manager. */
+  private addedTo(callbacks: Callbacks | undefined): Callbacks {
+    if (!callbacks) return [this];
+    const handlers: unknown[] = Array.isArray(callbacks) ? callbacks : callbacks.handlers;
+    if (handlers.includes(this)) return callbacks;
+    return Array.isArray(callbacks) ? [...callbacks, this] : callbacks.copy([this]);
   }
 
   /**
