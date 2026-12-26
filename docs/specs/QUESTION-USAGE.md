@@ -1,10 +1,8 @@
 # Question usage
 
-**Status:** Planned, being built. Epic [#1051](https://github.com/marinoscar/knecta/issues/1051): this design ([#1052](https://github.com/marinoscar/knecta/issues/1052)), the usage tables ([#1053](https://github.com/marinoscar/knecta/issues/1053)), recording ([#1054](https://github.com/marinoscar/knecta/issues/1054)), rebuild and retention ([#1055](https://github.com/marinoscar/knecta/issues/1055)), the Questions API ([#1056](https://github.com/marinoscar/knecta/issues/1056)), suggestions ([#1057](https://github.com/marinoscar/knecta/issues/1057)), the Questions tab ([#1058](https://github.com/marinoscar/knecta/issues/1058)), suggestions and settings on screen ([#1059](https://github.com/marinoscar/knecta/issues/1059)) and the end-to-end proof ([#1060](https://github.com/marinoscar/knecta/issues/1060)). Nothing in this document is built until its issue is closed.
+**Status:** Built. Epic [#1051](https://github.com/marinoscar/knecta/issues/1051). Built: this design ([#1052](https://github.com/marinoscar/knecta/issues/1052)), the usage tables ([#1053](https://github.com/marinoscar/knecta/issues/1053)), recording ([#1054](https://github.com/marinoscar/knecta/issues/1054)), rebuild and retention ([#1055](https://github.com/marinoscar/knecta/issues/1055)), the Questions API ([#1056](https://github.com/marinoscar/knecta/issues/1056)), suggestions ([#1057](https://github.com/marinoscar/knecta/issues/1057)), the Questions tab ([#1058](https://github.com/marinoscar/knecta/issues/1058)), suggestions and settings on screen ([#1059](https://github.com/marinoscar/knecta/issues/1059)) and the end-to-end proof ([#1060](https://github.com/marinoscar/knecta/issues/1060)). The proof ran on the built-in benchmark fixture with planted questions and a scripted stand-in model ([first figures](../research/verified-answers.md#first-figures)). No benchmark with a real model was run.
 
-This is the contract those issues build to. Where an issue and this document differ, this document wins.
-
-The images are design mocks with sample data: invented people, questions and figures.
+The images are screenshots of the product with sample data: invented people, questions and figures. The [design mocks](../ux/mocks/question-usage/README.md) the feature was built from are kept apart.
 
 ## What it is
 
@@ -135,11 +133,11 @@ All arrays are sorted and have no duplicates.
 
 ### Pattern status
 
-| `patternStatus` | When | Sentence on screen |
+| `patternStatus` | When | On screen |
 |---|---|---|
-| `complete` | There is a pattern and no gap | "Everything this answer computed is described in business terms." |
-| `partial` | There is a pattern and at least one gap | "Only part of what this answer computed is described." |
-| `none` | There is no pattern | "This answer has no pattern." |
+| `complete` | There is a pattern and no gap | Chip "Complete", hint "Everything this answer computed is described in business terms." |
+| `partial` | There is a pattern and at least one gap | Chip "Partial", hint "Only part of what this answer computed is described." |
+| `none` | There is no pattern | Not shown: such an answer is in no group |
 
 So `complete` means: one statement, parsed SQL, at least one metric, none adapted and no calculation besides them, only declared joins, every group-by key and filter column a field, a recognised time grain or no time, one connection, Standard mode.
 
@@ -166,18 +164,20 @@ The sentences have no full stop, as list rows.
 | `time_fields_unknown` | The model could not be read | "The model could not be read when the answer was recorded" |
 | `unreadable` | The stored answer could not be read | "The stored answer could not be read" |
 
-`deep_research` is added to every Deep research record, so such a record is never `complete`. The other codes are set for answers with outcome `answer` only.
+`deep_research` is added to every Deep research record, so such a record is never `complete`. The other codes are set for answers with outcome `answer` only. An answer with no pattern and no other gap (for example evidence that names no dataset) gets `unreadable`.
 
 ### Period kinds and roles
 
 `periodKind` is `questionPeriod` (`agent/utils/question-period.ts`) on the question, with the question a clarification reply completes. No date is stored.
 
-| Value | Sentence on screen |
+| Value | Meaning |
 |---|---|
-| `stated` | "The question names a period." |
-| `recency` | "The question asks for the latest data, with no date." |
-| `none` | "The question names no period." |
-| null | "The question could not be read." |
+| `stated` | The question names a period |
+| `recency` | The question asks for the latest data, with no date |
+| `none` | The question names no period |
+| null | The question could not be read |
+
+`GET usage/summary` and the export give the period kind. No screen shows it yet.
 
 | Role | Sentence on screen |
 |---|---|
@@ -188,7 +188,7 @@ The sentences have no full stop, as list rows.
 | `verbatim` | "As defined" |
 | `adapted` | "Adapted" |
 
-The sentences of statuses, gaps, period kinds, roles and suggestion reasons live in one web file, `apps/web/src/components/answers/usageText.ts`.
+The sentences of statuses, gaps, roles and suggestion reasons live in one web file, `apps/web/src/components/answers/usageText.ts`.
 
 ## Recording
 
@@ -219,6 +219,8 @@ A background job ("Background job rules") that records the answers that already 
 - It writes a record when there is none, when its `derive_version` is lower, or when its gaps hold `time_fields_unknown` (it was made while the model could not be read) and the model can be read now. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins, with the same content.
 - One answer that cannot be recorded is counted as `skipped`, with one warning per page in the log, and the next rebuild tries it again. When every record that was due failed, the rebuild fails with the code `rebuild_failed`. When the model, a page or the settings cannot be read it fails with `internal`.
 - **Rows of answers whose chat was deleted stay** and are still counted. A rebuild cannot derive them again; they keep their older `derive_version`.
+- **A rebuild also records answers given while recording was off.** It reads every stored answer in its scope, whatever the switch was when the answer was given.
+- **Speed.** Each record is one transaction. On one development machine a rebuild did about 83 answers a second: 30,000 answers took about 6 minutes. This is a single measurement, not a promise.
 - A cancel is honoured between pages; what was written stays. Turning the usage switch off, or deleting the ontology, stops a running rebuild in the same way. A rebuild whose process stopped is not resumed: it ends with the code `interrupted`, and the next one skips what is up to date.
 - One `running` rebuild per ontology (partial unique index). Table `data_agent_usage_rebuilds`. One step, `read_answers`, with counts `answersRead`, `recordsWritten`, `skipped`. It shows in "Work in progress" of the person who started it, with `data_agent:diagnostics`. Code: `usage/usage-rebuild.*.ts`.
 
@@ -378,6 +380,8 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 
 **Nothing here writes a verified query.** The web opens the answer page, where "Save as verified query" exists ([ANSWERS.md](ANSWERS.md#one-answer)). Once saved, rule 5 removes the group.
 
+**What the end-to-end proof showed.** Only word-for-word re-asks were proven to match a saved verified query. The stand-in model's embeddings are alike for identical text only, so the proof says nothing about rephrased questions.
+
 ## Settings, switch and retention
 
 | Setting | Default | Meaning |
@@ -391,7 +395,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 | on | off | yes | no (404) |
 | off | either | no | no (404) |
 
-Recording depends on the usage switch only. Turning it off keeps the stored records. `GET /api/data-agent/features` reports `usage: { enabled }`, true when both switches are on, and the web hides the tab on it.
+Recording depends on the usage switch only. Turning it off keeps the stored records. A later rebuild also records the answers given while it was off. `GET /api/data-agent/features` reports `usage: { enabled }`, true when both switches are on, and the web hides the tab on it.
 
 **Retention.** A daily job (05:30, `usage/usage-retention.*.ts`) deletes, in batches, records whose `answered_at` is older than `retentionDays`; their elements go with them. It also deletes finished rebuild rows older than 30 days. Dismissals are not deleted by age. It runs whether or not usage is on, deletes no record when the stored setting cannot be read or is not valid, and writes the audit event `data_agent.usage_purged` (no actor; cut-off and count) when it deleted records.
 
@@ -421,24 +425,27 @@ They follow [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md): the kit in `ap
 
 `?tab=questions`, between Insights and Settings (one entry in `components/answers/tabs.ts`). It reads the ontology and period of the page header. No change to the navigation.
 
-![The Questions tab with its figures, what people ask and what is used (mock, sample data)](../ux/mocks/question-usage/01-questions-dark.png)
+![The Questions tab: suggested verified queries, figures, what people ask, what is used and why patterns are not complete (sample data)](../ux/screenshots/web-admin-answers-questions-desktop-dark.png)
 
 From top to bottom:
 
 1. **Suggested verified queries** (below). The block always covers the last 90 days.
+
+Then a line with the days the period covers, and:
+
 2. **Four tiles**, each with one line that explains it: Repeated questions (`repeated.answers` of `answers`); Answers with a complete pattern (share of data answers); Close to a verified query (`matched` and `high`); Tokens per answer, by tier.
-3. **What people ask:** the groups, as a table on a desktop and cards on a phone: label, example question, answers, people, helpful and not right, tokens per answer, last asked, pattern status chip ("Complete" or "Partial", its sentence as a hint). Answers without a pattern key are not rows. Sort by answers, people or tokens. A row with an example opens that answer's page.
+3. **What people ask:** the groups, as a table on a desktop and cards on a phone: label, example question, answers, people, helpful and not right, tokens per answer, last asked, pattern status chip ("Complete" or "Partial", its sentence as a hint). Answers without a pattern key are not rows. Sort by answers, people or tokens, 10 rows per page. A row with an example has an **Open** button for that answer's page; a row without one says "No answer to open: its chats were deleted or are older than the history".
 4. **What is used:** Metrics, Fields, Datasets, Concepts or Joins, and **Used** or **Never used**. A line says "N of the M metrics were used" (from `usedInModel` and `modelTotal`), and a note says when the list is cut.
 5. **Why an answer has no complete pattern:** each gap sentence with its count.
-6. **Download:** CSV or JSON lines.
+6. **Download:** CSV or JSON lines. It sits beside block 5 on a desktop.
 
-![What is used with "Never used" selected (mock, sample data)](../ux/mocks/question-usage/02-questions-never-used-dark.png)
+![What is used with "Never used" selected (sample data)](../ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
 
-States: skeleton, error with retry, and "No answers recorded in this period" with the line "Older answers appear after **Rebuild usage** in Settings." With the usage switch off the tab is not shown; a 404 from the routes goes back to the Answers tab.
+States: skeleton, error with retry, and "No answers recorded in this period" with the line "Older answers appear after **Rebuild usage** in Settings.", with buttons to show all time or open Settings. With the usage switch off the tab is not shown; a 404 from the routes goes back to the Answers tab.
 
 ### Suggestions block
 
-![Suggested verified queries, with one row dismissed (mock, sample data)](../ux/mocks/question-usage/03-suggestions-dark.png)
+![The suggested verified queries at the top of the Questions tab, with the dismissed list open (sample data)](../ux/screenshots/web-admin-answers-suggestions-desktop-dark.png)
 
 - It always covers the last 90 days (the route default), whatever the period picker says, and says so: "Covers the last 90 days."
 - Each row: label, question in quotes, reason chips, answers, people, helpful, "the same query N of M times" (left out when no query is known), last asked. Five per page; the page is in the address.
@@ -446,20 +453,16 @@ States: skeleton, error with retry, and "No answers recorded in this period" wit
 - **Dismiss** asks first (`useConfirm`) and is shown only with `ontologies:write`. **Dismissed (n)** opens the dismissed list (label, who dismissed it and when), where each can be restored, also only with `ontologies:write`. It is not shown when nothing is dismissed.
 - Empty: "No suggestions yet. A question appears here once it is asked again or rated helpful, and has no verified query."
 
-Built (#1059):
-
-![The suggested verified queries at the top of the Questions tab, with the dismissed list open (sample data)](../ux/screenshots/web-admin-answers-suggestions-desktop-dark.png)
-
 ### On a phone
 
-<img src="../ux/mocks/question-usage/04-questions-phone-dark.png" alt="The Questions tab on a phone: tiles in two columns, then cards (mock, sample data)" width="300">
+<img src="../ux/screenshots/web-admin-answers-questions-phone-dark.png" alt="The Questions tab on a phone: tiles and cards (sample data)" width="300">
 
 ### Settings
 
-![Answers settings with the usage switch, how long usage is kept and Rebuild usage (mock, sample data)](../ux/mocks/question-usage/05-settings-dark.png)
+![Answers settings with the usage switch, how long usage is kept and Rebuild usage (sample data)](../ux/screenshots/web-admin-answers-settings-desktop-dark.png)
 
 Added to the Answers **Settings** tab, saved like the other switches:
 
-- **Record question usage**: "Records which metrics, fields and datasets each answer used, for the Questions tab. It changes no answer and stores no question, query or value."
-- **Keep usage for**: Always, or 30 to 3650 days. A shorter time asks first.
-- **Rebuild usage**: the card has its own ontology picker, because the Settings tab has none. It starts the job, follows it (`usePolling`, the kit's progress), offers Cancel, and follows a rebuild found running on load. It needs both switches on, as saved. The ontology is kept in the address (`&ontology=<id>`), so the work-in-progress link and a reload open the same rebuild; the last one that ended is shown too, with its counts.
+- **Record question usage**: "Records which metrics, fields and datasets each answer used, for the Questions tab. It changes no answer and stores no question, query or value." While it is off the card adds: "New answers are not recorded and the Questions tab is hidden. What was recorded is kept. A later rebuild also records answers given while this is off."
+- **Keep usage for**: "Always" or "A number of days" (30 to 3650). A shorter time asks first.
+- **Rebuild usage**: the card has its own ontology picker, because the Settings tab has none; the only ontology is preselected. It starts the job, follows it (`usePolling`, the kit's progress), offers Cancel, and follows a rebuild found running on load. It needs both switches on, as saved. The ontology is kept in the address (`&ontology=<id>`), so the work-in-progress link and a reload open the same rebuild; the last one that ended is shown too, with its counts.

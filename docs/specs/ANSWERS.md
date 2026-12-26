@@ -29,7 +29,7 @@ It replaced the Administration → Diagnostics page, renamed and extended. The d
 
 What was built differs from the mocks in that it also has the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice: the issues asked for them and the mocks left them out.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. The Settings tab needs `system_settings:read` besides.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights**, **Questions** and **Settings**. **Questions** is described in [QUESTION-USAGE.md](QUESTION-USAGE.md#questions-tab) and is hidden while question usage is off. The tab is kept in the address (`?tab=answers|insights|questions|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. The Settings tab needs `system_settings:read` besides.
 
 ### Answers list
 
