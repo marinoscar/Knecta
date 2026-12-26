@@ -391,20 +391,21 @@ The period is added to the calendar day, not as hours, so the clock time holds a
 | `PATCH` and `PUT /api/system-settings` | as today | Take the new keys; 400 for an unknown zone or a bad time |
 | `GET /api/ontologies/:id/doctor/schedule` | as today | Adds `quickTime`, `quickTimeZone`, `fullTime`, `fullTimeZone`; keeps `quickTimeUtc`, `fullTimeUtc` (computed, deprecated). `nextQuickAt`, `nextFullAt` as before |
 
-The server computes every next run; the web app has no scheduling code of its own. `nextRunAt` here is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`).
+The server computes every next run; the web app has no scheduling code of its own (the Doctor tab places a clock time only to display it, see "The screen"). `nextRunAt` here is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`).
 
 ### The screen
 
 Administration → Ontology Doctor keeps its switches and limits. The schedule part becomes, for each of the two:
 
 - **Runs at** (time; the full one also a weekday), with "A clock time in the zone beside it."
-- **Time zone of this schedule**, with **Change** (the same zone search as the profile). Under it: "Your profile time zone." when it is the reader's zone, else "Set by Lucía Fernández on Dec 3.", or "The default." or "Set before time zones were added." when no name is recorded
+- **Time zone of this schedule**, with **Change** (the same zone search as the profile). Under it: "Your profile time zone." when it is the reader's zone ("Your browser's time zone." without a saved one), "Not saved yet." for another unsaved choice, else "Set by Lucía Fernández on Dec 3.", or "The default.", "Set on Dec 3." (a change whose account is gone) or "Set before time zones were added." when no name is recorded
 - **In UTC, as stored** ("12:00 UTC, every day", "Sunday 01:00 UTC") and **Next run, in your time** (`tomorrow 06:00`), both from the preview route, before saving.
 - When the zone is not the reader's: **This schedule is not in your time zone.** "It runs at 02:00 in Madrid, which is Saturday 19:00 for you. Changing your profile never moves a schedule." and **Use my time zone**, which puts the reader's zone in the field, keeps the clock time and saves with Save.
 - When the preview says `adjusted`, one line says what happens at the clock change.
+- **Change** opens the zone search in a dialog (full screen on a phone); **Use this zone** puts the choice in the field.
 - A card **How schedule times work**: a schedule keeps its clock time; it stores the zone and the time; everyone reads it in their own time; existing schedules are kept.
 
-"Scheduled check-ups on" reflects `schedule.enabled`. The Doctor tab of an ontology shows the same times, read only: "Quick check-up, every day at 06:00 (your time)", with the schedule's zone beside it when it differs, and the UTC time.
+"Scheduled check-ups on" reflects `schedule.enabled`. The Doctor tab of an ontology shows the same times, read only: "Quick check-up, every day at 06:00 (your time)", with the schedule's zone beside it when it differs, and the UTC time. A schedule that is switched off has no next run from the API, so this tab places its next clock time itself, with `zonedTimeToInstant`, only to write it on the reader's clock and in UTC.
 
 ## The Data Agent's "today"
 

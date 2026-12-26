@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
+import { serveDoctorSchedule } from '../../mocks/doctorSchedule';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import OntologyDoctorSettingsPage from '../../../pages/admin/OntologyDoctorSettingsPage';
 import { DOCTOR_DEFAULTS } from '../../../components/admin/OntologyDoctorSettingsForm';
@@ -25,6 +26,7 @@ let patches: { body: unknown; ifMatch: string | null }[];
 beforeEach(() => {
   current = settings(4);
   patches = [];
+  serveDoctorSchedule();
   server.use(
     http.get('*/api/system-settings', () => HttpResponse.json({ data: current })),
     http.patch('*/api/system-settings', async ({ request }) => {
@@ -83,8 +85,8 @@ describe('OntologyDoctorSettingsPage', () => {
     await user.click(save());
     expect(await screen.findByText('Settings saved')).toBeInTheDocument();
     expect(patches).toEqual([
-      // Times go only when the person changed them (#1158)
-      { ifMatch: '4', body: { ontologyDoctor: { ...DOCTOR_DEFAULTS, schedule: { enabled: true }, full: { ...DOCTOR_DEFAULTS.full, concurrency: 4 } } } },
+      // Nothing of the schedule changed, so none of it is sent
+      { ifMatch: '4', body: { ontologyDoctor: { ...DOCTOR_DEFAULTS, schedule: undefined, full: { ...DOCTOR_DEFAULTS.full, concurrency: 4 } } } },
     ]);
     await waitFor(() => expect(save()).toBeDisabled());
   });

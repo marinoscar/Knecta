@@ -2,10 +2,11 @@
 // that its limits are the ones of the API's schema and of docs/specs/SETTINGS.md.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
+import { serveDoctorSchedule } from '../../mocks/doctorSchedule';
 import {
   DOCTOR_DEFAULTS,
   DOCTOR_LIMITS,
@@ -15,6 +16,7 @@ import {
   type DoctorLimit,
 } from '../../../components/admin/OntologyDoctorSettingsForm';
 import type { OntologyDoctorSystemSettings } from '../../../types';
+import { setPreferredTimeZone } from '../../../ui';
 
 const ROOT = resolve(__dirname, '../../../../../..');
 
@@ -68,26 +70,9 @@ describe('the limits are the same in the form, the API and the documentation', (
   });
 
   it('has the defaults of the API and the documentation', () => {
-    // The form works on the deprecated UTC keys until the schedule screen (#1159)
-    const api = apiSchema.parse({});
-    const { quickTime, quickTimeZone, fullTime, fullTimeZone, ...schedule } = api.schedule;
-    expect([quickTimeZone, fullTimeZone]).toEqual(['UTC', 'UTC']);
-    expect(DOCTOR_DEFAULTS).toEqual({ ...api, schedule: { ...schedule, quickTimeUtc: quickTime, fullTimeUtc: fullTime } });
-    for (const [key, row] of documented()) {
-      // The deprecated UTC keys are computed from the next slot: they have no default of their own.
-      if (key === 'schedule.quickTimeUtc, schedule.fullTimeUtc' && row.fallback === 'computed') continue;
-      if (row.fallback === 'absent') {
-        // Written by the server only: no default in the API.
-        for (const k of key.split(', ')) expect(api.schedule).not.toHaveProperty(k.replace('schedule.', ''));
-        continue;
-      }
-      if (/^schedule\.(quick|full)TimeZone$/.test(key)) {
-        expect(row.fallback).toBe('UTC');
-        continue;
-      }
-      const formKey = key.replace(/^schedule\.(quick|full)Time$/, 'schedule.$1TimeUtc');
-      expect({ key, value: String(valueAt(DOCTOR_DEFAULTS, formKey)) }).toEqual({ key, value: row.fallback });
-    }
+    expect(DOCTOR_DEFAULTS).toEqual(apiSchema.parse({}));
+    // Keys only the server writes are documented as absent or computed.
+    for (const [key, row] of [...documented()].filter(([, r]) => !['absent', 'computed'].includes(r.fallback))) expect(String(valueAt(DOCTOR_DEFAULTS, key))).toBe(row.fallback);
   });
 });
 
@@ -99,10 +84,10 @@ describe('doctorLimitError and withDoctorDefaults', () => {
   });
 
   it('keeps stored keys and fills the absent ones', () => {
-    const partial = { schedule: { quickTimeUtc: '05:30' }, full: { concurrency: 4 } } as unknown as OntologyDoctorSystemSettings;
+    const partial = { schedule: { quickTime: '05:30', quickTimeUtc: '11:30', quickChangedAt: 'x' }, full: { concurrency: 4 } } as unknown as OntologyDoctorSystemSettings;
     expect(withDoctorDefaults(partial)).toEqual({
       ...DOCTOR_DEFAULTS,
-      schedule: { ...DOCTOR_DEFAULTS.schedule, quickTimeUtc: '05:30' },
+      schedule: { ...DOCTOR_DEFAULTS.schedule, quickTime: '05:30' },
       full: { ...DOCTOR_DEFAULTS.full, concurrency: 4 },
     });
   });
@@ -111,9 +96,10 @@ describe('doctorLimitError and withDoctorDefaults', () => {
 const save = () => screen.getByRole('button', { name: 'Save Changes' });
 const field = (l: DoctorLimit) => screen.getByRole('spinbutton', { name: l.label });
 const change = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const quickTime = () => screen.getByLabelText('Quick check-up time (UTC)');
-const fullTime = () => screen.getByLabelText('Full examination time (UTC)');
-const day = () => screen.getByRole('combobox', { name: /Full examination day \(UTC\)/ });
+const card = (title: string) => within(screen.getByRole('region', { name: title }));
+const quickTime = () => card('Daily quick check-up').getByLabelText('Runs at');
+const fullTime = () => card('Weekly full examination').getByLabelText('Runs at');
+const day = () => card('Weekly full examination').getByRole('combobox', { name: /Day/ });
 
 function setup(settings?: OntologyDoctorSystemSettings, disabled?: boolean) {
   const onSave = vi.fn().mockResolvedValue(undefined);
@@ -122,6 +108,9 @@ function setup(settings?: OntologyDoctorSystemSettings, disabled?: boolean) {
 }
 
 describe('OntologyDoctorSettingsForm', () => {
+  beforeEach(() => void serveDoctorSchedule());
+  afterEach(() => setPreferredTimeZone(null));
+
   it('shows the defaults when there is no block, with nothing to save', () => {
     setup(undefined);
     for (const control of screen.getAllByRole('switch')) expect(control).toBeChecked();
@@ -149,8 +138,11 @@ describe('OntologyDoctorSettingsForm', () => {
     }
   });
 
-  it('saves the whole block with every change', async () => {
+  it('saves every change, of the schedule only the keys that changed', async () => {
+    setPreferredTimeZone('Europe/Madrid');
     const { user, onSave } = setup();
+    // Whether a schedule is the default one comes from the API.
+    await screen.findAllByText('The default.');
     await user.click(screen.getByRole('switch', { name: 'Allow check-ups' }));
     await user.click(screen.getByRole('switch', { name: 'Suggest a rename for a missing column' }));
     await user.click(screen.getByRole('switch', { name: 'Scheduled check-ups' }));
@@ -164,7 +156,8 @@ describe('OntologyDoctorSettingsForm', () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith({
       enabled: false,
       renameSuggestion: { enabled: false },
-      schedule: { enabled: false, quickTimeUtc: '23:45', fullWeekday: 6, fullTimeUtc: '00:00' },
+      // Nobody had set these schedules: they move to the reader's zone, which is sent.
+      schedule: { enabled: false, quickTime: '23:45', quickTimeZone: 'Europe/Madrid', fullWeekday: 6, fullTime: '00:00', fullTimeZone: 'Europe/Madrid' },
       quick: { timeoutSeconds: 120, maxQueryDatasets: 75 },
       full: { ...DOCTOR_DEFAULTS.full, orphanWarnPercent: 2.5 },
       retention: { runsPerOntology: 200 },

@@ -782,16 +782,16 @@ A reader without the permission sees "This needs someone who may ..." in place o
 
 | Switch | Note under it |
 |---|---|
-| Quick check-up, every day at the set time | The next time |
-| Full examination, every week at the set day and time | The next time |
+| Quick check-up, every day at the set time | The UTC time, then the next time |
+| Full examination, every week at the set day and time | The UTC time, then the next time |
 | Quick check-up after a model edit, an import or a rebuild | none |
 | Email administrators when a breaking finding appears | While `emailAvailable` is `false`: "Email is not configured on this deployment", and the switch is disabled |
 
 A switch saves when it is changed, sending all four, and goes back if the save fails. The times cannot be changed here.
 
-**Next time.** "Next: tomorrow at 00:00 (06:00 UTC)." There is none while the switch or the Doctor is off. When the switch is on and the API gives no time, the row says that scheduled check-ups are off in Administration, the ontology is not ready, or it belongs to a benchmark.
+**Next time.** "Next: tomorrow 06:00 (12:00 UTC)." There is none while the switch or the Doctor is off. When the switch is on and the API gives no time, the row says that scheduled check-ups are off in Administration, the ontology is not ready, or it belongs to a benchmark.
 
-**Times.** A time is written in the reader's time zone with the UTC time in brackets, and a weekly day follows the reader's time zone ("every Saturday at 20:00 (Sunday 02:00 UTC)"). When the reader's clock is at UTC, only the UTC time is written.
+**Times.** A row is titled in the reader's time zone ("Full examination, every Saturday at 19:00 (your time)"). Under it are the UTC time ("Sunday 01:00 UTC.") and, when the schedule's zone is not the reader's, that zone first ("Schedule zone: Europe/Madrid."). See [Time zones](TIME-ZONES.md), "Schedules".
 
 **Who may.** Reading needs `ontologies:read`. Without `ontologies:write` the switches are disabled and a line says so. While the Doctor is off, a notice says no check-up starts and the choices are kept. A link "Open the settings" is shown with `system_settings:read`.
 
@@ -802,7 +802,7 @@ A switch saves when it is changed, sending all four, and goes back if the save f
 Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `OntologyDoctorSettingsForm.tsx`). Opening it needs `system_settings:read`, saving `system_settings:write`. It edits the `ontologyDoctor` block of system settings, one **Save Changes** button for all of it:
 
 - **Ontology Doctor:** allow check-ups, suggest a rename for a missing column.
-- **Schedule:** scheduled check-ups, the quick check-up time, the full examination day and time. All are entered in UTC, with "For you: ..." in local time under each time field.
+- **Schedule:** scheduled check-ups, then one card for the daily quick check-up and one for the weekly full examination (`DoctorScheduleCard.tsx`, `hooks/useDoctorGlobalSchedule.ts`): the day (full only) and clock time, the zone of the schedule with **Change**, the UTC time, the next run in the reader's time, and a notice with **Use my time zone** when the zone is not the reader's. A card explains how schedule times work. Save sends only the schedule keys that changed. See [Time zones](TIME-ZONES.md), "The screen".
 - **Limits and history:** the quick check-up time limit, the most datasets from a query checked and the check-ups kept per ontology.
 - **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report.
 
@@ -863,7 +863,7 @@ Everything stacks in one column, the pill bar and filters wrap, and buttons are 
 | `ontology-doctor-acknowledged` | The acknowledged group, open | desktop, phone; light, dark |
 | `ontology-doctor-acknowledge` | The dialog to acknowledge a finding | desktop, phone; light, dark |
 | `ontology-doctor-finding-acknowledged` | A finding that is acknowledged | desktop, phone; dark |
-| `ontology-doctor-schedule` | The schedule, in a time zone behind UTC | desktop, phone; light, dark |
+| `ontology-doctor-schedule` | The schedule, for a reader in Mexico City with one schedule in Madrid | desktop, phone; light, dark |
 | `ontology-doctor-schedule-readonly` | The schedule for a reader, the Doctor switched off | desktop, phone; dark |
 | `ontology-doctor-remap` | The remap dialog, previewed | desktop, phone; dark |
 | `ontology-doctor-finding-table` | A finding about a table | desktop, phone; dark |

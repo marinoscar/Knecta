@@ -2596,7 +2596,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-acknowledged` | `/ontologies/o-1?section=doctor` (the Acknowledged group, open) | desktop, phone | light, dark |
 | `ontology-doctor-acknowledge` | `/ontologies/o-1?section=doctor&finding=f-1` (the dialog to acknowledge a finding) | desktop, phone | light, dark |
 | `ontology-doctor-finding-acknowledged` | `/ontologies/o-1?section=doctor&finding=f-2` (a finding that is acknowledged) | desktop, phone | dark |
-| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
+| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Mexico City time) | desktop, phone | light, dark |
 | `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
@@ -2633,7 +2633,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
-| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
+| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Mexico City time) | desktop, phone | light, dark |
 | `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no&savable=yes` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |

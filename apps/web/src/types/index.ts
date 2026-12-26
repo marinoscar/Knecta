@@ -187,8 +187,15 @@ export interface AuthSystemSettings {
  */
 export interface OntologyDoctorSystemSettings {
   enabled: boolean;
-  /** Times are `HH:mm` in UTC; `fullWeekday` 0 is Sunday. */
-  schedule: { enabled: boolean; quickTimeUtc: string; fullWeekday: number; fullTimeUtc: string };
+  /** Each time is `HH:mm` in its zone; `fullWeekday` 0 is Sunday, a weekday in `fullTimeZone`. */
+  schedule: {
+    enabled: boolean;
+    quickTime: string;
+    quickTimeZone: string;
+    fullWeekday: number;
+    fullTime: string;
+    fullTimeZone: string;
+  };
   quick: { timeoutSeconds: number; maxQueryDatasets: number };
   full: {
     timeoutSeconds: number;
@@ -201,6 +208,11 @@ export interface OntologyDoctorSystemSettings {
   retention: { runsPerOntology: number };
   renameSuggestion: { enabled: boolean };
 }
+
+/** What the settings PATCH takes: of the schedule, only the keys that changed. */
+export type OntologyDoctorSettingsPatch = Omit<OntologyDoctorSystemSettings, 'schedule'> & {
+  schedule?: Partial<OntologyDoctorSystemSettings['schedule']>;
+};
 
 export interface BenchmarksSystemSettings {
   enabled: boolean;
