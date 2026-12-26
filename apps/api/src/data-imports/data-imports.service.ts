@@ -635,12 +635,16 @@ export class DataImportsService {
       () => this.localSourceFile(dataImport.id, dataImport.sourceFileName, dataImport.sourceStoragePath),
       { fileType, config, csvTableName: csvTableName(dataImport.name) },
       { signal: job.signal, onSheet: (done, total) => job.advance('parsing', done, total) },
-      async ({ tables, rows }) => {
+      async ({ tables, sheetsWithoutData, rows }) => {
+        state.sheetsWithoutData = sheetsWithoutData;
         await job.stepEnded('parsing', 'done');
         emit('phase_complete', { phase: 'parsing', tableCount: tables.length });
 
         await job.stepStarted('converting', tables.length);
         emit('phase_start', { phase: 'converting', tableCount: tables.length });
+        if (tables.length === 0) {
+          throw new ImportRunFailure('no_table_converted', `${config.sheets?.length ? 'The chosen sheets have' : 'This file has'} no data to import.`);
+        }
         await mkdir(localDir, { recursive: true });
 
         const converted: ConvertedTable[] = [];
@@ -676,7 +680,7 @@ export class DataImportsService {
             percentComplete: Math.round(((index + 1) / tables.length) * 100),
           });
         }
-        if (tables.length > 0 && converted.length === 0) {
+        if (converted.length === 0) {
           throw new ImportRunFailure('no_table_converted', 'None of the tables of this file could be converted.');
         }
 

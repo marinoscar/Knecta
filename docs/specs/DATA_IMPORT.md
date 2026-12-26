@@ -164,6 +164,7 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 `progress` of a run is the job view (`JobProgressView`, [job module](../ARCHITECTURE.md#57-background-jobs)) with `kind: "import"` and:
 
 - `rowsDone`: rows converted so far, of all tables.
+- `sheetsWithoutData`: sheets that made no table because they have no data ([rows and table names](#rows-and-table-names)); 0 for most runs. They are no failure and no part of the counts of `converting`.
 - `steps[]`: `key`, `state`, `done`, `total`, `errorCode`. Counts are written at most once a second, and on every step change.
 - `phase`, `tablesDone`, `tablesTotal`, `code`: **deprecated**, kept for older clients. Use `steps` and `errorCode`.
 
@@ -172,7 +173,7 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 ### Errors
 
 - **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
-- When no table at all could be converted, the run and the import fail with `no_table_converted`.
+- When no table at all could be converted, or nothing in the file or the chosen sheets has data, the run and the import fail with `no_table_converted`; the message says which.
 - When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
 - Any other failure fails the run and the import with `import_failed`.
 
@@ -279,6 +280,8 @@ A run without any sheet configuration imports every sheet.
 
 A run reads every row of each sheet, or of its range. Blank rows at the end are left out, in the run and in the sheet preview: a sheet formatted down to its last row otherwise counts up to a million empty rows. Blank rows between data rows are kept. `rowCount` in the sheet inventory is the size of the sheet's used area, so it can be larger than the number of rows imported.
 
+A sheet without a value, also one that only has formatting, or a chosen range without one, makes no table. That is no failure: the run completes with the other sheets, and `progress.sheetsWithoutData` counts the ones left out. The inventory gives a sheet without a value 0 rows and 0 columns. A sheet with only a header row makes a table with no rows.
+
 Each sheet gets its own table, also when names collide (`tablesOfSheets` in `data-imports.parser.ts`):
 
 - The default name is the sheet name in lower case, with `_` for spaces; other characters than `a-z`, `0-9` and `_` are removed, as are `_` at both ends, and it is cut to 63 characters. A sheet name with nothing left (no letter `a-z` or digit) gives `sheet`.
@@ -287,7 +290,7 @@ Each sheet gets its own table, also when names collide (`tablesOfSheets` in `dat
 
 A CSV file makes one table, named from the import's name by the same rule, or `data`.
 
-Every import in an API response (upload, list, get, update) carries `plannedTables`: the tables a run would make with the saved configuration, with their final names, as `{ tableName, sheetName? }` (`sheetName` is absent for CSV). Without a choice of sheets it lists all of them; it is `null` when the sheets of an Excel file are not known (the file is still looked into, or could not be read).
+Every import in an API response (upload, list, get, update) carries `plannedTables`: the tables a run would make with the saved configuration, with their final names, as `{ tableName, sheetName? }` (`sheetName` is absent for CSV). Without a choice of sheets it lists all of them. A sheet with 0 rows in the inventory is not listed, but counts in the naming as it does in a run, so it changes no other name; an empty chosen range is only found by the run. It is `null` when the sheets of an Excel file are not known (the file is still looked into, or could not be read).
 
 ### Live Preview
 
@@ -323,7 +326,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 | `code` | Meaning |
 |--------|---------|
 | `import_failed` | A step of the pipeline failed; `message` says why |
-| `no_table_converted` | None of the tables could be converted |
+| `no_table_converted` | None of the tables could be converted, or there is no data to import |
 | `file_too_complex` | Reading the file needs more memory than its reader may use |
 | `file_reader_stopped` | The reader process stopped unexpectedly |
 | `cancelled` | The run was cancelled, or is gone (deleted or replaced) |

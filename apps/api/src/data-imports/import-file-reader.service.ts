@@ -7,7 +7,7 @@ import { createConcurrencyLimiter } from '../semantic-models/agent/utils/concurr
 import type { SheetRange } from './data-imports.parser';
 import { orAborted } from '../semantic-models/catalog/catalog-listing';
 import type { CsvParseResult, ExcelParseResult, ImportFileErrorCode, RangeConfig } from './data-imports.types';
-import type { ImportFileReply, ImportFileRequest, ImportFileResults, ImportSource, ReadTable } from './import-file.worker';
+import type { ImportFileReply, ImportFileRequest, ImportFileResults, ImportSource, ReadTables } from './import-file.worker';
 
 const FILE_ERROR_MESSAGE: Record<ImportFileErrorCode, string> = {
   file_too_complex: 'This file is too large to read. Split it into smaller files and try again.',
@@ -24,8 +24,7 @@ export class ImportFileReadError extends Error {
 }
 
 /** The tables of a file that a reader process holds in memory. */
-export interface OpenImportFile {
-  tables: ReadTable[];
+export interface OpenImportFile extends ReadTables {
   /** The rows of a table, in batches for `writeParquetBatches`. */
   rows(table: number): AsyncIterable<Record<string, unknown>[]>;
 }
@@ -120,9 +119,10 @@ export class ImportFileReader {
       options.signal.throwIfAborted();
       const path = await file();
       return withReader(options.signal, async (reader) => {
-        const tables = await reader.ask({ type: 'load', path, source }, options.onSheet);
+        const { tables, sheetsWithoutData } = await reader.ask({ type: 'load', path, source }, options.onSheet);
         return use({
           tables,
+          sheetsWithoutData,
           // The next batch is asked for once the one before is written, so none pile up on the channel
           async *rows(table) {
             for (let from = 0; from < tables[table].rowCount; from += PARQUET_BATCH_SIZE) {

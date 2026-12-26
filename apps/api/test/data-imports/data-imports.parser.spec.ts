@@ -529,6 +529,15 @@ describe('plannedTables', () => {
     ]);
   });
 
+  it('leaves out a sheet without data, which changes no other name', () => {
+    const withEmpty = { type: 'excel', sheets: [{ name: 'Sales 2025', rowCount: 0 }, { name: 'Sales_2025', rowCount: 2 }] };
+    const other = [{ sheetName: 'Sales_2025', tableName: 'sales_2025_2' }];
+
+    expect(excel({ parseResult: withEmpty })).toEqual(other);
+    expect(excel({ parseResult: withEmpty, config: { sheets: [{ sheetName: 'Sales 2025' }, { sheetName: 'Sales_2025' }] } })).toEqual(other);
+    expect(excel({ parseResult: withEmpty, config: { sheets: [{ sheetName: 'Sales 2025' }] } })).toEqual([]);
+  });
+
   it('is null while the sheets are not known', () => {
     expect(excel({})).toBeNull();
     expect(excel({ parseResult: { errorCode: 'file_read_too_slow' } })).toBeNull();
@@ -553,6 +562,22 @@ describe('DataImportsParser — blank rows of a sheet', () => {
 
     expect(read.totalRows).toBe(3);
     expect(read.rows).toEqual([[1, 'Sofía'], [null, null], [2, 'Mateo']]);
+  });
+
+  it('gives a sheet with formatting and no value no size and no columns', () => {
+    const blank = formattedTo(100, []);
+
+    expect(parser.parseExcelSheets(blank).sheets).toEqual([{ name: 'Ventas', rowCount: 0, colCount: 0, hasMergedCells: false }]);
+    expect(parser.parseExcelRange(blank, 'Ventas', undefined, true, Infinity)).toMatchObject({ columns: [], rows: [], totalRows: 0 });
+  });
+
+  it('keeps the size of a sheet whose only value is below formatted cells', () => {
+    const book = XLSX.utils.book_new();
+    const sheet: XLSX.WorkSheet = { '!ref': 'A1:B9', A1: { t: 'z' }, B9: { t: 'n', v: 0 } };
+    XLSX.utils.book_append_sheet(book, sheet, 'Ventas');
+    const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx', sheetStubs: true } as XLSX.WritingOptions) as Buffer;
+
+    expect(parser.parseExcelSheets(buffer).sheets[0]).toMatchObject({ rowCount: 9, colCount: 2 });
   });
 
   it('keeps the columns of a sheet with a header and no data', () => {

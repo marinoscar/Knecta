@@ -27,6 +27,13 @@ export interface ReadTable {
   rowCount: number;
 }
 
+export interface ReadTables {
+  /** Of the sheets that have data. */
+  tables: ReadTable[];
+  /** Sheets, or ranges of them, with nothing to import: no header and no row. */
+  sheetsWithoutData: number;
+}
+
 export type ImportFileRequest =
   | { type: 'preview'; path: string; fileType: 'csv' | 'excel' }
   | { type: 'range'; path: string; sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number }
@@ -37,7 +44,7 @@ export type ImportFileRequest =
 export interface ImportFileResults {
   preview: CsvParseResult | ExcelParseResult;
   range: SheetRange;
-  load: ReadTable[];
+  load: ReadTables;
   rows: Record<string, unknown>[];
 }
 
@@ -96,9 +103,14 @@ function answer(request: ImportFileRequest): ImportFileResults[keyof ImportFileR
     }
     case 'range':
       return parser.parseExcelRange(readFileSync(request.path), request.sheetName, request.range, request.hasHeader, request.limit);
-    case 'load':
-      loaded = load(readFileSync(request.path), request.source);
-      return loaded.map(({ tableName, sheetName, columns, rowCount }) => ({ tableName, sheetName, columns, rowCount }));
+    case 'load': {
+      const read = load(readFileSync(request.path), request.source);
+      loaded = read.filter(({ headerRow }) => headerRow.length > 0);
+      return {
+        tables: loaded.map(({ tableName, sheetName, columns, rowCount }) => ({ tableName, sheetName, columns, rowCount })),
+        sheetsWithoutData: read.length - loaded.length,
+      };
+    }
     case 'rows': {
       const { headerRow, rows, definitions } = loaded[request.table];
       return parser.prepareForParquet(headerRow, rows.slice(request.from, request.from + request.count), definitions).rows;

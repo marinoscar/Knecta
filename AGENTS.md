@@ -694,7 +694,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-imports/:id` - Delete import
 - `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting` and `rowsDone`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting`, `rowsDone` and `sheetsWithoutData`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
 - `POST /api/data-imports/runs/:runId/cancel` - Cancel a live run (202; it stops at once; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
 - `POST /api/data-imports/runs/:runId/stream` - Optional SSE view of a run (`data_imports:read`; starts nothing)

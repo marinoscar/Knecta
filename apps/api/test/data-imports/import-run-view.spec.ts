@@ -83,6 +83,14 @@ describe('publicRun', () => {
     });
   });
 
+  it('says how many sheets were left out for having no data, without calling the run partial', () => {
+    const all = steps({ parsing: done(2), converting: done(1), uploading: done(1), connecting: { state: 'done' } });
+    const shown = (progress: object) => publicRun(run({ status: 'completed', progress: { steps: all, ...progress } })).progress;
+
+    expect(shown({ sheetsWithoutData: 1 })).toMatchObject({ status: 'completed', canRetry: false, sheetsWithoutData: 1 });
+    expect(shown({}).sheetsWithoutData).toBe(0);
+  });
+
   it.each(['parsing', 'converting', 'uploading'] as const)('keeps what a run cancelled while %s reached, with no step running', (phase) => {
     const keys: ImportStepKey[] = ['parsing', 'converting', 'uploading'];
     const entries = steps(Object.fromEntries(keys.slice(0, keys.indexOf(phase) + 1).map((key) => [key, key === phase ? running(1, 2) : done(2)])));

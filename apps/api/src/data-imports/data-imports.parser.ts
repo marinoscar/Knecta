@@ -45,6 +45,15 @@ function toA1Range(range: RangeConfig, maxRow?: number, maxCol?: number): string
   return XLSX.utils.encode_range(xlsxRange);
 }
 
+/** Formatting alone gives a sheet a size, but no table (#907). */
+function hasValue(sheet: XLSX.WorkSheet): boolean {
+  for (const address in sheet) {
+    // `z` is a cell without a value; an error is read as none
+    if (address[0] !== '!' && sheet[address].t !== 'z' && sheet[address].t !== 'e') return true;
+  }
+  return false;
+}
+
 /**
  * Try to detect the encoding heuristically.
  * Only UTF-8 (with or without BOM) and Latin-1 are checked; others default to UTF-8.
@@ -183,7 +192,7 @@ export class DataImportsParser {
     const open = this.sheetOpener(buffer, { sheetStubs: true });
     const sheets: ExcelSheetInfo[] = this.sheetNames(buffer).map((name) => {
       const sheet = open(name)!;
-      const ref = sheet['!ref'];
+      const ref = hasValue(sheet) ? sheet['!ref'] : undefined;
       let rowCount = 0;
       let colCount = 0;
 
@@ -451,11 +460,17 @@ export function tablesOfSheets(sheets: Array<{ sheetName: string; tableName?: st
 /** The table of a CSV file, by the name of its import. */
 export const csvTableName = (importName: string): string => toSafeIdentifier(importName) || 'data';
 
-/** The tables a run of an import would make now, or null while the sheets of its file are not known. */
+/**
+ * The tables a run of an import would make now, or null while the sheets of its
+ * file are not known. A sheet without a value makes none, but keeps its turn in
+ * the naming, as in the run: it changes no other name.
+ */
 export function plannedTables(dataImport: { name: string; sourceFileType: string; config: unknown; parseResult: unknown }): PlannedTable[] | null {
   if (dataImport.sourceFileType === 'csv') return [{ tableName: csvTableName(dataImport.name) }];
-  const chosen = (dataImport.config as ImportConfig | null)?.sheets;
-  if (chosen?.length) return tablesOfSheets(chosen);
   const found = (dataImport.parseResult as Partial<ExcelParseResult> | null)?.sheets;
-  return found ? tablesOfSheets(found.map(({ name }) => ({ sheetName: name }))) : null;
+  const chosen = (dataImport.config as ImportConfig | null)?.sheets;
+  const sheets = chosen?.length ? chosen : found?.map(({ name }) => ({ sheetName: name }));
+  if (!sheets) return null;
+  const empty = new Set(found?.filter(({ rowCount }) => rowCount === 0).map(({ name }) => name));
+  return tablesOfSheets(sheets).filter(({ sheetName }) => !empty.has(sheetName));
 }
