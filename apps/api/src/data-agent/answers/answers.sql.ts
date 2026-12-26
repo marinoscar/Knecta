@@ -83,6 +83,8 @@ export interface AnswerRow extends Omit<DiagnosticsSummaryRow, 'traceCount' | 'b
   modelsByPhase: unknown;
   usedVerifiedQuery: boolean;
   usedVerifiedQueryId: string | null;
+  /** The user message before it replied to a clarification (#1040). */
+  isReply: boolean;
 }
 
 /** Newest first. Without `page`, every answer in scope. */
@@ -93,7 +95,8 @@ export function answersListSql(scope: Prisma.Sql, page?: { take: number; skip: n
       m.metadata #>> '{diagnostics,context,provider}' AS "provider",
       m.metadata #> '{diagnostics,context,modelsByPhase}' AS "modelsByPhase",
       ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",
-      m.metadata #>> '{verifiedQueryUsed,id}' AS "usedVerifiedQueryId"
+      m.metadata #>> '{verifiedQueryUsed,id}' AS "usedVerifiedQueryId",
+      COALESCE(m.metadata #> '{resolvedQuestion,isReply}' = 'true'::jsonb, FALSE) AS "isReply"
     ${scope}
     ${NEWEST_FIRST_SQL}
     ${page ? Prisma.sql`LIMIT ${page.take} OFFSET ${page.skip}` : Prisma.empty}`;

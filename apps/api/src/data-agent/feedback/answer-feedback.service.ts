@@ -19,7 +19,7 @@ import {
 } from './answer-feedback.types';
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
-import { questionsOfAnswers } from '../answer-question';
+import { isClarificationReply, questionsOfAnswers } from '../answer-question';
 import { canSaveVerified } from '../answers/answers.types';
 import { readTracesPurged } from '../diagnostics/types';
 import { errorKind } from '../../common/utils/error-kind';
@@ -276,7 +276,7 @@ export class AnswerFeedbackService {
     if (rows.length === 0) return [];
     const questions = await questionsOfAnswers(
       this.prisma,
-      rows.map((r) => ({ messageId: r.messageId, chatId: r.chatId, createdAt: r.message.createdAt })),
+      rows.map((r) => ({ messageId: r.messageId, chatId: r.chatId, createdAt: r.message.createdAt, isReply: isClarificationReply(r.message.metadata) })),
     );
     const reviews = await this.answerReviews.forMessages([...new Set(rows.map((r) => r.messageId))]);
     return rows.map((r) => {

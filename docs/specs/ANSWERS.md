@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** Built. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)), the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)) the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)) and the end-to-end check with product screenshots (ANS.10, [#981](https://github.com/marinoscar/knecta/issues/981)), with two fixes it led to or ran beside: the Review tab links a saved query to its answer ([#1017](https://github.com/marinoscar/knecta/issues/1017)) and Insights over "All time" ([#1027](https://github.com/marinoscar/knecta/issues/1027)). The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** Built. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)), the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)) the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)) and the end-to-end check with product screenshots (ANS.10, [#981](https://github.com/marinoscar/knecta/issues/981)), with two fixes it led to or ran beside: the Review tab links a saved query to its answer ([#1017](https://github.com/marinoscar/knecta/issues/1017)) and Insights over "All time" ([#1027](https://github.com/marinoscar/knecta/issues/1027)). The fixes of the final review of the epic are in [#1040](https://github.com/marinoscar/knecta/issues/1040). The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are screenshots of the product with sample data: invented people, questions and figures. The [design mocks](../ux/mocks/answers/README.md) the feature was built from are kept apart.
 
@@ -35,11 +35,11 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 
 ![Answers list with tiles, filters and, for each answer, the question, outcome, rating, verified state, model, tokens and duration (sample data)](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
-- **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `rating=up` and `verified=no`.
+- **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `outcome=answer`, `rating=up` and `verified=no`, so the list shows exactly what the tile counts.
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
 - **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
-- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. The To verify tile clears the other list filters and sets its two; pressed again it clears them.
-- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them.
+- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its three; pressed again it clears them.
+- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them. Their route has no [history window](#history-window), so when the history cuts the period the page sends its start as `from`. The menu then says from which day the files start, not how many answers they hold, and that older answers marked "keep" are not in them. These two choices wait until the list has loaded.
 - **Open** on each row opens that answer ([One answer](#one-answer)).
 - When the history cuts the period, "History starts on {date}" is shown.
 - A question wraps to at most three lines on desktop.
@@ -70,11 +70,11 @@ It shows:
 - **Feedback:** each rating with who, when, reason, comment and whether a review was asked; "No feedback yet" otherwise. A recorded review is summarised under it.
 - **Verified query:** see below.
 - **Run:** model (all models when several), duration, tokens (prompt and completion), model calls, mode. "Not recorded" for a value that was not stored. An outcome other than an answer is shown as a chip. No cost.
-- **More:** the review action, "Download diagnostics" (only with `data_agent:diagnostics`) and the line "Opening this answer is recorded in the audit log."
+- **More:** the review action, "Download diagnostics" (only with `fullAccess`, see below) and the line "Opening this answer is recorded in the audit log."
 
 From `md` it has two columns; below, one.
 
-**Conversation without `data_agent:diagnostics`.** The API lists only the answers of the chat that have feedback or a review. The page then says "Only answers with feedback or a review are listed.", and neither numbers them nor counts them in the heading. With the permission it lists every answer, numbered, under "Conversation · N questions".
+**Conversation without administrator access.** The page follows `fullAccess` of the response, not the permission: it is false for a reviewer, and for an administrator while Answers is off. The API then lists only the answers of the chat that have feedback or a review. The page says "Only answers with feedback or a review are listed.", and neither numbers them nor counts them in the heading. With `fullAccess` it lists every answer, numbered, under "Conversation · N questions".
 
 **Review rule.** "Record the correct answer" opens the existing answer review dialog. It is offered only to a user with `ontologies:write`, and only when the answer has feedback or a review, as the API requires. It reads "Edit review" once a review exists. Such a user sees "The correct answer can be recorded once the answer has feedback." otherwise.
 
@@ -105,7 +105,7 @@ The chat's "Save as verified query" and this page share the dialog, request and 
 
 Two warnings are built in code (`components/data-agent/verifiedQuery.ts`). They never block saving:
 
-- **Follow-up** (the question is not the first of its chat): "This is a follow-up. Rewrite the question so it stands alone."
+- **Follow-up** (`followUp`: the question is not the first of its chat, as for a reply to a clarification): "This is a follow-up. Rewrite the question so it stands alone."
 - **Period** (the question has words such as "last month", "this year", "yesterday" or "recent", and the SQL has a date written out): "The question says a relative period and the query has fixed dates." A date written out is a quoted date, a date built from numbers or a year compared with a number. Comments do not count.
 
 This page shows them in the card and in its dialog. The dialog recomputes them as the question and SQL are edited; the follow-up one stays. The chat's own save dialog shows none, and neither do the dialogs of the Review tab and of Verified queries.
@@ -142,7 +142,7 @@ The next steps, in this order. A line whose number is zero is left out:
 
 | Line | Shown when | Link |
 |---|---|---|
-| Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `rating=up` and `verified=no` |
+| Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `outcome=answer`, `rating=up` and `verified=no` |
 | Review N open requests | `openReviews` is above 0 | The ontology's **Review** section (`/ontologies/:id?section=review`), since the list has no filter for open requests |
 | Add verified queries for a dataset | There is a weakest dataset | The ontology's **Verified queries** section (`?section=verified`) |
 | Add data for a topic | A missing concept was recorded. Reason codes name no data to add, so they never give this line; the concept with the most questions is taken | The semantic model's datasets (`/semantic-models/:id/datasets`), or the ontology's glossary (`?section=glossary`) when the model is not known |
@@ -179,8 +179,8 @@ A value that was not recorded is shown as "Not recorded", never as 0. The API re
 
 | Value | Source |
 |---|---|
-| Question | The last `user` message of the chat at or before the answer |
-| Follow-up | The question is not the first user message of its chat |
+| Question | The last `user` message of the chat at or before the answer. A reply to a clarification comes with the question it completes ([below](#the-question-of-a-reply)) |
+| Follow-up | That message is not the first user message of its chat. So the answer to a clarification reply is always a follow-up |
 | Outcome | The message status, `metadata.cannotAnswer` and `metadata.error`, as diagnostics derives it |
 | Rating | `data_agent_answer_feedback`; any "down" wins |
 | Reason | The reason of the newest "down" rating |
@@ -190,6 +190,21 @@ A value that was not recorded is shown as "Not recorded", never as 0. The API re
 | Tokens | `metadata.tokensUsed` (prompt, completion, total) |
 | Duration | `metadata.durationMs` |
 | Model calls | `metadata.llmCallCount` |
+
+### The question of a reply
+
+When Knecta asks a question back, a person may answer only "ship date". That says nothing in a list, and is no question for a verified query. So for an answer with `metadata.resolvedQuestion.isReply`, `questionsOfAnswers` (`apps/api/src/data-agent/answer-question.ts`) gives the question asked before the first clarification of the chain, then one paragraph per reply:
+
+```
+Orders by month?
+
+Clarification: ship date
+```
+
+- It is the rule of the chat (`askedQuestion` in `apps/web/src/components/data-agent/clarificationReply.ts`, #860): both prefill the same text for "Save as verified query". Keep the two in step.
+- A reply sent from the clarification card carries its question already and is shown as it is. So is a reply whose clarification is not right before it, for example after a failed answer.
+- It applies to the list, the conversation, one answer, both spreadsheets and the Review tab. The diagnostics files keep the message as it was sent.
+- It costs one more read per page, without message text, and only when the page has such an answer.
 
 ## Routes
 
@@ -229,7 +244,9 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 | `ontologies:write` only | An answer with feedback or a review, else 403; only such answers in `conversation` | The same |
 | Neither | 403 | 403 |
 
-- Returns `summary`, `question`, `message` (as the chat returns it), `feedback` (with `userName`), `review`, `conversation` (oldest first, the opened one `current`), `verifiedQuery` (with `createdByUserName`) and `canSaveVerified`.
+- Returns `fullAccess`, `summary`, `question`, `message` (as the chat returns it), `feedback` (with `userName`), `review`, `conversation` (oldest first, the opened one `current`), `verifiedQuery` (with `createdByUserName`) and `canSaveVerified`.
+- `fullAccess` is true when the caller read the answer as an administrator (the "whole conversation" cells above), else false.
+- Without `fullAccess`, `message.metadata` has no `diagnostics` and no `activity`, the technical record of the run, unless the chat is the caller's own. `summary` is the same for every caller, with its signal codes, model, tokens and duration.
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
 - `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
@@ -271,7 +288,7 @@ One row per answer, newest first. Columns, in order:
 - The ontology's download takes the list filters without paging; the all-ontologies download takes `from` and `to` only.
 - At most 10,000 rows. The response headers say the count, the total and whether it was cut.
 - A value that was not recorded is an empty cell.
-- Excel (`.xlsx`, the default) or CSV (UTF-8 with a byte order mark, CRLF). A text is never read as a formula: a string cell in Excel, a leading `'` in CSV.
+- Excel (`.xlsx`, the default) or CSV (UTF-8 with a byte order mark, CRLF). A text is never read as a formula: a string cell in Excel, a leading `'` in CSV. The CSV file also gets a `'` before `=`, `+`, `-` or `@` that follows `;`, a tab or a line break inside a text (spaces or quotes may stand between), because a spreadsheet with another separator can start a cell there. So a list item on its own line reads `'- item`. Numbers are not changed.
 - An Excel cell holds 32,767 characters; a longer text is cut with a note. The CSV file has it whole.
 - Left out: comments, SQL, answer text, review notes and cost.
 - File names: `answers-ontology-<ontologyId>.<format>` and `answers-all.<format>`.
@@ -323,6 +340,7 @@ One row per answer, newest first. Columns, in order:
 - **The review queue has no history window.** The Review tab can list an old rated answer that then opens as "This answer is older than the history".
 - **A query of a Deep research answer cannot be saved** from the answer page or the Review tab.
 - **Downloads hold at most 10,000 answers**, the newest ones; the diagnostics files of the list hold at most 500.
+- **The diagnostics files start at the history's start**, so an older answer that a review keeps is in the list and the spreadsheets but not in them. Its own page still offers its diagnostics.
 - **Insights counts at most 50,000 answers** of the period, the newest ones, and says when it was cut.
 - **Large downloads are slow:** building the largest Excel file blocks the API process for about 1 second, and 10,000 answers in one single chat take about 25 seconds to build.
 
@@ -367,5 +385,6 @@ Owner decisions of 2026-12-25.
 | ANS.8 | [#979](https://github.com/marinoscar/knecta/issues/979) Insights tab | Web | ANS.5, ANS.7 |
 | ANS.9 | [#980](https://github.com/marinoscar/knecta/issues/980) Settings tab and the feedback switch in the chat | Web | ANS.4, ANS.5 |
 | ANS.10 | [#981](https://github.com/marinoscar/knecta/issues/981) End-to-end proof and product screenshots | Docs, proof | ANS.2 to ANS.9 |
+| ANS.13 | [#1040](https://github.com/marinoscar/knecta/issues/1040) Fixes of the final review of the epic | API, web | ANS.10 |
 
 Order: ANS.1 to ANS.4, then ANS.5 and ANS.7 in either order, then ANS.6, ANS.8, ANS.9, and ANS.10 last.

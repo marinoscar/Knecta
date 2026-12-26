@@ -11,7 +11,7 @@ import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
-import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
+import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
@@ -559,6 +559,7 @@ describe('Real responses match the API reference', () => {
       modelsByPhase: { default: { model: 'gpt-5.5' } },
       usedVerifiedQuery: true,
       usedVerifiedQueryId: OTHER,
+      isReply: true,
       ...values,
     });
     /** An answer of which nothing was recorded. */
@@ -573,6 +574,7 @@ describe('Real responses match the API reference', () => {
       modelsByPhase: null,
       usedVerifiedQuery: false,
       usedVerifiedQueryId: null,
+      isReply: false,
     });
 
     /** Whole rows, of which a read gets the columns of its `select`, as from the database. */
@@ -661,7 +663,7 @@ describe('Real responses match the API reference', () => {
           chatId: ID,
           role: 'assistant',
           status: 'complete',
-          metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] },
+          metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }], diagnostics: {}, activity: [] },
         }),
       );
       db.dataAgentAnswerReview.findUnique.mockResolvedValue(
@@ -678,8 +680,14 @@ describe('Real responses match the API reference', () => {
       db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
       const path = '/api/ontologies/{id}/answers/{messageId}';
       const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
-      expect(data).toMatchObject({ verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
+      expect(data).toMatchObject({ fullAccess: true, verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
       expect(data.feedback).toHaveLength(1);
+
+      // A reviewer: the same shape, without the technical record of the run
+      const contributor = await createMockContributorUser(context);
+      const { data: reviewed } = await matches('get', path, 200, { params: { id: ID, messageId: ID }, credential: authHeader(contributor.accessToken) });
+      expect(reviewed.fullAccess).toBe(false);
+      expect(Object.keys(reviewed.message.metadata)).toEqual(['toolCalls']);
     });
 
     it('unknown answer', async () => {

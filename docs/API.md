@@ -3700,7 +3700,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
+`question` is the last user message of the chat before the answer (null when not found); a reply to a clarification comes with the question it completes, as in the [Answers list](#list). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
@@ -4512,8 +4512,8 @@ There is no free-text search.
 | `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
 | `userName` | the owner's display name, never an email; null when there is none |
 | `createdAt` | when the answer was created |
-| `question` | the last user message of the chat at or before the answer; null when there is none |
-| `followUp` | the question is not the first user message of its chat |
+| `question` | the last user message of the chat at or before the answer; null when there is none. When that message replied to a clarification (`metadata.resolvedQuestion.isReply`), the question it completes, then `Clarification: <reply>` per round, as the chat prefills it. A reply that carries its question already is not changed |
+| `followUp` | that message is not the first user message of its chat, so it is true for the answer to a clarification reply |
 | `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
 | `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
 | `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
@@ -4557,9 +4557,10 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 
 | Field | Meaning |
 |---|---|
-| `summary` | the item of the list |
+| `fullAccess` | whether you read it with administrator access: `data_agent:diagnostics`, while Answers is on. False for a reviewer, and for an administrator while Answers is off: `conversation` then holds only answers with feedback or a review |
+| `summary` | the item of the list, the same for every caller |
 | `question` | the same as `summary.question` |
-| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message |
+| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message. Without `fullAccess`, `metadata` has no `diagnostics` and no `activity`, unless the chat is your own |
 | `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
 | `review` | the [answer review](#answer-reviews-diag23), or null |
 | `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
@@ -4612,7 +4613,7 @@ To get the rest of a truncated file, narrow `from` and `to`. The ids are selecte
 The file of every ontology adds `ontology_id` and `ontology` (its name) at the end. A value that was not recorded is an empty cell, never 0. There is no comment, SQL, answer text, review note or cost.
 
 **The two formats:**
-- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula.
+- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula. The same `'` goes before `=`, `+`, `-` or `@` that follows `;`, a tab or a line break inside a text, with only spaces or quotes between: a spreadsheet with another separator can start a cell there. Numbers are not changed.
 - `xlsx` has one sheet, `Answers`, with a header row. Text is written as string cells, never as a formula. A text longer than an Excel cell holds (32,767 characters) is cut and ends with a note; the CSV file has the whole text.
 
 **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` is off), 400 (`format`, a filter, a time or an id is not valid), 429, then 404 (unknown ontology).
@@ -5345,7 +5346,7 @@ The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark
 Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.
 
 - `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
-- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
+- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`, as is one of these after `;`, a tab or a line break inside the text.
 
 Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
 
