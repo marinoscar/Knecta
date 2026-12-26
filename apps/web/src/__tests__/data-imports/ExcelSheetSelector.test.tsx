@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import { ExcelSheetSelector } from '../../components/data-imports/ExcelSheetSelector';
+import * as api from '../../services/api';
 import type { ExcelParseResult, SheetConfig, SheetPreviewResult } from '../../types';
 
 const mockParseResult: ExcelParseResult = {
@@ -317,6 +318,39 @@ describe('ExcelSheetSelector', () => {
         expect(screen.getByRole('alert')).toBeInTheDocument();
         expect(screen.getByText(/preview failed/i)).toBeInTheDocument();
       });
+    });
+
+    it('sends no preview request after unmount when a range change is still pending', async () => {
+      vi.useFakeTimers();
+      const previewSpy = vi
+        .spyOn(api, 'getExcelSheetPreview')
+        .mockResolvedValue(mockSheetPreview);
+      try {
+        const { unmount } = render(
+          <ExcelSheetSelector
+            {...buildProps({
+              sheetConfigs: [{ sheetName: 'Sales', hasHeader: true }],
+            })}
+          />,
+        );
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        // The automatic preview of the selected sheet
+        expect(previewSpy).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(screen.getByLabelText(/start row/i), { target: { value: '2' } });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300);
+        });
+        unmount();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(previewSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        previewSpy.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });
