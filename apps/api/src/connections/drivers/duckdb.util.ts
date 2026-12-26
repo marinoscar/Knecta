@@ -39,6 +39,11 @@ export interface DuckDBSessionPlace {
    * the API process nothing stops a statement of DuckDB.
    */
   killable?: boolean;
+  /**
+   * The session is one of this many that work side by side: each gets this
+   * share of `DUCKDB_MEMORY_LIMIT`, so that together they stay within it.
+   */
+  memoryShare?: number;
 }
 
 // ==========================================
@@ -193,6 +198,15 @@ export function mapDuckDBType(duckdbType: string): string {
 }
 
 // ==========================================
+// Parquet files of a table
+// ==========================================
+
+/** How a statement reads a table: one file, or the glob of a folder with Hive partitioning. */
+function parquetScan(uri: string, partitioned: boolean): string {
+  return `read_parquet(${sqlString(uri)}${partitioned ? ', hive_partitioning=true' : ''})`;
+}
+
+// ==========================================
 // DuckDB session
 // ==========================================
 
@@ -285,7 +299,7 @@ export class DuckDBSession {
     try {
       // The request ran out of time: ending the process stops the statement (#828)
       if (place.killable) onBudgetEnd(() => void session.close().catch(() => undefined));
-      await session.applyLimits();
+      await session.applyLimits(place.memoryShare);
     } catch (error) {
       await session.close();
       throw error;
@@ -311,9 +325,10 @@ export class DuckDBSession {
    * Memory and thread limits (finding D1), set first so they hold before any
    * view, table or statement, and before `lockDown` locks the configuration.
    */
-  private async applyLimits(): Promise<void> {
+  private async applyLimits(memoryShare = 1): Promise<void> {
     const { memoryLimit, threads } = duckdbLimits();
-    await this.exec(`SET memory_limit = ${sqlString(memoryLimit)};`);
+    const share = memoryShare > 1 ? `${parseFloat(memoryLimit) / memoryShare}${memoryLimit.replace(/^[\d.]+/, '')}` : memoryLimit;
+    await this.exec(`SET memory_limit = ${sqlString(share)};`);
     await this.exec(`SET threads = ${threads};`);
   }
 
@@ -366,7 +381,7 @@ export class DuckDBSession {
    * @param at - Schema (and catalog) of the view; a temporary view without it
    */
   async registerView(viewName: string, parquetUri: string, at?: ViewLocation): Promise<void> {
-    await this.createView(viewName, `read_parquet(${sqlString(parquetUri)})`, at);
+    await this.createView(viewName, parquetScan(parquetUri, false), at);
   }
 
   /**
@@ -379,7 +394,15 @@ export class DuckDBSession {
    * @param at - Schema (and catalog) of the view; a temporary view without it
    */
   async registerPartitionedView(viewName: string, globUri: string, at?: ViewLocation): Promise<void> {
-    await this.createView(viewName, `read_parquet(${sqlString(globUri)}, hive_partitioning=true)`, at);
+    await this.createView(viewName, parquetScan(globUri, true), at);
+  }
+
+  /**
+   * `DESCRIBE` of the files of a table without a view of them: the columns a
+   * view would have, with one read of the footer less.
+   */
+  async describeParquet(uri: string, partitioned: boolean): Promise<{ columns: string[]; rows: unknown[][] }> {
+    return this.query(`DESCRIBE SELECT * FROM ${parquetScan(uri, partitioned)}`);
   }
 
   private async createView(viewName: string, readExpr: string, at?: ViewLocation): Promise<void> {

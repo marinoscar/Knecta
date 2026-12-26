@@ -714,6 +714,7 @@ jobs:
           'ai-usage-export\.pg'
           'ai-usage\.pg'
           'catalog-listing\.pg'
+          'schema-drift-access\.pg'
         working-directory: apps/api
         env:
           SEMANTIC_AUTHORING_IT: '1'
@@ -727,13 +728,14 @@ jobs:
           POSTGRES_PASSWORD: postgres
 
       # The raw SQL that finds what refers to a concept, and the paged search,
-      # against the whole business layer (#713); and who may build an ontology,
+      # against the whole business layer (#713); the seed's description hash and
+      # the description refresh (#1139); and who may build an ontology,
       # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
       - name: Run the business reads and ontology build specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|ontology-build)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|business-seed-descriptions|ontology-build)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads

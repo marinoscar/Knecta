@@ -10,6 +10,7 @@ import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
 import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
+import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
@@ -374,6 +375,26 @@ describe('Real responses match the API reference', () => {
         db.ontologyValueRefresh.createMany.mockResolvedValue({ count: 0 });
         expect((await start(409)).code).toBe('VALUE_INDEX_REFRESHING');
       });
+    });
+
+    it('a rebuild report, with and without the descriptions behind the model (#1139)', async () => {
+      for (const concepts of [{ checked: 4, gaps: ['Order'] }, { checked: 4, gaps: [], descriptionsBehind: 2 }]) {
+        const report = { verifiedQueries: { checked: 1, disabled: [] }, concepts };
+        db.ontology.findUnique.mockResolvedValue({ ...ontology(), build: { ...build(), kind: 'rebuild', status: 'completed', report } });
+        const { data } = await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+        expect(data.build.report.concepts).toEqual(concepts);
+      }
+    });
+
+    it('seed in mode refresh_descriptions: a dry run and a run with nothing to do (#1139)', async () => {
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), semanticModel: { name: 'Sales', status: 'ready', model: buildOsiModel() } });
+      db.ontologyBusinessModel.findUnique.mockResolvedValue(prismaRow('OntologyBusinessModel', { ontologyId: ID, version: 3 }));
+      db.ontologyConcept.findMany.mockResolvedValue([]);
+      const seed = (body: object) => matches('post', '/api/ontologies/{id}/business/seed', 201, { params: { id: ID }, body });
+      for (const dryRun of [true, false]) {
+        const { data } = await seed({ mode: 'refresh_descriptions', dryRun });
+        expect(data).toMatchObject({ mode: 'refresh_descriptions', dryRun, refreshed: 0, layerVersion: 3 });
+      }
     });
 
     it('unknown ontology', async () => {

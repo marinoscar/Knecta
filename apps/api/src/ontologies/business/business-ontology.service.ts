@@ -24,6 +24,7 @@ import type {
   ConceptRowData,
 } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
+import { seedDescriptionHash, seededDescriptionState } from './business-seed';
 import { isValid, validateBusinessModel } from './business-validator';
 import {
   annotateProblems,
@@ -72,6 +73,12 @@ interface Mutation {
   mappingDocument?: unknown;
   /** Names the problems of a single-concept write are reported against. */
   focus?: string;
+  /**
+   * Concepts of which only the description changes (#1139), with the hash of
+   * the new text: their relationships and mapping are not written again, and
+   * the hash is stored as their seed record.
+   */
+  descriptionOnly?: Map<string, string>;
 }
 
 interface WriteOptions {
@@ -89,6 +96,8 @@ interface WriteOptions {
   givenVersion?: { version: unknown };
   /** Last in the transaction, with the ontology locked. */
   confirm?: ConfirmWrite;
+  /** The deterministic seed adds these concepts: the hash of each description is stored with it (#1139). */
+  recordSeedDescriptions?: boolean;
 }
 
 /** A layer as a write left it, for the answer to that write. */
@@ -178,19 +187,21 @@ function json(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
 function insertConceptsSql(
   ontologyId: string,
   by: Pick<WriteOptions, 'userId' | 'origin' | 'reviewStatus'>,
-  rows: Array<ConceptRowData & { id: string; position: number }>,
+  rows: Array<ConceptRowData & { id: string; position: number; seedDescriptionHash: string | null }>,
 ): Prisma.Sql {
   return Prisma.sql`
     INSERT INTO ontology_concepts (
       id, ontology_id, name, type, description, extends, identify_by, derived_by, requires, iri, annotations, domain, display_name,
-      synonyms, position, origin, review_status, version, created_by_user_id, updated_by_user_id, updated_at)
+      synonyms, position, seed_description_hash, origin, review_status, version, created_by_user_id, updated_by_user_id, updated_at)
     SELECT
       r.id, ${ontologyId}::uuid, r.name, r.type, r.description, r.extends, r."identifyBy", r."derivedBy", r.requires, r.iri, r.annotations,
-      r.domain, r."displayName", r.synonyms, r.position, ${by.origin}::"BusinessConceptOrigin", ${by.reviewStatus}::"BusinessReviewStatus", 1,
+      r.domain, r."displayName", r.synonyms, r.position, r."seedDescriptionHash",
+      ${by.origin}::"BusinessConceptOrigin", ${by.reviewStatus}::"BusinessReviewStatus", 1,
       ${by.userId}::uuid, ${by.userId}::uuid, now()
     FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS r(
       id uuid, name text, type "BusinessConceptType", description text, extends text[], "identifyBy" text[], "derivedBy" text[],
-      requires text[], iri text, annotations jsonb, domain text, "displayName" text, synonyms text[], position int)`;
+      requires text[], iri text, annotations jsonb, domain text, "displayName" text, synonyms text[], position int,
+      "seedDescriptionHash" text)`;
 }
 
 function insertRelationshipsSql(
@@ -475,6 +486,14 @@ export class BusinessOntologyService {
    * of the given concept of the same name only while the stored one has none.
    * Nothing else of a stored concept changes (it keeps its origin and review
    * status), and a concept that has a mapping is never touched.
+   * `refresh_descriptions` (#1139) adds nothing: each given concept takes the
+   * given description (none when absent) while `seededDescriptionState` says
+   * that it is a seeded draft whose text nobody changed, checked again on the
+   * layer read in the transaction. Only the description changes, and the hash
+   * of the new text is stored as the concept's seed record.
+   *
+   * The seed stores, with every concept it adds, the hash of the description
+   * it gave it (`seed_description_hash`).
    *
    * `replace` stores only over the layer version the caller read
    * (`expectedLayerVersion`, default 0: an ontology without a business model);
@@ -492,9 +511,13 @@ export class BusinessOntologyService {
       /** The stored semantic model the documents were built from, when the caller has it. */
       semanticModel?: unknown;
     },
-    mode: 'replace' | 'add_missing' | 'map_unmapped',
+    mode: 'replace' | 'add_missing' | 'map_unmapped' | 'refresh_descriptions',
     userId: string | null,
-    { expectedLayerVersion = 0, confirm }: { expectedLayerVersion?: number; confirm?: ConfirmWrite } = {},
+    {
+      expectedLayerVersion = 0,
+      confirm,
+      includeUnrecorded = false,
+    }: { expectedLayerVersion?: number; confirm?: ConfirmWrite; /** `refresh_descriptions` only. */ includeUnrecorded?: boolean } = {},
   ): Promise<WriteResult> {
     const options: WriteOptions = {
       userId,
@@ -502,11 +525,14 @@ export class BusinessOntologyService {
       reviewStatus: 'draft',
       semanticModel: documents.semanticModel,
       confirm,
+      recordSeedDescriptions: mode === 'replace' || mode === 'add_missing',
       // Replaces only the layer the caller read: a concept someone wrote since then stays (409).
       ...(mode === 'replace' ? { expectedLayerVersion } : {}),
     };
     const result = await this.write(ontologyId, options, (layer) =>
-      mode === 'map_unmapped'
+      mode === 'refresh_descriptions'
+        ? this.refreshDescriptionsMutation(layer, documents.ontology.concepts, includeUnrecorded)
+        : mode === 'map_unmapped'
         ? this.mapUnmappedMutation(layer, documents.ontology.concepts, documents.mapping?.concept_mappings ?? [])
         : this.importMutation(
             layer,
@@ -778,6 +804,28 @@ export class BusinessOntologyService {
     return { ontology: { ...layer.document, concepts }, mappings };
   }
 
+  /** `seed` in mode `refresh_descriptions`: the given descriptions, for the seeded drafts whose text nobody changed. */
+  private refreshDescriptionsMutation(
+    layer: BusinessLayer,
+    incoming: Array<Pick<ConceptDocument, 'name' | 'description'>>,
+    includeUnrecorded: boolean,
+  ): Mutation {
+    const wanted = new Map(incoming.map((c) => [c.name, typeof c.description === 'string' && c.description.length > 0 ? c.description : undefined]));
+    const storedByName = new Map(layer.concepts.map((c) => [c.name, c]));
+    const descriptionOnly = new Map<string, string>();
+    const concepts = layer.document.concepts.map((c) => {
+      const stored = storedByName.get(c.name);
+      if (!stored || !wanted.has(c.name)) return c;
+      const description = wanted.get(c.name);
+      if (seededDescriptionState(stored, description, includeUnrecorded) !== 'refresh') return c;
+      descriptionOnly.set(c.name, seedDescriptionHash(description));
+      if (description !== undefined) return { ...c, description };
+      const { description: _old, ...rest } = c;
+      return rest;
+    });
+    return { ontology: { ...layer.document, concepts }, mappings: layer.mappings, descriptionOnly };
+  }
+
   /** The documents given are changed and stored as they are: pass copies of anything the caller keeps. */
   private importMutation(
     layer: BusinessLayer,
@@ -960,7 +1008,7 @@ export class BusinessOntologyService {
     const ordered = candidate.every((p, i) => i === 0 || candidate[i - 1] < p);
     const positionOf = (i: number) => (ordered ? candidate[i] : i);
 
-    let conceptRows: Array<ConceptRowData & { id: string; position: number }> = [];
+    let conceptRows: Array<ConceptRowData & { id: string; position: number; seedDescriptionHash: string | null }> = [];
     let relationshipRows: Array<RelationshipRowData & { id: string; conceptId: string }> = [];
     let mappingRows: Array<ConceptMappingRowData & { id: string; conceptId: string }> = [];
     /** Changed concepts whose stored relationships and mapping make way for the rows above. */
@@ -1002,12 +1050,26 @@ export class BusinessOntologyService {
       const { concept, relationships } = conceptToRow(doc);
       if (added.has(doc.name)) {
         const id = randomUUID();
-        conceptRows.push({ id, position, ...concept });
+        conceptRows.push({
+          id,
+          position,
+          ...concept,
+          seedDescriptionHash: options.recordSeedDescriptions ? seedDescriptionHash(concept.description) : null,
+        });
         addChildren(id, doc, relationships);
         continue;
       }
       const stored = storedByName.get(oldNameOf.get(doc.name) ?? doc.name);
       if (!stored) continue;
+      const recordedHash = m.descriptionOnly?.get(doc.name);
+      if (recordedHash !== undefined) {
+        // Nothing but the text changed: the relationships and the mapping stay as stored.
+        await tx.ontologyConcept.update({
+          where: { id: stored.id },
+          data: { description: concept.description, seedDescriptionHash: recordedHash, position, updatedByUserId: userId, version: { increment: 1 } },
+        });
+        continue;
+      }
       await tx.ontologyConcept.update({
         where: { id: stored.id },
         data: { ...concept, annotations: json(concept.annotations), position, updatedByUserId: userId, version: { increment: 1 } },

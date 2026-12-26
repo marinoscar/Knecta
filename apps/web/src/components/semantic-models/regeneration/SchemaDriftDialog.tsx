@@ -85,6 +85,14 @@ const isQueryEntry = (entry: { sourceKind?: 'query' }): boolean => entry.sourceK
 const notCheckedCount = (d: Pick<SchemaDrift, 'schemas' | 'inconclusiveTables'>): number =>
   d.inconclusiveTables.length + d.schemas.filter((s) => s.status === 'inconclusive').length;
 
+/** What was not read, for a drift with no query dataset among it. A column entry (#1135) is not a listing. */
+function unreadSentence(d: Pick<SchemaDrift, 'schemas' | 'inconclusiveTables'>): string {
+  const unread = notCheckedCount(d);
+  const columns = d.inconclusiveTables.filter((t) => t.column).length;
+  const noun = columns === 0 ? 'listing' : columns === unread ? 'column' : 'part';
+  return `${n(unread)} ${noun}${unread === 1 ? '' : 's'} could not be ${columns === 0 ? 'read' : 'checked'}.`;
+}
+
 /** The headline of a drift result: never "no changes" when a read failed. */
 export function driftHeadline(d: SchemaDrift, several = false): { severity: 'success' | 'info' | 'warning'; title: string; body: string } {
   const changes = driftChangeCount(d);
@@ -104,7 +112,7 @@ export function driftHeadline(d: SchemaDrift, several = false): { severity: 'suc
   if (d.status === 'partial' || unread > 0) {
     const what =
       queries === 0
-        ? `${n(unread)} ${unread === 1 ? 'listing' : 'listings'} could not be read.`
+        ? unreadSentence(d)
         : queries === unread
           ? `${n(queries)} ${queries === 1 ? 'dataset from a query was' : 'datasets from a query were'} not checked.`
           : `${n(unread)} parts could not be checked, ${n(queries)} of them ${queries === 1 ? 'a dataset' : 'datasets'} from a query.`;
@@ -221,8 +229,14 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
                   </Box>
                 </Typography>
               ) : (
-                <Typography component="li" variant="body2" key={`table:${t.dataset}:${tableId(t)}`}>
-                  <Mono>{inDatabase(t, t.table)}</Mono> ({t.dataset}): {reasonSentence(t.reasonCode)}
+                <Typography component="li" variant="body2" key={`table:${t.dataset}:${tableId(t)}:${t.column ?? ''}`}>
+                  {t.column && (
+                    <>
+                      Column <Mono>{t.column}</Mono> of{' '}
+                    </>
+                  )}
+                  <Mono>{inDatabase(t, t.table)}</Mono> ({t.dataset}):{' '}
+                  {t.column && t.reasonCode === 'permission_denied' ? 'Knecta may not read this column, so it was not compared.' : reasonSentence(t.reasonCode)}
                 </Typography>
               ),
             )}
