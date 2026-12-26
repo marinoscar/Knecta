@@ -73,7 +73,21 @@ describe('the limits are the same in the form, the API and the documentation', (
     const { quickTime, quickTimeZone, fullTime, fullTimeZone, ...schedule } = api.schedule;
     expect([quickTimeZone, fullTimeZone]).toEqual(['UTC', 'UTC']);
     expect(DOCTOR_DEFAULTS).toEqual({ ...api, schedule: { ...schedule, quickTimeUtc: quickTime, fullTimeUtc: fullTime } });
-    for (const [key, row] of documented()) expect(String(valueAt(DOCTOR_DEFAULTS, key))).toBe(row.fallback);
+    for (const [key, row] of documented()) {
+      // The deprecated UTC keys are computed from the next slot: they have no default of their own.
+      if (key === 'schedule.quickTimeUtc, schedule.fullTimeUtc' && row.fallback === 'computed') continue;
+      if (row.fallback === 'absent') {
+        // Written by the server only: no default in the API.
+        for (const k of key.split(', ')) expect(api.schedule).not.toHaveProperty(k.replace('schedule.', ''));
+        continue;
+      }
+      if (/^schedule\.(quick|full)TimeZone$/.test(key)) {
+        expect(row.fallback).toBe('UTC');
+        continue;
+      }
+      const formKey = key.replace(/^schedule\.(quick|full)Time$/, 'schedule.$1TimeUtc');
+      expect({ key, value: String(valueAt(DOCTOR_DEFAULTS, formKey)) }).toEqual({ key, value: row.fallback });
+    }
   });
 });
 
