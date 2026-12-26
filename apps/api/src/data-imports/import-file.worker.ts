@@ -10,11 +10,8 @@
  */
 import { readFileSync, writeFileSync } from 'fs';
 import type { WriterColumn } from '../common/utils/duckdb-writer';
-import { DataImportsParser, toSafeIdentifier, type SheetRange } from './data-imports.parser';
+import { DataImportsParser, tablesOfSheets, type SheetRange } from './data-imports.parser';
 import type { ColumnDefinition, CsvParseResult, ExcelParseResult, ImportConfig, RangeConfig } from './data-imports.types';
-
-/** Most rows read of one sheet. */
-const MAX_SHEET_ROWS = 99999;
 
 export interface ImportSource {
   fileType: 'csv' | 'excel';
@@ -30,6 +27,13 @@ export interface ReadTable {
   rowCount: number;
 }
 
+export interface ReadTables {
+  /** Of the sheets that have data. */
+  tables: ReadTable[];
+  /** Sheets, or ranges of them, with nothing to import: no header and no row. */
+  sheetsWithoutData: number;
+}
+
 export type ImportFileRequest =
   | { type: 'preview'; path: string; fileType: 'csv' | 'excel' }
   | { type: 'range'; path: string; sheetName: string; range?: RangeConfig; hasHeader?: boolean; limit?: number }
@@ -40,7 +44,7 @@ export type ImportFileRequest =
 export interface ImportFileResults {
   preview: CsvParseResult | ExcelParseResult;
   range: SheetRange;
-  load: ReadTable[];
+  load: ReadTables;
   rows: Record<string, unknown>[];
 }
 
@@ -79,12 +83,13 @@ function load(buffer: Buffer, { fileType, config, csvTableName }: ImportSource):
   const sheets = config.sheets?.length
     ? config.sheets
     : parser.sheetNames(buffer).map((sheetName) => ({ sheetName, tableName: undefined, range: undefined, hasHeader: true, columns: undefined }));
+  const tables = tablesOfSheets(sheets);
   const read = parser.excelRangeReader(buffer);
   progress(0, sheets.length);
-  return sheets.map(({ sheetName, tableName, range, hasHeader, columns }, index) => {
-    const result = read(sheetName, range, hasHeader, MAX_SHEET_ROWS);
+  return sheets.map(({ sheetName, range, hasHeader, columns }, index) => {
+    const result = read(sheetName, range, hasHeader, Infinity);
     const definitions = config.sheets?.length ? columns : definitionsOf(result.detectedTypes);
-    const table = toTable(tableName || toSafeIdentifier(sheetName), result.columns.map((c) => c.name), result.rows, definitions);
+    const table = toTable(tables[index].tableName, result.columns.map((c) => c.name), result.rows, definitions);
     progress(index + 1, sheets.length);
     return { ...table, sheetName };
   });
@@ -98,9 +103,14 @@ function answer(request: ImportFileRequest): ImportFileResults[keyof ImportFileR
     }
     case 'range':
       return parser.parseExcelRange(readFileSync(request.path), request.sheetName, request.range, request.hasHeader, request.limit);
-    case 'load':
-      loaded = load(readFileSync(request.path), request.source);
-      return loaded.map(({ tableName, sheetName, columns, rowCount }) => ({ tableName, sheetName, columns, rowCount }));
+    case 'load': {
+      const read = load(readFileSync(request.path), request.source);
+      loaded = read.filter(({ headerRow }) => headerRow.length > 0);
+      return {
+        tables: loaded.map(({ tableName, sheetName, columns, rowCount }) => ({ tableName, sheetName, columns, rowCount })),
+        sheetsWithoutData: read.length - loaded.length,
+      };
+    }
     case 'rows': {
       const { headerRow, rows, definitions } = loaded[request.table];
       return parser.prepareForParquet(headerRow, rows.slice(request.from, request.from + request.count), definitions).rows;

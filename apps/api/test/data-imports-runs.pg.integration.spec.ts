@@ -17,7 +17,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import { randomBytes, randomUUID } from 'crypto';
-import { access, readdir, rm } from 'fs/promises';
+import { access, readdir, rm, writeFile } from 'fs/promises';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { join } from 'path';
@@ -73,6 +73,8 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
   /** The table files in the storage. */
   const files = new Set<string>();
+  /** What was stored in each table file. */
+  const tableContents = new Map<string, Buffer>();
   const filesOf = (importId: string) => [...files].filter((key) => key.includes(importId)).sort();
   /** The uploaded files in the storage. */
   const sources = new Map<string, Buffer>();
@@ -89,6 +91,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
       if (uploadDelayMs) await sleep(uploadDelayMs);
       if (uploadGate) await uploadGate;
       files.add(key);
+      tableContents.set(key, Buffer.concat(chunks));
     }),
     delete: jest.fn(async (key: string) => {
       files.delete(key);
@@ -477,6 +480,142 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect(data.progress.steps[1]).toEqual({ key: 'converting', state: 'failed', done: 1, total: 2, errorCode: 'tables_failed' });
     expect((await importRow(importId)).status).toBe('partial');
     expect(filesOf(importId)).toEqual([`data-imports/${importId}/tables/${runId}/ventas.parquet`]);
+  });
+
+  // ─── Nothing lost without a word (#907) ───────────────────────────────────
+
+  async function uploadWorkbook(sheets: Record<string, unknown[][]>) {
+    const book = XLSX.utils.book_new();
+    for (const [name, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), name);
+    const created = await service.upload(
+      { buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), filename: 'libro.xlsx', mimetype: 'application/octet-stream' },
+      userId,
+    );
+    importIds.push(created.id);
+    return created as { id: string; plannedTables: Array<{ sheetName: string; tableName: string }> | null };
+  }
+
+  /** The rows of a stored table file, read back with DuckDB. */
+  async function parquetRows(key: string, select: string): Promise<Array<Record<string, unknown>>> {
+    const path = join('/tmp', 'data-imports', `read-back-${randomUUID()}.parquet`);
+    await writeFile(path, tableContents.get(key)!);
+    const duckdb = require('duckdb') as typeof import('duckdb');
+    const db = new duckdb.Database(':memory:');
+    try {
+      return await new Promise((resolve, reject) =>
+        db.all(`SELECT ${select} FROM read_parquet('${path}')`, (error, rows) => (error ? reject(error) : resolve(rows))),
+      );
+    } finally {
+      await new Promise((resolve) => db.close(resolve));
+      await rm(path, { force: true });
+    }
+  }
+
+  const storedTables = async (importId: string) =>
+    (await importRow(importId)).outputTables as unknown as Array<{ sheetName: string; tableName: string; rowCount: number; s3Key: string }>;
+
+  it('imports every row of a sheet of 120,000 rows', async () => {
+    const { id: importId } = await uploadWorkbook({ Ventas: [['id'], ...Array.from({ length: 120000 }, (_, i) => [i + 1])] });
+
+    const runId = await newRun(importId);
+    await ended(runId);
+
+    expect((await call('GET', `/data-imports/runs/${runId}`)).body.data.progress).toMatchObject({ status: 'completed', rowsDone: 120000 });
+    expect(Number((await importRow(importId)).totalRowCount)).toBe(120000);
+    const [table] = await storedTables(importId);
+    expect(table.rowCount).toBe(120000);
+    const [read] = await parquetRows(table.s3Key, 'count(*)::INTEGER AS rows, max(id)::INTEGER AS last');
+    expect(read).toEqual({ rows: 120000, last: 120000 });
+  });
+
+  it('gives sheets whose names collide the tables it said it would, each with its own rows', async () => {
+    const created = await uploadWorkbook({
+      'Sales 2025': [['city'], ['Cartago']],
+      Sales_2025: [['city'], ['Heredia']],
+      sales_2025_2: [['city'], ['Limón']],
+    });
+
+    await ended(await newRun(created.id));
+
+    const tables = await storedTables(created.id);
+    const cities = await Promise.all(tables.map((table) => parquetRows(table.s3Key, 'city')));
+    expect(cities).toEqual([[{ city: 'Cartago' }], [{ city: 'Heredia' }], [{ city: 'Limón' }]]);
+    expect(new Set(tables.map((t) => t.s3Key)).size).toBe(3);
+    expect(created.plannedTables?.map((t) => t.tableName)).toEqual(['sales_2025', 'sales_2025_3', 'sales_2025_2']);
+    expect(tables.map(({ sheetName, tableName }) => ({ sheetName, tableName }))).toEqual(created.plannedTables);
+    const shown = (await call('GET', `/data-imports/${created.id}`)).body.data;
+    expect(shown.plannedTables).toEqual(created.plannedTables);
+  });
+
+  /** A sheet that has a size and no value, as one that was only formatted. */
+  function formattedSheet(): XLSX.WorkSheet {
+    return { '!ref': 'A1:C500', A1: { t: 'z' }, C500: { t: 'z' } };
+  }
+  async function uploadSheets(sheets: Record<string, XLSX.WorkSheet>) {
+    const book = XLSX.utils.book_new();
+    for (const [name, sheet] of Object.entries(sheets)) XLSX.utils.book_append_sheet(book, sheet, name);
+    const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx', sheetStubs: true } as XLSX.WritingOptions);
+    const created = await service.upload({ buffer, filename: 'libro.xlsx', mimetype: 'application/octet-stream' }, userId);
+    importIds.push(created.id);
+    return created;
+  }
+
+  it.each([
+    ['only formatting', formattedSheet],
+    ['nothing at all', () => XLSX.utils.aoa_to_sheet([])],
+  ])('leaves out a sheet with %s, says so, and completes with the others under the names it said', async (_name, blank) => {
+    const created = await uploadSheets({
+      'Sales 2025': blank(),
+      Sales_2025: XLSX.utils.aoa_to_sheet([['city'], ['Heredia']]),
+      Clientes: XLSX.utils.aoa_to_sheet([['id', 'nombre']]),
+    });
+    expect(created.plannedTables).toEqual([
+      { sheetName: 'Sales_2025', tableName: 'sales_2025_2' },
+      { sheetName: 'Clientes', tableName: 'clientes' },
+    ]);
+
+    const runId = await newRun(created.id);
+    await ended(runId);
+
+    const { data } = (await call('GET', `/data-imports/runs/${runId}`)).body;
+    expect(data).toMatchObject({ status: 'completed', progress: { status: 'completed', percent: 100, sheetsWithoutData: 1, canRetry: false } });
+    expect(data.progress.steps[1]).toEqual({ key: 'converting', state: 'done', done: 2, total: 2, errorCode: null });
+    expect((await importRow(created.id)).status).toBe('ready');
+    const tables = await storedTables(created.id);
+    expect(tables.map(({ sheetName, tableName }) => ({ sheetName, tableName }))).toEqual(created.plannedTables);
+    // A header alone is a table without rows
+    expect(tables.map((table) => table.rowCount)).toEqual([1, 0]);
+  });
+
+  it('counts a chosen range without data as a sheet left out', async () => {
+    const created = await uploadSheets({ Ventas: XLSX.utils.aoa_to_sheet([['id'], [1]]), Costos: XLSX.utils.aoa_to_sheet([['id'], [2]]) });
+    const sheets = [
+      { sheetName: 'Ventas', hasHeader: true, range: { startRow: 50, endRow: 60, startCol: 0, endCol: 1 } },
+      { sheetName: 'Costos', hasHeader: true },
+    ];
+    await prisma.dataImport.update({ where: { id: created.id }, data: { config: { sheets } } });
+
+    const runId = await newRun(created.id);
+    await ended(runId);
+
+    expect((await call('GET', `/data-imports/runs/${runId}`)).body.data.progress).toMatchObject({ status: 'completed', sheetsWithoutData: 1 });
+    expect((await storedTables(created.id)).map((table) => table.tableName)).toEqual(['costos']);
+  });
+
+  it.each([
+    ['This file has no data to import.', undefined],
+    ['The chosen sheets have no data to import.', { sheets: [{ sheetName: 'Ventas', hasHeader: true }] }],
+  ])('fails with no_table_converted when there is no data: %s', async (errorMessage, config) => {
+    const { id: importId } = await uploadSheets({ Ventas: formattedSheet(), Costos: formattedSheet() });
+    if (config) await prisma.dataImport.update({ where: { id: importId }, data: { config } });
+
+    const runId = await newRun(importId);
+    await ended(runId);
+
+    const { data } = (await call('GET', `/data-imports/runs/${runId}`)).body;
+    expect(data).toMatchObject({ status: 'failed', errorMessage, progress: { status: 'failed', errorCode: 'no_table_converted' } });
+    expect(await importRow(importId)).toMatchObject({ status: 'failed', errorMessage });
+    expect(filesOf(importId)).toEqual([]);
   });
 
   // ─── Several watchers ─────────────────────────────────────────────────────

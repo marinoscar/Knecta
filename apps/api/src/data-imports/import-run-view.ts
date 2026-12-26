@@ -24,6 +24,8 @@ export const IMPORT_STEPS = new JobSteps<ImportStepKey, ImportStepCode>(
 export interface StoredImportProgress {
   steps?: JobStep[];
   rowsDone?: number;
+  /** Absent when there are none. */
+  sheetsWithoutData?: number;
   code?: string | null;
 }
 interface LegacyProgress extends StoredImportProgress {
@@ -39,6 +41,8 @@ interface LegacyProgress extends StoredImportProgress {
 export type ImportRunProgress = JobProgressView & {
   /** Rows converted so far, of all tables. */
   rowsDone: number;
+  /** Sheets that were left out because nothing is in them; they are no failure. */
+  sheetsWithoutData: number;
   phase: ImportStepKey | null;
   tablesDone: number;
   tablesTotal: number;
@@ -105,6 +109,7 @@ export function progressOf(run: ProgressColumns): ImportRunProgress {
   return {
     ...view,
     rowsDone: stored.rowsDone ?? 0,
+    sheetsWithoutData: stored.sheetsWithoutData ?? 0,
     phase: status === 'queued' ? null : at.key,
     tablesDone: counted.done ?? 0,
     tablesTotal: counted.total ?? 0,

@@ -957,6 +957,21 @@ describe('Real responses match the API reference', () => {
       await matches('patch', '/api/data-imports/{id}', 200, { params: { id: ID }, body: { name: 'New' } });
     });
 
+    it('an Excel import, with the tables a run would make', async () => {
+      const sheets = [{ name: 'Sales 2025' }, { name: 'Sales_2025' }].map((sheet) => ({ ...sheet, rowCount: 2, colCount: 1, hasMergedCells: false }));
+      const excel = (values = {}) =>
+        prismaRow('DataImport', { id: ID, sourceFileType: 'excel', parseResult: { type: 'excel', sheets }, connection: null, _count: { runs: 0 }, ...values });
+      db.dataImport.findUnique.mockResolvedValue(excel());
+      const known = await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
+      expect(known.data.plannedTables).toEqual([
+        { sheetName: 'Sales 2025', tableName: 'sales_2025' },
+        { sheetName: 'Sales_2025', tableName: 'sales_2025_2' },
+      ]);
+      db.dataImport.findUnique.mockResolvedValue(excel({ parseResult: null }));
+      const unknown = await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
+      expect(unknown.data.plannedTables).toBeNull();
+    });
+
     it('runs of a data import', async () => {
       const steps = [
         { key: 'parsing', state: 'done', done: 2, total: 2, errorCode: null },

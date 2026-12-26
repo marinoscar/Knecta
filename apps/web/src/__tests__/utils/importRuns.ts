@@ -29,6 +29,7 @@ export const importProgress = (overrides: Partial<DataImportProgress> = {}): Dat
   canCancel: true,
   canRetry: false,
   rowsDone: 1204880,
+  sheetsWithoutData: 0,
   ...overrides,
 });
 
@@ -80,6 +81,7 @@ export function buildDataImport(overrides: Partial<DataImport> = {}): DataImport
     config: null,
     parseResult: null,
     outputTables: null,
+    plannedTables: null,
     totalRowCount: null,
     totalSizeBytes: null,
     errorMessage: null,

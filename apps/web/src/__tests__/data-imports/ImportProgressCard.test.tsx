@@ -75,6 +75,24 @@ describe('ImportProgressCard', () => {
     expect(screen.getByRole('button', { name: 'View import' })).toBeInTheDocument();
   });
 
+  it.each([
+    [undefined, /Took 2 min 5 s$/],
+    [0, /Took 2 min 5 s$/],
+    [1, /^7 tables · 2,410,022 rows · Took 2 min 5 s\. 1 sheet has no data and was left out\.$/],
+    [2, /Took 2 min 5 s\. 2 sheets have no data and were left out\.$/],
+  ])('says how many sheets a complete import left out (%s)', (sheetsWithoutData, text) => {
+    show({ status: 'completed', progress: { ...IMPORT_PROGRESS.completed, sheetsWithoutData } });
+    expect(screen.getByText('The import is complete')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(text);
+  });
+
+  it('tells sheets without data from tables that failed', () => {
+    show({ status: 'completed', progress: { ...IMPORT_PROGRESS.partial, sheetsWithoutData: 1 } });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '5 of 7 tables were imported. Check the sheets that are missing, then try again. 1 sheet has no data and was left out.',
+    );
+  });
+
   it('never calls a file with no table a complete import', () => {
     show({ status: 'completed', progress: { ...IMPORT_PROGRESS.completed, steps: importRunSteps(4, 'done', [{}, { done: 0, total: 0 }]), rowsDone: 0 } });
     expect(screen.getByText('Nothing was imported')).toBeInTheDocument();

@@ -2272,6 +2272,8 @@ export interface DataImport {
   config: DataImportConfig | null;
   parseResult: CsvParseResult | ExcelParseResult | FailedParseResult | null;
   outputTables: OutputTableInfo[] | null;
+  /** The tables a run would make now, with their final names; null while the sheets of the file are not known. */
+  plannedTables: PlannedTable[] | null;
   totalRowCount: number | null;
   totalSizeBytes: number | null;
   errorMessage: string | null;
@@ -2344,6 +2346,12 @@ export interface SheetPreviewResult {
   detectedTypes: Array<{ name: string; type: string }>;
 }
 
+export interface PlannedTable {
+  tableName: string;
+  /** Absent for a CSV file. */
+  sheetName?: string;
+}
+
 export interface OutputTableInfo {
   tableName: string;
   sheetName?: string;
@@ -2375,6 +2383,8 @@ export type ImportStepKey = 'parsing' | 'converting' | 'uploading' | 'connecting
 export interface DataImportProgress extends JobProgressView {
   /** Rows converted so far, of all tables. */
   rowsDone: number;
+  /** Sheets, or chosen ranges, left out because they have no data (#907): no failure. Absent means 0. */
+  sheetsWithoutData?: number;
 }
 
 export interface DataImportsResponse {

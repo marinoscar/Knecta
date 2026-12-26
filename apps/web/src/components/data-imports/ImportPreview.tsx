@@ -14,6 +14,8 @@ import {
 
 interface TablePreviewEntry {
   tableName: string;
+  /** The sheet of an Excel file it comes from. */
+  sheetName?: string;
   columns: Array<{ name: string; type: string }>;
   sampleRows: unknown[][];
   estimatedRowCount?: number;
@@ -45,8 +47,15 @@ export function ImportPreview({ tables }: ImportPreviewProps) {
     <Box>
       {tables.map((table, idx) => (
         <Box key={idx} sx={{ mb: idx < tables.length - 1 ? 4 : 0 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
-            <Typography variant="h6">{table.tableName}</Typography>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 0.5, mb: 1 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="h6" sx={{ overflowWrap: 'anywhere' }}>{table.tableName}</Typography>
+              {table.sheetName && (
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  From sheet “{table.sheetName}”
+                </Typography>
+              )}
+            </Box>
             <Chip
               label={`${table.columns.length} columns`}
               size="small"

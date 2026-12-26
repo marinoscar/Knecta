@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
+import { http, HttpResponse } from 'msw';
+import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import NewDataImportPage from '../../pages/NewDataImportPage';
 import type { DataImport } from '../../types';
@@ -73,6 +75,7 @@ function buildImport(overrides: Partial<DataImport> = {}): DataImport {
     config: null,
     parseResult: null,
     outputTables: null,
+    plannedTables: null,
     totalRowCount: null,
     totalSizeBytes: null,
     errorMessage: null,
@@ -327,6 +330,41 @@ describe('NewDataImportPage', () => {
       expect(screen.getByText('id: BIGINT')).toBeInTheDocument();
       expect(screen.getByText('name: VARCHAR')).toBeInTheDocument();
       expect(screen.getByText('amount: DECIMAL')).toBeInTheDocument();
+    });
+  });
+
+  describe('Review of an Excel file', () => {
+    const sheet = (name: string) => ({ name, rowCount: 10, colCount: 2, hasMergedCells: false });
+
+    it('shows the table that each sheet becomes, as the API names them', async () => {
+      server.use(http.post('*/api/data-imports/*/preview', () => HttpResponse.json({ columns: [], rows: [], totalRows: 0, detectedTypes: [] })));
+      const { uploadDataImportFile, getDataImportPreview, updateDataImport } = await import('../../services/api');
+      const sheets = ['Sales 2025', 'Sales-2025'];
+      // What the upload answers: the names before anything is chosen
+      vi.mocked(uploadDataImportFile).mockResolvedValue(
+        buildImport({ sourceFileType: 'excel', plannedTables: [{ sheetName: 'Sales 2025', tableName: 'before_the_choice' }] }),
+      );
+      vi.mocked(getDataImportPreview).mockResolvedValue({ type: 'excel', sheets: sheets.map(sheet) });
+      vi.mocked(updateDataImport).mockResolvedValue(
+        buildImport({
+          sourceFileType: 'excel',
+          plannedTables: [
+            { sheetName: 'Sales 2025', tableName: 'sales_2025' },
+            { sheetName: 'Sales-2025', tableName: 'sales_2025_2' },
+          ],
+        }),
+      );
+      render(<NewDataImportPage />);
+      await userEvent.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(['x'], 'ventas.xlsx'));
+      await screen.findByText('Select Sheets to Import');
+      for (const box of screen.getAllByRole('checkbox')) await userEvent.click(box);
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+      const first = await screen.findByRole('heading', { name: 'sales_2025' });
+      expect(first.parentElement).toHaveTextContent('From sheet “Sales 2025”');
+      expect(screen.getByRole('heading', { name: 'sales_2025_2' }).parentElement).toHaveTextContent('From sheet “Sales-2025”');
+      expect(screen.queryByText('before_the_choice')).not.toBeInTheDocument();
+      expect(updateDataImport).toHaveBeenCalledWith('import-new', { config: { sheets: sheets.map((sheetName) => ({ sheetName, hasHeader: true })) } });
     });
   });
 

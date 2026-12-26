@@ -686,7 +686,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 
 ### Data Imports
 - `POST /api/data-imports/upload` - Upload CSV/Excel file (kept once stored, also when the client leaves; a file not read within 40 seconds, or not at all, is still 201 with `parseResult.errorCode`) (each file is read in a process of its own with a memory limit; `docs/specs/DATA_IMPORT.md`)
-- `GET /api/data-imports` - List imports (paginated; each with `liveRun`)
+- `GET /api/data-imports` - List imports (paginated; each with `liveRun`; every import response has `plannedTables`, the tables a run would make, with their final names, or null while the sheets are not known)
 - `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
 - `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds)
@@ -694,7 +694,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-imports/:id` - Delete import
 - `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)
 - `GET /api/data-imports/:id/runs` - List runs for import
-- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting` and `rowsDone`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
+- `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting`, `rowsDone` and `sheetsWithoutData`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
 - `POST /api/data-imports/runs/:runId/cancel` - Cancel a live run (202; it stops at once; 409 `IMPORT_RUN_NOT_LIVE`)
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
 - `POST /api/data-imports/runs/:runId/stream` - Optional SSE view of a run (`data_imports:read`; starts nothing)

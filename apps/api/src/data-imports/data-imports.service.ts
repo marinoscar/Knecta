@@ -28,7 +28,7 @@ import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { errorKind } from '../common/utils/error-kind';
 import { writeParquetBatches } from '../common/utils/duckdb-writer';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
-import { toSafeIdentifier } from './data-imports.parser';
+import { csvTableName, plannedTables } from './data-imports.parser';
 import { ImportFileReader, ImportFileReadError } from './import-file-reader.service';
 import { CANCELLED_MESSAGE, finalEvent, publicRun, type PublicImportRun } from './import-run-view';
 import {
@@ -633,14 +633,18 @@ export class DataImportsService {
 
     return this.reader.read(
       () => this.localSourceFile(dataImport.id, dataImport.sourceFileName, dataImport.sourceStoragePath),
-      { fileType, config, csvTableName: toSafeIdentifier(dataImport.name) || 'data' },
+      { fileType, config, csvTableName: csvTableName(dataImport.name) },
       { signal: job.signal, onSheet: (done, total) => job.advance('parsing', done, total) },
-      async ({ tables, rows }) => {
+      async ({ tables, sheetsWithoutData, rows }) => {
+        state.sheetsWithoutData = sheetsWithoutData;
         await job.stepEnded('parsing', 'done');
         emit('phase_complete', { phase: 'parsing', tableCount: tables.length });
 
         await job.stepStarted('converting', tables.length);
         emit('phase_start', { phase: 'converting', tableCount: tables.length });
+        if (tables.length === 0) {
+          throw new ImportRunFailure('no_table_converted', `${config.sheets?.length ? 'The chosen sheets have' : 'This file has'} no data to import.`);
+        }
         await mkdir(localDir, { recursive: true });
 
         const converted: ConvertedTable[] = [];
@@ -676,7 +680,7 @@ export class DataImportsService {
             percentComplete: Math.round(((index + 1) / tables.length) * 100),
           });
         }
-        if (tables.length > 0 && converted.length === 0) {
+        if (converted.length === 0) {
           throw new ImportRunFailure('no_table_converted', 'None of the tables of this file could be converted.');
         }
 
@@ -839,13 +843,15 @@ export class DataImportsService {
   }
 
   /**
-   * Convert BigInt fields to Number for JSON serialization.
+   * An import as the API returns it: with the tables a run would make, and with
+   * BigInt fields as Number for JSON serialization.
    * Prisma returns BigInt for sourceFileSizeBytes, totalRowCount, totalSizeBytes,
    * but JSON.stringify cannot handle BigInt.
    */
   private serializeImport(record: any): any {
     return {
       ...record,
+      plannedTables: plannedTables(record),
       sourceFileSizeBytes: record.sourceFileSizeBytes != null ? Number(record.sourceFileSizeBytes) : null,
       totalRowCount: record.totalRowCount != null ? Number(record.totalRowCount) : null,
       totalSizeBytes: record.totalSizeBytes != null ? Number(record.totalSizeBytes) : null,
