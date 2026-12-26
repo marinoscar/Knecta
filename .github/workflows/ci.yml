@@ -914,11 +914,22 @@ jobs:
   # headful Chromium against the real API and web app. Stand-ins for the model
   # and the bucket, no provider key.
   long-running-e2e:
-    name: Long-running Work in the Browser
+    name: Long-running Work in the Browser (${{ matrix.part }}/2)
     needs: changes
     if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Two parts, each with its own stack: the tests cannot share one in
+    # parallel (the network cut drops every connection of the stack). Part 2
+    # takes every test part 1 does not, so a new test runs without a change here.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            tests: -g "$FIRST_PART"
+          - part: 2
+            tests: --grep-invert "$FIRST_PART"
     services:
       postgres:
         image: postgres:16
@@ -964,9 +975,12 @@ jobs:
 
       - name: Browser end-to-end test (headful, virtual display)
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
-        run: xvfb-run -a node scripts/e2e/long-running.mjs --build
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --build -- ${{ matrix.tests }}
+        env:
+          FIRST_PART: semantic model generation|data import
 
       - name: Question usage in the browser (same stack, scripted stand-in model)
+        if: matrix.part == 1
         run: xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
 
   web:
