@@ -34,6 +34,7 @@ import { chunked, runBulkTransaction } from './element-batch';
 import { DocElement, ElementKind, ElementProposal, elementId, extractElements, replaceElement } from './element-document';
 import { ElementReplacePlan, ReplaceDependent, droppedFieldDependents, planElementReplace, renameInFragment } from './element-replace';
 import { syncElements } from './element-sync';
+import type { PreparedWrite, PrepareWrite } from './prepared-write';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { addModelSources } from '../sources/source-rows';
@@ -120,7 +121,12 @@ export class ElementAuthoringService {
   // ---------------------------------------------------------------- create
 
   create(semanticModelId: string, body: CreateElementBody, expectedVersion: number | undefined, userId: string): Promise<CreatedElement> {
-    return this.createElement(semanticModelId, body, expectedVersion, userId);
+    return this.createElement(semanticModelId, body, expectedVersion, userId) as Promise<CreatedElement>;
+  }
+
+  /** CH.6 (#1167): the same create for a restore, which says how it is recorded; null when `prepare` says to write nothing. */
+  createPrepared(semanticModelId: string, body: CreateElementBody, version: number, userId: string, prepare: PrepareWrite): Promise<CreatedElement | null> {
+    return this.createElement(semanticModelId, body, version, userId, undefined, prepare);
   }
 
   /**
@@ -164,7 +170,7 @@ export class ElementAuthoringService {
     // A key that is not unique, or could not be proven in time, does not stop the create: the row says so
     const check = await queryChecks.check(semanticModelId, fragment);
 
-    const created = await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check);
+    const created = (await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check)) as CreatedElement;
     return {
       ...created,
       fragment: created.element.fragment,
@@ -188,9 +194,10 @@ export class ElementAuthoringService {
     userId: string,
     /** The check a dataset from a query was given before it is stored. */
     datasetCheck?: QueryDatasetCheck,
-  ): Promise<CreatedElement> {
+    prepare?: PrepareWrite,
+  ): Promise<CreatedElement | null> {
     const version = requireModelVersion(expectedVersion);
-    if (body.kind === 'metric' && body.dataset) {
+    if (body.kind === 'metric' && body.dataset && !prepare) {
       throw new BadRequestException({ code: 'METRIC_SCOPE_NOT_SUPPORTED', message: 'A metric belongs to the model, not to a dataset' });
     }
     const document = await this.currentDocument(semanticModelId, version);
@@ -199,7 +206,7 @@ export class ElementAuthoringService {
       sources: modelSources,
       kind: body.kind,
       fragment: normalizeFragment(body.kind, body.fragment),
-      ...(body.kind === 'field' ? { dataset: body.dataset! } : {}),
+      ...(body.kind === 'field' || (body.kind === 'metric' && body.dataset) ? { dataset: body.dataset! } : {}),
       ...(body.kind === 'dataset' ? { relationships: (body.relationships ?? []).map((r) => normalizeFragment('relationship', r)) } : {}),
     };
     // #673: the query of a dataset is checked against the sources the model has, so it is placed in none other.
@@ -226,9 +233,12 @@ export class ElementAuthoringService {
     const before = new Set(extractElements(document).map((e) => elementId(e.kind, e.key)));
     const created = extractElements(checked.document).filter((e) => !before.has(elementId(e.kind, e.key)));
     const main = created.find((e) => e.kind === body.kind)!;
+    const prepared = await prepare?.({ checked, kind: main.kind, key: main.key, dependents: [] });
+    if (prepared === null) return null;
 
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'element_added', actorUserId: userId }, async () => {
-      await this.elements.storeDocument(tx, semanticModelId, version, checked);
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_added', actorUserId: userId }, async () => {
+      await this.elements.storeDocument(tx, semanticModelId, version, prepared?.checked ?? checked);
+      await renameRows(tx, semanticModelId, prepared);
       await addModelSources(tx, semanticModelId, added);
       if (modelSources.length === 1 && added.length > 0) await keyRejectedDatasets(tx, semanticModelId, modelSources);
       const reused = await rowsOf(tx, semanticModelId, created);
@@ -245,15 +255,17 @@ export class ElementAuthoringService {
           },
         });
       }
+      await writePreparedRows(tx, semanticModelId, prepared);
+      const elementOfMain = (await rowsOf(tx, semanticModelId, [main]))[0]?.id ?? null;
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
-          action: 'semantic_model.element_created',
+          action: prepared?.audit.action ?? 'semantic_model.element_created',
           targetType: 'semantic_model',
           targetId: semanticModelId,
-          meta: {
+          meta: (prepared?.audit.meta(elementOfMain) ?? {
             semanticModelId,
-            elementId: (await rowsOf(tx, semanticModelId, [main]))[0]?.id ?? null,
+            elementId: elementOfMain,
             kind: main.kind,
             key: main.key,
             fields: created.filter((e) => e.kind === 'field').length,
@@ -262,7 +274,7 @@ export class ElementAuthoringService {
             modelVersion: version + 1,
             ...sourceKind,
             ...(datasetCheck ? { checkStatus: datasetCheck.status, reasonCode: datasetCheck.reasonCode } : {}),
-          } as Prisma.InputJsonValue,
+          }) as Prisma.InputJsonValue,
         },
       });
     }));
@@ -280,13 +292,29 @@ export class ElementAuthoringService {
 
   // --------------------------------------------------------------- replace
 
-  async replace(
+  replace(
     semanticModelId: string,
     id: string,
     body: ReplaceElementBody,
     expectedVersion: number | undefined,
     userId: string,
   ): Promise<ReplacedElement> {
+    return this.replaceStored(semanticModelId, id, body, expectedVersion, userId) as Promise<ReplacedElement>;
+  }
+
+  /** CH.6 (#1167): the same replace for a restore, as `createPrepared`. */
+  replacePrepared(semanticModelId: string, id: string, fragment: Obj, version: number, userId: string, prepare: PrepareWrite): Promise<ReplacedElement | null> {
+    return this.replaceStored(semanticModelId, id, { fragment }, version, userId, prepare);
+  }
+
+  private async replaceStored(
+    semanticModelId: string,
+    id: string,
+    body: ReplaceElementBody,
+    expectedVersion: number | undefined,
+    userId: string,
+    prepare?: PrepareWrite,
+  ): Promise<ReplacedElement | null> {
     const version = requireModelVersion(expectedVersion);
     const document = await this.currentDocument(semanticModelId, version);
     const { row, element } = await this.storedElement(semanticModelId, id, document);
@@ -314,16 +342,20 @@ export class ElementAuthoringService {
     if (body.dryRun) return { modelVersion: version, element: authoredElement(row, element), dependents: plan.dependents };
 
     const newKey = plan.newKey;
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'element_edited', actorUserId: userId }, async () => {
-      await this.elements.storeDocument(tx, semanticModelId, version, checked);
+    const prepared = await prepare?.({ checked, kind: element.kind, key: newKey, dependents: plan.dependents });
+    if (prepared === null) return null;
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_edited', actorUserId: userId }, async () => {
+      await this.elements.storeDocument(tx, semanticModelId, version, prepared?.checked ?? checked);
+      await renameRows(tx, semanticModelId, prepared);
       await this.syncReplaced(tx, semanticModelId, { document, checked, element, plan, newKey });
+      await writePreparedRows(tx, semanticModelId, prepared);
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
-          action: 'semantic_model.element_replaced',
+          action: prepared?.audit.action ?? 'semantic_model.element_replaced',
           targetType: 'semantic_model',
           targetId: semanticModelId,
-          meta: {
+          meta: (prepared?.audit.meta(row.id) ?? {
             semanticModelId,
             elementId: row.id,
             kind: element.kind,
@@ -332,7 +364,7 @@ export class ElementAuthoringService {
             dependents: plan.dependents.length,
             modelVersion: version + 1,
             ...sourceKind,
-          } as Prisma.InputJsonValue,
+          }) as Prisma.InputJsonValue,
         },
       });
     }));
@@ -567,6 +599,18 @@ async function rowsOf(db: Pick<Tx, 'semanticModelElement'>, semanticModelId: str
 async function resetRows(tx: Tx, semanticModelId: string, rows: readonly SemanticModelElement[]): Promise<void> {
   for (const ids of chunked(rows.map((r) => r.id))) {
     await tx.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: ids } }, data: NEW_ROW });
+  }
+}
+
+async function renameRows(tx: Tx, semanticModelId: string, prepared: PreparedWrite | undefined): Promise<void> {
+  for (const { id, key } of prepared?.renameRows ?? []) {
+    await tx.semanticModelElement.updateMany({ where: { semanticModelId, id, inModel: false }, data: { key } });
+  }
+}
+
+async function writePreparedRows(tx: Tx, semanticModelId: string, prepared: PreparedWrite | undefined): Promise<void> {
+  for (const { kind, key, data } of prepared?.rows ?? []) {
+    await tx.semanticModelElement.updateMany({ where: { semanticModelId, kind, key }, data });
   }
 }
 

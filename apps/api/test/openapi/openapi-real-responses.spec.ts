@@ -363,6 +363,22 @@ describe('Real responses match the API reference', () => {
         '/api/semantic-models/{id}/elements/{elementId}/history',
         { id: ID, elementId: metric.elementId! },
       ]);
+
+      // A restore of the model's own properties runs no check, so a dry run and a refusal need no data source
+      db.semanticModelElement.count.mockResolvedValue(next.rows.length);
+      db.semanticModel.findUniqueOrThrow.mockResolvedValue(model());
+      mockPrismaTransaction();
+      const restore = '/api/semantic-models/{id}/history/{version}/elements/{lineageId}/restore';
+      const root = { id: ID, version: '1', lineageId: itemByKey(before, 'model', 'model').lineageId };
+      expect((await matches('post', restore, 200, { params: root, body: { dryRun: true } })).data).toMatchObject({
+        canRestore: false,
+        refusals: [{ code: 'RESTORE_NOTHING_TO_CHANGE' }],
+        fromVersion: 1,
+        nextVersion: 3,
+      });
+      await matches('post', restore, 428, { params: root, body: {} });
+      await matches('post', restore, 404, { params: { ...root, version: '99' }, body: { dryRun: true } });
+      await matches('post', restore, 400, { params: root, body: { reason: 'x'.repeat(501) } });
     });
 
     it('how much is stored', async () => {
