@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
 import { mockViewportWidth } from '../../../utils/viewport';
-import { formatRowTime } from '../../../../components/ontologies/doctor/doctorTime';
+import { formatRelative } from '../../../../ui/time';
 import { saveBlob } from '../../../../utils/saveBlob';
 import type { DoctorRunSummary } from '../../../../services/ontologyDoctor';
 import { finding, overview, run, progressAt } from './fixtures';
@@ -76,7 +76,7 @@ describe('History: the table', () => {
   it('shows the counts of a completed check-up, "Unknown" being the inconclusive ones', async () => {
     openDoctor('view=history');
     const [latest, , , , clean] = await rows();
-    expect(cells(latest).slice(0, 7)).toEqual([formatRowTime(RUNS[0].finishedAt!), 'Quick check-up', 'María López', '2', '1', '3', 'Needs treatment']);
+    expect(cells(latest).slice(0, 7)).toEqual([formatRelative(RUNS[0].finishedAt!), 'Quick check-up', 'María López', '2', '1', '3', 'Needs treatment']);
     expect(cells(clean).slice(3, 7)).toEqual(['0', '0', '0', 'Healthy']);
   });
 

@@ -24,7 +24,7 @@ import {
 import { Link as RouterLink } from 'react-router-dom';
 import { ApiError, createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
 import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus, AnswerReview } from '../../types';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column, RelativeTime } from '../../ui';
 import { ontologyAnswerPath } from '../answers/paths';
 import { FEEDBACK_REASONS } from '../data-agent/AnswerFeedback';
 import { AnswerReviewDialog } from './AnswerReviewDialog';
@@ -56,11 +56,13 @@ const REVIEW_CHIP: Record<AnswerFeedbackReviewStatus, { status: string; label: s
 
 const REASON_LABEL = Object.fromEntries(FEEDBACK_REASONS.map((r) => [r.value, r.label])) as Record<string, string>;
 
-const formatDate = (value: string) => new Date(value).toLocaleString();
-
 /** When, and by whom when the API names them. */
-const givenLine = (i: AnswerFeedbackQueueItem) =>
-  i.user?.displayName ? `${formatDate(i.createdAt)} by ${i.user.displayName}` : formatDate(i.createdAt);
+const givenLine = (i: AnswerFeedbackQueueItem) => (
+  <>
+    <RelativeTime value={i.createdAt} />
+    {i.user?.displayName ? ` by ${i.user.displayName}` : ''}
+  </>
+);
 
 function ReviewStatus({ status }: { status: AnswerFeedbackReviewStatus }) {
   const chip = REVIEW_CHIP[status] ?? { status, label: status };

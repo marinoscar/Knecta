@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
-import { formatDay } from '../../../../components/ontologies/doctor/doctorTime';
+import { formatDayMonth } from '../../../../ui/time';
 import type { DoctorFinding, DoctorRunSummary } from '../../../../services/ontologyDoctor';
 import { finding, overview, run } from './fixtures';
 import { openDoctor, serveDoctor, type DoctorApi } from './harness';
@@ -59,7 +59,7 @@ describe('Acknowledge a finding', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByRole('button', { name: 'Remove acknowledgement' })).toBeInTheDocument();
     expect(api.writes).toEqual([{ method: 'PUT', path: '/api/ontologies/onto-1/doctor/acknowledgements/fp-a', body: JSON.stringify({ days }) }]);
-    expect(screen.getByText(`Acknowledged until ${formatDay(UNTIL)}`)).toBeInTheDocument();
+    expect(screen.getByText(`Acknowledged until ${formatDayMonth(UNTIL)}`)).toBeInTheDocument();
     expect(screen.getByText(days === 1 ? 'Acknowledged for 1 day' : `Acknowledged for ${days} days`)).toBeInTheDocument();
     // The verdict and the badge are read again.
     await waitFor(() => expect(api.overviewReads).toBeGreaterThan(reads));
@@ -91,7 +91,7 @@ describe('Acknowledge a finding', () => {
     api.findings['run-1'] = [one('a', { acknowledged: ack })];
     const { user } = openDoctor('finding=a');
     await article();
-    expect(screen.getByText(`Acknowledged until ${formatDay(UNTIL)}`)).toBeInTheDocument();
+    expect(screen.getByText(`Acknowledged until ${formatDayMonth(UNTIL)}`)).toBeInTheDocument();
     await user.click(removeButton()!);
     expect(await screen.findByRole('button', { name: 'Acknowledge and snooze' })).toBeInTheDocument();
     expect(api.writes).toEqual([{ method: 'DELETE', path: '/api/ontologies/onto-1/doctor/acknowledgements/fp-a', body: '' }]);
@@ -150,7 +150,7 @@ describe('Marks', () => {
     api.findings['run-1'] = [one('a', { carriedFromRunId: 'full-1', carriedFromCheckedAt: '2026-12-10T02:00:00Z' })];
     openDoctor('finding=a');
     await article();
-    expect(screen.getByRole('link', { name: `full examination on ${formatDay('2026-12-10T02:00:00Z')}` })).toHaveAttribute('href', '/ontologies/onto-1?section=doctor&run=full-1');
+    expect(screen.getByRole('link', { name: `full examination on ${formatDayMonth('2026-12-10T02:00:00Z')}` })).toHaveAttribute('href', '/ontologies/onto-1?section=doctor&run=full-1');
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });
 });
@@ -169,7 +169,7 @@ describe('The "Acknowledged" group', () => {
     expect(within(acknowledged).queryByRole('article')).not.toBeInTheDocument();
     expect(api.listReads.some((r) => r.params.has('acknowledged'))).toBe(false);
     await user.click(toggle);
-    expect(await within(acknowledged).findByRole('article', { name: 'Table public.b was removed' })).toHaveTextContent(`Acknowledged until ${formatDay(UNTIL)}`);
+    expect(await within(acknowledged).findByRole('article', { name: 'Table public.b was removed' })).toHaveTextContent(`Acknowledged until ${formatDayMonth(UNTIL)}`);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(api.listReads.at(-1)!.params.get('acknowledged')).toBe('true');
     expect(mainTitles()).toEqual(['Table public.a was removed']);

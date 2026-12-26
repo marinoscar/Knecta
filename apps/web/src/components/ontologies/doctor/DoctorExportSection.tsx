@@ -5,6 +5,8 @@ import { getDoctorRun, type DoctorRunSummary } from '../../../services/ontologyD
 import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
 import { lastCheckupText } from './DoctorVerdictCard';
 import { useDoctorExport, type DoctorNotify } from './useDoctorExport';
+import { useDisplayTimeZone } from '../../../ui';
+import { useMinuteTick } from '../../../ui/useMinuteTick';
 
 /** The shape of `knecta.doctor.report/v1`, shortened, with invented names. */
 const SAMPLE = `{
@@ -32,6 +34,8 @@ function ExportCard({ ontologyId, run, isLatest, onNotify }: { ontologyId: strin
   const { busy, download, copyJson } = useDoctorExport(ontologyId, run.id, onNotify);
   const completed = run.status === 'completed';
   const disabled = busy || !completed;
+  useDisplayTimeZone();
+  useMinuteTick();
   const checkup = lastCheckupText(run);
   return (
     <Card variant="outlined" component="section" aria-labelledby="doctor-export" sx={{ p: { xs: 2, sm: 3 } }}>

@@ -30,12 +30,12 @@ import { DoctorImpact } from './DoctorImpact';
 import { DoctorSourceChanges } from './DoctorSourceChanges';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorTreatmentPlan } from './DoctorTreatmentPlan';
-import { formatDay, formatWhen } from './doctorTime';
 import { impactOf, sourceChanges } from './findingImpact';
 import { LAYER_LABEL, domainText, findingText, joinNames } from './findingText';
 import { doctorPath, type TreatmentContext } from './treatmentLinks';
 import { useFindingConnection } from './useFindingConnection';
 import { goneText, retestOf } from './retested';
+import { RelativeTime, formatDayMonth, useDisplayTimeZone } from '../../../ui';
 
 export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
   ontologyId: string;
@@ -70,6 +70,7 @@ async function findByFingerprint(ontologyId: string, runId: string, fingerprint:
 }
 
 function Header({ context, finding, title }: { context: TreatmentContext; finding: DoctorFindingDetailResponse; title: string }) {
+  const timeZone = useDisplayTimeZone();
   const connection = useFindingConnection(finding, context);
   const { concepts, domain, subject } = finding;
   const question = subject.kind === 'verified_query' ? finding.resolved.verifiedQueries.find((q) => q.id === subject.key)?.question : undefined;
@@ -77,7 +78,6 @@ function Header({ context, finding, title }: { context: TreatmentContext; findin
     concepts.length === 0 ? 'Whole ontology' : `${concepts.length === 1 ? 'Concept' : 'Concepts'}: ${joinNames(concepts)}`,
     domain ? domainText(domain) : null,
     LAYER_LABEL[finding.layer],
-    `first seen ${formatWhen(finding.firstSeenAt)}`,
   ].filter(Boolean);
   const sourceSaysIt = sourceChanges(finding) !== null;
   return (
@@ -86,7 +86,7 @@ function Header({ context, finding, title }: { context: TreatmentContext; findin
         <StatusChip status={finding.severity} />
         <DoctorFindingMarks finding={finding} />
         <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-          {facts.join(' · ')}
+          {facts.join(' · ')} · <RelativeTime value={finding.firstSeenAt} prefix="first seen" />
         </Typography>
       </Box>
       <Typography variant="h5" component="h2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
@@ -105,7 +105,7 @@ function Header({ context, finding, title }: { context: TreatmentContext; findin
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           Found by the{' '}
           <Link component={RouterLink} to={doctorPath(context.ontologyId, { run: finding.carriedFromRunId })}>
-            full examination on {formatDay(finding.carriedFromCheckedAt)}
+            full examination on {formatDayMonth(finding.carriedFromCheckedAt, undefined, { timeZone })}
           </Link>
           .
         </Typography>

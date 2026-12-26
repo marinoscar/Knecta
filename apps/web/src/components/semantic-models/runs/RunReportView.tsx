@@ -15,7 +15,7 @@ import { Assessment as ReportIcon, Block as CancelledIcon } from '@mui/icons-mat
 import type { RunWithReport, SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
 import { usePermissions } from '../../../hooks/usePermissions';
-import { EmptyState, StatusChip } from '../../../ui';
+import { EmptyState, StatusChip, formatDateTime, useDisplayTimeZone } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
@@ -38,7 +38,6 @@ import {
   runDurationMs,
   relationshipChecks,
   runSteps,
-  runTitleDate,
 } from './runReport';
 
 export interface RunReportViewProps {
@@ -197,6 +196,7 @@ function relName(e: ModelElement): string {
 
 export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables, sources: modelSources }: RunReportViewProps) {
   // A run opened without its model names its sources itself
+  useDisplayTimeZone();
   const sources = modelSources ?? keyedSourcesOfRun(run);
   const { hasPermission } = usePermissions();
   const canReadTraces = hasPermission('semantic_models:read');
@@ -212,7 +212,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
       <EmptyState
         Icon={CancelledIcon}
         title="This run was cancelled"
-        body={`It was cancelled on ${runTitleDate(run.updatedAt)}. No model was saved and no report was written.`}
+        body={`It was cancelled on ${formatDateTime(run.updatedAt)}. No model was saved and no report was written.`}
       />
     );
   }
@@ -368,7 +368,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'flex-start', sm: 'center' }, gap: 1.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="h5" component="h2">
-            {`Run of ${runTitleDate(run.startedAt ?? run.createdAt)}`}
+            {`Run of ${formatDateTime(run.startedAt ?? run.createdAt)}`}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {[

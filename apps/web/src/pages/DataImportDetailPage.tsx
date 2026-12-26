@@ -29,7 +29,7 @@ import {
   deleteDataImport,
 } from '../services/api';
 import type { DataImport, DataImportStatus, OutputTableInfo } from '../types';
-import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, ResponsiveList, useConfirm, type Column } from '../ui';
+import { CATCHES_UP, CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, ResponsiveList, useConfirm, type Column, useDisplayTimeZone } from '../ui';
 
 const BACK = { to: '/data-imports', label: 'Data imports' };
 
@@ -107,6 +107,8 @@ const outputCard = (table: OutputTableInfo) => (
 );
 
 export default function DataImportDetailPage() {
+  // The run line below holds a time in the display zone
+  useDisplayTimeZone();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();

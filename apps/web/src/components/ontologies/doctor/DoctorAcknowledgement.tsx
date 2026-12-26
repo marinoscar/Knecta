@@ -6,8 +6,7 @@
 import { useState } from 'react';
 import { Box, Button, Card, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Typography } from '@mui/material';
 import { acknowledgeDoctorFinding, acknowledgementErrorMessage, removeDoctorAcknowledgement, type DoctorFinding } from '../../../services/ontologyDoctor';
-import { useConfirm } from '../../../ui';
-import { formatWhen } from './doctorTime';
+import { DateTime, useConfirm } from '../../../ui';
 import { plural } from './findingText';
 
 export const ACKNOWLEDGE_DAYS = [1, 7, 14, 30] as const;
@@ -92,9 +91,13 @@ export function DoctorAcknowledgement({ ontologyId, finding, onChanged, onNotify
         {acknowledged ? 'Acknowledged' : 'Not now?'}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-        {acknowledged
-          ? `It does not count in the verdict until ${formatWhen(acknowledged.until).replace(/^on /, '')}.`
-          : 'If it is known and waiting for someone, leave it out of the verdict for some days.'}
+        {acknowledged ? (
+          <>
+            It does not count in the verdict until <DateTime value={acknowledged.until} format="dayTime" />.
+          </>
+        ) : (
+          'If it is known and waiting for someone, leave it out of the verdict for some days.'
+        )}
       </Typography>
       <Box sx={{ mt: 1.5 }}>
         {acknowledged ? (

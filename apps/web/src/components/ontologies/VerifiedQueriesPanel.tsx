@@ -28,7 +28,7 @@ import {
 } from '../../services/api';
 import type { VerifiedQuery } from '../../types';
 import { useModelSources } from '../../hooks/useModelSources';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column, RelativeTime } from '../../ui';
 import { keyLabel } from '../semantic-models/modelSources';
 import { VerifiedQueryDialog, describeSaveError, type VerifiedQueryFormValues } from './VerifiedQueryDialog';
 import { VerifiedQuerySourceDialog } from './VerifiedQuerySourceDialog';
@@ -54,7 +54,6 @@ export interface VerifiedQueriesPanelProps {
 
 const EMPTY_FORM: VerifiedQueryFormValues = { question: '', sql: '', notes: '' };
 
-const formatDate = (value: string | null) => (value ? new Date(value).toLocaleString() : 'Never');
 
 /** The status as a chip: active reads done, disabled reads stopped. */
 function VerifiedStatus({ status }: { status: VerifiedQuery['status'] }) {
@@ -220,7 +219,7 @@ export function VerifiedQueriesPanel({ ontologyId, semanticModelId, canWrite, re
   const validationLine = (item: VerifiedQuery) => (
     <>
       <Typography variant="caption" color="text.secondary" component="p">
-        Last validated: {formatDate(item.lastValidatedAt)}
+        Last validated: {item.lastValidatedAt ? <RelativeTime value={item.lastValidatedAt} /> : 'Never'}
       </Typography>
       {item.lastValidationError && (
         <Typography variant="caption" color="error" component="p" sx={{ overflowWrap: 'anywhere' }}>

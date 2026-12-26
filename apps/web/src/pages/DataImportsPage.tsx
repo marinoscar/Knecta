@@ -42,6 +42,7 @@ import {
   statusLabel,
   useConfirm,
   type Column,
+  RelativeTime,
 } from '../ui';
 
 const STATUS_OPTIONS: DataImportStatus[] = [
@@ -138,7 +139,6 @@ export default function DataImportsPage() {
     }
   };
 
-  const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
   const formatRows = (imp: DataImport) => (imp.totalRowCount != null ? imp.totalRowCount.toLocaleString() : '-');
   const typeChip = (imp: DataImport) => <Chip label={imp.sourceFileType.toUpperCase()} size="small" variant="outlined" />;
 
@@ -182,7 +182,7 @@ export default function DataImportsPage() {
     { key: 'status', header: 'Status', render: (imp) => <JobStatusCompact {...importJobStatus(imp)} /> },
     { key: 'rows', header: 'Rows', align: 'right', render: formatRows },
     { key: 'size', header: 'Size', align: 'right', render: (imp) => formatBytes(imp.totalSizeBytes) },
-    { key: 'created', header: 'Created', hideBelow: 'lg', render: (imp) => formatDate(imp.createdAt) },
+    { key: 'created', header: 'Created', hideBelow: 'lg', render: (imp) => <RelativeTime value={imp.createdAt} /> },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
 
@@ -213,7 +213,7 @@ export default function DataImportsPage() {
         </Stack>
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {formatDate(imp.createdAt)}
+            <RelativeTime value={imp.createdAt} />
           </Typography>
           {rowActions(imp)}
         </Stack>

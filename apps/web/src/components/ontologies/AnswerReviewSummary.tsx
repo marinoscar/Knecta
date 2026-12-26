@@ -2,6 +2,7 @@ import { Box, Chip, Stack, Typography } from '@mui/material';
 import { FactCheckOutlined as CauseIcon, Inventory2Outlined as KeptIcon } from '@mui/icons-material';
 import type { AnswerReview } from '../../types';
 import { REVIEW_OUTCOMES, causeLabel } from './answerReviewModel';
+import { RelativeTime } from '../../ui';
 
 /** A saved review on its queue item: the cause, what was expected, kept traces, who and when. */
 export function AnswerReviewSummary({ review }: { review: AnswerReview }) {
@@ -25,7 +26,7 @@ export function AnswerReviewSummary({ review }: { review: AnswerReview }) {
         </Typography>
       ))}
       <Typography variant="caption" component="p" color="text.secondary" sx={{ mt: 0.25 }}>
-        Reviewed {new Date(review.updatedAt).toLocaleString()}
+        <RelativeTime value={review.updatedAt} prefix="Reviewed" />
         {by ? ` by ${by}` : ''}
       </Typography>
     </Box>
