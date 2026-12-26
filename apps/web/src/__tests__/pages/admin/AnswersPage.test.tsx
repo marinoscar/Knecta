@@ -32,6 +32,7 @@ import { exportOntologyDiagnostics } from '../../../services/diagnostics';
 import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswers } from '../../../services/answers';
 import { getDataAgentFeatures, getOntologies, getUsers } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
 const MARIA = 'a1b2c3d4-0000-0000-0000-000000000001';
@@ -595,5 +596,15 @@ describe('the Download menu', () => {
     await user.click(button('Download'));
     await user.click(screen.getByRole('menuitem', { name: /^CSV/ }));
     expect(await screen.findByText('Too many downloads. Try again in 30 seconds.')).toBeInTheDocument();
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when an answer was asked, and names the zone', async () => {
+    const cell = await cells(row({ createdAt: EVENING_BEFORE }));
+    expect(cell('Question')).toHaveTextContent('María López · Dec 19, 20:00');
+    expect(screen.getByRole('link', { name: 'Change time zone' })).toBeInTheDocument();
   });
 });

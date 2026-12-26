@@ -40,6 +40,7 @@ import { SettingsHub } from '../../../components/settings/SettingsHub';
 import { RequireSettingsCard } from '../../../components/settings/RequireSettingsCard';
 import { ADMIN_HUB_PATH, ADMIN_SECTIONS } from '../../../config/adminSections';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const runner: MockUser = {
   ...mockAdminUser,
@@ -595,5 +596,20 @@ describe('Benchmarks admin card', () => {
     );
     expect(screen.queryByText('benchmarks page')).toBeNull();
     expect(screen.getByTestId('where')).toHaveTextContent('/admin/settings');
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when a benchmark started', async () => {
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([suite('factory')]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([]);
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue(checksRun);
+    vi.mocked(getBenchmarks).mockResolvedValue(list([bench({ startedAt: EVENING_BEFORE })]));
+    visit();
+    const table = await screen.findByRole('table', { name: 'Answer benchmarks' });
+    expect(within(table).getByText('Dec 19, 20:00')).toBeInTheDocument();
+    expect(await screen.findByText('Dec 21, 2026')).toBeInTheDocument(); // the last check run
   });
 });

@@ -302,7 +302,7 @@ Format changes people will see: one style everywhere (`Dec 26, 2026, 09:14`), wh
 | Question usage routes and suggestions (`.../answers/usage/*`, `.../suggestions`) | `from`, `to` | Already instants; the default stays "the last 30 (or 90) times 24 hours". The web sends day boundaries of the display zone. No API change |
 | "Today", "Yesterday", "Previous 7 days" groups of chats | `ChatsPage`, `ChatSidebar` | Calendar days of the display zone |
 | "Finished today" of work in progress | `workInProgressText.finishedToday` | Since the start of today in the display zone |
-| AI usage From and To, "Today" against the cap, the export | `/api/ai-usage/*` (`from`, `to` as `YYYY-MM-DD`) | **UTC days, unchanged.** Labels say "UTC". The reset time also shows the local clock: "12:00 AM UTC (18:00 for you)" |
+| AI usage From and To, "Today" against the cap, the export | `/api/ai-usage/*` (`from`, `to` as `YYYY-MM-DD`) | **UTC days, unchanged.** Labels say "UTC". The reset time also shows the local clock: "12:00 AM UTC (18:00 for you)"; the bracket is left out when the zone's offset from UTC is 0 |
 | Benchmarks, Doctor history, lists with pages | No date filter | Nothing to do |
 | Change history "Last 90 days" | Epic #1146 | Uses `dayRangeInstants` |
 | CLI `--from`, `--to` | `app data-agent diagnostics`, `app ai-usage` | **Unchanged**: a plain day is midnight UTC (diagnostics) or a UTC day (AI usage), as documented; scripts depend on it |

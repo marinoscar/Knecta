@@ -32,6 +32,7 @@ vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 import { exportUsage, getUsageSummary, listUsageElements, listUsagePatterns } from '../../../services/answers';
 import { getDataAgentFeatures, getOntologies } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
 const switches = (usage: boolean | undefined, diagnostics = true) =>
@@ -348,4 +349,16 @@ it('gives every code its sentence, and an unknown one its own words', () => {
   expect(gapText('brand_new_code')).toBe('Brand new code');
   expect(roleText('group_by')).toBe('Used to group results');
   expect(suggestionReasonText('asked_often')).toBe('Asked often');
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when questions were last asked and elements last used', async () => {
+    vi.mocked(listUsagePatterns).mockResolvedValue(patterns([group({ lastAskedAt: EVENING_BEFORE })]));
+    vi.mocked(listUsageElements).mockResolvedValue(elements([{ ...USED[0], lastUsedAt: '2026-12-18T02:00:00Z' }]));
+    renderPage();
+    expect(await screen.findByText('Dec 19, 20:00')).toBeInTheDocument();
+    expect(await screen.findByText('Dec 17, 20:00')).toBeInTheDocument();
+  });
 });

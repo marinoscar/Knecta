@@ -17,6 +17,7 @@ vi.mock('../../../services/answers', () => ({
 }));
 
 import { dismissQuerySuggestion, listDismissedSuggestions, listQuerySuggestions, restoreQuerySuggestion } from '../../../services/answers';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const suggestion = (over: Partial<QuerySuggestion> = {}): QuerySuggestion => ({
   patternKey: 'k1', label: 'net_sales by category, per month',
@@ -213,5 +214,15 @@ describe('dismissing', () => {
     expect(screen.getByText('quota_rate by quarter')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: /^Review/ })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /^(Dismiss|Restore) the/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when a question was last asked', async () => {
+    suggest([suggestion({ lastAskedAt: EVENING_BEFORE })]);
+    setup();
+    expect(await row('net_sales by category, per month')).toHaveTextContent('last asked Dec 19, 20:00');
   });
 });
