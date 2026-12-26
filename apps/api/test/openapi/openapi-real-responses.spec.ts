@@ -365,6 +365,12 @@ describe('Real responses match the API reference', () => {
       ]);
     });
 
+    it('how much is stored', async () => {
+      const stats = { versions: 1284, semanticModels: 6, ontologies: 4, bytes: 48_234_496, pinnedVersions: 9 };
+      db.$queryRaw.mockResolvedValue([stats]);
+      expect((await matches('get', '/api/change-history/stats', 200)).data).toEqual(stats);
+    });
+
     it('of a business layer', async () => {
       const CLIENT = '123e4567-e89b-42d3-a456-426614174111';
       const state = (description: string): HistoryState => ({
