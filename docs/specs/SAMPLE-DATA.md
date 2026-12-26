@@ -113,7 +113,7 @@ ALTER ROLE "knecta" CREATEROLE;
 
 Do not create the database by hand: it would not be ours, and the install would be refused.
 
-The read-only login is `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, with `default_transaction_read_only = on`, `CONNECT` on the database and `SELECT` on the tables of schema `main` only. `CONNECT` and other database rights are revoked from `PUBLIC`.
+The read-only login is created `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, with `default_transaction_read_only = on`, `CONNECT` on the database and `SELECT` on the tables of schema `main` only. `CONNECT` and other database rights are revoked from `PUBLIC`. If it was given more rights since (`BYPASSRLS` included), a new install stops with `insufficient_privilege` and leaves it unchanged.
 
 ## Error codes
 
