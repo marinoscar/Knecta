@@ -76,7 +76,7 @@ export interface AnswersSummary {
   notRight: number;
   openReviews: number;
   cannotAnswer: number;
-  /** Helpful answers that are not verified yet. */
+  /** Helpful answers that are not verified yet and can be saved as a verified query (#1061). */
   toVerify: number;
 }
 
@@ -246,6 +246,10 @@ function executedSqlOf(meta: Meta): string | null {
  * (ANS.16, #1062). It comes first, as the save is refused whatever the answer
  * holds. A disabled one, or an answer that only used a verified query, does not count.
  * `savableSqlOf` has no form of it: the chat does not know what was saved.
+ *
+ * `IS_SAVABLE_SQL` (`answers.sql.ts`) is this rule in SQL, for "To verify" and
+ * the `savable` filter (#1061): change the two together. It has no `alreadyVerified`:
+ * "To verify" leaves out a verified answer by its own condition.
  */
 export function canSaveVerified(message: { status: string; metadata: unknown }, alreadyVerified = false): CanSaveVerified {
   const no = (reason: CannotSaveReason): CanSaveVerified => ({ allowed: false, reason, sql: null });

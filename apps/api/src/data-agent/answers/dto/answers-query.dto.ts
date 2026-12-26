@@ -15,11 +15,12 @@ export const ANSWERS_EXPORT_FORMATS = ['xlsx', 'csv'] as const;
 export type AnswersExportFormat = (typeof ANSWERS_EXPORT_FORMATS)[number];
 
 export const ANSWERS_VERIFIED = ['yes', 'no'] as const;
+export const ANSWERS_SAVABLE = ['yes', 'no'] as const;
 
 /** A model or deployment name. No spaces: the filters are audited, so no free text gets in here. */
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 
-/** The filters of the Answers list (ANS.2, #973): those of the diagnostics list, plus `verified` and `model`. */
+/** The filters of the Answers list (ANS.2, #973): those of the diagnostics list, plus `verified`, `savable` and `model`. */
 export const answersFilterFields = {
   ...diagnosticsFilterFields,
   /**
@@ -27,6 +28,11 @@ export const answersFilterFields = {
    * `no`: an answer of outcome `answer` that is not verified (#1063).
    */
   verified: optional(z.enum(ANSWERS_VERIFIED)),
+  /**
+   * `yes`: the answer can be saved as a verified query (`IS_SAVABLE_SQL`, the rule of `canSaveVerified`).
+   * `no`: an answer of outcome `answer` that cannot (#1061).
+   */
+  savable: optional(z.enum(ANSWERS_SAVABLE)),
   /** The `model` of the answer, exactly. */
   model: optional(z.string().regex(MODEL_NAME, 'Expected a model name')),
 };
