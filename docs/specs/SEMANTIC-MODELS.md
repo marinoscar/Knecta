@@ -138,7 +138,7 @@ START → profile_tables → describe_datasets → discover_relationships → ge
 1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
 2. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
 3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
-4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8)
+4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8). The call asks for structured output with every provider that has it; plain text is only the fallback when the structured call fails. A field of the answer that is null or missing reads as its default: an empty list, or no model `ai_context` (the default one is used)
 5. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
 6. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
 7. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)

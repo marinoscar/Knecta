@@ -15,15 +15,16 @@ This document describes the testing strategy, frameworks, and conventions used i
 9. [Official Ossie Validator](#official-ossie-validator)
 10. [Benchmarks](#benchmarks)
 11. [Data Agent Field Test](#data-agent-field-test-861)
-12. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
-13. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
-14. [Business Ontology Tests](#business-ontology-tests-epic-202)
-15. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
-16. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-17. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
-18. [Long-running Work](#long-running-work)
-19. [Test Configuration](#test-configuration)
-20. [Best Practices](#best-practices)
+12. [Structured-Output Schema Tests](#structured-output-schema-tests-946)
+13. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+14. [Ontology Deletion Tests](#ontology-deletion-tests-epic-744)
+15. [Business Ontology Tests](#business-ontology-tests-epic-202)
+16. [Ontology Build Scale Check](#ontology-build-scale-check-epic-690)
+17. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+18. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+19. [Long-running Work](#long-running-work)
+20. [Test Configuration](#test-configuration)
+21. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1001,6 +1002,10 @@ node scripts/field-test.mjs --cleanup --out field-test-results/first          # 
 `--file` takes another set, in YAML or JSON. The options, the requests, the summary and the table are tested against a fake server in `scripts/lib/field-test.test.mjs` (`npm run test:scripts`); `apps/api/test/field-tests/field-test-set.spec.ts` checks the question file.
 
 **A run changes the account that runs it.** Replies to clarification questions can be saved as Data Agent preferences of that account. `--cleanup` deletes the chats of the run only. A later run with the same account applies those preferences instead of asking, so group D is not comparable until they are removed (a chat's menu, "Preferences", or `DELETE /api/data-agent/preferences/:id`). Before a run used as a baseline, use a dedicated account or remove those preferences ([third run](research/data-agent-field-test-2026-12.md#13-third-run-2026-12-25-after-960-961-and-962)).
+
+## Structured-Output Schema Tests (#946)
+
+`apps/api/test/architecture/structured-output-schemas.spec.ts` (offline) turns every schema given to `withStructuredOutput`, directly or through `invokeStructured` or `tracedStructuredCall`, into the OpenAI response format with the client's own conversion, and fails on an error or on a `not` or `default` keyword in the result. It also scans `apps/api/src` and fails for a schema at such a call that is not in its list. Add a new schema to the list; the rule for writing one is in [LLM-PROVIDERS.md](specs/LLM-PROVIDERS.md#openai-capability-table-model-families).
 
 ## Password Sign-In Tests (epic #381)
 
