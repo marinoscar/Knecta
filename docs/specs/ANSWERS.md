@@ -1,8 +1,8 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)), the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)) and the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)). The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** Built. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)), the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)) the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)) and the end-to-end check with product screenshots (ANS.10, [#981](https://github.com/marinoscar/knecta/issues/981)), with two fixes it led to or ran beside: the Review tab links a saved query to its answer ([#1017](https://github.com/marinoscar/knecta/issues/1017)) and Insights over "All time" ([#1027](https://github.com/marinoscar/knecta/issues/1027)). The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
-The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)), except those of Insights, which are screenshots of the product with sample data.
+The images are screenshots of the product with sample data: invented people, questions and figures. The [design mocks](../ux/mocks/answers/README.md) the feature was built from are kept apart.
 
 ## What it is for
 
@@ -10,7 +10,7 @@ The images are design mocks with invented people, questions and figures ([about 
 - A **verified query** is what improves answers. It is a question and its SQL that a person approved. The agent then gets it as an example for similar questions.
 - **Answers** is where a person reads what was asked, judges the answer, verifies the good ones and measures quality, speed and token use.
 
-It is the Administration → Diagnostics page, renamed and extended. The downloadable technical file keeps the name "diagnostics". The feature adds no model call and changes no prompt.
+It replaced the Administration → Diagnostics page, renamed and extended. The downloadable technical file keeps the name "diagnostics". The feature adds no model call and changes no prompt.
 
 ## Who can do what
 
@@ -27,30 +27,30 @@ It is the Administration → Diagnostics page, renamed and extended. The downloa
 
 ## The screens
 
-Where a mock and an issue differ, the issue wins: the mocks leave out the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice.
+What was built differs from the mocks in that it also has the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice: the issues asked for them and the mocks left them out.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. Today the **Answers** and **Insights** tabs exist.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. The Settings tab needs `system_settings:read` besides.
 
 ### Answers list
 
-![Answers list with tiles, filters and, for each answer, the question, outcome, rating, verified state, model, tokens and duration](../ux/mocks/answers/01-answers-list-dark.png)
+![Answers list with tiles, filters and, for each answer, the question, outcome, rating, verified state, model, tokens and duration (sample data)](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
 - **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `rating=up` and `verified=no`.
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
 - **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
 - **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. The To verify tile clears the other list filters and sets its two; pressed again it clears them.
 - **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them.
-- **Open** is hidden until the page of one answer is built (ANS.6).
+- **Open** on each row opens that answer ([One answer](#one-answer)).
 - When the history cuts the period, "History starts on {date}" is shown.
 - A question wraps to at most three lines on desktop.
 
 Below `md` (900 px), so also on a phone, the list is cards.
 
-<img src="../ux/mocks/answers/07-answers-list-phone-dark.png" alt="Answers list on a phone, as cards" width="300">
+<img src="../ux/screenshots/web-admin-answers-phone-dark.png" alt="Answers list on a phone, as cards (sample data)" width="300">
 
 ### One answer
 
-![One answer with its result, query, conversation, feedback, run facts and the Save as verified query card](../ux/mocks/answers/03-answer-dark.png)
+![One answer with its result, query, conversation, feedback, run facts and the Save as verified query card (sample data)](../ux/screenshots/web-admin-answer-desktop-dark.png)
 
 One page at two addresses:
 
@@ -84,7 +84,7 @@ From `md` it has two columns; below, one.
 |---|---|---|
 | 403 | You cannot open this answer | You can open an answer of this ontology once someone gave feedback on it or reviewed it. |
 | 404 | This answer is not available | It may have been deleted, or it is still being written. |
-| 404 `ANSWER_OUTSIDE_HISTORY` (returned by the API once the history window, [#975](https://github.com/marinoscar/knecta/issues/975), is built) | This answer is older than the history | Answers are shown for a limited time. This one was given before that. |
+| 404 `ANSWER_OUTSIDE_HISTORY` (see [History window](#history-window)) | This answer is older than the history | Answers are shown for a limited time. This one was given before that. |
 
 Any other failure shows an error with a retry.
 
@@ -112,7 +112,7 @@ This page shows them in the card and in its dialog. The dialog recomputes them a
 
 After saving, the card shows the "Verified" state:
 
-![The same answer after it was saved as a verified query](../ux/mocks/answers/04-answer-saved-dark.png)
+![The same answer after it was saved as a verified query (sample data)](../ux/screenshots/web-admin-answer-saved-desktop-dark.png)
 
 ### Insights
 
@@ -153,7 +153,7 @@ States: a skeleton while loading; an error with retry; "No answers in this perio
 
 ### Settings
 
-![Settings with the two switches, the history length and the download of the whole history](../ux/mocks/answers/06-settings-dark.png)
+![Settings with the two switches, the history length and the download of the whole history (sample data)](../ux/screenshots/web-admin-answers-settings-desktop-dark.png)
 
 The tab is shown with `system_settings:read`. Without `system_settings:write` it says it is read-only, its controls are disabled and there is no Save button. It reads and writes the system settings, not the Answers routes, so it works while Answers is off.
 
@@ -278,8 +278,6 @@ One row per answer, newest first. Columns, in order:
 - One count of 10 downloads per user per minute for both routes and the diagnostics export of an ontology.
 - No request budget: no warehouse or model is reached.
 
-**Known limits:** building the largest Excel file blocks the API process for about 1 second; 10,000 answers in one single chat are slow to build (about 25 seconds).
-
 ## How Insights counts
 
 - `rated`, `helpful` and `notRight` count **answers**. If an answer has any "down" rating, it counts as not right.
@@ -292,8 +290,7 @@ One row per answer, newest first. Columns, in order:
 | Ratings per week | ISO weeks, Monday, UTC. A week with no rating shows zeros |
 | Why answers were not right | By the five reason codes, most first |
 | Quality by dataset | By the datasets in the answer's evidence. An answer counts under **each** dataset it read, so rows can add up to more than the total. The lowest helpful rate with at least 5 rated answers is marked "Weakest" |
-| Verified queries per dataset | The API counts the ontology's active verified queries whose SQL reads the dataset (the SQL is only read in code, and sent nowhere). A query counts under each dataset it reads. Null when it cannot be told (the semantic model could not be read, or no longer has the dataset), never 0 |
-| Verified queries per dataset | Active verified queries whose stored SQL, tokenised on the server and sent nowhere, reads the dataset. Empty when the semantic model lacks the dataset or cannot be read. The total of verified queries ignores the period |
+| Verified queries per dataset | The API counts the ontology's active verified queries whose SQL reads the dataset (the SQL is only read in code, and sent nowhere). A query counts under each dataset it reads. Null when it cannot be told (the semantic model could not be read, or no longer has the dataset), never 0. The total of verified queries ignores the period |
 | By AI model | By provider and default model. Answers without a recorded model form one row |
 | What could not be answered | By missing concept name where recorded, else by reason code. People are distinct chat owners |
 
@@ -320,6 +317,14 @@ One row per answer, newest first. Columns, in order:
 - Only a signed-in user with `ontologies:write` creates a verified query.
 - Benchmark chats are never listed, counted or exported.
 - No prompt, routing, grounding or query changes, and no model call is added, so no answer benchmark is needed. Each pull request says so.
+
+## Known limits
+
+- **The review queue has no history window.** The Review tab can list an old rated answer that then opens as "This answer is older than the history".
+- **A query of a Deep research answer cannot be saved** from the answer page.
+- **Downloads hold at most 10,000 answers**, the newest ones; the diagnostics files of the list hold at most 500.
+- **Insights counts at most 50,000 answers** of the period, the newest ones, and says when it was cut.
+- **Large downloads are slow:** building the largest Excel file blocks the API process for about 1 second, and 10,000 answers in one single chat take about 25 seconds to build.
 
 ## Decisions and reasons
 
