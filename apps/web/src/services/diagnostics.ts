@@ -96,8 +96,9 @@ export function filterParams(filters: DiagnosticsFilters): URLSearchParams {
   const params = new URLSearchParams();
   // The API takes instants with a time zone: `from` included, `to` excluded.
   // A day picked in the browser is the whole local day, so `to` is the start of the next one.
+  // A `from` that already is an instant (the start of the Answers history) is sent as it is.
   if (filters.from) {
-    const from = new Date(`${filters.from}T00:00:00`);
+    const from = new Date(filters.from.includes('T') ? filters.from : `${filters.from}T00:00:00`);
     if (!Number.isNaN(from.getTime())) params.set('from', from.toISOString());
   }
   if (filters.to) {

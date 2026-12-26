@@ -28,6 +28,9 @@ export const LIST_FILTER_KEYS = ['outcome', 'rating', 'verified', 'mode', 'userI
 export type ListFilterKey = (typeof LIST_FILTER_KEYS)[number];
 export type ListFilters = Pick<AnswersFilters, ListFilterKey>;
 
+/** The filters that list exactly the answers "To verify" counts. */
+export const TO_VERIFY = { outcome: 'answer', rating: 'up', verified: 'no' } as const satisfies ListFilters;
+
 const isOneOf = <T extends string>(value: string | null, allowed: readonly T[]): value is T =>
   value !== null && (allowed as readonly string[]).includes(value);
 

@@ -2838,6 +2838,7 @@ const answerDetail = (messageId) => {
   const saved = messageId.endsWith('-saved');
   const row = ANSWER_ROWS[0];
   return {
+    fullAccess: true,
     summary: { ...row, messageId, llmCalls: 4, verified: saved ? 'saved' : null, verifiedQueryId: saved ? 'vq-1' : null },
     question: row.question,
     message: {
@@ -3849,7 +3850,7 @@ const SHOTS = [
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   // ANS.5 (#976): Administration > Answers: the list, "To verify", no ontology chosen, and the Download menu.
   { name: 'admin-answers', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
-  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
   { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
   // ANS.8 (#979): the Insights tab.

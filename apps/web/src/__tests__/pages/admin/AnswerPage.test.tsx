@@ -47,6 +47,7 @@ const contributor: MockUser = { ...mockAdminUser, id: 'me', roles: [{ name: 'con
 
 type Over = Partial<Omit<AnswerDetail, 'summary' | 'message'>> & { summary?: Partial<AnswerDetail['summary']>; message?: Partial<DataChatMessage> };
 const detail = ({ summary, message, ...over }: Over = {}): AnswerDetail => ({
+  fullAccess: true,
   summary: {
     messageId: 'm1', chatId: 'c1', userId: 'u-maria', userName: 'María López', createdAt: '2026-12-24T15:16:00Z', question: QUESTION, followUp: false,
     mode: 'standard', outcome: 'answer', status: 'complete', tier: 'simple', durationMs: 6200, llmCalls: 4, tokens: { prompt: 12900, completion: 1300, total: 14200 },
@@ -196,7 +197,7 @@ describe('the way back and the conversation', () => {
   });
 
   it('gives a contributor the same page from the Review tab, with no link into Administration', async () => {
-    open(detail(), { user: contributor, route: '/ontologies/o1/answers/m1' });
+    open(detail({ fullAccess: false }), { user: contributor, route: '/ontologies/o1/answers/m1' });
     expect(await screen.findByRole('link', { name: /Review/ })).toHaveAttribute('href', '/ontologies/o1?section=review');
     expect(await screen.findByRole('button', SAVE)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Show the same for October/ })).toHaveAttribute('href', '/ontologies/o1/answers/m2');
@@ -205,8 +206,16 @@ describe('the way back and the conversation', () => {
     expect(await card('Conversation')).toHaveTextContent('Only answers with feedback or a review are listed.');
   });
 
+  it('does not take part of a conversation for the whole one when an administrator reads it with Answers off', async () => {
+    open(detail({ fullAccess: false }), { user: admin, route: '/ontologies/o1/answers/m1' });
+    const conversation = await card('Conversation');
+    expect(conversation).toHaveTextContent('Only answers with feedback or a review are listed.');
+    expect(conversation).not.toHaveTextContent('1 · ');
+    expect(screen.queryByRole('button', { name: 'Download diagnostics' })).not.toBeInTheDocument();
+  });
+
   it('asks nothing of the API without ontologies:write', async () => {
-    open(detail(), { user: { ...contributor, permissions: ['ontologies:read'] }, route: '/ontologies/o1/answers/m1' });
+    open(detail({ fullAccess: false }), { user: { ...contributor, permissions: ['ontologies:read'] }, route: '/ontologies/o1/answers/m1' });
     expect(screen.getByText('You need permission to manage this ontology.')).toBeInTheDocument();
     expect(getOntologyAnswer).not.toHaveBeenCalled();
   });

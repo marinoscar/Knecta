@@ -100,6 +100,8 @@ export interface AnswerVerifiedQuery {
 
 /** One answer, opened. */
 export interface AnswerDetail {
+  /** Read with administrator access (`data_agent:diagnostics` with Answers on): the conversation is whole. */
+  fullAccess: boolean;
   summary: AnswerSummary;
   question: string | null;
   /** As the chat reads it; `metadata` can be null. */
@@ -107,7 +109,7 @@ export interface AnswerDetail {
   /** Newest first. */
   feedback: AnswerFeedbackEntry[];
   review: AnswerReview | null;
-  /** The answers of the chat; for a viewer without `data_agent:diagnostics` only those with feedback or a review. */
+  /** The answers of the chat; without `fullAccess` only those with feedback or a review. */
   conversation: AnswerConversationItem[];
   verifiedQuery: AnswerVerifiedQuery | null;
   canSaveVerified: CanSaveVerified;

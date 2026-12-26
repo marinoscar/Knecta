@@ -64,6 +64,11 @@ describe('paths, query strings and fallback names', () => {
 describe('the date range', () => {
   beforeEach(() => vi.stubEnv('TZ', 'America/Costa_Rica'));
 
+  it('sends a start that already is an instant as it is', async () => {
+    await exportOntologyDiagnostics('o1', { from: '2026-09-26T12:34:56.000Z' }, 'jsonl', 'shareable');
+    expect(paramsOf().get('from')).toBe('2026-09-26T12:34:56.000Z');
+  });
+
   it('runs from the local start of the first day to the start of the day after the last', async () => {
     await exportOntologyDiagnostics('o1', { from: '2026-12-01', to: '2026-12-01' }, 'md', 'full');
     expect(paramsOf().get('from')).toBe('2026-12-01T06:00:00.000Z');
