@@ -1,6 +1,6 @@
 # Data Agent assessment on two ontologies, December 2026
 
-This report assesses Knecta's Data Agent on two ontologies, the Adventure Works sample and an oil and gas ontology, on 2026-12-26 (issue #1131). It says what improving a semantic model changed and what it did not change. It is a record, not a specification. The question groups of the oil and gas set and its earlier runs are in [the field test record](data-agent-field-test-2026-12.md).
+This report assesses Knecta's Data Agent on two ontologies, the Adventure Works sample and an oil and gas ontology, on 2026-12-26 (issue #1131). It says what improving a semantic model changed and what it did not change. It is a record, not a specification. It also records a later re-run of one Deep research question (section 5), what better semantics changed (section 6) and a comparison of two models (section 7). The question groups of the oil and gas set and its earlier runs are in [the field test record](data-agent-field-test-2026-12.md).
 
 All verdicts below were graded by the coding agent session; no person has confirmed the verdicts. No model judged an answer. No paid answer benchmark was run, so none of the figures is a benchmark result.
 
@@ -9,8 +9,9 @@ All verdicts below were graded by the coding agent session; no person has confir
 - **Adventure Works**, a small curated model with 10 verified queries, passed 73 of 73 graded answers after one small wording edit. The only failure in three runs was that wording gap (72 of 73).
 - **Oil and gas**, a generated model that nobody has reviewed, answered Standard questions the same before and after the edits: 29 pass, 1 partial, 1 fail of 31.
 - **The edits moved how answers are reached, not the Standard pass count.** Twice as many answers use a defined metric, two ambiguity questions no longer need a round trip, and the risk of reading the wrong dataset on "downtime" is gone.
-- **Deep research on oil and gas is 3 of 5.** It was 2 pass and 1 partial just before the edits, and 4 pass in the third run of the field test (2026-12-25, older code).
-- **What is left is mostly outside the model text:** two slow relations in the warehouse, one Deep research question that stopped passing, unreviewed elements, and unknown units and currency.
+- **Deep research on oil and gas is 3 of 5 on commit `bccb79b`.** It was 2 pass and 1 partial just before the edits, and 4 pass in the third run of the field test (2026-12-25, older code).
+- **F1 moved from fail to pass later.** F1 was the one Deep research failure that was not about speed. It passes on commit `701831d` after two fixes (#1139, #1140), a model description edit and a refresh of concept descriptions (section 5). Only F1 was re-run on that commit; F2 to F5 were not.
+- **What is left is mostly outside the model text:** two slow relations in the warehouse, unreviewed elements, and unknown units and currency.
 
 | Ontology | Set | Before the model edits | After the model edits |
 |---|---|---|---|
@@ -19,7 +20,7 @@ All verdicts below were graded by the coding agent session; no person has confir
 | Oil and gas | Standard, groups A to E (of 31) | 29 pass, 1 partial, 1 fail | 29 pass, 1 partial, 1 fail |
 | Oil and gas | Deep research, group F (of 5) | 2 pass, 1 partial, 2 fail | 3 pass, 2 fail |
 
-"Before" and "after" are on the same code, commit `bccb79b`. An earlier Adventure Works run on the previous deployment, with the unedited model, also passed 73 of 73 (section 3). The two ontologies have different question sets and different grading methods, so their figures are not comparable with each other.
+"Before" and "after" are on the same code, commit `bccb79b`. The later F1 result on commit `701831d` is not in this table. An earlier Adventure Works run on the previous deployment, with the unedited model, also passed 73 of 73 (section 3). The two ontologies have different question sets and different grading methods, so their figures are not comparable with each other.
 
 ## 2. What was run and how it was graded
 
@@ -199,33 +200,137 @@ The number of stated assumptions did not fall, because the agent now states the 
 
 The slowness is in reading the actual cost lines and AFE budget lines datasets in the warehouse (they behave like views computed at query time), not in the question or the model.
 
-**F1: underperforming wells against peers.** F1 passed in the third run and fails in the baseline and after. Both failing reports say that the peer comparison data has no oil production benchmark on the same basis, and answer nothing. The edits did not touch the peer comparison datasets. The change is between code versions or between runs of one model, not through the semantic model. There is one run of each, so which of the two is not known.
+**F1: underperforming wells against peers.** F1 passed in the third run and fails in the baseline and after. Both failing reports say that the peer comparison data has no oil production benchmark on the same basis, and answer nothing. The edits did not touch the peer comparison datasets. The change is between code versions or between runs of one model, not through the semantic model. There is one run of each, so which of the two is not known. The cause was traced later, and F1 passes after fixes: see [section 5](#5-f1-after-the-fixes).
 
 **C5: field estimate against invoiced amount by job phase.** Partial in all runs. The invoiced amounts cannot be attributed to a phase from the data, and the agent says so.
 
 **Units and currency.** The caveats remain.
 
-## 5. What this says about Knecta
+## 5. F1 after the fixes
+
+F1 asks Deep research for wells that underperform their peers, and whether downtime or water cut explains more of it.
+
+### The cause
+
+- **The data has no oil-only peer production benchmark.** The peer comparison dataset does not hold one.
+- **The earlier pass rested on a benchmark the model built itself.** The third run compared wells of the same subplay and landing zone, not a stored benchmark.
+- **Deep research then gave up too broadly.** When the first sub-question found no matching measure, the whole question was refused.
+- **Business concept descriptions did not follow a model edit.** A description changed in the semantic model stayed old on the seeded concept.
+
+### What was changed
+
+- **Model edit** (version 66 to 67): the peer comparison dataset's description now lists the benchmarked measures and says that there is no oil-only production benchmark. Instructions say to use production per 1,000 ft in gas equivalent for "underperforms its peers on production", and to say that it combines oil and gas. Two synonyms were added.
+- **#1140** (PR #1143): Deep research keeps going when the first sub-question finds no matching measure. It records the nearest measure, and may restate independent sub-questions or substitute. A substitution is always stated first.
+- **#1139** (PR #1144): the seed mode `refresh_descriptions` gives unedited seeded concepts the current model description.
+- **Refresh on the oil and gas ontology.** A dry run without `includeUnrecorded` refreshed 0 concepts (4 skipped with no seed record, 510 unchanged). With `includeUnrecorded` it refreshed 4 and left 510 unchanged; the layer version went from 1 to 2. All 514 concepts were seeded before the change, so only `includeUnrecorded` reaches them.
+
+### Five runs
+
+Seconds and tokens are those after the clarification. "-" means that none is recorded.
+
+| Run | Commit and state | Outcome | Sub-questions | Queries | s | Tokens | Grade |
+|---|---|---|---|---|---|---|---|
+| Third field run (2026-12-25) | `b5fab8d`, before model edits | report on its own oil benchmark | 4 | 14 | - | - | pass at the time; rested on an invented benchmark |
+| Baseline | `bccb79b`, model v7 | refused, `no_matching_data` | 1 | 2 | 52 | - | fail |
+| After model edits | `bccb79b`, model v66 | refused, `no_matching_data` | 1 | 1 | 37 | - | fail |
+| After fixes, before refresh | `701831d`, model v67, old concept description | report with no list of underperforming wells | 2 (1 answered) | 6 | 99 | about 393,000 | partial |
+| After description refresh | `701831d`, model v67, concept refreshed | full report, nothing unanswered | 5 (5 answered) | 12 | 278 (cap 300) | about 747,000 | pass |
+
+- **Before the refresh**, the report recorded the nearest measure and restated the second sub-question so that it ran without the first. Reflection declined to substitute the gas-equivalent benchmark. The clarification offered first "Oil-production peer shortfall", a reading that the data cannot answer.
+- **After the refresh**, the only clarification was how to compute water cut (daily produced volumes or well-test rates).
+
+### What the final report says
+
+- Water cut is more strongly associated with below-peer production than recorded downtime-event hours. For wells below the peer mean, over the first six months, the correlation of the deficit is 0.335 with water cut and -0.018 with downtime hours. Aligned to the benchmark window, it is 0.348 and 0.094.
+- Under Assumptions, it states that the benchmark is gas-equivalent production per lateral length, "not oil-only production", and that correlations are associations, not causes.
+- It names example wells with shortfalls above 70%.
+
+### Caveats of that run
+
+- It used 35 of 40 model calls and 278 of 300 seconds.
+- 9 rejected final statements were retried.
+- Only the first 100 of 587 peer rows reached the writer, and each finding names 10 rows.
+- The figures were not checked independently against the warehouse.
+- It is one run, and the outcome of this question has varied between runs.
+- The partial run's report showed warehouse table and column names in reader-facing text, and repeated one sentence under "What we could not answer" in other words.
+
+### The lesson
+
+The code fix alone turned a refusal into a partial report. The pass needed the semantics to reach the stage that asks the clarifying question. A model edit does not reach the business concepts until a person runs the refresh.
+
+F1 moved from fail to pass. F2 to F5 were not re-run on `701831d`. F2 remains a fail on its last run (slow cost relations against the 300-second cap).
+
+## 6. What better semantics changed
+
+| Edit | Measured effect |
+|---|---|
+| Adventure Works B3: synonyms "sales region" and "region" on the territory name, and a description on the group field (model v19 to v21; the same change in the example kit, #1124, PR #1125) | graded answers 72 to 73 of 73 |
+| Oil and gas: 20 text edits and 13 metrics (model v7 to v66) | answers using a metric definition word for word 9 to 17 of 24; D1 and D4 need no clarification; Deep research F3 partial to pass; Standard unchanged (29 pass, 1 partial, 1 fail of 31) |
+| Oil and gas: peer comparison description (v67) and concept refresh, with the #1140 fix | Deep research F1 fail to pass; the unanswerable reading left the clarification |
+
+The edits that paid off were:
+
+1. Synonyms for the words people use.
+2. Saying what a dataset does **not** have.
+3. Metrics for measures asked often.
+4. Instructions that pick a default between two look-alike measures (NPT against downtime).
+
+Semantics did not fix:
+
+- **Slow warehouse relations** (C3, F2): totalling the cost lines per AFE takes 33.6 s and the budget lines 22.6 s, against a 30-second statement timeout and a 300-second research cap.
+- **Units and currency**, which are not in the data.
+
+## 7. Two models on the same questions
+
+Adventure Works, Standard mode, commit `bf1933c`, 2026-12-26. 58 questions were graded against reference queries in code. Each was answered once by `gpt-6-sol` and once by `gpt-6.1-terra`, in chats that named the provider so that Agent configuration applied.
+
+| Measure | `gpt-6-sol` | `gpt-6.1-terra` |
+|---|---|---|
+| Correct | 58 of 58 | 56 of 58 |
+| Wrong numbers | 0 | 0 |
+| Failed with no answer | 0 | 2 (blank output in the first step, after four attempts) |
+| Median seconds | 6.6 | 14.7 |
+| Slowest tenth | 14 s and up | 34 s and up |
+| Tokens per answer | about 24,000 | about 24,000 |
+| Answers with a blank-output retry | 9 | 22 |
+
+- **When it answered, the second model gave correct results for the same tokens.**
+- **`gpt-6.1-terra` is cheaper per token but was about twice as slow here**, and needed more blank-output retries. In Knecta's price table it costs about half as much (input 1 against 2 per million tokens, output 5 against 10).
+- **Question usage:** after the #1094 fix, 29 of the 57 questions that both models have a usage record for (a wider set than the 58 graded here, and counted on the rebuilt records) fell in the same group. The two models often write different SQL for the same result. All 20 pairs with a complete metric pattern were in the same group.
+- **One finding came from this comparison:** #1093, a chat that names no provider ignored the Agent configuration. It is fixed (PR #1098) and verified on the deployment (2 calls on `gpt-6.1-terra` after the fix).
+- **The deployment now runs every Data Agent and semantic model phase on `gpt-6-sol`.**
+
+Limits: one run of each model on one day; not a benchmark. Only Standard mode on Adventure Works was compared. Deep research and oil and gas were never run on `gpt-6.1-terra`.
+
+## 8. What this says about Knecta
 
 - **A curated model answered every graded question.** The small Adventure Works model with verified queries reached 73 of 73, and its one failure was a wording gap that two edits closed.
 - **A generated, unreviewed model already answered most Standard questions.** Oil and gas passed 29 of 31 before these edits.
 - **Semantics can fix wording and defaults.** It can stop two datasets from answering to the same words, correct instructions drawn from a sample, state the default reading so that no round trip is needed, and give a measure a name that the SQL then uses word for word.
-- **Semantics cannot fix a slow relation** (C3, F2), and it did not address the variation in Deep research (F1).
+- **Semantics cannot fix a slow relation** (C3, F2).
+- **Some failures need both code and semantics.** F1 passed only after Deep research stopped giving up (#1140) and the corrected description reached the concepts (#1139 and a refresh).
+- **A cheaper model is not automatically a faster one.** On these questions the second model answered correctly when it answered, more slowly and with two failures (section 7).
 - **These are reading-based and reference-based checks by one session on one account.** They show the direction of change, not a measured accuracy of the product.
 
-## 6. Open items
+## 9. Open items
+
+The earlier item to re-run F1 and trace why it stopped passing is done: the cause is traced and F1 passes on `701831d` (section 5).
 
 | Item | Who must act |
 |---|---|
 | Give the units and currency of the oil and gas fields | owner input |
 | Review the 514 unreviewed elements of the oil and gas model | a person who knows the data |
 | Slow actual cost and budget relations: materialise them in the warehouse, or raise the limits | owner decision, then whoever runs the warehouse |
-| Re-run F1 and trace why it stopped passing | a coding agent session |
+| Re-run F2 to F5 on `701831d` | a coding agent session |
+| The F1 pass ran close to its limits (278 of 300 s, 35 of 40 model calls), so it may not repeat | a coding agent session, by repeating the run |
+| That F1 report cost about 747,000 tokens | owner decision on whether this is acceptable |
+| A research report showed warehouse table and column names in reader-facing text | a coding agent session |
+| Run the concept description refresh after model edits (with `includeUnrecorded` for concepts seeded before #1139) | a person, after each such edit |
 | Confirm the grading of both sets | a person |
 | Test other accounts and roles, and MCP | a later test run |
 | Run the paid answer benchmark | the owner, by providing for it |
 
-## 7. Appendix: oil and gas, per question
+## 10. Appendix: oil and gas, per question
 
 Turns is the number of turns, including a reply to a clarification or a follow-up. s is seconds. Tokens is the tokens used. Metric is the `metricConformance` "verbatim" count of the question; "-" means that none is recorded.
 
@@ -267,3 +372,5 @@ Turns is the number of turns, including a reply to a clarification or a follow-u
 | F3 | partial | pass | 1, 165, 388409, - | 2, 114, 165582, - |
 | F4 | pass | pass | 2, 69, 76877, - | 1, 77, 137888, - |
 | F5 | pass | pass | 1, 162, 418554, - | 1, 90, 449992, - |
+
+F1 later passed on commit `701831d`, after the fixes and the refresh: 5 sub-questions, 12 queries, 278 s and about 747,000 tokens after the clarification ([section 5](#5-f1-after-the-fixes)). These are not comparable with the turns, s and tokens of the columns above, which count the whole question on `bccb79b`.
