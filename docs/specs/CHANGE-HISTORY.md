@@ -730,7 +730,7 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 **Built** (#1175, `RestoredNotice`):
 
 - The notice is on the page where the restore was made, which reads its history again. It is gone when the page is left.
-- "Undo" is a restore from the version before, through the same preview. It is not offered when the element was not in the model before, or was rejected: the API answers `RESTORE_ELEMENT_ABSENT` for such a version. The notice says to reject the element (a concept: to delete it).
+- "Undo" is a restore from the version before, through the same preview. It is not offered when the element was not in the model before, or was rejected: the API answers `RESTORE_ELEMENT_ABSENT` for such a version. The notice says to reject the element. The web app has no action that deletes a concept or its mapping, so there it says to restore the whole business ontology to the version before; a relationship is removed in the YAML of its concept.
 - "Validate now" calls the existing validate route for each listed query, one after the other. A query that does not run is disabled by the API and shown so. One whose connection cannot be told stays "Not validated", with a link to Verified queries.
 - "Rebuild ontology" and "Validate now" need `ontologies:write`.
 
@@ -796,7 +796,7 @@ app history list --model <id>                # or --ontology <id>; --limit 25, -
 app history show <version> --model <id>      # changed and affected elements; --json
 ```
 
-Times are printed in UTC and marked so. Restore and pin from the command line are out of scope.
+Times are printed in the time zone of the profile with the zone named, or in UTC with `--utc`; `--json` has them as the API gives them ([`TIME-ZONES.md`](TIME-ZONES.md), "Command line"). Restore and pin from the command line are out of scope.
 
 ## Observability
 
