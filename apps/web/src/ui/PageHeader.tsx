@@ -1,7 +1,7 @@
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { Box, Button, IconButton, Link, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
-import { useId, useState, type ElementType, type ReactNode } from 'react';
+import { Fragment, useId, useState, type ElementType, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
 import { useBreakpoint } from './useBreakpoint';
@@ -28,6 +28,19 @@ export interface PageAction {
    * list disables the action.
    */
   menu?: PageActionChoice[];
+  /**
+   * The action opens this menu instead, for choices a flat list cannot hold.
+   * It opens at the button, and on a phone at "More".
+   */
+  renderMenu?: (menu: PageActionMenu) => ReactNode;
+}
+
+/** What `renderMenu` passes to the menu it renders. */
+export interface PageActionMenu {
+  id: string;
+  anchorEl: HTMLElement | null;
+  open: boolean;
+  onClose: () => void;
 }
 
 /** One choice of an action's menu. */
@@ -72,6 +85,8 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
   const { isPhone } = useBreakpoint();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const menuId = useId();
+  /** On a phone, the action whose own menu is open at "More". */
+  const [phoneMenu, setPhoneMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
   const secondary = (actions ?? []).filter((a) => !a.hidden);
   const main = primary && !primary.hidden ? primary : null;
   const PrimaryIcon = main?.Icon;
@@ -94,7 +109,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', maxWidth: '60%' }}>
             {secondary.map((a) => {
               const Icon = a.Icon;
-              if (a.menu) return <MenuButton key={a.key} action={a} />;
+              if (a.menu || a.renderMenu) return <MenuButton key={a.key} action={a} />;
               const button = (
                 <Button key={a.key} variant="outlined" color={a.color ?? 'primary'} disabled={a.disabled} startIcon={Icon ? <Icon /> : undefined} {...target(a)}>
                   {a.label}
@@ -159,6 +174,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
               sx={{ minHeight: 44, color: a.color === 'error' ? 'error.main' : undefined }}
               {...target(a)}
               onClick={() => {
+                if (a.renderMenu && anchor) setPhoneMenu({ key: a.key, anchor });
                 setAnchor(null);
                 a.onClick?.();
               }}
@@ -173,6 +189,14 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
           );
         })}
       </Menu>
+      {isPhone &&
+        secondary.map((a) =>
+          a.renderMenu ? (
+            <Fragment key={a.key}>
+              {a.renderMenu({ id: `${menuId}-${a.key}`, anchorEl: phoneMenu?.anchor ?? null, open: phoneMenu?.key === a.key, onClose: () => setPhoneMenu(null) })}
+            </Fragment>
+          ) : null,
+        )}
     </Box>
   );
 }
@@ -194,7 +218,7 @@ function MenuButton({ action }: { action: PageAction }) {
       <Button
         variant="outlined"
         color={action.color ?? 'primary'}
-        disabled={action.disabled || choices.length === 0}
+        disabled={action.disabled || (!action.renderMenu && choices.length === 0)}
         startIcon={Icon ? <Icon /> : undefined}
         endIcon={<ArrowDropDownIcon />}
         aria-haspopup="menu"
@@ -204,21 +228,25 @@ function MenuButton({ action }: { action: PageAction }) {
       >
         {action.label}
       </Button>
-      <Menu id={id} anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
-        {choices.map((c) => (
-          <MenuItem
-            key={c.key}
-            disabled={c.disabled}
-            {...target(c)}
-            onClick={() => {
-              setAnchor(null);
-              c.onClick?.();
-            }}
-          >
-            {c.label}
-          </MenuItem>
-        ))}
-      </Menu>
+      {action.renderMenu ? (
+        action.renderMenu({ id, anchorEl: anchor, open: Boolean(anchor), onClose: () => setAnchor(null) })
+      ) : (
+        <Menu id={id} anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+          {choices.map((c) => (
+            <MenuItem
+              key={c.key}
+              disabled={c.disabled}
+              {...target(c)}
+              onClick={() => {
+                setAnchor(null);
+                c.onClick?.();
+              }}
+            >
+              {c.label}
+            </MenuItem>
+          ))}
+        </Menu>
+      )}
     </>
   );
 }

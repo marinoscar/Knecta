@@ -4,7 +4,8 @@
 import { TextField, type TextFieldProps } from '@mui/material';
 import { useState } from 'react';
 
-import { formatTokens, parseWholeNumber } from '../../config/aiUsageLimits';
+import { parseWholeNumber } from '../../config/aiUsageLimits';
+import { formatTokensFull } from '../../utils/formatTokens';
 
 export type WholeNumberFieldProps = Omit<TextFieldProps, 'value' | 'onChange' | 'onFocus' | 'onBlur' | 'type'> & {
   value: string;
@@ -17,7 +18,7 @@ export function WholeNumberField({ value, onChange, inputProps, ...rest }: Whole
   return (
     <TextField
       {...rest}
-      value={focused || number === null ? value : formatTokens(number)}
+      value={focused || number === null ? value : formatTokensFull(number)}
       onChange={(e) => onChange(e.target.value)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}

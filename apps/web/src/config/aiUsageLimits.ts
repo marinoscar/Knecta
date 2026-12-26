@@ -3,6 +3,7 @@
 // apps/api/src/common/schemas/settings.schema.ts, and the cap of a person in
 // apps/api/src/users/dto/update-user.dto.ts; the API also checks them on save.
 import type { AiUsageSystemSettings } from '../types';
+import { formatTokensFull } from '../utils/formatTokens';
 
 export const AI_USAGE_DEFAULTS: AiUsageSystemSettings = { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 };
 
@@ -11,9 +12,6 @@ export const DAILY_TOKEN_CAP_RANGE = { min: 1_000, max: 2_000_000_000 };
 export const WARN_AT_PERCENT_RANGE = { min: 50, max: 95 };
 /** Or 0, which keeps everything. */
 export const RETENTION_DAYS_RANGE = { min: 7, max: 3650 };
-
-/** A token count with thousands separators: "2,000,000". */
-export const formatTokens = (n: number): string => n.toLocaleString('en-US');
 
 /** The whole number in `text`, typed plain or pasted with thousands separators; null when it is not one. */
 export function parseWholeNumber(text: string): number | null {
@@ -26,7 +24,7 @@ const within = (n: number | null, { min, max }: { min: number; max: number }) =>
 /** The error for a daily cap, or null; empty means no limit. */
 export function dailyTokenCapError(text: string): string | null {
   if (text.trim() === '' || within(parseWholeNumber(text), DAILY_TOKEN_CAP_RANGE)) return null;
-  return `Empty for no limit, or a whole number from ${formatTokens(DAILY_TOKEN_CAP_RANGE.min)} to ${formatTokens(DAILY_TOKEN_CAP_RANGE.max)}`;
+  return `Empty for no limit, or a whole number from ${formatTokensFull(DAILY_TOKEN_CAP_RANGE.min)} to ${formatTokensFull(DAILY_TOKEN_CAP_RANGE.max)}`;
 }
 
 export function warnAtPercentError(text: string): string | null {
