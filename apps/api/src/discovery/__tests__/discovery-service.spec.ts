@@ -458,6 +458,47 @@ describe('DiscoveryService', () => {
     });
   });
 
+  describe('listColumnsOfTables (#904)', () => {
+    const TABLES = ['secret_orders', 'secret_customers'];
+    const ROWS = [{ table: 'secret_orders', name: 'secret_column', dataType: 'text' }];
+
+    it('passes the call to the driver with the target database and gives its rows', async () => {
+      mockDriver.listColumnsOfTables = jest.fn().mockResolvedValue(ROWS);
+
+      await expect(service.listColumnsOfTables('conn-1', 'target_db', 'public', TABLES)).resolves.toEqual({ data: ROWS });
+      expect(mockDriver.listColumnsOfTables).toHaveBeenCalledWith(
+        expect.objectContaining({ host: 'localhost' }),
+        'target_db',
+        'public',
+        TABLES,
+      );
+    });
+
+    it('answers no rows on an engine without it, and reads no column', async () => {
+      delete mockDriver.listColumnsOfTables;
+
+      await expect(service.listColumnsOfTables('conn-1', 'target_db', 'public', TABLES)).resolves.toEqual({ data: [] });
+      expect(mockDriver.listColumns).not.toHaveBeenCalled();
+    });
+
+    it('logs counts and the connection id only', async () => {
+      mockDriver.listColumnsOfTables = jest.fn().mockResolvedValue(ROWS);
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+
+      await service.listColumnsOfTables('conn-1', 'target_db', 'secret_schema', TABLES);
+
+      expect(log.mock.calls).toEqual([['Listed 1 columns of 2 tables for connection conn-1']]);
+    });
+
+    it('fails for an unknown connection and lets a driver error through', async () => {
+      mockDriver.listColumnsOfTables = jest.fn().mockRejectedValue(new Error('permission denied'));
+      await expect(service.listColumnsOfTables('conn-1', 'target_db', 'public', TABLES)).rejects.toThrow('permission denied');
+
+      mockPrisma.dataConnection.findUnique.mockResolvedValue(null);
+      await expect(service.listColumnsOfTables('gone', 'target_db', 'public', TABLES)).rejects.toThrow(NotFoundException);
+    });
+  });
+
   describe('executeQuery read-only violations', () => {
     it('logs the reason at warn level without the SQL and rethrows', async () => {
       mockDriver.executeReadOnlyQuery.mockRejectedValue(new ReadOnlyViolationError('MERGE'));

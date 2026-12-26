@@ -7,7 +7,8 @@
  *
  * Opt-in: runs only when DRIVER_NAMES_IT_DATABASE names a throwaway database
  * on the server given by POSTGRES_HOST / POSTGRES_PORT / POSTGRES_USER /
- * POSTGRES_PASSWORD. The test creates and drops its own schemas (it740*).
+ * POSTGRES_PASSWORD. The test creates and drops its own schemas (it740*, and
+ * for #904 it904*) and one role named after the database (knecta_it904_*).
  *   DRIVER_NAMES_IT_DATABASE=it740 npx jest --config ./test/jest.config.js driver-names.pg
  */
 import { randomBytes } from 'crypto';
@@ -153,5 +154,112 @@ describeIfDb('PostgreSQLDriver reads the table it is asked for (#740)', () => {
 
   it('gives an error, not another table, for a name that is not there', async () => {
     await expect(driver.getSampleData(params, database!, 'it740', 'se-cret')).rejects.toThrow(/does not exist/);
+  });
+});
+
+/**
+ * #904: the columns of many tables at once are, per table, the names and types
+ * `listColumns` gives, whatever the table's name and whatever the login may see.
+ */
+describeIfDb('PostgreSQLDriver.listColumnsOfTables against listColumns (#904)', () => {
+  const driver = new PostgreSQLDriver();
+  const S = 'it904 "Bulk".x';
+  const OTHER = 'it904other';
+  /** Beside the names of the suite above: those an array literal would have to escape. */
+  const NAMES = [
+    ...ODD.map(([, name]) => name),
+    ...['sec,ret', '{secret}', 'sec\\ret', 'NULL', 'null', "sec'ret", 'Twin', 'twin', 'plain', 'sec'],
+  ];
+  const TOO_LONG = `${LONGEST}-2`;
+  const ROLE = `knecta_it904_${(database ?? '').replace(/\W/g, '_')}`.slice(0, 63);
+  const PASSWORD = 'it904-reader';
+  let client: Client;
+
+  const dropAll = async () => {
+    for (const s of [S, OTHER]) await client.query(`DROP SCHEMA IF EXISTS ${q(s)} CASCADE`);
+    const { rowCount } = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [ROLE]);
+    if (rowCount) {
+      await client.query(`DROP OWNED BY ${q(ROLE)}`);
+      await client.query(`DROP ROLE ${q(ROLE)}`);
+    }
+  };
+
+  /** Per table of the bulk answer, its columns in the order given. */
+  const bulk = async (as: typeof params, schema: string, tables: readonly string[]) => {
+    const out: Record<string, [string, string][]> = {};
+    for (const c of await driver.listColumnsOfTables(as, database!, schema, tables)) (out[c.table] ??= []).push([c.name, c.dataType]);
+    return new Map(Object.entries(out));
+  };
+  /** The same from `listColumns`, a table with no column left out. */
+  const single = async (as: typeof params, schema: string, tables: readonly string[]) => {
+    const out = new Map<string, [string, string][]>();
+    for (const table of tables) {
+      const columns = await driver.listColumns(as, database!, schema, table);
+      if (columns.length) out.set(table, columns.map((c) => [c.name, c.dataType]));
+    }
+    return out;
+  };
+
+  beforeAll(async () => {
+    client = new Client({ ...pg, database });
+    await client.connect();
+    await dropAll();
+    await client.query(`CREATE SCHEMA ${q(S)}`);
+    await client.query(`CREATE SCHEMA ${q(OTHER)}`);
+    for (const [i, name] of NAMES.entries()) {
+      const at = `${q(S)}.${q(name)}`;
+      await client.query(
+        `CREATE TABLE ${at} (id int PRIMARY KEY, ${q(`own-${i}`)} numeric(10,2), dropped text, "Na me" timestamptz, tags text[])`,
+      );
+      await client.query(`ALTER TABLE ${at} DROP COLUMN dropped`);
+    }
+    // A table of the same name in another schema: none of its columns may appear
+    await client.query(`CREATE TABLE ${q(OTHER)}.plain (elsewhere text)`);
+    await client.query(`CREATE VIEW ${q(S)}.a_view AS SELECT id, id::text AS label FROM ${q(S)}.plain`);
+    await client.query(`CREATE MATERIALIZED VIEW ${q(S)}.a_matview AS SELECT id FROM ${q(S)}.plain`);
+    await client.query(`CREATE TABLE ${q(S)}.no_columns ()`);
+
+    await client.query(`CREATE ROLE ${q(ROLE)} LOGIN PASSWORD '${PASSWORD}'`);
+    await client.query(`GRANT USAGE ON SCHEMA ${q(S)} TO ${q(ROLE)}`);
+    await client.query(`GRANT SELECT ON ${q(S)}.plain, ${q(S)}."Twin" TO ${q(ROLE)}`);
+    await client.query(`GRANT SELECT ("Na me", id) ON ${q(S)}.sec TO ${q(ROLE)}`);
+  });
+
+  afterAll(async () => {
+    if (!client) return;
+    await dropAll();
+    await client.end();
+  });
+
+  const ASKED = [...NAMES, 'a_view', 'a_matview', 'no_columns', 'not_there', 'PLAIN'];
+
+  it('gives each table its own names and types, in the same order', async () => {
+    const answer = await bulk(params, S, ASKED);
+    expect(answer).toEqual(await single(params, S, ASKED));
+    expect([...answer.keys()].sort()).toEqual([...NAMES, 'a_view'].sort());
+    expect(answer.get('plain')!.map(([name]) => name)).toEqual(['id', `own-${NAMES.indexOf('plain')}`, 'Na me', 'tags']);
+  });
+
+  it('gives only the table asked for, of two that differ in letter case', async () => {
+    expect([...(await bulk(params, S, ['Twin'])).keys()]).toEqual(['Twin']);
+    expect([...(await bulk(params, S, ['twin'])).keys()]).toEqual(['twin']);
+  });
+
+  it('shows a restricted role what `listColumns` shows it: granted tables and columns only', async () => {
+    const reader = { ...params, username: ROLE, password: PASSWORD };
+    const answer = await bulk(reader, S, ASKED);
+    expect(answer).toEqual(await single(reader, S, ASKED));
+    expect([...answer.keys()].sort()).toEqual(['Twin', 'plain', 'sec']);
+    expect(answer.get('sec')!.map(([name]) => name)).toEqual(['id', 'Na me']);
+  });
+
+  it('never answers for a longer name under that name when PostgreSQL would cut it', async () => {
+    // `name` cuts at 63 bytes: rows may come back under the cut name, never under the one asked
+    const answer = await bulk(params, S, [TOO_LONG]);
+    expect(answer.has(TOO_LONG)).toBe(false);
+  });
+
+  it('gives nothing for a schema that is not there', async () => {
+    await expect(driver.listColumnsOfTables(params, database!, 'it904-none', ['plain'])).resolves.toEqual([]);
   });
 });

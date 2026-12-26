@@ -202,3 +202,88 @@ describe('readModelDrift (#647)', () => {
     expect([w.listTables.mock.calls, w.listColumns.mock.calls]).toEqual(before);
   });
 });
+
+describe('readModelDrift of a large model (#904)', () => {
+  const PER_SOURCE = 1200;
+  const names = Array.from({ length: PER_SOURCE }, (_, i) => `t${i}`);
+  const fields = [field('id'), field('amount', 'numeric'), field('legacy')];
+  const large = () =>
+    doc(
+      ...names.map((n) => dataset(`v_${n}`, `erp.public.${n}`, 'ventas', fields)),
+      ...names.map((n) => dataset(`o_${n}`, `ops.public.${n}`, 'ops', fields)),
+    );
+  /** Every table differs from the model, and `t7` of `ops` cannot be read; `t9` of `ventas` is gone. */
+  const live = (connectionId: string, table: string) =>
+    table === 't3' ? [] : [column('id'), column('amount', connectionId === 'conn-ops' ? 'text' : 'numeric'), column('added')];
+  const read = (connectionId: string, table: string) => {
+    if (connectionId === 'conn-ops' && table === 't7') throw new Error('permission denied');
+    return live(connectionId, table);
+  };
+  const catalog = () => ({
+    listTables: jest.fn(async (connectionId: string, database: string, schema: string) => ({
+      data: names
+        .filter((n) => !(connectionId === 'conn-ventas' && n === 't9'))
+        .map((name) => ({ name, schema, database, type: 'TABLE' as const })),
+    })),
+    listColumns: jest.fn(async (connectionId: string, _d: string, _s: string, table: string) => ({
+      data: read(connectionId, table) as never[],
+    })),
+  });
+  const bulk = () => ({
+    ...catalog(),
+    listColumnsOfTables: jest.fn(async (connectionId: string, _d: string, _s: string, tables: readonly string[]) => ({
+      data: tables
+        .filter((t) => !(connectionId === 'conn-ops' && t === 't7'))
+        .flatMap((table) => live(connectionId, table).map(({ name, dataType }) => ({ table, name, dataType }))),
+    })),
+  });
+
+  it('makes few discovery calls and answers as the reads table by table do', async () => {
+    const single = catalog();
+    const many = bulk();
+    const expected = await readModelDrift(single, large(), SOURCES, [], []);
+    const out = await readModelDrift(many, large(), SOURCES, [], []);
+
+    expect(out).toEqual(expected);
+    expect(single.listColumns).toHaveBeenCalledTimes(2 * PER_SOURCE - 1);
+    expect(many.listTables).toHaveBeenCalledTimes(2);
+    // Three batches per source; `ventas` asks for one table fewer
+    expect(many.listColumnsOfTables.mock.calls.map((c) => [c[0], c[3].length]).sort()).toEqual([
+      ['conn-ops', 200],
+      ['conn-ops', 500],
+      ['conn-ops', 500],
+      ['conn-ventas', 199],
+      ['conn-ventas', 500],
+      ['conn-ventas', 500],
+    ]);
+    // Only what the batches did not answer for: the table without columns in each source, and the unreadable one
+    expect(many.listColumns.mock.calls.map((c) => `${c[0]}.${c[3]}`).sort()).toEqual([
+      'conn-ops.t3',
+      'conn-ops.t7',
+      'conn-ventas.t3',
+    ]);
+    // The comparison found something of every kind, so equal answers say something
+    expect(out.inconclusiveTables).toEqual([{ sourceKey: 'ops', dataset: 'o_t7', table: 'public.t7', reasonCode: 'permission_denied' }]);
+    expect(out.removedTables).toEqual([{ sourceKey: 'ventas', dataset: 'v_t9', table: 'public.t9' }]);
+    expect(out.counts.newColumns).toBeGreaterThan(2000);
+    expect(out.counts.removedColumns).toBeGreaterThan(2000);
+    expect(out.counts.changedTypes).toBeGreaterThan(1000);
+  });
+
+  it('keeps a source that cannot be read unavailable, with nothing reported as gone', async () => {
+    const many = bulk();
+    const fail = async (connectionId: string) => {
+      if (connectionId === 'conn-ops') throw new Error('connect ECONNREFUSED');
+    };
+    const listColumns = many.listColumns.getMockImplementation()!;
+    const listColumnsOfTables = many.listColumnsOfTables.getMockImplementation()!;
+    many.listColumns.mockImplementation(async (...args) => (await fail(args[0]), listColumns(...args)));
+    many.listColumnsOfTables.mockImplementation(async (...args) => (await fail(args[0]), listColumnsOfTables(...args)));
+
+    const out = await readModelDrift(many, large(), SOURCES, [], []);
+    expect(out.status).toBe('partial');
+    expect(out.inconclusiveTables.filter((t) => t.sourceKey === 'ops')).toHaveLength(PER_SOURCE);
+    expect(out.removedColumns.some((c) => c.sourceKey === 'ops')).toBe(false);
+    expect(out.newColumns.some((c) => c.sourceKey === 'ops')).toBe(false);
+  });
+});

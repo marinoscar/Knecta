@@ -503,3 +503,68 @@ describe('SnowflakeDriver names in SQL (#740)', () => {
     expect(mockCreateConnection).not.toHaveBeenCalled();
   });
 });
+
+describe('SnowflakeDriver.listColumnsOfTables (#904)', () => {
+  const driver = new SnowflakeDriver();
+  const sentBinds = () => {
+    const execute = jest.spyOn(fakeConnection, 'execute');
+    return {
+      binds: () => execute.mock.calls.map(([opts]) => (opts as { binds?: unknown[] }).binds),
+      restore: () => execute.mockRestore(),
+    };
+  };
+
+  it('sends one statement on one connection, with the schema and the names as binds', async () => {
+    const spy = sentBinds();
+    answer = () => [];
+    const names = ['ORDERS', 'od"d; DROP TABLE X; --', 'Twin', 'twin'];
+    await driver.listColumnsOfTables(params, 'DB', 'Raw Data', names);
+
+    expect(executed).toHaveLength(1);
+    expect(executed[0].sqlText.replace(/\s+/g, ' ').trim()).toBe(
+      'SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS c ' +
+        'WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME IN (?, ?, ?, ?) ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION',
+    );
+    expect(spy.binds()).toEqual([['Raw Data', ...names]]);
+    expect(mockCreateConnection).toHaveBeenCalledTimes(1);
+    expect(mockCreateConnection.mock.calls[0]).toEqual([expect.objectContaining({ database: 'DB' })]);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+    spy.restore();
+  });
+
+  it('gives the table, name and type of each row, in the order of the rows', async () => {
+    answer = () => [
+      { TABLE_NAME: 'A', COLUMN_NAME: 'ID', DATA_TYPE: 'NUMBER', COMMENT: 'left out' },
+      { TABLE_NAME: 'A', COLUMN_NAME: 'Name', DATA_TYPE: 'TEXT' },
+      { TABLE_NAME: 'b', COLUMN_NAME: 'ID', DATA_TYPE: 'NUMBER' },
+    ];
+    await expect(driver.listColumnsOfTables(params, 'DB', 'PUBLIC', ['A', 'b', 'GONE'])).resolves.toEqual([
+      { table: 'A', name: 'ID', dataType: 'NUMBER' },
+      { table: 'A', name: 'Name', dataType: 'TEXT' },
+      { table: 'b', name: 'ID', dataType: 'NUMBER' },
+    ]);
+  });
+
+  it('opens no connection for an empty list', async () => {
+    await expect(driver.listColumnsOfTables(params, 'DB', 'PUBLIC', [])).resolves.toEqual([]);
+    expect(mockCreateConnection).not.toHaveBeenCalled();
+    expect(executed).toEqual([]);
+  });
+
+  it.each([
+    ['', 'PUBLIC'],
+    ['a\0b', 'PUBLIC'],
+    ['DB', ''],
+    ['DB', 'a\0b'],
+  ])('refuses database %j with schema %j before it connects', async (database, schema) => {
+    await expect(driver.listColumnsOfTables(params, database, schema, ['T'])).rejects.toThrow(/^Cannot read (schema|database) /);
+    expect(mockCreateConnection).not.toHaveBeenCalled();
+  });
+
+  it('destroys the connection and propagates the error when the statement fails', async () => {
+    const error = new Error('Information schema query returned too much data.');
+    failWith = () => error;
+    await expect(driver.listColumnsOfTables(params, 'DB', 'PUBLIC', ['T'])).rejects.toBe(error);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+});
