@@ -29,15 +29,16 @@ import { SemanticModelsService } from '../src/semantic-models/semantic-models.se
 import { bulkPromptFields, grounded } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
 import { SYNONYM_JOB, SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
+import { seedChangeBlobs, seedChangeHistory } from './helpers/change-history-rows';
 import { tracedStructuredCall } from '../src/semantic-models/utils/traced-structured-call';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
 
 const SECRET = 'ZZSECRETO';
-/** More than one batch of each kind: elements 1000, traces 200, runs and context parts 50. */
-const BIG = { fields: 1100, runs: 60, runTraces: 250, modelTraces: 210, parts: 60 };
-const SMALL = { fields: 0, runs: 2, runTraces: 2, modelTraces: 2, parts: 2 };
+/** More than one batch of each kind: elements and history items 1000, traces 200, runs, context parts, full copies and context texts 50. */
+const BIG = { fields: 1100, runs: 60, runTraces: 250, modelTraces: 210, parts: 60, versions: 60, items: 1010, blobs: 55 };
+const SMALL = { fields: 0, runs: 2, runTraces: 2, modelTraces: 2, parts: 2, versions: 2, items: 3, blobs: 2 };
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const never = <T>() => new Promise<T>(() => undefined);
@@ -79,7 +80,9 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       if (!state.off) await state.before?.(table, method);
       return call();
     };
-    const delegates = new Set(['semanticModelElement', 'semanticModelRun', 'semanticModelContextPart', 'llmTrace', 'semanticModelDeletion']);
+    const delegates = new Set([
+      'semanticModelElement', 'changeItem', 'changeSnapshot', 'changeVersion', 'changeBlob', 'semanticModelRun', 'semanticModelContextPart', 'llmTrace', 'semanticModelDeletion',
+    ]);
     const prisma = new Proxy(client, {
       get(target: any, key: string) {
         const value = target[key];
@@ -222,6 +225,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     await db.semanticModelContextPart.createMany({
       data: Array.from({ length: size.parts }, (_, i) => ({ semanticModelId: id, position: i, text: `${SECRET} context ${i}` })),
     });
+    const versionIds = await seedChangeHistory(db, { semanticModelId: id }, { versions: size.versions, items: size.items, text: SECRET });
+    await seedChangeBlobs(db, id, size.blobs, SECRET);
     const runIds = Array.from({ length: size.runs }, () => randomUUID());
     await db.semanticModelRun.createMany({
       data: runIds.map((runId) => ({
@@ -244,11 +249,11 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const traceIds = (await db.llmTrace.findMany({ where: { OR: [{ semanticModelId: id }, { semanticModelRunId: { in: runIds } }] }, select: { id: true } })).map(
       (t) => t.id,
     );
-    return { id, name, runIds, traceIds };
+    return { id, name, runIds, traceIds, versionIds };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
-  const rowsOf = async ({ id, runIds, traceIds }: Seeded) => ({
+  const rowsOf = async ({ id, runIds, traceIds, versionIds }: Seeded) => ({
     model: await db.semanticModel.count({ where: { id } }),
     deletion: await db.semanticModelDeletion.count({ where: { semanticModelId: id } }),
     elements: await db.semanticModelElement.count({ where: { semanticModelId: id } }),
@@ -259,8 +264,14 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     orphanRuns: await db.semanticModelRun.count({ where: { connectionId, semanticModelId: null } }),
     jobs: await db.semanticModelSuggestionJob.count({ where: { semanticModelId: id } }),
     traces: await db.llmTrace.count({ where: { OR: [{ semanticModelId: id }, { id: { in: traceIds } }] } }),
+    versions: await db.changeVersion.count({ where: { OR: [{ semanticModelId: id }, { id: { in: versionIds } }] } }),
+    items: await db.changeItem.count({ where: { versionId: { in: versionIds } } }),
+    snapshots: await db.changeSnapshot.count({ where: { versionId: { in: versionIds } } }),
+    blobs: await db.changeBlob.count({ where: { semanticModelId: id } }),
   });
-  const NOTHING = { model: 0, deletion: 0, elements: 0, sources: 0, parts: 0, runs: 0, orphanRuns: 0, jobs: 0, traces: 0 };
+  const NOTHING = {
+    model: 0, deletion: 0, elements: 0, sources: 0, parts: 0, runs: 0, orphanRuns: 0, jobs: 0, traces: 0, versions: 0, items: 0, snapshots: 0, blobs: 0,
+  };
   const expectNothingLeft = async (seeded: Seeded) => expect(await rowsOf(seeded)).toEqual(NOTHING);
 
   const gone = async (id: string) => {
@@ -314,6 +325,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
   it('deletes everything in four steps, with the counts of each, and a percentage that never goes down', async () => {
     const seeded = await seed(BIG);
     const elements = await db.semanticModelElement.count({ where: { semanticModelId: seeded.id } });
+    // The elements and the change history: items, a full copy of each version, versions and texts (#1163)
+    const review = elements + BIG.items + 2 * BIG.versions + BIG.blobs;
     const p = proc();
     const percents: number[] = [];
     let lastSteps: any[] = [];
@@ -352,12 +365,12 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     expect(percents).toEqual([...percents].sort((a, b) => a - b));
     expect(percents.at(-1)).toBeLessThan(100);
     expect(percents.at(-1)).toBeGreaterThanOrEqual(90);
-    expect(lastSteps.find((s) => s.key === 'delete_review')).toMatchObject({ state: 'done', done: elements, total: elements });
+    expect(lastSteps.find((s) => s.key === 'delete_review')).toMatchObject({ state: 'done', done: review, total: review });
     const ended = (await audits(seeded.id)).at(-1)!;
     expect(ended.action).toBe('semantic_model.deleted');
     expect(ended.meta).toEqual({
       name: seeded.name,
-      counts: { delete_review: elements, delete_runs: BIG.runs + BIG.runTraces + BIG.modelTraces, delete_model: BIG.parts },
+      counts: { delete_review: review, delete_runs: BIG.runs + BIG.runTraces + BIG.modelTraces, delete_model: BIG.parts },
     });
   });
 
@@ -365,6 +378,9 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
 
   const kills: [string, string, string, number][] = [
     ['delete_review, between two batches', 'semanticModelElement', 'deleteMany', 2],
+    ['delete_review, among the items of the change history', 'changeItem', 'deleteMany', 2],
+    ['delete_review, among its full copies', 'changeSnapshot', 'deleteMany', 2],
+    ['delete_review, among its context texts', 'changeBlob', 'deleteMany', 2],
     ['delete_runs, among the traces of the runs', 'llmTrace', 'deleteMany', 2],
     ['delete_runs, among the runs', 'semanticModelRun', 'deleteMany', 2],
     ['delete_runs, among the traces of the model', 'llmTrace', 'deleteMany', 4],
