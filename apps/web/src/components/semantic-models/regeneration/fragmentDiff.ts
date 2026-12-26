@@ -26,9 +26,16 @@ const MAX_LINES = 1500;
 export function diffLines(before: string, after: string): DiffLine[] {
   const a = before ? before.split('\n') : [];
   const b = after ? after.split('\n') : [];
-  if (a.length * b.length > MAX_LINES * MAX_LINES) {
-    return [...a.map((text) => ({ kind: 'removed' as const, text })), ...b.map((text) => ({ kind: 'added' as const, text }))];
-  }
+  return a.length * b.length > MAX_LINES * MAX_LINES ? replacedLines(a, b) : matchedLines(a, b);
+}
+
+/** Everything removed, then everything added. */
+export function replacedLines(a: readonly string[], b: readonly string[]): DiffLine[] {
+  return [...a.map((text) => ({ kind: 'removed' as const, text })), ...b.map((text) => ({ kind: 'added' as const, text }))];
+}
+
+/** By the longest common subsequence: work and memory grow with `a.length * b.length`, which the caller bounds. */
+export function matchedLines(a: readonly string[], b: readonly string[]): DiffLine[] {
   // lcs[i][j]: length of the common subsequence of a[i..] and b[j..]
   const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {

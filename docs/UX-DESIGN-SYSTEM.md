@@ -1369,6 +1369,38 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 </tr>
 </table>
 
+Each row has **View**, and the header **Compare two versions**; both only read, so everyone who sees the list has them.
+
+**Version, comparison and element history** (#1174; the same folder). Three pages under the History tab, each with a back link to it. Every view takes the layer and its addresses (`HistoryPaths`), so a business ontology mounts the same ones.
+
+- **One version** (`VersionView`): who and when, with UTC beside it; the sentence and the chips of the list; **Pin this version** with a name (write permission only; **Unpin** asks first). Left, the elements in two groups, "Changed in this version" and "Affected, not changed"; right, the open element with its diff, **History of this metric** and "Used by, today". A count that is not known says so and is never shown as none.
+- **Two versions compared** (`CompareView`): two version selects with a swap button, a sentence with the counts, and the same list and element.
+- **One element** (`ElementHistoryView`): its versions as a timeline, beside a comparison of one of them with the current version. The panels of the Datasets, Relationships and Metrics tabs link here.
+
+**Diff view** (`DiffView`): one element before and after, field by field. Use it wherever two states of an element are compared.
+
+- Texts, formulas, queries and lists are compared line by line, in two panes headed "Formula · version 47" and "Formula · version 48". Below `sm` they are stacked, before first. `layout="single"` puts both sides in one pane.
+- A removed line has the error tint, "−" and the hidden word "Removed"; an added one the success tint, "+" and "Added". Never colour alone.
+- Review status and check are their usual chips, before and after with an arrow; when they did not change they are shown once.
+- More than 10 lines in a row without a change are folded, with **Show every line**. At most 400 lines are drawn at once, with **Show more lines**. When more than a million pairs of lines would have to be compared, the changed part is shown whole and a sentence says so (`lineDiff.ts`).
+- When nothing that can be shown differs, a sentence says so: "This metric reads the same in both."
+
+Below `md` the list of elements opens from **All N elements**, and the comparison of an element from **Compare with current**; below `sm` both are full-screen sheets.
+
+![One version of a semantic model: the changed metric with its formula and description before and after, the metric whose check went back, and what uses it, dark](ux/screenshots/web-semantic-model-version-desktop-dark.png)
+*One version, with the diff view.*
+
+![The timeline of one metric beside the comparison of version 47 with the current version, dark](ux/screenshots/web-semantic-model-element-history-desktop-dark.png)
+*One element through time.*
+
+<table>
+<tr>
+<td align="center"><b>Two versions compared, dark</b><br><img src="ux/screenshots/web-semantic-model-compare-desktop-dark.png" width="420" alt="Two versions compared, with a dataset query and its folded lines, dark"></td>
+<td align="center"><b>One version, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-version-phone-dark.png" width="200" alt="One version on a phone, before above after, dark"></td>
+<td align="center"><b>Comparison sheet, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-element-history-compare-phone-dark.png" width="200" alt="A version of a metric compared with the current one in a sheet on a phone, dark"></td>
+</tr>
+</table>
+
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
@@ -1445,6 +1477,10 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | `/semantic-models/:id?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases | The dialog that adds tables (`semantic_models:generate`); "Schema changes" when the source or database cannot be told |
 | `/semantic-models/:id?changes=1` | The "Schema changes" dialog (used instead of `addTables` for more than 20 tables) |
 | `/semantic-models/:id/metrics?element=<key>`, `.../relationships?element=<key>` | That element's detail panel |
+| `/semantic-models/:id/history/:version`, with `?element=<lineageId>` and `&page=` | One version, with that element open |
+| `/semantic-models/:id/history/compare?from=&to=` | Two versions compared; without `to` the current version, without both the last two |
+| `/semantic-models/:id/history/elements/:lineageId`, with `?version=` and `&page=` | One element through time, with that version compared with the current one |
+| `/semantic-models/:id/elements/:elementId/history` | Goes on to the address above, from the id a panel knows |
 
 `regenerate`, `addTables` (with its `source` and `database`), `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
 
@@ -2449,6 +2485,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-history` | `/semantic-models/m-1/history` | desktop, phone | light, dark |
 | `semantic-model-history-filters` | `/semantic-models/m-1/history?who=u-maria` | phone | light, dark |
 | `semantic-model-history-empty` | `/semantic-models/m-1/history?change=check` | desktop, phone | dark |
+| `semantic-model-version` | `/semantic-models/m-1/history/48` | desktop, phone | light, dark |
+| `semantic-model-version-elements` | `/semantic-models/m-1/history/48` | phone | dark |
+| `semantic-model-version-pin` | `/semantic-models/m-1/history/44` | desktop, phone | dark |
+| `semantic-model-compare` | `/semantic-models/m-1/history/compare?from=44&to=48` | desktop, phone | light, dark |
+| `semantic-model-element-history` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | light, dark |
+| `semantic-model-element-history-compare` | `/semantic-models/m-1/history/elements/l-net?version=44` | phone | light, dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
 | `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
