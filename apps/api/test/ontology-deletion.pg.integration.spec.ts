@@ -253,7 +253,8 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     });
     await db.dataAgentPreference.create({ data: { userId: marta, ontologyId: id, key: 'k', value: `${SECRET} pref` } });
 
-    await db.ontologyBusinessModel.create({ data: { ontologyId: id, name: 'glosario', specVersion: '0.3.0.dev0' } as any });
+    // At the version of its last recorded write (51 versions below), as every layer with history
+    await db.ontologyBusinessModel.create({ data: { ontologyId: id, name: 'glosario', specVersion: '0.3.0.dev0', version: 51 } as any });
     for (let i = 0; i < concepts; i++) {
       const concept = await db.ontologyConcept.create({
         data: { ontologyId: id, name: `Concepto${i}`, type: 'entity', description: `${SECRET} descripcion`, position: i },

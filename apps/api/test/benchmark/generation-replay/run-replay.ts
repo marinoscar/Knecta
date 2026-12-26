@@ -6,6 +6,7 @@
  * (SMQ.2). The warehouse is `fixture-warehouse.ts`. No connection row, no
  * Prisma: persistence is captured in memory.
  */
+import { changeHistoryTables } from '../../helpers/change-history-tables';
 import { selectionOfLegacyBody } from '../../../src/semantic-models/sources/run-selection';
 import { runScope } from '../../../src/semantic-models/sources/run-sources';
 import { NO_PROGRESS } from '../../../src/semantic-models/agent/run-progress';
@@ -27,7 +28,12 @@ function capturePrisma() {
     runUpdates: [] as any[],
     elements: [] as any[],
     dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
-    semanticModel: { create: async (args: any) => (self.created = { id: 'replay-model', ...args.data }) },
+    semanticModel: {
+      create: async (args: any) => (self.created = { id: 'replay-model', ...args.data }),
+      findUnique: async () => self.created && { model: self.created.model, modelVersion: 1 },
+    },
+    semanticModelContextPart: { findMany: async () => [] },
+    ...changeHistoryTables(),
     semanticModelRun: {
       update: async (args: any) => {
         self.runUpdates.push(args.data);

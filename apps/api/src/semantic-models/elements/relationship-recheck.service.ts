@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
@@ -8,12 +9,12 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import type { CrossSourceProofRunner } from '../agent/relationships/cross-source/prove-across-sources';
 import { proveBetween } from '../agent/relationships/cross-source/prove-between';
 import { announceModelChange } from '../semantic-model-events';
+import { runBulkTransaction } from './element-batch';
 import { ElementProposal, extractElements, definitionOf } from './element-document';
 import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
-import { commitWithinBudget } from '../../common/request-budget';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 
@@ -107,8 +108,7 @@ export class RelationshipRecheckService {
     }
 
     // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
-    const newVersion = await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, semanticModelId);
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'relationship_checked', actorUserId: userId }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: expectedVersion },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },

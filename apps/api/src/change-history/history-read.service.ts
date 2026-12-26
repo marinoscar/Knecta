@@ -62,7 +62,9 @@ export abstract class HistoryReadService {
   protected async open(id: string): Promise<OpenedSubject> {
     const opened = await this.find(id);
     if (opened.deleting || opened.currentVersion === 0 || (await hasHistory(this.prisma, opened.subject))) return opened;
-    await runBulkTransaction(this.prisma, (tx) => this.ensureHistory(tx, id));
+    await runBulkTransaction(this.prisma, (tx) => this.ensureHistory(tx, id)).catch((error: unknown) => {
+      throw codeOf(error) === 'BULK_TIMEOUT' ? firstVersionTimeout() : error;
+    });
     return this.find(id);
   }
 
@@ -155,6 +157,15 @@ export abstract class HistoryReadService {
     );
   }
 }
+
+const codeOf = (error: unknown) => (error instanceof HttpException ? (error.getResponse() as { code?: string }).code : undefined);
+
+/** The text of a write that ran out of time does not fit someone who only reads. */
+const firstVersionTimeout = () =>
+  new HttpException(
+    { code: 'BULK_TIMEOUT', message: 'The first version of this history took too long to record, so nothing was recorded. Try again in a minute.' },
+    HttpStatus.SERVICE_UNAVAILABLE,
+  );
 
 const pages = (total: number, { page, pageSize }: HistoryElementsQuery) => ({ page, pageSize, totalPages: totalPagesOf(total, pageSize) });
 

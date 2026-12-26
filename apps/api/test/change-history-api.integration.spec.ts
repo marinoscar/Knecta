@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { copy, itemByKey, read, rowsFor, salesDocument, type Stored } from '../src/change-history/__tests__/fixtures';
@@ -119,6 +120,14 @@ describe('Change history routes (Integration)', () => {
       expect(db.$transaction).toHaveBeenCalledTimes(1);
       await get(`${base}/authors`).expect(200);
       expect(ensure).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so when the first version takes too long to record', async () => {
+      exists(4);
+      historyTables(db, subject);
+      ensure.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 'test' }));
+      const { body } = await get(base).expect(503);
+      expect(body).toMatchObject({ code: 'BULK_TIMEOUT', message: expect.stringContaining('The first version of this history took too long') });
     });
 
     it('records nothing for one that is being deleted', async () => {

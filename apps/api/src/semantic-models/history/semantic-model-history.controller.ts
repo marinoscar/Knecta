@@ -33,6 +33,7 @@ const ELEMENT_MISSING = { status: 404, description: 'Model not found, or HISTORY
  * The budget is for the first read, which may have to record a large first version.
  */
 @ApiTag('CHANGE_HISTORY')
+@ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the first version took too long to record, and nothing was recorded' })
 @Controller('semantic-models/:id')
 export class SemanticModelHistoryController {
   constructor(

@@ -40,6 +40,7 @@ export class SemanticModelDomainsController {
   }
 
   @Put()
+  @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Replace the business domains and dataset assignments',
@@ -62,6 +63,7 @@ export class SemanticModelDomainsController {
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE or MODEL_EMPTY' })
   @ApiResponse({ status: 422, description: 'DOMAINS_INVALID with `problems` ([{ pointer, message }]), or OSSIE_SCHEMA_INVALID' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async replace(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: PutDomainsDto,
