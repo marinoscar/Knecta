@@ -153,7 +153,7 @@ The extension decides: anything other than `.csv`, `.xlsx` or `.xls` is rejected
 | Key | Work | `done` / `total` | Weight |
 |-----|------|------------------|--------|
 | `parsing` | Read the source file (local cache, else S3); apply delimiter, header row, sheets and ranges | sheets (CSV: 1) | 45 |
-| `converting` | Detect or apply column types; write one Parquet file per table with DuckDB | tables; `rowsDone` counts rows | 40 |
+| `converting` | Apply the column types; write one Parquet file per table with DuckDB, counting [values that do not fit](#column-types-and-values) | tables; `rowsDone` counts rows | 40 |
 | `uploading` | Upload to `data-imports/{importId}/tables/{runId}/{tableName}.parquet` | tables | 13 |
 | `connecting` | Create or update the import's `s3` connection (secret access key encrypted with AES-256-GCM) | none | 2 |
 
@@ -165,6 +165,7 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 
 - `rowsDone`: rows converted so far, of all tables.
 - `sheetsWithoutData`: sheets that made no table because they have no data ([rows and table names](#rows-and-table-names)); 0 for most runs. They are no failure and no part of the counts of `converting`.
+- `unfitValues`: values that the type of their column could not hold, left empty ([column types and values](#column-types-and-values)); 0 for most runs. A job row holds counts only, so which columns is in the import's `outputTables`.
 - `steps[]`: `key`, `state`, `done`, `total`, `errorCode`. Counts are written at most once a second, and on every step change.
 - `phase`, `tablesDone`, `tablesTotal`, `code`: **deprecated**, kept for older clients. Use `steps` and `errorCode`.
 
@@ -218,7 +219,7 @@ On upload the backend parses the file and detects:
 | Header row | Not detected: assumed present | `config.hasHeader` |
 | Skip rows | Not detected | `config.skipRows` |
 
-The result (columns with detected types, up to 100 sample rows, row count) is stored in `parseResult`.
+The result (columns with types [guessed from every row](#column-types-and-values), up to 100 sample rows, row count) is stored in `parseResult`.
 
 ### CSV Config Schema
 
@@ -233,18 +234,39 @@ interface CsvConfig {
 }
 ```
 
-### CSV Type Inference
+### Column Types and Values
 
-The parser (`data-imports.parser.ts`) looks at the sampled values of each column. A column is, in this order:
+An import never changes or drops a value without saying so (#1134). These rules are for CSV and Excel alike, and are code in `apps/api/src/common/utils/cell-values.ts`, which both the type guessing and the Parquet writer use.
 
-- `BOOLEAN`: every value is `true`/`false`, `yes`/`no` or `1`/`0`
-- `BIGINT`: whole numbers
-- `DOUBLE`: whole or decimal numbers
-- `TIMESTAMP`: ISO datetimes
-- `DATE`: ISO dates or `d/m/yyyy`-style dates
-- `VARCHAR`: everything else
+**A CSV file is read as text.** No value is converted before its column type is applied: `007`, `1,234`, `$5`, `50%`, `=1+1` and dates arrive as written. An Excel cell arrives as the workbook stores it (text, number or boolean).
 
-`INTEGER` can be chosen as an override but is not detected.
+**The type of a column is guessed from every row**, in the upload preview, the sheet preview and the run. It is the first of these that holds every value that is not empty:
+
+| Type | Every value is |
+|------|----------------|
+| `BOOLEAN` | `true`/`false`, `yes`/`no` or `1`/`0` |
+| `BIGINT` | A whole number without a leading zero, small enough to keep exactly (up to 2^53 - 1) |
+| `DOUBLE` | A whole or decimal number without a leading zero that a double reads back the same (a CSV value with an exponent stays text) |
+| `TIMESTAMP` | An ISO date and time: `YYYY-MM-DD HH:MM[:SS[.ffffff]]`, `T` or a space, with an optional `Z` or offset |
+| `DATE` | An ISO date (`YYYY-MM-DD`), or `M/D/YYYY` (also with `-`) when at least one day above 12 shows that the month comes first; the date must exist |
+| `VARCHAR` | Everything else, and a column with no value |
+
+So `007`, a 20-digit code, `31/12/2024`, and `3/4/2024` in a column where no day is above 12 stay text. `INTEGER` can be chosen as an override but is not detected.
+
+**A type chosen by a person** (`config.columns`) is applied without rounding or guessing. A value it cannot hold is written as empty (`NULL`) and counted:
+
+| Chosen type | Holds | Does not hold, for example |
+|-------------|-------|----------------------------|
+| `BIGINT`, `INTEGER` | Whole numbers within 64 bits, also `7.00`, `1e3`, `007` (as 7) | `2.75`, `N/A` |
+| `DOUBLE` | Numbers a double reads back the same | A number with more digits than a double keeps, `1,5` |
+| `BOOLEAN` | `true`, `false`, `yes`, `no`, `1`, `0` | `5` |
+| `DATE` | ISO dates, `M/D/YYYY` (read month first), a midnight date-time | A time of day, `31/12/2024`, an Excel date cell's serial number |
+| `TIMESTAMP` | The forms above, with or without a time; an offset is turned into UTC | `soon`, more than six digits after the second |
+| `VARCHAR` | Everything | - |
+
+An empty value is `NULL` and is not counted. The run's `progress.unfitValues` is the total; each column of `outputTables` that lost values has `unfitValues` with its count. Only counts and column names are kept, never a value. The run still ends `completed`; the run card says how many values were left empty, and the Tables tab of the import names the columns.
+
+Reading a CSV file of 100 MB (1.38 million rows, 8 columns) with type guessing took 13 s and a peak of 1.9 GB in the reader process, and its preview 8.5 s (4-core machine). A reader heap too small for a file fails it with `file_too_complex`.
 
 ---
 
@@ -564,7 +586,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 
 `limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds.
 
-**Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`.
+**Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`. The types are guessed from every row of the sheet or range, not only from the `limit` rows returned.
 
 ---
 
@@ -862,6 +884,7 @@ apps/api/src/data-imports/
   data-imports.types.ts
   dto/                           # create-import, update-import, import-query, preview-request, create-run, run-query
 apps/api/src/common/utils/duckdb-writer.ts   # Parquet writing
+apps/api/src/common/utils/cell-values.ts     # column types: guessing and conversion
 ```
 
 ### Frontend

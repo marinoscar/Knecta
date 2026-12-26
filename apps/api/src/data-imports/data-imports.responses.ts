@@ -7,6 +7,7 @@ export const DataImportProgressSchema = component(
   JobProgressSchema.extend({
     rowsDone: z.number().describe('Rows converted so far, of all tables'),
     sheetsWithoutData: z.number().describe('Sheets that made no table because they, or the chosen range, have no data. They do not make a run partial.'),
+    unfitValues: z.number().describe('Values that the type of their column could not hold; they were left empty. The columns are in `outputTables` of the import.'),
     phase: z.enum(['parsing', 'converting', 'uploading', 'connecting']).nullable().describe('Deprecated: use `steps`'),
     tablesDone: z.number().describe('Deprecated: use `steps`'),
     tablesTotal: z.number().describe('Deprecated: use `steps`'),
@@ -77,7 +78,10 @@ export const DataImportSchema = component('DataImport', z.object({
   sourceStoragePath: z.string(), status: z.enum(['draft', 'pending', 'importing', 'ready', 'partial', 'failed']),
   config: openObject('Import configuration as it was saved: CSV options, or the sheets of an Excel file.').nullable(),
   parseResult: ImportParseResultSchema.nullable(),
-  outputTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional(), s3Key: z.string(), rowCount: z.number(), sizeBytes: z.number(), connectionId: z.string().optional(), columns: z.array(z.object({ name: z.string(), type: z.string() })) })).nullable(),
+  outputTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional(), s3Key: z.string(), rowCount: z.number(), sizeBytes: z.number(), connectionId: z.string().optional(), columns: z.array(z.object({
+    name: z.string(), type: z.string(),
+    unfitValues: z.number().optional().describe('Values the type could not hold, left empty; absent when none'),
+  })) })).nullable(),
   plannedTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional().describe('Absent for a CSV file') })).nullable()
     .describe('The tables a run would make with the saved configuration, with their final names: when two sheets would give one name, the second gets a suffix (`_2`). Without a choice of sheets, all of them. A sheet known to have no data is left out; null when the sheets of the file are not known.'),
   totalRowCount: z.number().nullable(), totalSizeBytes: z.number().nullable(), errorMessage: z.string().nullable(),

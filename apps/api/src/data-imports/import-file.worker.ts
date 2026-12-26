@@ -65,8 +65,9 @@ let loaded: LoadedTable[] = [];
 const definitionsOf = (types: { name: string; type: string }[]): ColumnDefinition[] =>
   types.map(({ name, type }) => ({ sourceName: name, outputName: name, outputType: type as ColumnDefinition['outputType'], include: true }));
 
-function toTable(tableName: string, headerRow: string[], rows: unknown[][], configured: ColumnDefinition[] = []): LoadedTable {
-  const definitions = configured.length > 0 ? configured : definitionsOf(parser.detectColumnTypes(headerRow, rows.slice(0, 100)));
+/** Without a choice of columns, the types guessed from every row. */
+function toTable(tableName: string, headerRow: string[], rows: unknown[][], detected: { name: string; type: string }[], chosen: ColumnDefinition[] = []): LoadedTable {
+  const definitions = chosen.length > 0 ? chosen : definitionsOf(detected);
   const { columns } = parser.prepareForParquet(headerRow, [], definitions);
   return { tableName, columns, rowCount: rows.length, headerRow, rows, definitions };
 }
@@ -76,7 +77,8 @@ function load(buffer: Buffer, { fileType, config, csvTableName }: ImportSource):
   if (fileType === 'csv') {
     const { result, rows } = parser.readCsv(buffer, config);
     progress(1, 1);
-    return [toTable(csvTableName, result.columns.map((c) => c.name), rows, config.columns)];
+    const detected = result.columns.map(({ name, detectedType }) => ({ name, type: detectedType }));
+    return [toTable(csvTableName, result.columns.map((c) => c.name), rows, detected, config.columns)];
   }
 
   // Without a choice of the person, every sheet
@@ -88,8 +90,7 @@ function load(buffer: Buffer, { fileType, config, csvTableName }: ImportSource):
   progress(0, sheets.length);
   return sheets.map(({ sheetName, range, hasHeader, columns }, index) => {
     const result = read(sheetName, range, hasHeader, Infinity);
-    const definitions = config.sheets?.length ? columns : definitionsOf(result.detectedTypes);
-    const table = toTable(tables[index].tableName, result.columns.map((c) => c.name), result.rows, definitions);
+    const table = toTable(tables[index].tableName, result.columns.map((c) => c.name), result.rows, result.detectedTypes, columns);
     progress(index + 1, sheets.length);
     return { ...table, sheetName };
   });

@@ -970,6 +970,10 @@ describe('Real responses match the API reference', () => {
       db.dataImport.findUnique.mockResolvedValue(excel({ parseResult: null }));
       const unknown = await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } });
       expect(unknown.data.plannedTables).toBeNull();
+
+      const columns = [{ name: 'monto', type: 'BIGINT', unfitValues: 2 }];
+      db.dataImport.findUnique.mockResolvedValue(excel({ outputTables: [{ tableName: 'ventas', s3Key: 'k', rowCount: 3, sizeBytes: 9, columns }] }));
+      expect((await matches('get', '/api/data-imports/{id}', 200, { params: { id: ID } })).data.outputTables[0].columns).toEqual(columns);
     });
 
     it('runs of a data import', async () => {

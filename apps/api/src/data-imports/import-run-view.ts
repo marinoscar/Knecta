@@ -26,6 +26,8 @@ export interface StoredImportProgress {
   rowsDone?: number;
   /** Absent when there are none. */
   sheetsWithoutData?: number;
+  /** Absent when there are none. A job row holds counts only: which columns is on the import. */
+  unfitValues?: number;
   code?: string | null;
 }
 interface LegacyProgress extends StoredImportProgress {
@@ -43,6 +45,8 @@ export type ImportRunProgress = JobProgressView & {
   rowsDone: number;
   /** Sheets that were left out because nothing is in them; they are no failure. */
   sheetsWithoutData: number;
+  /** Values left empty because their column's type cannot hold them (#1134). */
+  unfitValues: number;
   phase: ImportStepKey | null;
   tablesDone: number;
   tablesTotal: number;
@@ -110,6 +114,7 @@ export function progressOf(run: ProgressColumns): ImportRunProgress {
     ...view,
     rowsDone: stored.rowsDone ?? 0,
     sheetsWithoutData: stored.sheetsWithoutData ?? 0,
+    unfitValues: stored.unfitValues ?? 0,
     phase: status === 'queued' ? null : at.key,
     tablesDone: counted.done ?? 0,
     tablesTotal: counted.total ?? 0,

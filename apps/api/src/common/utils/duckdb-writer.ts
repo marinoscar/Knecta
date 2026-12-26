@@ -14,6 +14,7 @@
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { sqlIdentifier, sqlString } from '../../connections/drivers/duckdb.util';
+import { asBigint, asBoolean, asDate, asDouble, asTimestamp, isBlank } from './cell-values';
 
 // ─── DuckDB lazy loader ────────────────────────────────────────────────────
 
@@ -104,79 +105,32 @@ function mapOutputTypeToDuckDB(outputType: string): string {
 // ─── SQL value formatter ───────────────────────────────────────────────────
 
 /**
- * Formats a JavaScript value as a DuckDB SQL literal for inline VALUES
- * clauses.
- *
- * Rules:
- * - null / undefined → NULL
- * - VARCHAR          → single-quoted string with internal quotes doubled
- * - BIGINT           → integer literal, or NULL when not a finite number
- * - DOUBLE           → floating-point literal, or NULL when not a finite number
- * - BOOLEAN          → true / false (unquoted keywords)
- * - DATE             → DATE 'YYYY-MM-DD' typed literal, or NULL when invalid
- * - TIMESTAMP        → TIMESTAMP 'ISO-string' typed literal, or NULL when invalid
+ * A JavaScript value as a DuckDB SQL literal of the column's type, for inline
+ * VALUES clauses. An empty value is NULL. `undefined`: the type cannot hold the
+ * value without changing it (`cell-values.ts`).
  */
-function formatDuckDBValue(value: unknown, duckdbType: string): string {
-  if (value === null || value === undefined) {
-    return 'NULL';
-  }
+function formatDuckDBValue(value: unknown, duckdbType: string): string | undefined {
+  if (value === null || value === undefined) return 'NULL';
+  if (duckdbType === 'VARCHAR') return sqlString(String(value));
+  if (isBlank(value)) return 'NULL';
 
   switch (duckdbType) {
-    case 'VARCHAR': {
-      // Stringify and escape single quotes by doubling them
-      const str = String(value).replace(/'/g, "''");
-      return `'${str}'`;
-    }
-
-    case 'BIGINT': {
-      const n = Number(value);
-      if (!Number.isFinite(n)) return 'NULL';
-      return String(Math.trunc(n));
-    }
-
-    case 'DOUBLE': {
-      const n = Number(value);
-      if (!Number.isFinite(n)) return 'NULL';
-      return String(n);
-    }
-
-    case 'BOOLEAN': {
-      if (typeof value === 'boolean') {
-        return value ? 'true' : 'false';
-      }
-      // Accept common boolean string representations
-      const s = String(value).trim().toLowerCase();
-      if (s === 'true' || s === '1' || s === 'yes') return 'true';
-      if (s === 'false' || s === '0' || s === 'no') return 'false';
-      return 'NULL';
-    }
-
+    case 'BIGINT':
+      return asBigint(value);
+    case 'DOUBLE':
+      return asDouble(value);
+    case 'BOOLEAN':
+      return asBoolean(value)?.toString();
     case 'DATE': {
-      // Value should already be a 'YYYY-MM-DD' string after type coercion.
-      // Validate the format before emitting the typed literal.
-      const dateStr = String(value).trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        // Try parsing as a generic date
-        const d = new Date(dateStr);
-        if (isNaN(d.getTime())) return 'NULL';
-        return `DATE '${d.toISOString().slice(0, 10)}'`;
-      }
-      return `DATE '${dateStr}'`;
+      const date = asDate(value);
+      return date && `DATE '${date}'`;
     }
-
     case 'TIMESTAMP': {
-      // Value should already be an ISO string after type coercion.
-      const tsStr = String(value).trim();
-      const d = new Date(tsStr);
-      if (isNaN(d.getTime())) return 'NULL';
-      // DuckDB TIMESTAMP literal format: 'YYYY-MM-DD HH:MM:SS.mmm'
-      const iso = d.toISOString().replace('T', ' ').replace('Z', '');
-      return `TIMESTAMP '${iso}'`;
+      const timestamp = asTimestamp(value);
+      return timestamp && `TIMESTAMP '${timestamp}'`;
     }
-
     default:
-      // Fallback to VARCHAR formatting
-      return `'${String(value).replace(/'/g, "''")}'`;
+      return sqlString(String(value));
   }
 }
 
@@ -191,6 +145,11 @@ export interface WriterColumn {
   outputName: string;
   /** SQL-like type from the extraction plan (e.g. 'VARCHAR', 'INTEGER'). */
   outputType: string;
+}
+
+export interface WrittenParquet {
+  /** Per column, the values its type could not hold; they were written as NULL. */
+  unfit: number[];
 }
 
 // ─── Public API ────────────────────────────────────────────────────────────
@@ -218,7 +177,7 @@ export async function writeParquet(
   rows: Record<string, unknown>[],
   columns: WriterColumn[],
   outputPath: string,
-): Promise<void> {
+): Promise<WrittenParquet> {
   function* batches() {
     for (let i = 0; i < rows.length; i += PARQUET_BATCH_SIZE) yield rows.slice(i, i + PARQUET_BATCH_SIZE);
   }
@@ -230,7 +189,7 @@ export async function writeParquetBatches(
   batches: Iterable<Record<string, unknown>[]> | AsyncIterable<Record<string, unknown>[]>,
   columns: WriterColumn[],
   outputPath: string,
-): Promise<void> {
+): Promise<WrittenParquet> {
   // 1. Ensure the output directory exists
   mkdirSync(dirname(outputPath), { recursive: true });
 
@@ -252,6 +211,7 @@ export async function writeParquetBatches(
       .join(', ');
 
     await execAsync(conn, `CREATE TABLE extract_data (${columnDefs});`);
+    const unfit = columns.map(() => 0);
 
     // 5. INSERT rows in batches
     for await (const batch of batches) {
@@ -259,7 +219,12 @@ export async function writeParquetBatches(
       const valuesList = batch
         .map((row) => {
           const rowLiterals = columns
-            .map((col, colIdx) => formatDuckDBValue(row[col.outputName], duckdbTypes[colIdx]))
+            .map((col, colIdx) => {
+              const literal = formatDuckDBValue(row[col.outputName], duckdbTypes[colIdx]);
+              if (literal !== undefined) return literal;
+              unfit[colIdx]++;
+              return 'NULL';
+            })
             .join(', ');
           return `(${rowLiterals})`;
         })
@@ -271,6 +236,7 @@ export async function writeParquetBatches(
     // 6. COPY TO Parquet — DuckDB on Windows requires forward slashes
     const posixPath = outputPath.replace(/\\/g, '/');
     await execAsync(conn, `COPY extract_data TO ${sqlString(posixPath)} (FORMAT PARQUET);`);
+    return { unfit };
   } finally {
     // Always close the database, even on error
     await closeAsync(db);
