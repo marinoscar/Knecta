@@ -1025,6 +1025,19 @@ app doctor history --ontology <id> --limit 20
 app doctor report --ontology <id> --format md --out report.md
 ```
 
+## Time rules
+
+Read `docs/specs/TIME-ZONES.md` before changing how a date or time is stored, sent, shown, filtered or scheduled. Epic #1145 rests on these rules.
+
+- **Store and send UTC.** The API takes and returns ISO 8601 instants, never formatted text. Exports, `--json`, logs and audit stay in UTC. A date that is a value of warehouse data is never converted.
+- **The web shows dates only through `apps/web/src/ui/time.ts`**, in the display zone: the profile's `timeZone`, else the browser's (`apps/web/src/__tests__/architecture/date-formatting.test.ts`; an exception goes into its `ALLOWED` with a reason).
+- **Zone math is in one place per app:** `apps/api/src/common/time/` and `apps/web/src/ui/timeZone.ts`. A zone is an IANA id or `UTC`, never an offset, and is personal data: never logged with content, never in user lists or exports.
+- **Date filters cut at the person's midnight** and are sent as instants (`dayRangeInstants`). The CLI's `--from` and `--to` stay UTC days.
+- **A schedule stores a clock time and a zone**, and the server works out each run (`common/time/schedule-slot.ts`). A profile change never moves a schedule. A fixed `@Cron` at a clock time passes `timeZone: 'UTC'`.
+- **AI usage and the daily cap are UTC days**, and the screen says "UTC day".
+- **The Data Agent's today** is the asker's day; UTC without a saved zone and in benchmarks. The zone's name never enters a prompt.
+- **The CLI formats dates only in `tools/app/src/utils/time.ts`** (`tools/app/test/time-scan.spec.ts`): the profile zone, else the machine's, with the zone named; `--utc` prints UTC.
+
 ## Data Agent rules
 
 Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/data-agent/` or `apps/api/src/ontologies/grounding/`, and `docs/specs/ONTOLOGY.md` before changing the graph. Data Agent v2 (epic #108, `docs/research/data-agent-v2.md`) rests on these rules. Do not break them.

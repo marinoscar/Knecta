@@ -31,15 +31,6 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
   },
 };
 
-/**
- * Files not converted yet, one per line and sorted. A change that converts a
- * file removes its line: the test fails on a file that no longer offends. The
- * list only shrinks.
- */
-const PENDING: string[] = [
-  'utils/formatRelativeTime.ts',
-];
-
 const LOCALE = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
 const TO_STRING = new Set(['toDateString', 'toTimeString']);
 const LOCAL_ACCESSORS = new Set([
@@ -171,21 +162,14 @@ describe('dates are formatted in one place', () => {
     expect(checked.length).toBeGreaterThan(300);
   });
 
-  it('finds no date formatted outside ui/time.ts, beyond the files still to convert', () => {
-    const messages = [...offending]
-      .filter(([file]) => !PENDING.includes(file))
-      .flatMap(([file, found]) => found.map((o) => `${file}:${o.line} ${o.rule}: ${o.code}`));
+  it('finds no date formatted outside ui/time.ts', () => {
+    const messages = [...offending].flatMap(([file, found]) => found.map((o) => `${file}:${o.line} ${o.rule}: ${o.code}`));
     // Use the formatters or <DateTime>/<RelativeTime> of src/ui.
     expect(messages).toEqual([]);
   });
 
-  it('lists no converted file as pending', () => {
-    // Remove these lines from PENDING.
-    expect(PENDING.filter((file) => !offending.has(file))).toEqual([]);
-  });
-
-  it('keeps PENDING sorted and without repeats, and ALLOWED naming existing files', () => {
-    expect(PENDING).toEqual([...new Set(PENDING)].sort());
+  it('keeps ALLOWED naming existing files, each with a reason', () => {
     expect(Object.keys(ALLOWED).filter((file) => !checked.includes(file))).toEqual([]);
+    expect(Object.entries(ALLOWED).filter(([, entry]) => !entry.reason.trim())).toEqual([]);
   });
 });
