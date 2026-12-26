@@ -60,6 +60,7 @@ describe('Request budget of the routes that reach a warehouse or a model', () =>
         'GET /semantic-models/:id/drift',
         'POST /semantic-models/:id/validate',
         'POST /semantic-models/:id/import',
+        'POST /semantic-models/import',
         'GET /catalog/tables',
         'POST /semantic-models/:id/elements/:elementId/suggestions',
         'POST /semantic-models/:id/elements/draft',

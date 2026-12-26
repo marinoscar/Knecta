@@ -29,7 +29,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **Background runs**: a run starts with the request that creates it and works on the server; the screens poll its steps and counts, and an optional stream adds a live log ([Background runs](#background-runs-821))
 - **Multi-Provider LLM Support**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex and Databricks, configured as [LLM providers](#llm-provider-configuration)
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
-- **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
+- **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run) or become a [new model](#a-new-model-from-a-file-958), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
 - **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
 - **After generation**: [review](#element-review-state-smq5), [authoring by hand](#authoring-by-hand), [datasets from a query](#query-as-a-dataset-source-668), [several connections](#sources-of-a-model-638), [regeneration and schema drift](#regenerating-part-of-a-model-smq16)
@@ -1276,6 +1276,51 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 - Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import`, `semantic-model-import-connections`, `semantic-model-import-connections-checked`, `semantic-model-import-ossie-03` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
 
 **Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), the `ossie-03` import specs, `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
+
+---
+
+### A new model from a file (#958)
+
+`POST /api/semantic-models/import` makes a model from an Ossie 0.1.1 or 0.3.0.dev0 document without a generation run. It needs `semantic_models:write` and `connections:read`. Body, response, codes and the order of the checks: [`docs/API.md`](../API.md#post-semantic-modelsimport).
+
+**Code.** `interchange/model-from-file.service.ts` (the flow), `file-sources.ts` (pure: which connection each source is), `import-checks.ts` (shared with the import). The document checks are those of an import that replaces a model. Only a person reaches the service: no MCP tool and no Data Agent code (`apps/api/test/architecture/semantic-model-authoring.spec.ts`). Nothing runs on a warehouse, only listings. No AI model is called.
+
+**Sources by name.** A document names its sources by `source_key` or by the database in a dataset's `source`. The person says which connection and database each name is (`sourceMap`); nothing is guessed. A dataset that names nothing goes to `defaultSource`, else to the only source. `database: null` keeps the databases the document names, and the source is stored with no database. A name whose datasets name several databases cannot be given one database (422 `SOURCE_SEVERAL_DATABASES`); nothing is merged silently.
+
+**Sources of the model.** Equal connection and database targets are one source. Its key is the first `source_key` the document states for it, when that is a valid key and free. Else it is made from the connection name. So a file exported from Knecta keeps its keys.
+
+**What changes in the document.** The export of the new model can differ from the file:
+
+- **Database.** A table dataset whose `source` names another database than the chosen one is rewritten to the chosen one. A `source` without a database gets none.
+- **Quotes.** A name with a space that stood without quotes gets them.
+- **`source_key`.** A key that is not a valid slug is replaced. Datasets get the key of their source when the model has several sources; with one source, only those that stated a key. A query dataset's `source_keys` are the model's keys.
+- **Key order** can differ, and the fixes and normalization of any import apply (`fixedIssues`, `normalization`).
+
+A dataset query is never rewritten. A query that names another database than the chosen one fails the table lookup by name (`QUERY_TABLE_NOT_FOUND`).
+
+**The model.** Status `ready`, the description of the document, element rows `imported`, `needs_review`, `not_checked`. All or nothing, in one transaction. The audit event `semantic_model.created_from_file` holds ids, codes and counts only; a dry run is not audited.
+
+**Web.** **From a file** is on the Semantic Models page, in the header and in the empty list. It needs `semantic_models:write` and `connections:read`. It opens `NewModelFromFileDialog` (full screen below `sm`):
+
+1. Choose a file, drop one or paste the text. The browser fills in the name from the document, else from the file name. A name the person types is kept.
+2. **Dry run** stores nothing.
+3. When a source has no connection, **Which connection is each source?** asks, per name, for a connection and a database. Datasets that name no source are one more question. Only connections whose tables Knecta can list are offered. Then run the dry run again.
+4. The result shows the counts, datasets per connection, the databases that change, the source check, what a 0.3 document loses, warnings, automatic fixes and problems.
+5. **Create model** is enabled only after a valid dry run of the same input. A change of the input asks for a new one. A request that got no answer, or a 429, keeps it. The dialog then opens the new model. A taken name is reported at the name field.
+
+What the dialog preselects (`newModelSources.ts`), always changeable:
+
+- **Connection.** The only one whose name, as a slug, is the source name. Else the only one saved on the database of the source. The first choice is also set for every other source without one.
+- **Database.** The one the document names when the connection has it, else the saved one, else the only one. A source over several databases keeps them.
+- **A source with no database of its own** (only queries name it, or its datasets name none) follows the other source on the same connection: the same database, or the databases of the document. When those sources use several databases, the person chooses.
+
+A 422 `SOURCE_SEVERAL_DATABASES` makes that source keep its databases, and the dialog asks for a new dry run.
+
+![The dry run of a new semantic model from a file](../ux/screenshots/web-semantic-model-from-file-checked-desktop-dark.png)
+
+*A dry run before the model is created.*
+
+**Tests.** `apps/api/test/semantic-model-from-file.integration.spec.ts`, `apps/api/test/semantic-model-sources-from-file.pg.integration.spec.ts`, `apps/api/test/architecture/semantic-model-authoring.spec.ts` and the specs under `interchange/`; `apps/web/src/components/semantic-models/interchange/__tests__/NewModelFromFileDialog.test.tsx`. Screenshots: `semantic-model-from-file-sources`, `-checked`, `-problems` and `semantic-models-empty` in `scripts/ux-screens/web.mjs`.
 
 ---
 
