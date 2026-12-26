@@ -334,6 +334,8 @@ export interface DataAgentSystemSettings {
   diagnostics?: DiagnosticsSettings;
   /** Rating answers in chats (ANS.4, #975); absent on an older API: on. */
   feedback?: { enabled: boolean };
+  /** Question usage (QU.3, #1054); absent on an older API. `retentionDays` 0 keeps everything, else 30-3650. */
+  usage?: { enabled: boolean; retentionDays: number };
   /** Answer-time guards; only those the web edits are typed. */
   guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
@@ -1395,6 +1397,8 @@ export interface DataAgentFeatures {
   diagnostics?: { enabled: boolean };
   /** `dataAgent.feedback.enabled` (ANS.4): no feedback buttons when false. Absent on an older API: on. */
   feedback?: { enabled: boolean };
+  /** `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` both on (QU.3, #1054). Absent on an older API: off. */
+  usage?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */

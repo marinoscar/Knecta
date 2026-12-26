@@ -202,6 +202,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     diagnostics: { enabled: true, retentionDays: 90 },
     // ANS.4 (#975)
     feedback: { enabled: true },
+    usage: { enabled: true, retentionDays: 0 },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -220,6 +221,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
       feedback: { enabled: true },
+      usage: { enabled: true, retentionDays: 0 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -229,6 +231,17 @@ describe('dataAgent settings schema (DA2.6)', () => {
     expect(dataAgentSettingsPatchSchema.parse({ feedback: { enabled: false } })).toEqual({ feedback: { enabled: false } });
     expect(dataAgentSettingsPatchSchema.parse({ feedback: {} })).toEqual({ feedback: {} });
     expect(dataAgentSettingsPatchSchema.safeParse({ feedback: { enabled: 'no' } }).success).toBe(false);
+  });
+
+  it('usage takes a switch and 0 or 30-3650 days, in the full and patch schemas (QU.3, #1054)', () => {
+    expect(resolveDataAgentSettings({ usage: { enabled: false } })).toEqual({ ...defaults, usage: { enabled: false, retentionDays: 0 } });
+    expect(dataAgentSettingsPatchSchema.parse({ usage: { retentionDays: 365 } })).toEqual({ usage: { retentionDays: 365 } });
+    expect(dataAgentSettingsPatchSchema.parse({ usage: {} })).toEqual({ usage: {} });
+    for (const days of [0, 30, 3650]) expect(dataAgentSettingsPatchSchema.safeParse({ usage: { retentionDays: days } }).success).toBe(true);
+    for (const days of [-1, 1, 29, 3651, 30.5]) {
+      expect(dataAgentSettingsPatchSchema.safeParse({ usage: { retentionDays: days } }).success).toBe(false);
+      expect(dataAgentSettingsSchema.safeParse({ usage: { retentionDays: days } }).success).toBe(false);
+    }
   });
 
   it('an invalid stored block falls back to defaults', () => {
@@ -256,6 +269,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
       feedback: { enabled: true },
+      usage: { enabled: true, retentionDays: 0 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
