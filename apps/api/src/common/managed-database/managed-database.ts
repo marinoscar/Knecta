@@ -258,6 +258,11 @@ export class ManagedDatabase {
   /** Drop the database (closing its sessions) and its read-only login, or only one of them. */
   async dropAll({ database = true, role = true }: { database?: boolean; role?: boolean } = {}): Promise<void> {
     await this.withClient(this.cfg.knectaDatabase, async (c) => {
+      // FORCE may end a session of the login only as a superuser or a member of
+      // it (or of pg_signal_backend). Creating the login does not make the
+      // Knecta user a member with its rights. Best effort: the drop reports a
+      // refusal, and dropping the login ends the membership.
+      if (database && role) await c.query(`GRANT ${quoteIdent(this.roleName)} TO CURRENT_USER`).catch(() => undefined);
       try {
         if (database) await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(this.cfg.database)} WITH (FORCE)`);
         if (role) await c.query(`DROP ROLE IF EXISTS ${quoteIdent(this.roleName)}`);
