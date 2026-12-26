@@ -331,6 +331,10 @@ app doctor status --ontology <id>
 app doctor history --ontology <id> --limit 20
 app doctor report --ontology <id> --format md --out report.md
 
+# Change history from the CLI, read-only (after `app auth login`; exactly one of --model and --ontology; times in the profile zone, --utc for UTC; exit 0 done, 2 error; `tools/app/README.md`, "Change history")
+app history list --model <id>             # or --ontology <id>; --limit 25, --json
+app history show <version> --model <id>   # changed and affected elements; --json adds before and after
+
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
 

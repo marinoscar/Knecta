@@ -755,7 +755,7 @@ app history list --model <id>                # or --ontology <id>; --limit 25, -
 app history show <version> --model <id>      # changed and affected elements; --json
 ```
 
-Times are printed in UTC and marked so. Restore and pin from the command line are out of scope.
+Times are printed in the time zone of the profile with the zone named, or in UTC with `--utc`; `--json` has them as the API gives them ([`TIME-ZONES.md`](TIME-ZONES.md), "Command line"). Restore and pin from the command line are out of scope.
 
 ## Observability
 
