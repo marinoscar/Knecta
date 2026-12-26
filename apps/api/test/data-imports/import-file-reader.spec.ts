@@ -3,6 +3,7 @@
  * stays there, Cancel ends it, one file is read at a time, and the event loop of
  * the API stays free. The process is real; `mockReader` replaces its script or
  * its heap where a test needs a failure.
+ * #948: the reader of a run works 30 minutes at most.
  */
 import 'reflect-metadata';
 import type { ChildProcess, ForkOptions } from 'child_process';
@@ -10,6 +11,7 @@ import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as XLSX from 'xlsx';
+import { PARQUET_BATCH_SIZE } from '../../src/common/utils/duckdb-writer';
 import { ImportFileReader, ImportFileReadError, readerHeapMb } from '../../src/data-imports/import-file-reader.service';
 
 interface Started {
@@ -324,5 +326,130 @@ describe('ImportFileReader', () => {
     expect(count).toBe(60000);
     // The limit of the issue for the health probe
     expect(longest).toBeLessThan(1000);
+  });
+});
+
+describe('the time limit of a run (#948)', () => {
+  const RUN_LIMIT_MS = 30 * 60_000;
+  const BATCHES = 3;
+
+  /** A clock the test moves. The process, its messages and `setImmediate` stay real. */
+  const stopTheClock = () => jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+
+  /** A reader of one table of `BATCHES` batches, which answers each question at once. */
+  async function batchReader(): Promise<void> {
+    mockReader.script = await fileWith(
+      `process.on('message', (request) => process.send({ type: 'result', result: request.type === 'load'` +
+        ` ? [{ tableName: 'ventas', columns: [], rowCount: ${BATCHES * PARQUET_BATCH_SIZE} }] : [] }));`,
+      'js',
+    );
+  }
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('is 30 minutes', () => {
+    expect(new ImportFileReader().runReadLimitMs).toBe(RUN_LIMIT_MS);
+  });
+
+  it('kills a reader that is over it, says what to do, and reads the next file of the queue', async () => {
+    const reader = new ImportFileReader();
+    reader.runReadLimitMs = 200;
+    await fakeReader('for (;;) {}');
+    const use = jest.fn();
+    const first = reader.read(smallFile, source, noSheets, use).catch((error) => error);
+    const second = reader.read(smallFile, source, noSheets, async ({ tables }) => tables);
+    const { exited } = await forked();
+    // Read when a reader starts: the queued one gets the usual reader and limit
+    reader.runReadLimitMs = RUN_LIMIT_MS;
+    mockReader.script = undefined;
+
+    const failure = await first;
+
+    expect(failure).toBeInstanceOf(ImportFileReadError);
+    expect(failure.code).toBe('file_read_too_slow');
+    expect(failure.message).toBe(
+      'Reading this file took more than 30 minutes, so the import was stopped. Split it into smaller files and import each one.',
+    );
+    await expect(exited).resolves.toEqual({ code: null, signal: 'SIGKILL' });
+    expect(use).not.toHaveBeenCalled();
+    await expect(second).resolves.toMatchObject([{ tableName: 'ventas', rowCount: 2 }]);
+  });
+
+  it('adds up the time of batches that are each within it', async () => {
+    await batchReader();
+    stopTheClock();
+    const reader = new ImportFileReader();
+    let batches = 0;
+
+    const failure = await reader
+      .read(smallFile, source, noSheets, async ({ rows }) => {
+        const iterator = rows(0)[Symbol.asyncIterator]();
+        for (;;) {
+          // The question is asked here, and its answer cannot arrive before the clock moved
+          const next = iterator.next();
+          jest.advanceTimersByTime(RUN_LIMIT_MS * 0.4);
+          if ((await next).done) return;
+          batches++;
+        }
+      })
+      .catch((error) => error);
+
+    expect(failure.code).toBe('file_read_too_slow');
+    expect(batches).toBe(2);
+    await expect(mockReader.started[0].exited).resolves.toEqual({ code: null, signal: 'SIGKILL' });
+  });
+
+  it('does not count the time between two questions, while the rows are written', async () => {
+    await batchReader();
+    stopTheClock();
+    const reader = new ImportFileReader();
+    let batches = 0;
+
+    await reader.read(smallFile, source, noSheets, async ({ rows }) => {
+      jest.advanceTimersByTime(RUN_LIMIT_MS * 2);
+      for await (const _batch of rows(0)) {
+        batches++;
+        jest.advanceTimersByTime(RUN_LIMIT_MS * 2);
+      }
+    });
+
+    expect(batches).toBe(BATCHES);
+  });
+
+  it('does not count the time a run waits its turn', async () => {
+    stopTheClock();
+    const reader = new ImportFileReader();
+    const held = gate();
+    const inside = gate();
+    const first = reader.read(smallFile, source, noSheets, async () => {
+      inside.open();
+      await held.opened;
+    });
+    const second = reader.read(smallFile, source, noSheets, async ({ tables }) => tables);
+    await inside.opened;
+
+    jest.advanceTimersByTime(RUN_LIMIT_MS * 2);
+    held.open();
+
+    await first;
+    await expect(second).resolves.toMatchObject([{ rowCount: 2 }]);
+  });
+
+  it('keeps the reason of a cancel that came before it', async () => {
+    await fakeReader('for (;;) {}');
+    stopTheClock();
+    const reader = new ImportFileReader();
+    const controller = new AbortController();
+    const reading = reader.read(smallFile, source, { signal: controller.signal, onSheet: () => undefined }, async () => 'read');
+    while (mockReader.started.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    const reason = new Error('cancelled by the person');
+
+    controller.abort(reason);
+    jest.advanceTimersByTime(RUN_LIMIT_MS * 2);
+
+    await expect(reading).rejects.toBe(reason);
+    await expect(mockReader.started[0].exited).resolves.toEqual({ code: null, signal: 'SIGKILL' });
   });
 });

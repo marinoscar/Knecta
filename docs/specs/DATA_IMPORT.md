@@ -175,6 +175,7 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 - **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
 - When no table at all could be converted, or nothing in the file or the chosen sheets has data, the run and the import fail with `no_table_converted`; the message says which.
 - When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
+- When the reader of a run works on its file for more than 30 minutes, the run and the import fail with `file_read_too_slow`, also during conversion (it is not a `table_error`), and the next waiting run starts. The `errorMessage` says: "Reading this file took more than 30 minutes, so the import was stopped. Split it into smaller files and import each one."
 - Any other failure fails the run and the import with `import_failed`.
 
 ### Reading Files (a process of its own)
@@ -183,15 +184,15 @@ SheetJS is synchronous, so every file is read in a child process (`child_process
 
 - **Memory:** the heap of one reader is 35% of the container's memory (the machine's, without a limit), at least 512 MB and at most 4096 MB. `NODE_OPTIONS` does not change it. When the container itself runs out of memory, the kernel ends the reader before the API (`oom_score_adj` 1000, Linux only).
 - **Concurrency:** per API process, one reader for runs and one for previews (upload included). Others wait, so a long import does not hold up an upload; a waiting run shows `parsing`.
-- **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). A run has no such limit.
-- **End:** the reader is killed (SIGKILL) when its work is done, its time is over, the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
+- **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). The reader of a run may work on its file for 30 minutes (not a setting), counted as the time it takes to answer: loading the file, then each batch of rows. Waiting for its turn, the download of the source file, and the Parquet writes and uploads in between do not count. Over it the reader is killed too.
+- **End:** the reader is killed (SIGKILL) when its work is done, its time is over (40 seconds for a look, 30 minutes for a run), the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
 - **Client gone during an upload:** before the file is stored in S3, nothing is kept. From then on the import is recorded and stays: the look into the file goes on and its result is stored, whether the client is there or not. `parseResult` is `null` until then, and stays `null` when the API stops in between; the import can run without it.
 - **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`.
 - **An upload that cannot be read** still answers 201 with the import; its `parseResult` is `{ type, error, errorCode }` (older imports have no `errorCode`):
 
 | `errorCode` | Meaning | What the person can do |
 |---|---|---|
-| `file_read_too_slow` | The look took over 40 seconds | Run the import without a preview, or split the file |
+| `file_read_too_slow` | The look took over 40 seconds. A run fails with the same code when its reader works for over 30 minutes | Run the import without a preview, or split the file. After a failed run, split the file and import each part |
 | `file_reader_stopped` | The reader ended unexpectedly | Run the import |
 | `file_too_complex` | Out of memory; a run fails the same way | Split the file and upload the parts |
 | `file_unreadable` | Not a readable CSV or Excel file | Check the file, or save it as CSV, and upload it again |
@@ -329,6 +330,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 | `no_table_converted` | None of the tables could be converted, or there is no data to import |
 | `file_too_complex` | Reading the file needs more memory than its reader may use |
 | `file_reader_stopped` | The reader process stopped unexpectedly |
+| `file_read_too_slow` | The reader worked on the file for more than 30 minutes |
 | `cancelled` | The run was cancelled, or is gone (deleted or replaced) |
 | `interrupted` | The run was ended because its process stopped working on it |
 | `abandoned` | A `pending` run of an earlier version was never started |

@@ -113,7 +113,7 @@ export type ImportFileErrorCode =
   /** It needs more memory than its reader may use. */
   | 'file_too_complex'
   | 'file_reader_stopped'
-  /** Of an upload or a preview, while a person waits; a run has no such limit. */
+  /** Over 40 seconds for an upload or a preview, while a person waits; over 30 minutes for a run. */
   | 'file_read_too_slow'
   | 'file_unreadable';
 

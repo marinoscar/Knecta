@@ -9,6 +9,7 @@ import neo4j from 'neo4j-driver';
 import { Client } from 'pg';
 import * as XLSX from 'xlsx';
 import { PERMISSIONS } from '../../src/common/constants/roles.constants';
+import { DEFAULT_SYSTEM_SETTINGS } from '../../src/common/types/settings.types';
 import { buildBirdStandIn } from '../../src/benchmarks/public-packs/__tests__/stand-in';
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { ApiProcess } from './harness';
@@ -108,6 +109,17 @@ export class World {
       },
     });
     this.userId = user.id;
+
+    // No scheduled Doctor check-up (every 15 minutes): one that starts by itself on a case's ontology refuses the case's own (#1019)
+    await this.db.systemSettings.create({
+      data: {
+        key: 'global',
+        value: {
+          ...DEFAULT_SYSTEM_SETTINGS,
+          ontologyDoctor: { schedule: { enabled: false } },
+        } as object,
+      },
+    });
     this.token = new JwtService({ secret }).sign(
       { sub: user.id, email: user.email, roles: [role.name] },
       { expiresIn: '1h' }

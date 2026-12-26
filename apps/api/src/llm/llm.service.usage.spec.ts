@@ -1,7 +1,12 @@
 import { capReached } from '../../test/helpers/budget-gate';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ChatAnthropic } from '@langchain/anthropic';
+import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
+import { awaitAllCallbacks } from '@langchain/core/callbacks/promises';
+import { CallbackManager } from '@langchain/core/callbacks/manager';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { ChatOpenAI } from '@langchain/openai';
 import { z } from 'zod';
 import { setAiBudgetGate, startAiUsage, type AiUsageContext } from '../ai-usage/ai-usage-context';
 import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
@@ -287,5 +292,139 @@ describe('the usage of the models LlmService builds (#989)', () => {
     const written = JSON.stringify([create.mock.calls, warn.mock.calls]);
     expect(written).not.toContain('capital');
     expect(written).not.toContain('Lima');
+  });
+
+  /** The phases of a generation run report (#1009): what `PhaseTracker` counts. */
+  describe('what PhaseTracker counts', () => {
+    const ONE = { llmCalls: 1, promptTokens: 100, completionTokens: 50 };
+    const NONE = { llmCalls: 0, promptTokens: 0, completionTokens: 0 };
+    // `ChatAnthropic.withConfig` returns a binding without `bindTools` and `withStructuredOutput`
+    const OPENAI_MODELS = MODELS.filter(([provider]) => provider !== 'anthropic');
+    const way = (name: string) => WAYS.find(([n]) => n === name)![1];
+    const AFTER_CONFIG = ['withStructuredOutput', 'bindTools'].map(
+      (name): [string, (model: BaseChatModel) => Promise<unknown>] => [
+        `withConfig then ${name}`,
+        (model) => way(name)(model.withConfig({ tags: ['t'] }) as unknown as BaseChatModel),
+      ],
+    );
+
+    const built = (provider: string) => service().getChatModelFromConfig(provider, CONFIGS[provider]);
+    const tracking = (...models: BaseChatModel[]) => {
+      const tracker = new PhaseTracker();
+      for (const model of models) tracker.attachTo(model);
+      tracker.begin('phase');
+      return tracker;
+    };
+    const counted = (tracker: PhaseTracker) => tracker.end('phase', 'done', 1);
+
+    async function expectOneCall(model: BaseChatModel, tracker: PhaseTracker, call: (model: BaseChatModel) => Promise<unknown>) {
+      await startAiUsage(context, async () => {
+        await call(model);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(counted(tracker)).toMatchObject(ONE);
+      expect(rows()).toHaveLength(1);
+    }
+
+    describe.each(MODELS)('%s', (provider) => {
+      it.each(WAYS)('%s counts one call and its tokens', async (_way, call) => {
+        const model = built(provider);
+        await expectOneCall(model, tracking(model), call);
+      });
+
+      it.each(WAYS)('%s counts once when attached twice', async (_way, call) => {
+        const model = built(provider);
+        await expectOneCall(model, tracking(model, model), call);
+      });
+    });
+
+    describe.each(OPENAI_MODELS)('%s', (provider) => {
+      it.each(AFTER_CONFIG)('%s counts one call and its tokens', async (_way, call) => {
+        const model = built(provider);
+        await expectOneCall(model, tracking(model), call);
+      });
+
+      it('attached to a withConfig model leaves the base model uncounted', async () => {
+        const base = built(provider);
+        const configured = base.withConfig({ tags: ['t'] }) as unknown as BaseChatModel;
+        const tracker = tracking(configured);
+        await startAiUsage(context, () => base.invoke(PROMPT));
+        await startAiUsage(context, () => base.bindTools!([TOOL]).invoke(PROMPT));
+        expect(counted(tracker)).toMatchObject(NONE);
+        tracker.begin('phase');
+        await startAiUsage(context, () => configured.invoke(PROMPT));
+        expect(counted(tracker)).toMatchObject(ONE);
+        expect(rows()).toHaveLength(3);
+      });
+    });
+
+    const BARE: Array<[string, string, (fields?: Record<string, unknown>) => BaseChatModel]> = [
+      ['openai', 'gpt-4o', (fields = { apiKey: 'k', model: 'gpt-4o' }) => new ChatOpenAI(fields)],
+      ['anthropic', 'claude-sonnet-4-6', (fields = { apiKey: 'k', model: 'claude-sonnet-4-6' }) => new ChatAnthropic(fields)],
+    ];
+    const usageHandler = (provider: string, name: string) =>
+      new AiUsageCallbackHandler(provider, name, new AiUsageRecorder({ aiUsageEvent: { create } } as unknown as PrismaService));
+
+    describe.each(BARE)('%s with the usage handler attached after the tracker', (provider, name, make) => {
+      it.each(WAYS)('%s writes one row and counts one call', async (_way, call) => {
+        const model = make();
+        const tracker = tracking(model);
+        usageHandler(provider, name).attachTo(model);
+        await expectOneCall(model, tracker, call);
+      });
+    });
+
+    describe.each(BARE)('%s: two models built from the same fields', (_provider, name, make) => {
+      const seen = jest.fn();
+      const own = () => BaseCallbackHandler.fromMethods({ handleLLMEnd: seen });
+      const manager = () => {
+        const callbacks = new CallbackManager();
+        callbacks.addHandler(own(), true);
+        return callbacks;
+      };
+      const handlersOf = (callbacks: unknown) => [...(Array.isArray(callbacks) ? callbacks : (callbacks as CallbackManager).handlers)];
+
+      it.each([
+        ['a list of callbacks', () => [own()]],
+        ['a CallbackManager', manager],
+      ])('sharing %s count apart, and the shared objects are left as they were', async (_kind, shared) => {
+        seen.mockClear();
+        const callbacks = shared();
+        const before = handlersOf(callbacks);
+        const fields = { apiKey: 'k', model: name, callbacks };
+        const first = make(fields);
+        const second = make(fields);
+        const firstTracker = tracking(first);
+        const secondTracker = tracking(second);
+        for (const [, call] of WAYS) await call(first);
+        await second.invoke(PROMPT);
+        await second.bindTools!([TOOL]).invoke(PROMPT);
+        await awaitAllCallbacks();
+        expect(counted(firstTracker)).toMatchObject({ llmCalls: WAYS.length });
+        expect(counted(secondTracker)).toMatchObject({ llmCalls: 2 });
+        expect(seen).toHaveBeenCalledTimes(WAYS.length + 2);
+        expect(fields.callbacks).toBe(callbacks);
+        expect(handlersOf(callbacks)).toEqual(before);
+      });
+    });
+
+    it.each(['invoke', 'bindTools', 'withStructuredOutput'])(
+      'a call is counted before the phase ends, behind a slow background handler (%s)',
+      async (name) => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const slow = BaseCallbackHandler.fromMethods({ handleLLMEnd: () => held });
+        slow.awaitHandlers = false;
+        const model = new ChatOpenAI({ apiKey: 'k', model: 'gpt-4o', callbacks: [slow] });
+        const tracker = tracking(model);
+        try {
+          await way(name)(model);
+          expect(counted(tracker)).toMatchObject(ONE);
+        } finally {
+          release();
+          await awaitAllCallbacks();
+        }
+      },
+    );
   });
 });

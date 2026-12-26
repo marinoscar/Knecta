@@ -2272,7 +2272,7 @@ Every import in a response (upload, list, get, update) has `plannedTables`: `[{ 
 
 `progress.phase`, `tablesDone`, `tablesTotal` and `code` are **deprecated**: use `steps` and `errorCode`.
 
-The stream sends `progress` (the run, first and after each change), `phase_start`, `phase_complete`, `table_start`, `table_complete`, `table_error` (only from the process doing the import), and ends with `run_complete` or `run_error`. `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted`, `file_too_complex`, `file_reader_stopped`, `cancelled`, `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#sse-streaming)).
+The stream sends `progress` (the run, first and after each change), `phase_start`, `phase_complete`, `table_start`, `table_complete`, `table_error` (only from the process doing the import), and ends with `run_complete` or `run_error`. `run_error` is `{ type, data: { code, message }, timestamp }` with `code` `import_failed`, `no_table_converted`, `file_too_complex`, `file_reader_stopped`, `file_read_too_slow` (reading the file of the run took more than 30 minutes, not counting the wait for its turn or the writes between batches; `message` says to split the file), `cancelled`, `interrupted` or `abandoned` ([details](specs/DATA_IMPORT.md#sse-streaming)).
 
 A run that the API stopped working on (restart or crash) ends `failed` with its import and the code `interrupted`; a `pending` run of an earlier version that never started ends `abandoned` ([details](specs/DATA_IMPORT.md#interrupted-and-abandoned-runs-819)).
 
