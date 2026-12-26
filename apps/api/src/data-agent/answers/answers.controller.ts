@@ -18,6 +18,7 @@ import { AnswersService } from './answers.service';
 import {
   ANSWERS_MAX_PAGE_SIZE,
   ANSWERS_PAGE_SIZE,
+  ANSWERS_SAVABLE,
   ANSWERS_VERIFIED,
   AnswersInsightsQueryDto,
   AnswersListQueryDto,
@@ -71,7 +72,8 @@ export class AnswersController {
       'Benchmark trial chats are excluded. A value that was not recorded is null. ' +
       'Filters: from (inclusive) and to (exclusive), ISO 8601 with a time zone, on the time the answer was created; ' +
       'outcome; mode; rating (none: no feedback); signal; userId (the owner of the chat); ' +
-      'verified (yes: an active verified query was saved from the answer, or the answer used one; no: an answer of outcome answer that is not verified); model (the `model` of the answer, exactly). ' +
+      'verified (yes: an active verified query was saved from the answer, or the answer used one; no: an answer of outcome answer that is not verified); ' +
+      'savable (yes: the answer can be saved as a verified query: it is complete, not a Deep research report, its verification did not fail, it read one connection and it ran SQL; no: an answer of outcome answer that cannot); model (the `model` of the answer, exactly). ' +
       HISTORY_NOTE +
       'When that cuts the period, historyFrom is the time it starts. ' +
       `${ANSWERS_PAGE_SIZE} per page, at most ${ANSWERS_MAX_PAGE_SIZE}. 404 while dataAgent.diagnostics.enabled is off. ` +
@@ -80,6 +82,7 @@ export class AnswersController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'verified', required: false, enum: ANSWERS_VERIFIED })
+  @ApiQuery({ name: 'savable', required: false, enum: ANSWERS_SAVABLE })
   @ApiQuery({ name: 'model', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
@@ -105,7 +108,8 @@ export class AnswersController {
     summary: 'Count the answers on an ontology',
     description:
       'Counts of the finished answers created from `from` (inclusive) to `to` (exclusive): all, rated, helpful, not right, with an open review, ' +
-      'that could not be answered, and helpful but not verified yet. Benchmark trial chats are excluded. ' +
+      'that could not be answered, and to verify: helpful, not verified yet and savable as a verified query ' +
+      '(what the list returns for outcome=answer, rating=up, verified=no and savable=yes). Benchmark trial chats are excluded. ' +
       HISTORY_NOTE +
       `404 while dataAgent.diagnostics.enabled is off. ${ANSWERS_READ_RATE_LIMIT} per user per minute. Not audited.`,
   })

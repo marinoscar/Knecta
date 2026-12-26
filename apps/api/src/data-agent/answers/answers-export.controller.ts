@@ -16,6 +16,7 @@ import { ANSWERS_EXPORT_CONTENT_TYPES, ANSWERS_EXPORT_MAX } from './answers-expo
 import { AnswersService, type AnswersExport } from './answers.service';
 import {
   ANSWERS_EXPORT_FORMATS,
+  ANSWERS_SAVABLE,
   ANSWERS_VERIFIED,
   AllAnswersExportQueryDto,
   AnswersExportQueryDto,
@@ -73,6 +74,7 @@ export class AnswersExportController {
   @ApiQuery({ name: 'format', required: false, enum: ANSWERS_EXPORT_FORMATS })
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'verified', required: false, enum: ANSWERS_VERIFIED })
+  @ApiQuery({ name: 'savable', required: false, enum: ANSWERS_SAVABLE })
   @ApiQuery({ name: 'model', required: false, type: String })
   @ApiAnswersFile()
   @ApiResponse({ status: 400, description: 'The format or a filter is not valid' })

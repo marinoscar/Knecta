@@ -59,7 +59,7 @@ export function AnswersTiles({ ontologyId, period, toVerifyActive, onToVerify }:
       <Tile
         label="To verify"
         value={figure((s) => s.toVerify.toLocaleString())}
-        caption={toVerifyActive ? 'helpful, not verified yet · shown below' : 'helpful, not verified yet'}
+        caption={toVerifyActive ? 'helpful, not verified yet, can be saved · shown below' : 'helpful, not verified yet, can be saved'}
         onClick={onToVerify}
         active={toVerifyActive}
       />

@@ -499,5 +499,5 @@ export class AnswersService {
 
 /** The filters as an audit row holds them. All are codes, ids, times or a model name. */
 function auditedFilters(filters: AnswersFilters) {
-  return { ...auditFilters(filters), verified: filters.verified ?? null, model: filters.model ?? null };
+  return { ...auditFilters(filters), verified: filters.verified ?? null, savable: filters.savable ?? null, model: filters.model ?? null };
 }

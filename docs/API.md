@@ -4510,6 +4510,7 @@ Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `r
 | Parameter | Values |
 |---|---|
 | `verified` | `yes`: `verified` of the item is not null. `no`: the outcome is `answer` and `verified` is null. An item of another outcome (`clarification`, `cannot_answer`, `error`, `stopped`) with `verified` null matches neither |
+| `savable` | `yes`: the answer can be saved as a verified query: its status is `complete`, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `no`: the outcome is `answer` and it cannot be saved. It is the rule of `canSaveVerified` of [one answer](#one-answer); an item of another outcome never matches `no` |
 | `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
 
 There is no free-text search.
@@ -4547,7 +4548,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `notRight` | answers whose rating is `down` |
 | `openReviews` | answers with any feedback whose review status is `open` |
 | `cannotAnswer` | answers with outcome `cannot_answer` |
-| `toVerify` | outcome `answer`, rating `up`, `verified` null: what the list returns for `outcome=answer&rating=up&verified=no` |
+| `toVerify` | outcome `answer`, rating `up`, `verified` null, and savable as a verified query: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`. A helpful Deep research report is not counted |
 
 ##### One answer
 
@@ -4646,7 +4647,7 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 | Field | Content |
 |---|---|
 | `period`, `truncated` | see above |
-| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
+| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified, savable as a verified query; the same count as in the [summary](#summary)), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
 | `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
 | `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
 | `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |

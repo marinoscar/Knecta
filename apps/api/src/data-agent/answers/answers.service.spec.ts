@@ -175,6 +175,7 @@ describe('AnswersService', () => {
               signal: null,
               userId: null,
               verified: 'no',
+              savable: null,
               model: 'gpt-5.5',
             },
             page: 1,
@@ -251,6 +252,7 @@ describe('AnswersService', () => {
       durationMs: null,
       tokensTotal: null,
       usedVerifiedQuery: false,
+      savable: true,
       ...over,
     });
     const model = (document: unknown) => prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY, semanticModel: { model: document } });

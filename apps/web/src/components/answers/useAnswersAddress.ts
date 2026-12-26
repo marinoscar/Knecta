@@ -23,13 +23,16 @@ export interface AnswersPeriod {
   phrase: string;
 }
 
-/** The list's own filters; the ontology and the period belong to the page. */
-export const LIST_FILTER_KEYS = ['outcome', 'rating', 'verified', 'mode', 'userId', 'signal', 'model'] as const;
+/**
+ * The list's own filters; the ontology and the period belong to the page.
+ * `savable` has no control of its own: only "To verify" and the Insights link set it (#1061).
+ */
+export const LIST_FILTER_KEYS = ['outcome', 'rating', 'verified', 'savable', 'mode', 'userId', 'signal', 'model'] as const;
 export type ListFilterKey = (typeof LIST_FILTER_KEYS)[number];
 export type ListFilters = Pick<AnswersFilters, ListFilterKey>;
 
 /** The filters that list exactly the answers "To verify" counts. */
-export const TO_VERIFY = { outcome: 'answer', rating: 'up', verified: 'no' } as const satisfies ListFilters;
+export const TO_VERIFY = { outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' } as const satisfies ListFilters;
 
 const isOneOf = <T extends string>(value: string | null, allowed: readonly T[]): value is T =>
   value !== null && (allowed as readonly string[]).includes(value);
@@ -65,10 +68,12 @@ export function filtersFromParams(params: URLSearchParams): ListFilters {
   const mode = params.get('mode');
   const rating = params.get('rating');
   const verified = params.get('verified');
+  const savable = params.get('savable');
   return {
     outcome: isOneOf(outcome, Object.keys(OUTCOME_LABELS) as DiagnosticsOutcome[]) ? outcome : undefined,
     rating: isOneOf(rating, ['up', 'down'] as const) ? rating : undefined,
     verified: isOneOf(verified, ['yes', 'no'] as const) ? verified : undefined,
+    savable: isOneOf(savable, ['yes', 'no'] as const) ? savable : undefined,
     mode: isOneOf(mode, Object.keys(MODE_LABELS) as DiagnosticsMode[]) ? mode : undefined,
     userId: params.get('userId') || undefined,
     signal: params.get('signal') || undefined,
