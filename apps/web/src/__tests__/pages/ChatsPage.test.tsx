@@ -6,6 +6,7 @@ import { render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import { ChatsPage, CHATS_PAGE_SIZE, groupChatsByDay, type ChatsPageOntology } from '../../pages/ChatsPage';
 import type { DataChat, DataChatsResponse, LastAnswer } from '../../types';
+import { setPreferredTimeZone } from '../../ui';
 
 vi.mock('../../services/api', () => ({ getDataChats: vi.fn() }));
 import { getDataChats } from '../../services/api';
@@ -312,5 +313,46 @@ describe('groupChatsByDay', () => {
       ['November', ['e']],
       ['October 2025', ['f']],
     ]);
+  });
+});
+
+describe('chat days in the display zone', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setPreferredTimeZone(null);
+  });
+  const at = (iso: string) => chat(iso, iso, new Date(iso));
+  const labels = (chats: DataChat[], now: string, zone: string) =>
+    groupChatsByDay(chats, new Date(now), zone).map((g) => [g.label, g.chats.map((c) => c.id)]);
+
+  it('turns over at midnight of the zone, not of the machine', () => {
+    // Midnight in Kolkata (UTC+5:30) is 18:30 UTC of the day before.
+    const times = ['2026-12-25T18:30:00Z', '2026-12-25T18:29:00Z', '2026-11-30T18:30:00Z', '2026-11-30T18:29:00Z'];
+    expect(labels(times.map(at), '2026-12-26T06:00:00Z', 'Asia/Kolkata')).toEqual([
+      ['Today', [times[0]]],
+      ['Yesterday', [times[1]]],
+      ['Earlier this month', [times[2]]],
+      ['November', [times[3]]],
+    ]);
+  });
+
+  it('keeps the 25-hour day of a clock change as one day', () => {
+    // New York, 1 November 2026, 23:30 EST; the day began at 04:00 UTC (EDT).
+    const times = ['2026-11-01T04:00:00Z', '2026-11-01T03:59:00Z', '2026-10-31T03:59:00Z'];
+    expect(labels(times.map(at), '2026-11-02T04:30:00Z', 'America/New_York')).toEqual([
+      ['Today', [times[0]]],
+      ['Yesterday', [times[1]]],
+      ['October', [times[2]]],
+    ]);
+  });
+
+  it('shows the groups and row times of the profile zone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T06:00:00Z'));
+    setPreferredTimeZone('Asia/Kolkata');
+    vi.mocked(getDataChats).mockResolvedValue(response([at('2026-12-25T18:29:00Z')]));
+    renderPage();
+    const group = await screen.findByRole('region', { name: 'Yesterday' });
+    expect(within(group).getByText('yesterday 23:59')).toBeInTheDocument();
   });
 });
