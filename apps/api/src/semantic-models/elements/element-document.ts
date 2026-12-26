@@ -112,6 +112,20 @@ export function elementId(kind: ElementKind, key: string): string {
   return `${kind}:${key}`;
 }
 
+/**
+ * What edit detection compares of one element: Knecta values in one shape
+ * (inline), so a document normalized by SMQ.4 (values in custom_extensions)
+ * does not read as an edit of the same document stored before it. A dataset's
+ * content leaves out its fields and metrics (they are elements of their own).
+ */
+export function elementContent(kind: ElementKind, fragment: Record<string, unknown>): Record<string, unknown> {
+  if (kind === 'dataset') {
+    const { fields: _f, metrics: _m, ...own } = withKnectaInline(fragment, 'dataset', { keepIdentity: true });
+    return own;
+  }
+  return kind === 'metric' ? fragment : withKnectaInline(fragment, kind);
+}
+
 /** Every element of a document, in document order. Unnamed entries are skipped. */
 export function extractElements(doc: unknown): DocElement[] {
   const def = definitionOf(doc);
@@ -125,11 +139,8 @@ export function extractElements(doc: unknown): DocElement[] {
     // The same `source` text in another source of the model is another table (#639)
     const source = [norm(ds.source) || `name:${ds.name}`, statedSourceKey(ds)].filter(Boolean).join('\u0000');
     if (!sourceOf.has(ds.name)) sourceOf.set(ds.name, source);
-    // Content compares Knecta values in one shape (inline), so a document
-    // normalized by SMQ.4 (values in custom_extensions) does not read as an
-    // edit of the same document stored before it.
-    const { fields: _f, metrics: _m, ...own } = withKnectaInline(ds, 'dataset', { keepIdentity: true });
-    out.push({ kind: 'dataset', key: ds.name, name: ds.name, dataset: ds.name, fragment: ds, signature: source, content: stableJson(own) });
+    const content = stableJson(elementContent('dataset', ds));
+    out.push({ kind: 'dataset', key: ds.name, name: ds.name, dataset: ds.name, fragment: ds, signature: source, content });
     for (const f of Array.isArray(ds.fields) ? ds.fields.filter(isObj) : []) {
       if (typeof f.name !== 'string' || f.name === '') continue;
       out.push({
@@ -139,7 +150,7 @@ export function extractElements(doc: unknown): DocElement[] {
         dataset: ds.name,
         fragment: f,
         signature: `${source}|${norm(firstExpression(f.expression)) || `name:${f.name}`}`,
-        content: stableJson(withKnectaInline(f, 'field')),
+        content: stableJson(elementContent('field', f)),
       });
     }
     for (const m of Array.isArray(ds.metrics) ? ds.metrics.filter(isObj) : []) {
@@ -165,7 +176,7 @@ export function extractElements(doc: unknown): DocElement[] {
       name: r.name,
       fragment: r,
       signature: `${from}|${cols(r.from_columns)}|${to}|${cols(r.to_columns)}`,
-      content: stableJson(withKnectaInline(r, 'relationship')),
+      content: stableJson(elementContent('relationship', r)),
     });
   }
   for (const m of Array.isArray(def.metrics) ? def.metrics.filter(isObj) : []) {
