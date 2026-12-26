@@ -692,6 +692,21 @@ The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `app
 { "apiDocs": { "enabled": false } }
 ```
 
+### AI usage retention (`aiUsage.retentionDays`, #994)
+
+| Key | Type | Default | Effect |
+|-----|------|---------|--------|
+| `aiUsage.retentionDays` | Integer: `0`, or 7-3650 | `365` | Days the rows of the AI usage ledger (`ai_usage_events`) are kept; `0` keeps everything |
+
+A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`) deletes the rows of the UTC days before today minus `retentionDays`.
+
+- A row of the current UTC day is never deleted, so a run does not change what a person has used of today's budget.
+- Without a stored value the job uses 365. When the settings cannot be read, or the stored value is not valid, nothing is deleted and a warning is logged.
+- A change applies from the next run. Raising the value does not bring deleted rows back.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `ai_usage.purged` (no actor; `cutoff`, `deleted`).
+
+See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
@@ -1004,7 +1019,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 

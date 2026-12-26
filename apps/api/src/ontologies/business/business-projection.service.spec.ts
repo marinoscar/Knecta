@@ -9,6 +9,7 @@ import {
   CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
   PROJECTION_CYPHER,
 } from './business-projection.service';
+import { currentAiUsage, startAiUsage } from '../../ai-usage/ai-usage-context';
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { affectedConcepts } from './business-projection-plan';
 import type { BusinessLayer } from './business-ontology-read.service';
@@ -254,6 +255,22 @@ describe('BusinessProjectionService', () => {
     const third = await again.service.refresh(ONTOLOGY_ID, ['Department']);
     expect(third!.embedded).toBe(1);
     expect(again.generateEmbeddings).toHaveBeenCalledWith([expect.stringContaining('A unit of the company.')], { retry: false });
+  });
+
+  it('the embedding calls belong to who started each refresh, also one that waited behind another (#990)', async () => {
+    const { service, neo, loadLayer, generateEmbeddings } = setup({ layer: layerOf('people') });
+    // Every refresh finds no vector
+    loadLayer.mockImplementation(async () => (neo.hashes.clear(), layerOf('people')));
+    const contexts: unknown[] = [];
+    generateEmbeddings.mockImplementation(async (texts: string[]) => (contexts.push(currentAiUsage()), texts.map(() => [0.1, 0.2, 0.3])));
+    const answer = { userId: 'user-1', feature: 'data_agent' as const };
+    const write = { userId: 'user-2', feature: 'ontology_build' as const };
+    await Promise.all([
+      startAiUsage(answer, () => service.refresh(ONTOLOGY_ID)),
+      startAiUsage(write, () => service.refresh(ONTOLOGY_ID)),
+      service.refresh(ONTOLOGY_ID),
+    ]);
+    expect(contexts).toEqual([answer, write, { userId: null, feature: 'ontology_build', sourceType: 'ontology', sourceId: ONTOLOGY_ID }]);
   });
 
   it('projects without vectors when no embedding provider is configured', async () => {

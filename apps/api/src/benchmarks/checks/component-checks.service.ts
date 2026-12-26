@@ -39,6 +39,7 @@ import { ago, CLAIM_STALE_MS, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/jo
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
@@ -276,7 +277,12 @@ export class ComponentChecksService {
         onWriteError: (error) => this.logger.warn(`Could not record the progress of component-check run ${runId} (${errorKind(error)})`),
       },
     );
-    const run = this.runner.start(JOB_TYPE, job, () => this.execute(job, { suite, install }, userId));
+    const run = this.runner.start(JOB_TYPE, job, () =>
+      startAiUsage(
+        { userId, feature: 'benchmarks', countsTowardCap: false, sourceType: 'benchmark_check_run', sourceId: runId },
+        () => this.execute(job, { suite, install }, userId),
+      ),
+    );
     this.jobs.set(suiteKey, run.done);
     void run.done.then(() => {
       this.jobs.delete(suiteKey);

@@ -19,6 +19,7 @@ const WAREHOUSE_OR_MODEL = new Set([
   'LlmService.getChatModelFromConfig',
   'OpenAIEmbeddingProvider.generateEmbedding',
   'OpenAIEmbeddingProvider.generateEmbeddings',
+  'OpenAIEmbeddingProvider.generateEmbeddingsWithUsage',
 ]);
 
 const BACKGROUND = 'answers at once; the work goes on in the background';
