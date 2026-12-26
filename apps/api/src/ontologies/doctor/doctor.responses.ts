@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JobProgressSchema, JobStartedBySchema, JobStepSchema } from '../../common/jobs/job-progress.responses';
-import { component, pageOf } from '../../openapi/response-schema';
+import { component, pageOf, deprecated } from '../../openapi/response-schema';
 
 export const DoctorCountsSchema = component(
   'DoctorCounts',
@@ -120,15 +120,57 @@ export const DoctorScheduleSchema = component(
   'DoctorSchedule',
   z.object({
     emailAvailable: z.boolean().describe('Whether this deployment can send an email. When false, `emailEnabled` is stored and has no effect.'),
-    quickTimeUtc: z.string(),
-    fullWeekday: z.number().describe('0 is Sunday.'),
-    fullTimeUtc: z.string(),
+    quickTime: z.string().describe('HH:mm in quickTimeZone.'),
+    quickTimeZone: z.string(),
+    fullWeekday: z.number().describe('0 is Sunday; a weekday in fullTimeZone.'),
+    fullTime: z.string().describe('HH:mm in fullTimeZone.'),
+    fullTimeZone: z.string(),
+    quickTimeUtc: deprecated(z.string().describe('The UTC clock of the next slot.'), 'Use quickTime and quickTimeZone.'),
+    fullTimeUtc: deprecated(z.string().describe('The UTC clock of the next slot.'), 'Use fullTime and fullTimeZone.'),
     nextQuickAt: z.string().nullable().describe('Null when no quick check-up is scheduled.'),
     nextFullAt: z.string().nullable().describe('Null when no full examination is scheduled.'),
     quickEnabled: z.boolean(),
     fullEnabled: z.boolean(),
     onChangeEnabled: z.boolean(),
     emailEnabled: z.boolean(),
+  }),
+);
+
+const globalScheduleShape = {
+  time: z.string().describe('HH:mm in timeZone.'),
+  timeZone: z.string(),
+  source: z.enum(['default', 'set']).describe('`default`: nobody has set this schedule.'),
+  changedBy: z
+    .object({ id: z.string(), displayName: z.string().nullable() })
+    .nullable()
+    .describe('Null when no change is recorded or the account is gone.'),
+  changedAt: z.string().nullable(),
+  nextRunAt: z.string().describe('The next slot of the schedule; per ontology, the switches and runs still decide.'),
+  utcTime: z.string().describe('The UTC clock of nextRunAt.'),
+};
+
+export const DoctorGlobalScheduleSchema = component(
+  'DoctorGlobalSchedule',
+  z.object({
+    enabled: z.boolean(),
+    quick: z.object(globalScheduleShape),
+    full: z.object({
+      ...globalScheduleShape,
+      weekday: z.number().describe('0 is Sunday; a weekday in timeZone.'),
+      utcWeekday: z.number().describe('The UTC weekday of nextRunAt.'),
+    }),
+  }),
+);
+
+export const DoctorSchedulePreviewSchema = component(
+  'DoctorSchedulePreview',
+  z.object({
+    nextRunAt: z.string(),
+    utcTime: z.string().describe('The UTC clock of nextRunAt.'),
+    utcWeekday: z.number().describe('The UTC weekday of nextRunAt; 0 is Sunday.'),
+    adjusted: z
+      .enum(['none', 'skipped', 'repeated'])
+      .describe('`skipped`: the clock time does not exist that day and the run is later; `repeated`: it occurs twice and runs the first time.'),
   }),
 );
 

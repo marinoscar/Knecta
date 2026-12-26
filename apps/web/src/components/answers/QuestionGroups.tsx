@@ -7,8 +7,8 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { listUsagePatterns } from '../../services/answers';
 import type { UsagePatternGroup, UsagePatternSort } from '../../types/answers';
-import { ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useBreakpoint, type Column } from '../../ui';
-import { dayText, tokensText } from './format';
+import { ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useBreakpoint, type Column, RelativeTime } from '../../ui';
+import { tokensText } from './format';
 import { Pager } from './Pager';
 import { answerPath, type AnswerLinkState } from './paths';
 import { Section } from './Section';
@@ -21,9 +21,11 @@ const number = (n: number) => n.toLocaleString();
 
 export interface QuestionsBlockProps {
   ontologyId: string;
-  /** Local days, both included; none for all time. */
+  /** Days of `timeZone`, both included; none for all time. */
   from?: string;
   to?: string;
+  /** The zone `from` and `to` are days of. */
+  timeZone: string;
   /** The routes answer 404: leave the tab. */
   onMissing: () => void;
 }
@@ -56,13 +58,13 @@ export function PatternChip({ status }: { status: string }) {
   );
 }
 
-export function QuestionGroups({ ontologyId, from, to, onMissing }: QuestionsBlockProps) {
+export function QuestionGroups({ ontologyId, from, to, timeZone, onMissing }: QuestionsBlockProps) {
   const { params, setValues } = useAnswersAddress();
   const { isDesktop } = useBreakpoint();
   const asked = params.get('sort');
   const sort: UsagePatternSort = asked === 'people' || asked === 'tokens' ? asked : 'answers';
   const page = pageOf(params.get('page'));
-  const read = useCallback(() => listUsagePatterns(ontologyId, { from, to, sort, page, pageSize: PAGE_SIZE }), [ontologyId, from, to, sort, page]);
+  const read = useCallback(() => listUsagePatterns(ontologyId, { from, to, timeZone, sort, page, pageSize: PAGE_SIZE }), [ontologyId, from, to, timeZone, sort, page]);
   const { data, loading, error, reload } = useUsageRead(read, onMissing, { keep: true });
 
   // A page past the end (an old link, or records since deleted) goes back to the first one.
@@ -101,7 +103,7 @@ export function QuestionGroups({ ontologyId, from, to, onMissing }: QuestionsBlo
     { key: 'people', header: 'People', align: 'right', render: (g) => number(g.people) },
     { key: 'ratings', header: 'Helpful / Not right', align: 'right', render: (g) => `${number(g.helpful)} / ${number(g.notRight)}` },
     { key: 'tokens', header: 'Tokens per answer', align: 'right', render: (g) => tokensText(g.tokensPerAnswer) },
-    { key: 'last', header: 'Last asked', align: 'right', render: (g) => dayText(g.lastAskedAt) },
+    { key: 'last', header: 'Last asked', align: 'right', render: (g) => <RelativeTime value={g.lastAskedAt} /> },
     { key: 'pattern', header: 'Pattern', render: (g) => <PatternChip status={g.patternStatus} /> },
     { key: 'open', header: <span aria-hidden />, align: 'right', render: open },
   ];
@@ -112,7 +114,7 @@ export function QuestionGroups({ ontologyId, from, to, onMissing }: QuestionsBlo
       <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1 }}>
         <PatternChip status={g.patternStatus} />
         <Typography variant="body2" color="text.secondary">
-          last asked {dayText(g.lastAskedAt)}
+          last asked <RelativeTime value={g.lastAskedAt} />
         </Typography>
       </Stack>
       <Typography variant="body2" color="text.secondary" component="div" sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, mt: 1 }}>

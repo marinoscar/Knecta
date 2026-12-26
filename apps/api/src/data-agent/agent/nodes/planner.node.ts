@@ -260,6 +260,7 @@ export function createPlannerNode(
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
         state.today,
+        state.todayKind,
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + buildPlannerEscalationSection(state.routing)
         + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')

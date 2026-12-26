@@ -15,7 +15,7 @@ import {
   ConceptCoverageInfo,
   RequirementsReport,
 } from './types';
-import { utcDay } from './prompts/output-rules.prompt';
+import { type TodayKind, utcDay } from './prompts/output-rules.prompt';
 import type { GroundedRequirements } from './utils/question-requirements';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
@@ -33,10 +33,20 @@ export const DataAgentState = Annotation.Root({
   connectionId: Annotation<string>,
   databaseName: Annotation<string>,
   databaseType: Annotation<string>,
-  // ─── The UTC date of the run (#855), read once: what a relative period is counted from ───
+  // ─── The date of the run (#855) in the asker's zone (#1160), read once: what a relative period is counted from ───
   today: Annotation<string>({
     reducer: (_, next) => next,
     default: () => utcDay(),
+  }),
+  /** What the prompts say of `today`. */
+  todayKind: Annotation<TodayKind>({
+    reducer: (_, next) => next,
+    default: () => 'utc',
+  }),
+  /** The zone `today` was taken in; read by code only, never put in a prompt. */
+  todayZone: Annotation<string>({
+    reducer: (_, next) => next,
+    default: () => 'UTC',
   }),
   // ─── The connections of the model when it has several (#649); null with one. Until the answer is
   // routed to one, connectionId and databaseName are empty, so nothing can run on a wrong one ───

@@ -18,6 +18,7 @@ import {
   stepStateText,
   stepTitle,
 } from './doctorProgressText';
+import { useDisplayTimeZone } from '../../../ui';
 
 /** The steps as the card shows them. `wide`: there is room for what each does. */
 const cardSteps = (view: JobProgressView | null, wide: boolean): ProgressStep[] =>
@@ -46,6 +47,7 @@ export function DoctorProgressCard({ live, canStop, stopping, onStop, notice, la
   const { isPhone } = useBreakpoint();
   const { progress, status } = live;
   const running = status === 'running';
+  useDisplayTimeZone();
   const starter = starterText(live);
   const since = progress?.startedAt ?? live.startedAt;
   return (

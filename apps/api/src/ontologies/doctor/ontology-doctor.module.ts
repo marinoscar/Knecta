@@ -9,6 +9,7 @@ import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorAlertService } from './doctor-alert.service';
 import { doctorClockProvider } from './doctor-clock';
 import { DoctorExportService } from './doctor-export.service';
+import { DoctorGlobalScheduleController } from './doctor-global-schedule.controller';
 import { DoctorController } from './doctor.controller';
 import { DoctorInputsService } from './doctor-inputs.service';
 import { DoctorPipeline } from './doctor-pipeline.service';
@@ -30,7 +31,7 @@ import { CrossSourceProver } from './checks/full/cross-source-prover';
  */
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, NotificationsModule, OntologiesModule],
-  controllers: [DoctorController],
+  controllers: [DoctorController, DoctorGlobalScheduleController],
   providers: [
     CatalogReader,
     GraphCountReader,

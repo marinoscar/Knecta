@@ -18,8 +18,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useMyJobs } from '../../hooks/useMyJobs';
 import type { MyJob } from '../../services/jobs';
 import { isJobLive } from '../../types/jobProgress';
-import { ConnectionNotice } from '../../ui';
-import { endedTime, finishedToday, jobPercent, outcomeOf, runningTitle, stepLine, WORK_TEXT, type OutcomeTone } from './workInProgressText';
+import { ConnectionNotice, DateTime, useDisplayTimeZone } from '../../ui';
+import { endedAt, finishedToday, jobPercent, outcomeOf, runningTitle, stepLine, WORK_TEXT, type OutcomeTone } from './workInProgressText';
 
 /** The button and its panel. Renders nothing while nothing runs. */
 export function ShellWorkInProgress() {
@@ -29,6 +29,7 @@ export function ShellWorkInProgress() {
   const button = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const { items, unavailable, failing } = useMyJobs(open);
+  const timeZone = useDisplayTimeZone();
 
   const live = items.filter((job) => isJobLive(job.progress));
   if (live.length === 0 && !open) return null;
@@ -36,7 +37,7 @@ export function ShellWorkInProgress() {
   const close = () => setOpen(false);
   const count = `${live.length} running`;
   const paper = { role: 'dialog', 'aria-labelledby': titleId };
-  const panel = <WorkPanel titleId={titleId} live={live} finished={finishedToday(items)} incomplete={unavailable.length > 0} failing={failing} onClose={close} />;
+  const panel = <WorkPanel titleId={titleId} live={live} finished={finishedToday(items, new Date(), timeZone)} incomplete={unavailable.length > 0} failing={failing} onClose={close} />;
 
   return (
     <>
@@ -217,7 +218,7 @@ function FinishedJob({ job }: { job: MyJob }) {
         {[text, job.subject.name].filter(Boolean).join(' · ')}
       </Typography>
       <Typography component="div" variant="body2" color={action ? 'primary' : 'text.secondary'} sx={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>
-        {action ?? endedTime(job)}
+        {action ?? <DateTime value={endedAt(job)} format="time" interactive={false} />}
       </Typography>
     </Stack>
   );

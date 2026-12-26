@@ -11,7 +11,7 @@ import { TraceRetentionService } from './trace-retention.service';
 export class TraceRetentionTask {
   constructor(private readonly retention: TraceRetentionService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_5AM, { name: 'data-agent-trace-retention' })
+  @Cron(CronExpression.EVERY_DAY_AT_5AM, { timeZone: 'UTC', name: 'data-agent-trace-retention' })
   async handleCron(): Promise<void> {
     await this.retention.purgeExpired();
   }

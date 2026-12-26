@@ -9,19 +9,61 @@ import { Alert, Box, Card, Link, Switch, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { useDoctorSchedule } from '../../../hooks/useDoctorSchedule';
 import type { DoctorSchedule, DoctorScheduleSwitches } from '../../../services/ontologyDoctor';
-import { CardSkeleton, ErrorBanner } from '../../../ui';
-import { dailyText, utcClock, weeklyText } from './doctorScheduleTime';
-import { formatWhen } from './doctorTime';
+import {
+  CardSkeleton,
+  ErrorBanner,
+  addDays,
+  formatDayTime,
+  formatTime,
+  type DateInput,
+  useDisplayTimeZone,
+  zonedDateKey,
+  zonedTimeToInstant,
+} from '../../../ui';
+import { WEEKDAYS, weekdayOfKey } from '../../admin/doctorScheduleWords';
 
 const NOT_PLANNED =
   'No next time: scheduled check-ups are switched off in Administration, the ontology is not ready, or it belongs to a benchmark.';
 
-const nextText = (iso: string) => `Next: ${formatWhen(iso)} (${utcClock(iso)}).`;
+const utcClock = (at: DateInput) => `${formatTime(at, { timeZone: 'UTC' })} UTC`;
+
+const nextText = (iso: string, readerZone: string) => `Next: ${formatDayTime(iso, undefined, { timeZone: readerZone })} (${utcClock(iso)}).`;
+
+/**
+ * The next moment the clock of `zone` reads `time` (on `weekday`), only to show
+ * it on the reader's clock and in UTC: when a check-up runs is the API's, which
+ * gives no time for a switch that is off.
+ */
+function nextClockTime(time: string, zone: string, weekday: number | undefined, now: Date): Date | null {
+  const today = zonedDateKey(now, zone);
+  if (!today) return null;
+  for (let i = 0; i <= 7; i += 1) {
+    const day = addDays(today, i);
+    if (weekday !== undefined && weekdayOfKey(day) !== weekday) continue;
+    const at = zonedTimeToInstant(day, time, zone);
+    if (at > now) return at;
+  }
+  return null;
+}
+
+/** "every Saturday at 19:00 (your time)", with the schedule's zone when it differs, and the UTC time. */
+function whenText(time: string, zone: string, weekday: number | undefined, readerZone: string, now: Date) {
+  const at = nextClockTime(time, zone, weekday, now);
+  const every = (dayZone: string) => WEEKDAYS[weekdayOfKey(zonedDateKey(at, dayZone) ?? '')];
+  const local = formatTime(at, { timeZone: readerZone });
+  const utc = weekday === undefined ? utcClock(at) : `${every('UTC')} ${utcClock(at)}`;
+  return {
+    title: `every ${weekday === undefined ? 'day' : every(readerZone)} at ${local} (your time)`,
+    detail: zone === readerZone ? `${utc}.` : `Schedule zone: ${zone}. ${utc}.`,
+  };
+}
 
 interface Row {
   key: keyof DoctorScheduleSwitches;
   title: string;
   body: string;
+  /** The schedule's zone and the UTC time. */
+  detail?: string;
   /** When it runs next, or why it does not. */
   note: string | null;
   /** Nobody can change it now; `note` says why. */
@@ -29,21 +71,25 @@ interface Row {
 }
 
 /** The four switches, with their words for this schedule. */
-export function scheduleRows(s: DoctorSchedule, doctorEnabled: boolean): Row[] {
+export function scheduleRows(s: DoctorSchedule, doctorEnabled: boolean, readerZone: string, now: Date = new Date()): Row[] {
+  const quick = whenText(s.quickTime, s.quickTimeZone, undefined, readerZone, now);
+  const full = whenText(s.fullTime, s.fullTimeZone, s.fullWeekday, readerZone, now);
   const next = (on: boolean, at: string | null) => {
     if (!on || !doctorEnabled) return null;
-    return at ? nextText(at) : NOT_PLANNED;
+    return at ? nextText(at, readerZone) : NOT_PLANNED;
   };
   return [
     {
       key: 'quickEnabled',
-      title: `Quick check-up, ${dailyText(s.quickTimeUtc)}`,
+      title: `Quick check-up, ${quick.title}`,
+      detail: quick.detail,
       body: 'Compares the source catalog with the model and follows every change to what depends on it. Runs no query on your data.',
       note: next(s.quickEnabled, s.nextQuickAt),
     },
     {
       key: 'fullEnabled',
-      title: `Full examination, ${weeklyText(s.fullWeekday, s.fullTimeUtc)}`,
+      title: `Full examination, ${full.title}`,
+      detail: full.detail,
       body: 'Also proves every relationship and dry-runs every metric and verified query. Read-only, but it uses warehouse compute.',
       note: next(s.fullEnabled, s.nextFullAt),
     },
@@ -77,6 +123,8 @@ export function DoctorScheduleSection({ ontologyId, doctorEnabled, hasPermission
   const { schedule, loading, error, saving, reload, change } = useDoctorSchedule(ontologyId);
   const id = useId();
   const canWrite = hasPermission('ontologies:write');
+  // The lines below are strings in the display zone
+  const readerZone = useDisplayTimeZone();
 
   const toggle = async (key: keyof DoctorScheduleSwitches, value: boolean) => {
     try {
@@ -111,7 +159,7 @@ export function DoctorScheduleSection({ ontologyId, doctorEnabled, hasPermission
             </Typography>
           )}
           <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, mt: 2 }}>
-            {scheduleRows(schedule, doctorEnabled).map((row) => {
+            {scheduleRows(schedule, doctorEnabled, readerZone).map((row) => {
               const disabled = !canWrite || !!row.unavailable || saving !== null;
               return (
                 <Box component="li" key={row.key} sx={{ borderTop: 1, borderColor: 'divider' }}>
@@ -131,6 +179,11 @@ export function DoctorScheduleSection({ ontologyId, doctorEnabled, hasPermission
                         {row.title}
                       </Typography>
                       <Box id={`${id}-${row.key}-body`} component="span" sx={{ display: 'block' }}>
+                        {row.detail && (
+                          <Typography component="span" variant="body2" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+                            {row.detail}
+                          </Typography>
+                        )}
                         <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                           {row.body}
                         </Typography>

@@ -14,6 +14,7 @@
  *
  * The dates of a range are warehouse values: never logged or audited.
  */
+import { zonedDateKey } from '../../../common/time/time-zone';
 import type { FieldTimeRange } from '../../../ontologies/value-index/value-index.types';
 import type { PeriodCoverage, PeriodFilter, PeriodInconclusiveReason, PeriodOverlap, QuerySpec, StepResult } from '../types';
 import { humanize } from '../../../ontologies/suggestions/dimensions';
@@ -82,8 +83,10 @@ export interface PeriodReadInput {
   /** Datasets the statement may read, with their YAML. */
   datasets: ProbeDataset[];
   timeRanges?: FieldTimeRange[] | null;
-  /** The UTC date of the run. */
+  /** The date of the run, in the asker's zone (#1160). */
   today: string;
+  /** The zone `today` was taken in: a stored range's read day is taken in it too. UTC when absent. */
+  todayZone?: string;
 }
 
 const TIME_TYPE = /date|time/i;
@@ -440,12 +443,18 @@ export function plausibleEnds(range: RangeEnds, today: string): { min: string | 
   return { min: day(range.min), max: day(range.max) };
 }
 
-function judge(period: RequestedPeriod, range: FieldTimeRange | null, today: string): PeriodFilter {
+/** The day of a stored instant in the zone of `today`; the text's own day in UTC. */
+function dayOfInstant(instant: string, zone: string): string {
+  const at = new Date(instant);
+  return zone === 'UTC' || Number.isNaN(at.getTime()) ? instant.slice(0, 10) : zonedDateKey(at, zone);
+}
+
+function judge(period: RequestedPeriod, range: FieldTimeRange | null, today: string, zone: string): PeriodFilter {
   const { dataset, field, from } = period;
   // "Since March" ends today
   const to = period.to ?? (from !== null && from <= today ? today : null);
   const covered = range ? plausibleEnds(range, today) : { min: null, max: null };
-  const readDay = range ? range.refreshedAt.slice(0, 10) : today;
+  const readDay = range ? dayOfInstant(range.refreshedAt, zone) : today;
   const outcome = (overlap: PeriodOverlap, reason?: PeriodInconclusiveReason): PeriodFilter => ({
     dataset,
     field,
@@ -500,10 +509,11 @@ export function judgePeriods(
   timeRanges: FieldTimeRange[] | null | undefined,
   today: string,
   noData: boolean,
+  todayZone: string = 'UTC',
 ): PeriodCoverage | null {
   if (reading.periods.length === 0) return reading.unread ? { overlap: 'inconclusive', filters: [], reason: 'not_evaluated' } : null;
   const judged = reading.periods.map((p) =>
-    judge(p, (timeRanges ?? []).find((r) => r.dataset === p.dataset && r.field === p.field) ?? null, today),
+    judge(p, (timeRanges ?? []).find((r) => r.dataset === p.dataset && r.field === p.field) ?? null, today, todayZone),
   );
   const scopes = [...new Set(reading.periods.map((p) => p.scope))];
   const filters = judged.map((f): PeriodFilter =>
@@ -523,7 +533,7 @@ export interface PeriodCoverageInput extends PeriodReadInput {
 
 /** Reads and judges the periods of one statement; for a sub-question as for a step. */
 export function checkPeriodCoverage(input: PeriodCoverageInput): PeriodCoverage | null {
-  return judgePeriods(readPeriods(input), input.timeRanges, input.today, input.noData);
+  return judgePeriods(readPeriods(input), input.timeRanges, input.today, input.noData, input.todayZone);
 }
 
 /**

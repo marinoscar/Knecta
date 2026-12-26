@@ -11,8 +11,8 @@ import { Assessment as ReportIcon } from '@mui/icons-material';
 import type { SemanticModel } from '../../../types';
 import type { ElementCounts } from '../../../services/semanticModelElements';
 import { isRunLive, listModelRuns, type RunWithReport } from '../../../services/semanticModelRuns';
-import { CardSkeleton, EmptyState, ErrorBanner, statusLabel } from '../../../ui';
-import { OUTCOME_CHIP, runTitleDate } from './runReport';
+import { CardSkeleton, EmptyState, ErrorBanner, statusLabel, formatDateTime, useDisplayTimeZone } from '../../../ui';
+import { OUTCOME_CHIP } from './runReport';
 import { RunReportView } from './RunReportView';
 import { RunProgressView } from './RunProgressView';
 import type { RunEnd } from './useFollowRun';
@@ -30,10 +30,12 @@ export interface RunReportTabProps {
 
 function runLabel(r: RunWithReport): string {
   const what = r.report?.outcome ? OUTCOME_CHIP[r.report.outcome]?.label ?? r.report.outcome : statusLabel(r.status);
-  return `${runTitleDate(r.startedAt ?? r.createdAt)} · ${what}`;
+  return `${formatDateTime(r.startedAt ?? r.createdAt)} · ${what}`;
 }
 
 export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retryableTables }: RunReportTabProps) {
+  // `runLabel` writes dates in the display zone
+  useDisplayTimeZone();
   const [params, setParams] = useSearchParams();
   const [runs, setRuns] = useState<RunWithReport[] | null>(null);
   const [error, setError] = useState<string | null>(null);

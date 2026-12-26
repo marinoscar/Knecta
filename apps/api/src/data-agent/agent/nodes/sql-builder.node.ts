@@ -178,6 +178,7 @@ export function createSqlBuilderNode(
         state.semanticContext,
         stepDialects,
         state.today,
+        state.todayKind,
       ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + (dependencyContext ? `\n\n${dependencyContext}` : '');
 
