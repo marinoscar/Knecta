@@ -780,6 +780,22 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # Change history (#1163): versions recorded and rebuilt on a real
+      # PostgreSQL. `migrate deploy` creates the database.
+      - name: Run the change history specs
+        if: matrix.part == 1
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'change-history\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/change_history
+          CHANGE_HISTORY_IT_DATABASE: change_history
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
       # Semantic runs, answers and imports left running by a stopped API (#819):
       # the sweep, two processes and shutdown. `migrate deploy` creates the database.
       - name: Run the interrupted work specs

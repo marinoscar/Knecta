@@ -189,6 +189,50 @@ export function copyKnectaDisplayOnly(from: unknown, to: Obj, kind: 'model' | 'd
   writeKnectaExtension(to, values);
 }
 
+/**
+ * Take the given values out of the Knecta extension of one element: a copy of
+ * the element without them, and the values. `attachKnectaValues` on that copy
+ * gives back the element as it was: an extension that holds nothing else is
+ * removed only when attaching makes it again in the same place, else it stays
+ * with an empty `knecta` object. The element itself when it has none of them.
+ */
+export function detachKnectaValues(element: Obj, keys: readonly string[]): { element: Obj; values: Obj } {
+  const i = knectaEntryIndex(element);
+  const all = Object.entries(i < 0 ? {} : (parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj));
+  const taken = all.filter(([k]) => keys.includes(k));
+  if (taken.length === 0) return { element, values: {} };
+  const values = Object.fromEntries(taken);
+  const rest = Object.fromEntries(all.filter(([k]) => !keys.includes(k)));
+  const list = [...(element.custom_extensions as unknown[])];
+  const entry = list[i] as Obj;
+  const data = JSON.parse(entry.data as string) as Obj;
+  const madeAgain =
+    all.length === taken.length &&
+    i === list.length - 1 &&
+    entry.vendor_name === KNECTA_EXTENSION_VENDOR &&
+    Object.keys(entry).length === 2 &&
+    Object.keys(data).length === 1;
+  if (madeAgain) list.pop();
+  else list[i] = { ...entry, data: JSON.stringify({ ...data, [KNECTA_EXTENSION_KEY]: rest }) };
+  const { custom_extensions: _list, ...others } = element;
+  return { element: list.length > 0 ? { ...others, custom_extensions: list } : others, values };
+}
+
+/** A copy of an element with values put into its Knecta extension; the rest of the extension stays as it is. */
+export function attachKnectaValues(element: Obj, values: Obj): Obj {
+  if (Object.keys(values).length === 0) return element;
+  const list: unknown[] = Array.isArray(element.custom_extensions) ? [...element.custom_extensions] : [];
+  const i = knectaEntryIndex(element);
+  if (i < 0) {
+    list.push({ vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: values }) });
+  } else {
+    const entry = list[i] as Obj;
+    const merged = { ...(parseKnectaData(entry) as Obj), ...values };
+    list[i] = { ...entry, data: JSON.stringify({ ...(JSON.parse(entry.data as string) as Obj), [KNECTA_EXTENSION_KEY]: merged }) };
+  }
+  return { ...element, custom_extensions: list };
+}
+
 /** Split extension values into the display-only ones, those that identify the element and the rest. */
 function splitExtension(ext: Obj, kind: DisplayOnlyKind): { display: Obj; identity: Obj; rest: Obj } {
   const out = { display: {} as Obj, identity: {} as Obj, rest: {} as Obj };

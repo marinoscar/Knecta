@@ -735,7 +735,7 @@ GET /api/ontologies/:id/deletion/preview
 | `delete_graph` | Removes the [build fence](#restart), then deletes the physical graph in batches; checks that no node is left | nodes |
 | `delete_glossary` | Deletes the business projection in batches, checked empty; then relationships, mappings and concepts in PostgreSQL, in batches | nodes and rows |
 | `delete_chats` | Every chat, benchmark trial chats included, 10 per transaction; traces and, for long chats, messages first in batches of their own | chats |
-| `delete_rest` | Verified queries, value index and Doctor history in batches; checks both graphs again; last, the ontology's row, whose cascade takes the rest | rows |
+| `delete_rest` | Verified queries, value index, Doctor history and change history in batches; checks both graphs again; last, the ontology's row, whose cascade takes the rest | rows |
 
 - Every count is taken before the first deletion. `percent` is items deleted out of items counted, at most 99, and never goes down.
 - **The ontology's row goes last, and only after both graphs are confirmed empty.** A failure stops the deletion; it is never skipped.

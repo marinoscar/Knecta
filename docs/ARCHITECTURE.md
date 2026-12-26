@@ -766,6 +766,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Sign-in and clients | `user_credentials`, `personal_access_tokens`, `oauth_clients`, `oauth_pending_authorizations`, `oauth_authorization_codes`, `oauth_grants`, `oauth_refresh_tokens`, `mcp_sessions` |
 | Connections and imports | `data_connections`, `data_imports`, `data_import_runs` |
 | Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_context_parts`, `semantic_model_elements` |
+| Change history | `change_versions`, `change_items`, `change_snapshots`, `change_blobs` |
 | Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
 | Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers` |
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |

@@ -21,6 +21,7 @@ const HELPER = 'semantic-models/sources/dataset-source.ts';
 const OTHER_NAMES: Record<string, string> = {
   'benchmarks/control/schema-dump.ts': 'a table name in CREATE TABLE',
   'benchmarks/generated/semantic-model-score.ts': 'a column reference in an expression',
+  'change-history/model-state.ts': 'an element key',
   'data-agent/agent/combine/check-part.ts': 'the schema of a table in a query',
   'data-agent/agent/combine/linked-combine.ts': 'a number',
   'data-agent/agent/evidence/build-evidence.ts': 'a column reference',

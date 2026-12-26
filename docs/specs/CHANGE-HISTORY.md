@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** Planned, **not built**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -105,7 +105,7 @@ model ChangeVersion {
   itemCount           Int      @default(0) @map("item_count")
   /// sha256 of the stable JSON of the whole state after this version
   stateHash           String   @map("state_hash") @db.VarChar(80)
-  /// Order of each list whose members or order changed (names only)
+  /// Order of each list whose members or order changed (lineage ids only; null: the list is gone)
   listOrder           Json?    @map("list_order")
   restoredFromVersion Int?     @map("restored_from_version")
   reason              String?  @db.VarChar(500)
@@ -129,6 +129,7 @@ model ChangeVersion {
   @@index([semanticModelId, createdAt(sort: Desc)])
   @@index([ontologyId, createdAt(sort: Desc)])
   @@index([actorUserId])
+  @@index([pinnedByUserId])
   @@index([createdAt])
   @@map("change_versions")
 }
@@ -201,9 +202,22 @@ interface ElementSide {
 ```
 
 - `model` is the document with `datasets`, `relationships`, `metrics` and the domains taken out: it holds every other key, so nothing of the document is lost.
-- `domains` is `{ domains: [{ name, description?, status? }], assignments: [{ dataset, domain }] }`.
-- `context` is one item per part: `{ kind, title, blob }`, where `blob` is the sha256 of the text.
+- `domains` is `{ domains, assignments: [{ dataset, domain, reason? }] }`: the stored domain list as it is, and one assignment per dataset that has one, sorted by dataset. The fragment of a dataset never has its domain. An assignment follows its dataset, so renaming or removing a dataset is not a change of the domains.
+- A document with a definition always has a `model` and a `domains` item, so a change of them is always `changed`.
+- `context` is one item per part: `{ kind, title, blob }`, where `blob` is the sha256 of the text. Its key is the title, or `Text` without one.
 - A business `concept` is the concept document without `relationships`, plus `origin` and `reviewStatus`.
+
+**Order.** A state also has the order of each list: `datasets`, `relationships`, `metrics`, `context`, and for each dataset `fields:<lineage id>` and `metrics:<lineage id>` (metrics can be stored in a dataset). The lists hold lineage ids, so a rename does not change them. A list that the document does not have is absent, an empty one is `[]`. A change of position is in `list_order` and in the hash, but is no changed element.
+
+**What cannot be an element.** The rebuilt document must equal the stored one, also when that one is odd:
+
+- An entry without a name, one that is not an object, one whose kind and key another entry already has (the first is the element, as everywhere in Knecta), and one with a key over 500 characters stay, as they are, in the fragment of what holds them: the `model` item, or the dataset. The order names them `#0`, `#1`. A change of one is a change of its holder.
+- Other entries of `semantic_model`, unknown root keys and lists that are not lists stay in the `model` item.
+- A document that is not a JSON object is refused (`HistoryStateError`).
+
+**The hash.** `state_hash` is the sha256 of the stable JSON of every item (kind, key, parent, fragment, row) by lineage id, and of the order. It leaves out element row ids, `evidence`, `decidedByUserId` and `decidedAt`: they can change without a change of content. In a rebuilt state those four are as they were when the element was last changed or in the last full copy. A fragment is hashed as it is stored: when Knecta values only moved from an old place into the extension, no element changed but the hash did, so the version gets a full copy.
+
+**Lineage.** For each element, in this order: the lineage of the element with the same row id before the write; of the one with the same kind and key; of the element with this kind and key that was removed last, if it did not come back since; else a new one. A business relationship or mapping is looked up inside its concept. A version with `detail_omitted` lists no removals, so an element that comes back after one can get a new lineage.
 
 ## How a version is recorded
 
@@ -235,7 +249,7 @@ Steps of `withModelHistory`:
 7. Compute the change set, the list order and the summary. Apply the change set to the state before and compare hashes; if they differ, store a full copy.
 8. Insert the version, its items, and a full copy when a rule below asks for one.
 
-**A full copy is stored** when: the version number is a multiple of `changeHistory.fullCopyEvery`; the action is `created`, `baseline`, `imported`, `restored` or `regenerated`; `untrackedBefore`; the step 7 check failed; or the change set has more than 5,000 items. Before an `imported` or `restored` version the **previous** version also gets a full copy and `beforeImport` or `beforeRestore`. A pin and an ontology build give their version a full copy.
+**A full copy is stored** when: the subject has no version yet; the version number is a multiple of `changeHistory.fullCopyEvery`; the action is `created`, `baseline`, `imported`, `restored` or `regenerated`; `untrackedBefore`; the step 7 check failed; or the change set has more than 5,000 items. Before an `imported` or `restored` version the **previous** version also gets a full copy and `beforeImport` or `beforeRestore`. A pin and an ontology build give their version a full copy.
 
 **Why this place.** Every write already takes the model lock and bumps the version inside one transaction (F2). A database trigger was considered and rejected: it knows neither the person nor the action.
 
@@ -296,7 +310,8 @@ With `fullCopyEvery` = 25 a rebuild applies at most 24 change sets.
 - Change detection for a fragment is the stable JSON of `extractElements` (keys sorted, Knecta values in one shape), so key order is not a change.
 - A row change counts for `origin`, `reviewStatus`, `checkStatus`, `reasonCode`, `inModel`, `editedByUser` and `proposal`. `evidence`, `decidedByUserId` and `decidedAt` are stored but alone are not a change.
 - `fields` of an item names what differs: `expression`, `description`, `synonyms`, `name`, `source`, `primary_key`, `unique_keys`, `from_columns`, `to_columns`, `relationship_note`, `dimension`, `other`, `review_status`, `check_status`, `content`.
-- A **rename** is one item with `previousKey`, never a removal and an addition. A renamed dataset gives one dataset item and one item per field whose key changed.
+- A **rename** is one item with `previousKey`, never a removal and an addition. A renamed dataset gives one dataset item and one item per field whose key changed; `fields` of such a field item is empty, because nothing in the field differs.
+- A `created` version lists every element as added. A `baseline` lists none: its full copy says it all.
 - An item whose only changed fields are `check_status` (and its reason) is shown as **affected, not changed**.
 - Position alone is not a change of an element.
 - Multi-line values (formula, description, query) are compared by line in the web.

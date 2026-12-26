@@ -1043,7 +1043,7 @@ A model is deleted in the background (`semantic-models/deletion/`, #826). The re
 | Step | Deletes |
 |---|---|
 | `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
-| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_review` | Element review state (`semantic_model_elements`), then the change history: `change_items`, `change_snapshots`, `change_versions` and `change_blobs` |
 | `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
 | `delete_model` | Context parts, then the model row, with its sources, its synonym suggestion jobs and the deletion record |
 
