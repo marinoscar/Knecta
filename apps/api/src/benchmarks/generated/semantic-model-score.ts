@@ -525,13 +525,25 @@ export interface MetricSqlOptions {
   relationOf?: (dataset: OSIDataset) => string | null;
 }
 
+/** A SELECT over one row per value of `dataset.column`, rows without a value left out. */
+export interface MetricByGroup {
+  /** Joined to the datasets of the metric when it is not one of them. */
+  dataset: string;
+  column: string;
+  /** Aggregate expressions over the datasets of the metric, computed per group as `v1`, `v2`, ... */
+  expressions: readonly string[];
+  /** What is selected over the groups; names `v1`, `v2`, ... only. */
+  select: string;
+}
+
 /**
  * The SELECT that evaluates `metric` in `model`: its datasets joined along
  * that model's relationships (the shortest connection, inner joins), the
- * expression as the only column. An error when the datasets cannot be found
+ * expression as the only column; with `byGroup` (#883), what it selects over
+ * the values of one column instead. An error when the datasets cannot be found
  * or connected.
  */
-export function buildMetricSql(model: unknown, metric: OSIMetric, options: MetricSqlOptions = {}): MetricSql {
+export function buildMetricSql(model: unknown, metric: OSIMetric, options: MetricSqlOptions = {}, byGroup?: MetricByGroup): MetricSql {
   const original = metricExpression(metric);
   if (!original) return { error: 'no_expression' };
   if (original.includes(';')) return { error: 'not_a_single_expression' };
@@ -548,6 +560,10 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
     used = [candidates[0].name];
   }
   const byName = new Map(datasets.map((d) => [d.name, d]));
+  if (byGroup && !used.includes(byGroup.dataset)) {
+    if (!byName.has(byGroup.dataset)) return { error: 'unknown_group_dataset' };
+    used = [...used, byGroup.dataset];
+  }
   const root = used[0];
 
   // Breadth-first search over the relationships, undirected
@@ -594,6 +610,11 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
       .join(' AND ');
     if (!on) return { error: `relationship_without_columns: ${j.rel.name}` };
     from += ` JOIN ${relations.get(j.name)} AS ${ident(j.name)} ON ${on}`;
+  }
+  if (byGroup) {
+    const column = `${ident(byGroup.dataset)}.${ident(byGroup.column)}`;
+    const values = byGroup.expressions.map((e, i) => `(${rewriteReferences(e, datasets).expression}) AS v${i + 1}`);
+    return { sql: `SELECT ${byGroup.select} FROM (SELECT ${values.join(', ')} FROM ${from} WHERE ${column} IS NOT NULL GROUP BY ${column}) AS metric_groups` };
   }
   return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
 }

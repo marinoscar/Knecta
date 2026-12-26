@@ -48,7 +48,7 @@ import type { OSIDataset, OSIMetric, OSIRelationship } from '../osi/types';
 import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta-extensions';
 import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
-import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
+import { buildMetricSql, type MetricByGroup } from '../../../benchmarks/generated/semantic-model-score';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
 import {
   QUERY_DATASET_NOT_SUPPORTED_YET,
@@ -278,6 +278,8 @@ export interface CheckMetricsOptions {
   onQueryFailed?: (metricName: string, error: string) => void;
   /** Default `fail`. */
   plainAggregate?: PlainAggregateRule;
+  /** `dryRunMetric` runs this statement over the groups in place of the formula (#883, Ontology Doctor). */
+  byGroup?: MetricByGroup;
 }
 
 // ─── Model lookups ───────────────────────────────────────────────────────────
@@ -753,7 +755,7 @@ export async function dryRunMetric(
   };
   let built: ReturnType<typeof buildMetricSql>;
   try {
-    built = buildMetricSql(model, metric, { relationOf });
+    built = buildMetricSql(model, metric, { relationOf }, opts.byGroup);
   } catch {
     return { outcome: 'inconclusive', reason: QUERY_NOT_READ_ONLY, stage: 'build' };
   }
@@ -792,6 +794,8 @@ export function createValidatedMetricDryRunner(
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>,
   connectionId: string,
   databaseName?: string,
+  /** Gets the values of the one row: for a caller whose statement returns counts only (#883). */
+  onRow?: (values: readonly unknown[]) => void,
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     const started = Date.now();
@@ -813,7 +817,9 @@ export function createValidatedMetricDryRunner(
     }
     const rows = outcome.result.rows ?? [];
     const first = rows[0] as unknown;
-    const value = Array.isArray(first) ? first[0] : first && typeof first === 'object' ? Object.values(first as object)[0] : undefined;
+    const values: readonly unknown[] = Array.isArray(first) ? first : first && typeof first === 'object' ? Object.values(first as object) : [];
+    const value = values[0];
+    if (rows.length > 0) onRow?.(values);
     return { ok: true, rows: rows.length, firstValueNull: value === null || value === undefined, ms };
   };
 }
@@ -832,11 +838,12 @@ export function createEngineMetricDryRunner(
   model: unknown,
   sources: readonly RunSource[],
   options: CrossSourceStatementOptions = {},
+  onRow?: (values: readonly unknown[]) => void,
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     /** What the wrapped service threw last says why nothing judged the formula. */
     const watched = rememberingFailure(withQueryDatasets(discoveryService, new QueryDatasets(model, sources), options));
-    const res = await createValidatedMetricDryRunner(watched.client, CROSS_SOURCE_ENGINE_CONNECTION)(sql);
+    const res = await createValidatedMetricDryRunner(watched.client, CROSS_SOURCE_ENGINE_CONNECTION, undefined, onRow)(sql);
     const thrown = watched.lastFailure();
     if (res.ok || thrown === undefined) return res;
     const { error: _error, errorCode: _code, ...rest } = res;

@@ -72,6 +72,7 @@ export type DoctorFindingCode =
   | 'relationship_proof_inconclusive'
   | 'metric_dry_run_failed'
   | 'metric_dry_run_inconclusive'
+  | 'metric_null_for_groups'
   | 'verified_query_dry_run_failed'
   | 'verified_query_dry_run_inconclusive'
   | 'query_key_not_unique'
@@ -136,6 +137,8 @@ export const FINDING_CATALOGUE: Readonly<Record<DoctorFindingCode, FindingCatalo
   relationship_proof_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'full' },
   metric_dry_run_failed: { layer: 'semantic_model', defaultSeverity: 'breaking', tier: 'full' },
   metric_dry_run_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'full' },
+  // #883: whether 0 is the right answer for the group is for a person to say, so it never lowers the verdict
+  metric_null_for_groups: { layer: 'semantic_model', defaultSeverity: 'info', tier: 'full' },
   verified_query_dry_run_failed: { layer: 'verified_queries', defaultSeverity: 'breaking', tier: 'full' },
   verified_query_dry_run_inconclusive: { layer: 'verified_queries', defaultSeverity: 'inconclusive', tier: 'full' },
   query_key_not_unique: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'full' },

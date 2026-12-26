@@ -135,6 +135,12 @@ export interface ColumnSpan {
   end: number;
 }
 
+/** A piece of the text (`end` exclusive). */
+export interface TextSpan {
+  start: number;
+  end: number;
+}
+
 function tokenize(text: string): Token[] {
   const out: Token[] = [];
   let i = 0;
@@ -222,7 +228,15 @@ class Parser {
   readonly filtered: FilteredCall[] = [];
   /** Every column reference, in the order it stands in the text. */
   readonly columns: ColumnSpan[] = [];
+  /** Where a node stands, with the brackets around it. Only nodes of `or`, `unary` and `postfix`: operands, arguments, conditions. */
+  readonly spans = new Map<MetricAst, TextSpan>();
   constructor(private readonly toks: Token[]) {}
+
+  /** Records that `node` is the text from the token at `from` to the last one read. */
+  private mark(node: MetricAst, from: number): MetricAst {
+    this.spans.set(node, { start: this.toks[from].start, end: this.toks[this.i - 1].end });
+    return node;
+  }
 
   private peek(offset = 0): Token | undefined {
     return this.toks[this.i + offset];
@@ -264,9 +278,10 @@ class Parser {
   }
 
   private or(): MetricAst {
+    const from = this.i;
     let l = this.and();
     while (this.eatWord('or')) l = { t: 'bin', op: 'or', l, r: this.and() };
-    return l;
+    return this.mark(l, from);
   }
   private and(): MetricAst {
     let l = this.not();
@@ -327,13 +342,15 @@ class Parser {
     }
   }
   private unary(): MetricAst {
-    if (this.eatOp('-')) return { t: 'un', op: '-', e: this.unary() };
+    const from = this.i;
+    if (this.eatOp('-')) return this.mark({ t: 'un', op: '-', e: this.unary() }, from);
     if (this.eatOp('+')) return this.unary();
     return this.postfix();
   }
   private postfix(): MetricAst {
-    let e = this.primary();
-    while (this.eatOp('::')) e = { t: 'cast', e, type: this.typeName() };
+    const from = this.i;
+    let e = this.mark(this.primary(), from);
+    while (this.eatOp('::')) e = this.mark({ t: 'cast', e, type: this.typeName() }, from);
     return e;
   }
   private typeName(): string {
@@ -534,11 +551,17 @@ export function parseMetricExpression(text: string): MetricAst {
 
 /** `parseMetricExpression`, with where each FILTER clause stands in the text (#563). */
 export function parseMetricWithFilters(text: string): { ast: MetricAst; filtered: FilteredCall[] } {
+  const { ast, filtered } = parseMetricWithSpans(text);
+  return { ast, filtered };
+}
+
+/** `parseMetricExpression`, with where the operands, arguments and conditions stand in the text (#883). */
+export function parseMetricWithSpans(text: string): { ast: MetricAst; filtered: FilteredCall[]; spans: ReadonlyMap<MetricAst, TextSpan> } {
   const parser = new Parser(tokenize(String(text ?? '')));
   const ast = parser.parse();
   if (aggregatesOf(ast).length === 0) throw new MetricParseError('no_aggregate');
   checkStructure(ast, false);
-  return { ast, filtered: parser.filtered };
+  return { ast, filtered: parser.filtered, spans: parser.spans };
 }
 
 /** Where each column reference of a metric expression stands (#584). Throws as `parseMetricExpression` does. */

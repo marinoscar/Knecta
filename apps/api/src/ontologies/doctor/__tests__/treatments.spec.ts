@@ -112,6 +112,7 @@ const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
   relationship_proof_inconclusive: [finding('relationship_proof_inconclusive', relationship), of('rerun_checkup')],
   metric_dry_run_failed: [finding('metric_dry_run_failed', metric), of('edit_metric', { metric: 'Revenue by region' })],
   metric_dry_run_inconclusive: [finding('metric_dry_run_inconclusive', metric), of('rerun_checkup')],
+  metric_null_for_groups: [finding('metric_null_for_groups', metric, { dimension: 'orders.channel', groups: 4, emptyGroups: 1 }), of('edit_metric', { metric: 'Revenue by region' })],
   verified_query_dry_run_failed: [finding('verified_query_dry_run_failed', query), of('edit_verified_query', { queryId: 'q1' })],
   verified_query_dry_run_inconclusive: [finding('verified_query_dry_run_inconclusive', query), of('rerun_checkup')],
   // Datasets from a query (#675): the dataset by name

@@ -417,7 +417,9 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   relationship_orphan_rows: PROOF,
   relationship_proof_inconclusive: PROOF,
   metric_dry_run_failed: METRIC_DRY_RUN,
-  metric_dry_run_inconclusive: METRIC_DRY_RUN,
+  // #883: `dimension` is the field the formula was tested by, when only the test by group did not finish
+  metric_dry_run_inconclusive: { ...METRIC_DRY_RUN, dimension: name },
+  metric_null_for_groups: { ...TESTED, dimension: name, groups: count, emptyGroups: count },
   verified_query_dry_run_failed: QUERY_DRY_RUN,
   verified_query_dry_run_inconclusive: QUERY_DRY_RUN,
   query_key_not_unique: { ...QUERY_SOURCE, columns: names, reason, hasNulls: flag },

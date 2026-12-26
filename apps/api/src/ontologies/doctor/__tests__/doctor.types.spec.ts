@@ -38,6 +38,7 @@ const EXPECTED: Record<string, [FindingCatalogueEntry['layer'], FindingCatalogue
   relationship_proof_inconclusive: ['semantic_model', 'inconclusive', 'full'],
   metric_dry_run_failed: ['semantic_model', 'breaking', 'full'],
   metric_dry_run_inconclusive: ['semantic_model', 'inconclusive', 'full'],
+  metric_null_for_groups: ['semantic_model', 'info', 'full'],
   verified_query_dry_run_failed: ['verified_queries', 'breaking', 'full'],
   verified_query_dry_run_inconclusive: ['verified_queries', 'inconclusive', 'full'],
   // Datasets from a query (#675)

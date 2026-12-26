@@ -11,6 +11,7 @@ import {
   createValidatedMetricDryRunner,
   dryRunMetric,
   metricFragment,
+  type CheckMetricsOptions,
   type MetricReasonCode,
 } from '../../../../semantic-models/agent/metrics/metric-checks';
 import { portableMetricExpression } from '../../../../semantic-models/agent/metrics/portable-expression';
@@ -33,7 +34,9 @@ import {
   type NoWarehouse,
   type WatchedWarehouse,
 } from './examination';
+import { groupTestOf, groupTestSelect, readGroupCounts, testDimensions } from './metric-null-groups';
 import { elementsToExamine, type ExaminedElementRow } from './model-elements';
+import type { ValueIndexFieldStat } from '../ontology-checks';
 
 export interface MetricDryRunInput {
   /** The stored document; never changed. */
@@ -44,6 +47,8 @@ export interface MetricDryRunInput {
   known: ReadonlySet<string>;
   /** The sources of the model: with them the dry run reads a query dataset through its query (#675). */
   sources?: readonly RunSource[];
+  /** Tells which fields have few values, for the test by group (#883). Absent: only yes/no fields are used. */
+  fieldStats?: readonly ValueIndexFieldStat[];
   /** `ontologyDoctor.full.maxMetrics`. */
   max: number;
 }
@@ -59,6 +64,8 @@ const NOT_JUDGED: Partial<Record<WarehouseErrorClass, string>> = {
 
 type DryRunVerdict =
   | { status: 'passed' }
+  /** It runs, and is empty for groups that have rows (#883). */
+  | { status: 'null_groups'; evidence: DoctorEvidence }
   /** `runs`: the warehouse accepts the formula, but it gives no value. */
   | { status: 'failed'; runs: boolean; evidence: DoctorEvidence }
   | { status: 'inconclusive'; connectionFailed: boolean; evidence: DoctorEvidence };
@@ -98,6 +105,8 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       if (verdict.status === 'inconclusive') {
         return { finding: { ...base, code: 'metric_dry_run_inconclusive', severity: 'inconclusive' }, connectionFailed: verdict.connectionFailed };
       }
+      // Nobody but a person can say that 0 is the right answer there, so it is no fault
+      if (verdict.status === 'null_groups') return { finding: { ...base, code: 'metric_null_for_groups', severity: 'info' } };
       // No value, or a formula that runs in the form the Data Agent uses: worth a look, but not broken
       const severity: DoctorSeverity = verdict.runs ? 'degraded' : 'breaking';
       return { finding: { ...base, code: 'metric_dry_run_failed', severity } };
@@ -164,21 +173,25 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     if (verdict) return verdict;
 
     const engine = engineDiscovery(ctx, watched);
+    const runnersOf = (onRow?: (values: readonly unknown[]) => void): CheckMetricsOptions => ({
+      dryRunEnabled: true,
+      dryRun: createValidatedMetricDryRunner(watched.client, connectionId, databaseName, onRow),
+      // #676: a formula over a dataset whose query reads several sources is computed in DuckDB,
+      // each table read on its own connection within the time the examination has left
+      ...(engine && input.sources
+        ? {
+            dryRunInEngine: createEngineMetricDryRunner(
+              engine,
+              input.model,
+              input.sources,
+              { deadlineAt: ctx.gate.deadlineAt, signal: ctx.gate.signalOf(watched.warehouse) },
+              onRow,
+            ),
+          }
+        : {}),
+    });
     const dryRun = async (expression: string): Promise<DryRunVerdict> => {
-      const run = await dryRunMetric(metricFragment({ ...proposal, expression }), context, {
-        dryRunEnabled: true,
-        dryRun: createValidatedMetricDryRunner(watched.client, connectionId, databaseName),
-        // #676: a formula over a dataset whose query reads several sources is computed in DuckDB,
-        // each table read on its own connection within the time the examination has left
-        ...(engine && input.sources
-          ? {
-              dryRunInEngine: createEngineMetricDryRunner(engine, input.model, input.sources, {
-                deadlineAt: ctx.gate.deadlineAt,
-                signal: ctx.gate.signalOf(watched.warehouse),
-              }),
-            }
-          : {}),
-      });
+      const run = await dryRunMetric(metricFragment({ ...proposal, expression }), context, runnersOf());
       if (run.outcome === 'passed') return { status: 'passed' };
       const failure = watched.lastFailure();
       const engineCode: DoctorEvidence = failure?.engineCode ? { engineCode: failure.engineCode } : {};
@@ -192,7 +205,53 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       return inconclusive({ reason: doctorReason(run.reason ?? 'dry_run_error'), ...aboutInput(run.input) });
     };
 
+    /**
+     * #883: the formula by group. One dimension after the other, and the first that shows an empty
+     * group ends it. Inconclusive only when no dimension could be judged; a formula or a model with
+     * nothing to test by passed its dry run, and that is all.
+     */
+    const byGroups = async (): Promise<DryRunVerdict> => {
+      const test = groupTestOf(proposal.expression);
+      if (!test) return { status: 'passed' };
+      const dimensions = testDimensions({
+        model: input.model,
+        context,
+        expression: test.expression,
+        fieldStats: input.fieldStats ?? [],
+        reachable: (dataset) => {
+          const place = warehouseOfDatasets(ctx, [dataset]);
+          return typeof place !== 'string' && place.sourceKey === watched.warehouse.sourceKey && place.databaseName === databaseName;
+        },
+      });
+      let judged = false;
+      let notJudged: Inconclusive | null = null;
+      for (const { dataset, column, name } of dimensions) {
+        let row: readonly unknown[] = [];
+        const run = await dryRunMetric(metricFragment({ ...proposal, expression: test.expression }), context, {
+          ...runnersOf((values) => (row = values)),
+          byGroup: { dataset, column, expressions: test.expressions, select: groupTestSelect },
+        });
+        // No statement for this dimension: a dataset beside the formula that one statement cannot read with it
+        if (run.stage === 'build') continue;
+        if (run.outcome === 'passed') {
+          judged = true;
+          const { groups, emptyGroups, comparable } = readGroupCounts(row);
+          if (comparable && emptyGroups > 0) return { status: 'null_groups', evidence: { dimension: name, groups, emptyGroups } };
+          continue;
+        }
+        const failure = watched.lastFailure();
+        const connectionFailed = failure?.class === 'connection';
+        const reason = failure ? (NOT_JUDGED[failure.class] ?? 'query_failed') : run.outcome === 'failed' ? 'query_failed' : doctorReason(run.reason ?? 'dry_run_error');
+        notJudged ??= inconclusive({ reason, dimension: name, ...(failure?.engineCode ? { engineCode: failure.engineCode } : {}), ...aboutInput(run.input) }, connectionFailed);
+        if (connectionFailed) return notJudged;
+        // The next statement reads the same tables
+        if (failure?.class === 'timeout' || failure?.class === 'unavailable') break;
+      }
+      return !judged && notJudged ? notJudged : { status: 'passed' };
+    };
+
     const stored = await dryRun(proposal.expression);
+    if (stored.status === 'passed') return byGroups();
     if (stored.status !== 'failed' || stored.runs) return stored;
     // The Data Agent uses the portable form, so a stored formula that this warehouse refuses can
     // still answer questions; exports and other readers of the model get the stored one
@@ -200,7 +259,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     if (portable === proposal.expression) return stored;
     const again = await dryRun(portable);
     if (again.status === 'inconclusive') return again;
-    const portableFormRuns = again.status === 'passed' || again.runs;
+    const portableFormRuns = again.status !== 'failed' || again.runs;
     return { status: 'failed', runs: portableFormRuns, evidence: { ...stored.evidence, portableFormRuns } };
   }
 }

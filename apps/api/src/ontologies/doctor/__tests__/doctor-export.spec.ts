@@ -795,7 +795,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
     /** A full examination that raises each of its codes, and the pipeline of a quick one that finds it. */
     async function examineBoth(modelChanged = false) {
       const input = plantedFixture((i) => {
-        i.model.semantic_model[0].metrics!.push(metric('Empty total', 'SUM(invoices.total)'), metric('Slow total', 'MAX(orders.amount)'), metric('One too many', 'MIN(orders.amount)'));
+        i.model.semantic_model[0].metrics!.push(metric('Empty total', 'SUM(invoices.total)'), metric('Slow total', 'MAX(orders.amount)'), metric('Share of one customer', 'SUM(CASE WHEN orders.customer_id = 1 THEN orders.amount END) / NULLIF(SUM(orders.amount), 0)'), metric('One too many', 'MIN(orders.amount)'));
         i.verifiedQueries = [
           { id: QUERY_ID, status: 'active', sql: `SELECT name FROM crm.customers WHERE customer_id = '${SECRET}-literal'` },
           { id: SLOW_QUERY, status: 'active', sql: `SELECT carrier FROM ops.shipments_legacy WHERE carrier = '${SECRET}-value'` },
@@ -818,14 +818,16 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
         executeQuery: async (_c: string, sql: string) => {
           const { data } = answer(sql);
           if (!data.ok) throw engineError(data.error!, data.code);
+          // The test by group (#883): 3 groups, 1 empty, 2 that tell something
+          if (/metric_groups/.test(sql)) return { data: { columns: ['n1', 'n2', 'n3'], rows: [[3, 1, 2]], rowCount: 1, truncated: false } };
           return { data: { columns: ['v'], rows: [[/total/i.test(sql) ? null : 1]], rowCount: 1, truncated: false } };
         },
       });
       const { reader } = catalogReader(warehouseOf(input));
-      const inputs = { load: async () => inputsOf(input), loadLastFullRun: async (): Promise<unknown> => null };
+      const inputs = { load: async () => inputsOf(input, { valueIndexStats: [{ dataset: 'customers', field: 'name', indexed: true, reasonSkipped: null, distinctCount: 3 }] }), loadLastFullRun: async (): Promise<unknown> => null };
       const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never, {} as never, {} as never);
 
-      const full = await check(pipeline, { id: FULL_RUN_ID, tier: 'full' }, { maxMetrics: 4 });
+      const full = await check(pipeline, { id: FULL_RUN_ID, tier: 'full' }, { maxMetrics: 5 });
       const modelHash = modelChanged ? 'another' : full.modelHash;
       const stored = full.prepared.map((f: PreparedFinding) => ({ ...f }));
       inputs.loadLastFullRun = async () => ({ run: { id: FULL_RUN_ID, modelHash, startedAt: FULL_AT, finishedAt: FULL_AT }, findings: stored });
@@ -846,6 +848,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       expect(evidenceOf('relationship_orphan_rows')).toMatchObject({ orphanRows: 45, orphanPercent: 4.5 });
       expect(evidenceOf('metric_dry_run_failed', 'Customers per region')).toMatchObject({ reason: 'dry_run_failed', engineCode: '22P02' });
       expect(evidenceOf('metric_dry_run_failed', 'Empty total')).toEqual({ reason: 'returns_null' });
+      expect(evidenceOf('metric_null_for_groups', 'Share of one customer')).toEqual({ dimension: 'customers.name', groups: 3, emptyGroups: 1 });
       expect(evidenceOf('verified_query_dry_run_inconclusive')).toEqual({ reason: 'timeout', engineCode: '57014' });
       expect(evidenceOf('examination_incomplete')).toEqual({ notChecked: 1, reason: 'over_limit' });
       expect(text).toContain('Metric Empty total returns nothing');
