@@ -14,6 +14,8 @@ function sample(state: Partial<PrivilegeCheck> = {}, tables = 0) {
     work({
       query: async (sql: string) => {
         statements.push(sql);
+        // The login that `createLogin` made is there afterwards
+        if (sql.includes('rolsuper') && statements.some((s) => s.startsWith('CREATE ROLE'))) return { rowCount: 1, rows: [{ rolsuper: false }] };
         return { rowCount: sql.includes('pg_class') ? tables : 0, rows: [] };
       },
     }),
@@ -71,7 +73,7 @@ describe('whose the sample database is', () => {
     expect(recordOwned.mock.calls).toEqual([[true], [false]]);
   });
 
-  // Changing a login with NOSUPERUSER needs a superuser (PostgreSQL 16)
+  // Changing a login with NOSUPERUSER needs a superuser
   it('gives the login its limits when it creates it, and does not repeat them', async () => {
     const { db, statements } = sample({ databaseExists: true, databaseComment: markOf(ROW) });
     await db.prepareLogin(ROW, 'a').catch(() => undefined);
