@@ -187,13 +187,22 @@ Names the statement's author chose do not count either (`usage/statement-spellin
 
 - a table alias or none, with the column qualifiers that follow it;
 - the quoting and letter case of a lower-case identifier;
-- the alias of a result column;
+- the alias of a result column written with `AS`;
 - the name of a CTE and the alias of a derived table;
-- `GROUP BY` or `ORDER BY` written as a result alias, a position or the expression.
+- `GROUP BY` or `ORDER BY` written as a result alias, a position or the expression, except as below.
 
-The names are replaced in the parsed statement. A statement that no grammar parses, or whose renaming could be read in more than one way, keeps the fingerprint of its text. A double-quoted name with an upper-case letter still counts: `"Color"` and `color` differ. Nothing that changes a calculation is ignored: `COUNT(*)` and `COUNT(DISTINCT x)`, `JOIN` and `LEFT JOIN`, or another column or condition give different fingerprints. Verified queries are hashed with the same function ([Suggestions](#suggestions)).
+The names are replaced in the parsed statement. A statement that no grammar parses, or whose renaming could be read in more than one way, keeps the fingerprint of its text. A double-quoted name with an upper-case letter still counts, and so does which use of the name is quoted: `"Color"` and `color` differ. Apart from the limit below, nothing that changes a calculation is ignored: `COUNT(*)` and `COUNT(DISTINCT x)`, `JOIN` and `LEFT JOIN`, or another column or condition give different fingerprints. Verified queries are hashed with the same function ([Suggestions](#suggestions)).
 
-Statements still differ when only one writes the schema, when a column alias inside a CTE or derived table differs, when a column is bare in one and qualified in the other while two or more tables are read, and when the SQL computes the same thing another way (operand or join order, an added `COALESCE`, `NULLS LAST`).
+The text is also kept when a word may have been read as a name, because a join word or a postfix test (`SEMI JOIN`, `isnull`) would be dropped as if it were an alias:
+
+- a result column is named without `AS`;
+- a FROM item named without `AS` has a SQL word as its name, or qualifies no column and stands right before `JOIN` or a bracket.
+
+A result name in `GROUP BY`, `HAVING` or `ORDER BY` is replaced by its expression only where a table column could not be meant. The text is kept for a name in `QUALIFY` or inside an aggregate or window function, a name inside a larger expression in `GROUP BY` or `ORDER BY`, and a `GROUP BY` name whose expression holds an aggregate or window function or no column, or reads a column that another grouping key reads. `GROUP BY 1`, `GROUP BY <alias of a plain expression>` and the expression itself stay equal.
+
+One wrong merge remains. Without the schema, `GROUP BY m`, where `m` is a result alias and also the table's key column, is read as the alias: `SELECT p.name AS productid FROM product p GROUP BY productid` has the fingerprint of the same statement with `GROUP BY p.name`.
+
+Statements still differ when only one writes the schema, when a column alias inside a CTE or derived table differs, when one writes a result alias without `AS`, when a column is bare in one and qualified in the other while two or more tables are read, and when the SQL computes the same thing another way (operand or join order, an added `COALESCE`, `NULLS LAST`).
 
 Measured on the question pairs of the 2026-12-26 field test on the Adventure Works sample (each question answered once by each of two models, 52 pairs with SQL): 14 pairs had the same fingerprint before this rule and 22 with it. The other 30 compute the answer differently (for example `JOIN` against `LEFT JOIN`, `COUNT(*)` against `COUNT(DISTINCT ...)` or an added `COALESCE`) and are meant to stay apart. The coding agent session measured this offline with the code of the change; nothing was run on a deployment.
 
