@@ -3162,7 +3162,7 @@ What changed in a semantic model or in the business layer of an ontology, who di
 - `/semantic-models/:id/history` (`semantic_models:read`)
 - `/ontologies/:id/business/history` (`ontologies:read`)
 
-Both have the same routes and answers. A personal access token is accepted. Nothing is audited, and no element text is logged.
+Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text is logged. One element of a semantic model can also be [restored](#restoring-one-element).
 
 | Route | Answer |
 |---|---|
@@ -3212,6 +3212,58 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 `usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
 
 Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+
+##### Restoring one element
+
+`POST /semantic-models/:id/history/:version/elements/:lineageId/restore` (`semantic_models:write`) brings one element back as it was **after** version `:version`: a dataset, field, relationship or metric. With the lineage of the model, the domains or a context part, it brings back the model's own properties, all domains or the whole context. The restore is one new version; the older ones stay.
+
+- **Body:** `{ "dryRun": false, "reason": "..." }`, both optional; `reason` has at most 500 characters and is kept with the version, never logged or audited.
+- **`If-Match`:** the current model version. Required to restore (428 when absent); optional on a dry run. A stale one is 409 `MODEL_VERSION_STALE` in both.
+- **Limits:** 30 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`). Restoring another query of a dataset that is in the model also counts toward the 20 query tests per minute (429 `RATE_LIMITED`).
+- **Check:** before the write, the element is checked on the data source, read-only, and the outcome is stored in the same version. A relationship or metric that fails comes back with review status `needs_review`. A check that cannot run is `inconclusive`, with a warning.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "changes": [
+      { "kind": "metric", "key": "net_revenue", "previousKey": null, "fields": ["expression"], "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} } }
+    ],
+    "impact": {
+      "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "uuid", "id": "uuid", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "uuid", "name": "Net revenue", "effect": "mapping_affected" }],
+      "ontologiesOutOfDate": [{ "id": "uuid", "name": "Sales", "builtFromVersion": 43 }],
+      "warnings": []
+    }
+  }
+}
+```
+
+`check.type` is `relationship_proof`, `metric_dry_run`, `dataset_query` or `catalog`; `check` is null when nothing is checked. `dependents[].effect` is `rewritten`, `check_reset` or `needs_edit`. `warnings[].code` is `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE` or a warning of the check. Verified queries and concepts are listed, never changed.
+
+A restore answers 200 `{ version, element, impact }`; `element` is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
+| `RESTORE_REFERENCE_MISSING` | 409 | The older formula or join names a field that is not in the model (`details.missing`) |
+| `RESTORE_COLUMN_MISSING` | 409 | The data source no longer has the table or column (`details.missing`) |
+| `RESTORE_NAME_TAKEN` | 409 | Another element has the older name, table or query (`details.kind`, `details.key`) |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element was not in the model at that version: reject it instead |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is as it was |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of the dataset |
+| `RESTORE_INVALID` | 422 | The model would not be valid (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | A dataset from a query while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The older query no longer passes the rules or no longer runs |
+
+404 for an unknown model, `HISTORY_VERSION_NOT_FOUND` or `HISTORY_ELEMENT_NOT_FOUND`, and 409 `HISTORY_UNREADABLE`, on a dry run too. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, elementIds, kind, checkStatus }`.
 
 #### Generation context size
 
@@ -6417,7 +6469,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore 30), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
