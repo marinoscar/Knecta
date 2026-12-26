@@ -43,7 +43,7 @@ It lives in a new **Questions** tab of [Answers](ANSWERS.md). Code: `apps/api/sr
 | `mode` | text | `deriveMode` |
 | `tier` | text, null | `tierOf(metadata.routing.tier)` |
 | `outcome` | text | `deriveOutcome` |
-| `cannot_answer_reason` | text, null | The reason code |
+| `cannot_answer_reason` | text, null | The reason code. Only a known code is stored: a reason that is a sentence gives `other` |
 | `duration_ms`, `llm_calls`, `tokens_total` | int, null | From metadata. A token total of 0 is stored as null |
 | `evidence_source` | text, null | `parsed_sql` or `declared` |
 | `statement_count` | int | Statements that make the answer: `executedQueries` of kind `answer` or `combine` without an error. Older answers: the number of `evidence.queries` |
@@ -97,11 +97,16 @@ interface DeriveInput {
 - **Model facts** are those of the model at the time of recording or rebuild, read through `SemanticModelSourcesService`. `columns` holds the fields whose expression is one bare column; `timeFields` those with `dimension.is_time`.
 - **Evidence** (`metadata.evidence`) gives metrics, datasets, joins, concepts and filters (column and operator). Its `columns` are `dataset.column`; they are turned into `dataset.field` with `columns`. A column with no field stays as written and gives `unmapped_column`.
 - **Never copied:** `filters[].value`, `timeWindow`, a definition, a rule, an expression. A filter of `declared` evidence has no column and is left out.
-- **Group-by and time grain** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. When the aggregation is not in the outermost `SELECT` (a CTE or subquery) and its keys cannot be traced for certain, the gap is `unmapped_column`: never a silently empty group-by. No expression text is stored.
-- **Time.** A group-by key or filter column that is a time field gives `time.field`. A grouped one wins over a filtered one, then the first by name. The grouped time key is in `time`, not in `groupBy`. Conditions on a time field are the period and are left out of `filters`.
+- **Group-by and time grain** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
+- **A CTE or subquery.** The keys are read from the one `SELECT` that groups, when every `SELECT` outside it only passes its rows on. Otherwise (several levels of aggregation, `UNION`, `ROLLUP`, a calculation in a window) the gap is `unmapped_column`: never a silently empty group-by.
+- **A computed key** other than a time step, such as `LOWER(status)`, keeps the field in `groupBy` and gives `unmapped_column`.
+- **Conditions evidence cannot express** give `sql_not_parsed`: `OR` between columns, `NOT`, a comparison with a subquery, or of two columns that is not a join condition.
+- **An extra calculation.** The formulas of the metrics applied as defined are taken out of the select lists. What is left may only name columns and shape the result (`ROUND`, `COALESCE`, a cast). An aggregate, a window, arithmetic, a `CASE` or a function not known to be harmless gives `extra_calculation`. A formula with several aggregates counts as one metric. Literals of a formula count: another status in its `CASE` is another calculation.
+- **Outside the pattern**, like a filter value: `ORDER BY`, `LIMIT`, and whether a join is `LEFT` or `INNER`. Two answers that differ only in these have the same key.
+- **Time.** A group-by key that is a time field, or one filtered by a range, gives `time.field`. The range operators are `=`, `<`, `<=`, `>`, `>=`, `BETWEEN` and `IN`. A grouped one wins over a filtered one, then the first by name. The grouped time key is in `time`, not in `groupBy`. Range conditions on `time.field` are the period and are left out of `filters`. A condition on another date field, or with any other operator (`IS NULL`, `!=`), stays in `filters` and names no period.
 - **Grain** comes from the group-by expression: a `date_trunc` unit (`year`, `quarter`, `month`, `week`, `day`, `hour`) or `raw` for the bare column. Grouped but not recognised: `null` and `grain_untyped`. Only filtered: `null`, with no gap.
 - **With `model: null`** the gaps are `time_fields_unknown` and `sql_not_parsed` (group-by not read), `time` is null and column names stay as evidence writes them.
-- **Metadata that cannot be read** gives status `none` with gap `unreadable`.
+- **Metadata that cannot be read** gives status `none`, with gap `unreadable` when the outcome is `answer`.
 
 ### Shape (v1)
 
@@ -136,7 +141,7 @@ All arrays are sorted and have no duplicates.
 | `partial` | There is a pattern and at least one gap | "Only part of what this answer computed is described." |
 | `none` | There is no pattern | "This answer has no pattern." |
 
-So `complete` means: one statement, parsed SQL, at least one metric and none adapted, only declared joins, every group-by key and filter column a field, a recognised time grain or no time, one connection, Standard mode.
+So `complete` means: one statement, parsed SQL, at least one metric, none adapted and no calculation besides them, only declared joins, every group-by key and filter column a field, a recognised time grain or no time, one connection, Standard mode.
 
 ### Gap codes
 
@@ -148,11 +153,12 @@ The sentences have no full stop, as list rows.
 |---|---|---|
 | `no_sql` | No statement ran | "No query was kept with the answer" |
 | `several_statements` | More than one statement makes the answer | "The answer needed more than one query" |
-| `sql_not_parsed` | Evidence is `declared`, or the group-by could not be read | "The query could not be read in full" |
+| `sql_not_parsed` | Evidence is `declared`, or the group-by or a condition could not be read | "The query could not be read in full" |
 | `no_model_metric` | No metric applied as defined | "The calculation is not a metric of the semantic model" |
 | `adapted_metric` | A metric was computed differently | "A metric was changed for the answer" |
+| `extra_calculation` | The final SQL calculates something the metrics applied as defined do not explain, or it cannot be told. Not set without such a metric: `no_model_metric` says it | "It calculates more than the metrics of the semantic model" |
 | `undeclared_join` | A join is not a declared relationship | "It joins data in a way the model does not declare" |
-| `unmapped_column` | A column or group-by key cannot be traced to a field | "It uses a column that is not a field of the model" |
+| `unmapped_column` | A column or group-by key cannot be traced to a field, or a key is computed from one | "It uses a column that is not a field of the model" |
 | `grain_untyped` | A grouped date has no recognised grain | "The time step (day, month, year) could not be read" |
 | `filter_after_aggregation` | A filter applies to a total | "It filters on a calculated result" |
 | `several_connections` | `metadata.crossSource` | "It combines more than one connection" |
