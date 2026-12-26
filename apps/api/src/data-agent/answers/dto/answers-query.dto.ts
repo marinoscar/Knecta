@@ -22,7 +22,10 @@ const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 /** The filters of the Answers list (ANS.2, #973): those of the diagnostics list, plus `verified` and `model`. */
 export const answersFilterFields = {
   ...diagnosticsFilterFields,
-  /** `yes`: a verified query was saved from the answer and is active, or the answer used one. */
+  /**
+   * `yes`: a verified query was saved from the answer and is active, or the answer used one.
+   * `no`: an answer of outcome `answer` that is not verified (#1063).
+   */
   verified: optional(z.enum(ANSWERS_VERIFIED)),
   /** The `model` of the answer, exactly. */
   model: optional(z.string().regex(MODEL_NAME, 'Expected a model name')),

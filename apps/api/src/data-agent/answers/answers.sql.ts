@@ -31,6 +31,13 @@ const isOneOf = (messageIds: readonly string[]): Prisma.Sql =>
 const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
   Prisma.sql`(${USED_VERIFIED_QUERY_SQL} OR ${isOneOf(verifiedMessageIds)})`;
 
+/**
+ * "Not yet" of the list (#1063): an answer of outcome `answer` that is not verified. A refusal, a
+ * clarification, an error and a stopped answer have nothing to verify: the list shows a dash for them.
+ */
+const isNotYetVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
+  Prisma.sql`(${OUTCOME_SQL} = 'answer' AND NOT ${isVerifiedSql(verifiedMessageIds)})`;
+
 export interface AnswersScope {
   /** Null means every ontology that is not being deleted. */
   ontologyId: string | null;
@@ -67,8 +74,7 @@ export function answersScopeSql({
   if (messageIds) extra.push(isOneOf(messageIds));
   if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
   if (filters.verified) {
-    const verified = isVerifiedSql(verifiedMessageIds);
-    extra.push(filters.verified === 'yes' ? verified : Prisma.sql`NOT ${verified}`);
+    extra.push(filters.verified === 'yes' ? isVerifiedSql(verifiedMessageIds) : isNotYetVerifiedSql(verifiedMessageIds));
   }
   if (filters.model) {
     extra.push(Prisma.sql`m.metadata #>> '{diagnostics,context,modelsByPhase,default,model}' = ${filters.model}`);
@@ -123,7 +129,7 @@ export function answersSummarySql(
       (count(*) FILTER (WHERE ${isOneOf(ids.down)}))::int AS "notRight",
       (count(*) FILTER (WHERE ${isOneOf(ids.openReview)}))::int AS "openReviews",
       (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'cannot_answer'))::int AS "cannotAnswer",
-      (count(*) FILTER (WHERE ${OUTCOME_SQL} = 'answer' AND ${isOneOf(ids.up)} AND NOT ${isVerifiedSql(ids.verified)}))::int AS "toVerify"
+      (count(*) FILTER (WHERE ${isOneOf(ids.up)} AND ${isNotYetVerifiedSql(ids.verified)}))::int AS "toVerify"
     ${scope}`;
 }
 
