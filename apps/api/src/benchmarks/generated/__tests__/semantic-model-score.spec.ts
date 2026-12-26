@@ -161,6 +161,40 @@ describe('metric SQL', () => {
     expect(built).toEqual({ sql: 'SELECT (SUM(line_total)) AS metric_value FROM shop.order_items AS order_items' });
   });
 
+  describe('by group (#883)', () => {
+    const byGroup = (dataset: string, column: string) => ({
+      dataset,
+      column,
+      expressions: ['SUM(shop.order_items.line_total)', 'COUNT(*)'],
+      select: 'COUNT(*) AS n1',
+    });
+
+    it('computes the expressions per value of a column of the metric datasets, rows without one left out', () => {
+      expect(buildMetricSql(GOLD, metric('x', 'SUM(order_items.line_total)') as any, {}, byGroup('order_items', 'quantity'))).toEqual({
+        sql:
+          'SELECT COUNT(*) AS n1 FROM (SELECT (SUM(order_items.line_total)) AS v1, (COUNT(*)) AS v2 ' +
+          'FROM shop.order_items AS order_items WHERE order_items.quantity IS NOT NULL GROUP BY order_items.quantity) AS metric_groups',
+      });
+    });
+
+    it('joins a dataset the metric does not use, and quotes a column that needs it', () => {
+      expect(buildMetricSql(GOLD, metric('x', 'SUM(order_items.line_total)') as any, {}, byGroup('customers', 'State Code'))).toEqual({
+        sql:
+          'SELECT COUNT(*) AS n1 FROM (SELECT (SUM(order_items.line_total)) AS v1, (COUNT(*)) AS v2 ' +
+          'FROM shop.order_items AS order_items JOIN shop.orders AS orders ON order_items.order_id = orders.order_id ' +
+          'JOIN shop.customers AS customers ON orders.customer_id = customers.customer_id ' +
+          'WHERE customers."State Code" IS NOT NULL GROUP BY customers."State Code") AS metric_groups',
+      });
+    });
+
+    it('refuses a dataset that is unknown or not connected', () => {
+      const x = metric('x', 'SUM(order_items.line_total)') as any;
+      expect(buildMetricSql(GOLD, x, {}, byGroup('nothing', 'a'))).toEqual({ error: 'unknown_group_dataset' });
+      const split = model([ds('a', 's.a', undefined, ['v']), ds('b', 's.b', undefined, ['w'])]);
+      expect(buildMetricSql(split, metric('x', 'SUM(a.v)') as any, {}, byGroup('b', 'w'))).toEqual({ error: 'datasets_not_connected: a and b' });
+    });
+  });
+
   it('reports why a metric cannot be evaluated', () => {
     expect(buildMetricSql(GOLD, metric('x', 'COUNT(*)') as any)).toEqual({ error: 'no_dataset_reference' });
     expect(buildMetricSql(GOLD, metric('x', 'SUM(order_id)') as any)).toEqual({ error: 'ambiguous_dataset' });
