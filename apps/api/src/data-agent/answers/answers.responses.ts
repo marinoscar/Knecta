@@ -71,7 +71,7 @@ export const AnswersSummarySchema = component(
 export const AnswersInsightsSchema = component(
   'AnswersInsights',
   z.object({
-    period: z.object({ from: dateTime(), to: dateTime() }).describe('The period that was counted: `from` inclusive, moved to the start of the history when it was earlier, `to` exclusive. Older answers that a review keeps are counted when they are in the period asked for.'),
+    period: z.object({ from: dateTime(), to: dateTime() }).describe('The period that was counted: `from` inclusive, moved to the start of the history when it was earlier, `to` exclusive. Older answers that a review keeps are counted when they are in the period asked for. With `allTime`, `from` is the oldest answer counted; without answers it equals `to`.'),
     truncated: z.boolean().describe('The period has more answers than are read, and the figures cover the newest.'),
     totals: z.object({
       answers: z.number(),
@@ -92,7 +92,7 @@ export const AnswersInsightsSchema = component(
       weekStart: z.string().describe('The Monday of the ISO week (UTC), as YYYY-MM-DD.'),
       helpful: z.number(),
       notRight: z.number(),
-    })).describe('Oldest first, by the time of the answer; a week with no rated answer has zeros. Before `period.from` only the weeks of rated answers that a review keeps are listed.'),
+    })).describe('Oldest first, by the time of the answer; a week with no rated answer has zeros. Before the start of the history only the weeks of rated answers that a review keeps are listed.'),
     reasons: z.array(z.object({
       reason: z.enum(ANSWER_FEEDBACK_REASONS),
       count: z.number(),

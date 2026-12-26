@@ -3,6 +3,7 @@
 // the "What to do next" lines with their links. Pure, no React.
 import type { AnswerInsights, InsightsDataset, InsightsTopic, InsightsWeek } from '../../types/answers';
 import { SOURCE_REFUSAL_TEXT } from '../data-agent/answerSources';
+import { UNANSWERED_REASON_TEXT } from '../data-agent/researchView';
 import { percentText } from './format';
 import { ANSWERS_PATH } from './paths';
 import { LIST_FILTER_KEYS, type ListFilters } from './useAnswersAddress';
@@ -41,6 +42,24 @@ export function weakestDataset(datasets: readonly InsightsDataset[]): InsightsDa
   return weakest;
 }
 
+const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** Deep research codes whose words in the report also read well on their own. */
+const RESEARCH_REASONS = [
+  'no_tool_call',
+  'tool_budget_exhausted',
+  'cannot_combine',
+  'dependency_failed',
+  'dependency_not_run',
+  'no_result',
+  'refused',
+  'maxSubQuestions',
+  'maxQueries',
+  'maxLlmCalls',
+  'maxDurationSeconds',
+  'maxConceptToolCalls',
+] as const;
+
 /** Reason codes of a refusal without a missing concept (`refusalTopics` of the API). */
 const REASON_TOPICS: Record<string, string> = {
   no_matching_data: 'Nothing in the ontology matches',
@@ -53,6 +72,11 @@ const REASON_TOPICS: Record<string, string> = {
   source_changed: 'The source data has changed',
   read_only: 'Asked to change data, which can only be read',
   llm_timeout: 'The AI model took too long',
+  ...Object.fromEntries(RESEARCH_REASONS.map((code) => [code, sentence(UNANSWERED_REASON_TEXT[code])])),
+  clarification_not_available: 'Needs a clarification, which Deep research cannot ask for',
+  enough_evidence: 'The research ended before this part',
+  not_run: 'The research ended before a query was run',
+  user: 'The person stopped the research',
   // The limit of a run: its name must not suggest a price
   budgetUsd: 'The limit of the run was reached',
   other: 'Another reason',
@@ -64,7 +88,7 @@ export function topicText({ topic, kind }: Pick<InsightsTopic, 'topic' | 'kind'>
   if (kind === 'concept') return topic;
   if (Object.prototype.hasOwnProperty.call(REASON_TOPICS, topic)) return REASON_TOPICS[topic];
   const words = topic.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Another reason';
+  return words ? sentence(words) : 'Another reason';
 }
 
 /** "24 Nov" for a Monday; a UTC day, so it is written in UTC. */

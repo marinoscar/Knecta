@@ -507,6 +507,28 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       expect(weekly.length - before.length).toBeLessThanOrEqual(6);
     });
 
+    it('Insights over all time counts what the list shows, from its oldest answer, with no empty years', async () => {
+      const allTime = answersInsightsQuerySchema.parse({ allTime: 'true' });
+      for (const [days, answers] of [[30, 4], [60, 6], [0, 6]]) {
+        retentionDays = days;
+        const { total } = await list({}, ontologyD);
+        const { period, totals, weekly } = await service.insights(ontologyD, allTime);
+        expect({ days, answers: totals.answers, listed: total }).toEqual({ days, answers, listed: answers });
+        expect(period.from).toBe(ago(ages.keptEarlier).toISOString());
+        expect(Date.parse(period.to)).toBeGreaterThanOrEqual(now);
+        expect(weekly[0].weekStart).toBe(new Date(isoWeekStart(ago(ages.keptEarlier))).toISOString().slice(0, 10));
+        expect(weekly.length).toBeLessThanOrEqual(13);
+        expect(weekly.reduce((n, w) => n + w.helpful, 0)).toBe(answers);
+      }
+      // Up to a day before the history starts: only what is kept
+      retentionDays = 30;
+      const to = ago(40).toISOString();
+      const cut = await service.insights(ontologyD, answersInsightsQuerySchema.parse({ allTime: 'true', to }));
+      expect(cut.period).toEqual({ from: ago(ages.keptEarlier).toISOString(), to });
+      expect(cut.totals.answers).toBe((await list({ to }, ontologyD)).total);
+      expect(cut.weekly.map((w) => w.helpful)).toEqual([1, 1]);
+    });
+
     it('one answer: 404 when older, open when kept, and older ones are left out of the conversation', async () => {
       for (const name of ['justOld', 'old'] as const) {
         const error: any = await service.getAnswer(ontologyD, answerId[name], reader).catch((e) => e);

@@ -166,16 +166,20 @@ export class AnswersService {
    * `period.from` of the result is moved to the history cutoff. A kept answer
    * before it is counted in every figure when it is in the period asked for,
    * as in the summary.
+   *
+   * With `allTime` (#1027) the period starts at the oldest answer read, kept
+   * ones included. The weeks are still those of the history: what is hidden
+   * between a kept answer and the cutoff is not shown as zero.
    */
   async insights(ontologyId: string, query: AnswersInsightsQuery): Promise<AnswerInsights> {
     await this.assertOntology(ontologyId);
     const started = Date.now();
-    const asked = insightsPeriod(query);
-    const history = await this.historyOf({ ontologyId, from: asked.from });
+    const { from, to } = query.allTime ? { from: undefined, to: query.to ?? new Date() } : insightsPeriod(query);
+    const history = await this.historyOf({ ontologyId, from });
     const [rows, ratings, activeQueries, datasets] = await Promise.all([
       // One more than the limit tells whether the period was cut
       this.prisma.$queryRaw<InsightsSqlRow[]>(
-        answersInsightsSql(answersScopeSql({ ontologyId, history, filters: asked }), INSIGHTS_MAX_ANSWERS + 1),
+        answersInsightsSql(answersScopeSql({ ontologyId, history, filters: { from, to } }), INSIGHTS_MAX_ANSWERS + 1),
       ),
       this.ratingsOf(ontologyId),
       this.verifiedQueries.activeQueries(ontologyId),
@@ -188,6 +192,8 @@ export class AnswersService {
       verified: usedVerifiedQuery || saved.has(messageId),
       ratings: ratings.get(messageId) ?? [],
     }));
+    // Newest first: the last one is the oldest. Without answers the period is empty
+    const asked = { from: from ?? answers.at(-1)?.createdAt ?? to, to };
     const insights = buildInsights(answers, {
       period: clampPeriod(asked, history),
       truncated,
@@ -197,7 +203,7 @@ export class AnswersService {
     this.logger.log(
       `Answers insights: ontology=${ontologyId} answers=${answers.length} truncated=${truncated} ms=${Date.now() - started}`,
     );
-    return insights;
+    return query.allTime ? { ...insights, period: { ...insights.period, from: asked.from.toISOString() } } : insights;
   }
 
   /**

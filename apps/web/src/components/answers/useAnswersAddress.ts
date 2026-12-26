@@ -50,7 +50,7 @@ export function periodFromParams(params: URLSearchParams, today: Date = new Date
   if (key === 'custom') {
     return { key, from, to, error: from && to && to < from ? 'On or after the first day' : null, phrase: 'in the days chosen' };
   }
-  if (key === 'all') return { key, error: null, phrase: 'since the first one' };
+  if (key === 'all') return { key, error: null, phrase: 'since the first answer' };
   const first = new Date(today);
   first.setDate(first.getDate() - (Number(key) - 1));
   return { key, from: localDay(first), error: null, phrase: `in the last ${key} days` };

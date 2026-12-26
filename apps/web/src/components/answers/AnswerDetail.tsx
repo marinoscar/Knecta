@@ -59,6 +59,22 @@ const CANNOT_SAVE: Record<CannotSaveReason, string> = {
   no_sql: 'This answer ran no query, so there is nothing to save.',
 };
 
+/**
+ * The API's reason, put right where it does not fit the answer: a clarification
+ * is no unfinished answer, and Deep research keeps its queries with its findings,
+ * so "no query" is not true of it.
+ */
+function cannotSaveText({ summary, canSaveVerified }: Detail): string {
+  const reason = canSaveVerified.reason ?? 'no_sql';
+  if (summary.outcome === 'clarification') return 'Knecta asked a question back instead of answering, so there is no query to save.';
+  if (summary.mode === 'deep_research' && reason === 'no_sql') {
+    if (summary.outcome === 'error') return CANNOT_SAVE.not_finished;
+    if (summary.outcome === 'cannot_answer') return 'Knecta could not answer this question, so there is no query to save.';
+    return 'A Deep research report can rest on several queries, so there is no single query to save here.';
+  }
+  return CANNOT_SAVE[reason] ?? CANNOT_SAVE.no_sql;
+}
+
 function Section({ title, accent = false, children }: { title: string; accent?: boolean; children: ReactNode }) {
   const id = useId();
   return (
@@ -231,7 +247,7 @@ function VerifiedCard({ detail, ontologyId, ontologyName, onSave }: { detail: De
   }
   // `allowed` speaks of the answer only; whether this person may save is their permission
   if (!can.allowed || !can.sql) {
-    return <Typography variant="body2">{can.reason ? (CANNOT_SAVE[can.reason] ?? CANNOT_SAVE.no_sql) : CANNOT_SAVE.no_sql}</Typography>;
+    return <Typography variant="body2">{cannotSaveText(detail)}</Typography>;
   }
   if (!hasPermission('ontologies:write')) {
     return <Typography variant="body2">You need permission to manage this ontology.</Typography>;
