@@ -1,12 +1,13 @@
 import { Logger, NotFoundException } from '@nestjs/common';
 import { AnswerUsageService, UNUSED_FIELDS_MAX } from '../answer-usage.service';
 import { UsageGroupsReader } from '../usage-groups.reader';
+import { UsageModelFactsReader } from '../usage-model-facts';
 
 const page = { page: 1, pageSize: 50 };
 const group = {
   patternKey: 'k', patternStatus: 'partial', answers: 2, people: 1, verified: 0, tokens: 30, tokensPerAnswer: 15, medianDurationMs: null,
   sqlFingerprints: 1, firstAskedAt: new Date(), lastAskedAt: new Date(), gaps: ['adapted_metric', 'no_model_metric'],
-  pattern: { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'] },
+  pattern: { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], relationships: ['order_bill_to'] },
 };
 
 function setup({ model, usedNames = [] as Array<{ name: string; role: string }>, usedRows = [] as unknown[], records = [] as unknown[] } = {} as any) {
@@ -19,7 +20,8 @@ function setup({ model, usedNames = [] as Array<{ name: string; role: string }>,
       if (text.includes('SELECT DISTINCT e.name')) return usedNames;
       return usedRows;
     }),
-    ontology: { findUnique: jest.fn().mockResolvedValue({ id: 'o', semanticModel: { model } }) },
+    ontology: { findUnique: jest.fn().mockResolvedValue({ id: 'o', semanticModel: { id: 's', modelVersion: 1, model } }) },
+    semanticModel: { findUnique: jest.fn().mockResolvedValue({ model, modelVersion: 1, sources: [] }) },
     dataAgentAnswerFeedback: { findMany: jest.fn().mockResolvedValue([{ messageId: 'm2', rating: 'up' }]) },
     dataAgentAnswerReview: { findMany: jest.fn().mockResolvedValue([]) },
     dataAgentAnswerUsage: { count: jest.fn(async () => records.length), findMany: jest.fn() },
@@ -34,7 +36,7 @@ function setup({ model, usedNames = [] as Array<{ name: string; role: string }>,
   };
   const business = { conceptNames: jest.fn().mockResolvedValue(['Customer', 'Order']) };
   const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
-  return { prisma, business, service: new AnswerUsageService(prisma, settings as never, new UsageGroupsReader(prisma), business as never) };
+  return { prisma, business, service: new AnswerUsageService(prisma, settings as never, new UsageGroupsReader(prisma), business as never, new UsageModelFactsReader(prisma)) };
 }
 
 describe('AnswerUsageService', () => {
@@ -66,6 +68,13 @@ describe('AnswerUsageService', () => {
     expect(written).not.toMatch(/SECRET|revenue/);
   });
 
+  it('names the relationship when the model has several between the two datasets', async () => {
+    const rel = (name: string) => ({ name, from: 'orders', to: 'customers', from_columns: [name], to_columns: ['id'] });
+    const model = { semantic_model: [{ datasets: [{ name: 'orders' }, { name: 'customers' }], relationships: [rel('order_customer'), rel('order_bill_to')] }] };
+    const { items } = await setup({ model }).service.patterns('o', 'admin', { ...page, sort: 'answers' });
+    expect(items[0].label).toBe('revenue through order_bill_to');
+  });
+
   it('a failed audit write does not fail the list', async () => {
     const { prisma, service } = setup();
     prisma.auditEvent.create.mockRejectedValue(new Error('down'));
@@ -92,6 +101,15 @@ describe('AnswerUsageService', () => {
       expect(result.items.slice(0, 2)).toEqual([{ name: 'd.f0' }, { name: 'd.f10' }]);
     });
 
+    it('counts fields whose use is not recorded apart, and never lists them as unused', async () => {
+      const expression = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
+      const fields = [{ name: 'price' }, { name: 'price_again', expression: expression('price') }, { name: 'margin', expression: expression('price - cost') }];
+      const { service } = setup({ model: { semantic_model: [{ datasets: [{ name: 'd', fields }] }] } });
+      const unused = { items: [{ name: 'd.price' }], total: 1, modelTotal: 1, usedInModel: 0, untracked: 2 };
+      expect(await service.elements('o', { ...page, kind: 'field', used: false })).toMatchObject(unused);
+      expect(await service.elements('o', { ...page, kind: 'dataset', used: false })).toMatchObject({ modelTotal: 1, untracked: 0 });
+    });
+
     it('concepts come from the business ontology', async () => {
       const { service } = setup({ usedNames: [{ name: 'Order', role: '' }] });
       expect(await service.elements('o', { ...page, kind: 'concept', used: false })).toMatchObject({ items: [{ name: 'Customer' }], modelTotal: 2, usedInModel: 1 });
@@ -99,7 +117,7 @@ describe('AnswerUsageService', () => {
 
     it('a model that cannot be read gives nulls and no unused names', async () => {
       const { business, service } = setup({ usedNames: [{ name: 'x', role: '' }] });
-      const nothing = { items: [], total: 0, modelTotal: null, usedInModel: null, truncated: false };
+      const nothing = { items: [], total: 0, modelTotal: null, usedInModel: null, untracked: 0, truncated: false };
       expect(await service.elements('o', { ...page, kind: 'metric', used: false })).toMatchObject(nothing);
       business.conceptNames.mockRejectedValue(new Error('down'));
       expect(await service.elements('o', { ...page, kind: 'concept', used: false })).toMatchObject(nothing);

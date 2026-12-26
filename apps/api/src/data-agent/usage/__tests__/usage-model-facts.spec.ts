@@ -1,4 +1,5 @@
 /** QU.3 (#1054): what a usage record reads of the semantic model, and how long it is kept. */
+import { Logger } from '@nestjs/common';
 import type { ModelSource } from '../../../semantic-models/sources/source-rows';
 import { USAGE_FACTS_MAX, USAGE_FACTS_TTL_MS, usageModelFacts, UsageModelFactsReader } from '../usage-model-facts';
 
@@ -31,6 +32,15 @@ describe('usageModelFacts', () => {
     ]);
     expect([...facts.timeFields]).toEqual(['orders.Ordered']);
     expect(facts.databaseTypes.common).toBe('postgresql');
+  });
+
+  it('lists the relationships of a pair of datasets that has several', () => {
+    const rel = (name: string, from: string, to: string) => ({ name, from, to, from_columns: [`${name}_id`], to_columns: ['id'] });
+    const model = doc([orders, { name: 'customers' }, { name: 'stores' }]);
+    Object.assign(model.semantic_model[0], {
+      relationships: [rel('order_customer', 'orders', 'customers'), rel('last_order', 'customers', 'orders'), rel('order_store', 'orders', 'stores')],
+    });
+    expect([...usageModelFacts(model, [])!.pairedRelationships].sort()).toEqual(['last_order', 'order_customer']);
   });
 
   it('has no common database type over several kinds, and keys each source', () => {
@@ -103,6 +113,14 @@ describe('UsageModelFactsReader', () => {
     expect(loads()).toBe(before);
     await reader.factsOf('o1');
     expect(loads()).toBe(before + 1);
+  });
+
+  it('names no relationship when the model cannot be read', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    prisma.ontology.findUnique.mockRejectedValueOnce(new Error('SECRET'));
+    expect((await reader.pairedRelationships('o1')).size).toBe(0);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET');
+    warn.mockRestore();
   });
 
   it('is null for an ontology that is gone', async () => {

@@ -786,7 +786,7 @@ describe('Real responses match the API reference', () => {
       const base = '/api/ontologies/{id}/answers/suggestions';
       const params = { id: ID };
       const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
-      const pattern = { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [], time: null, datasets: ['orders'] };
+      const pattern = { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [], time: null, datasets: ['orders'], relationships: [] };
       const withoutMetric = { ...pattern, metrics: [], sqlFingerprint: 'f', time: { field: 'orders.order_date', grain: null } };
       const member = { patternKey: a, messageId: ID, userId: OTHER, answeredAt: new Date(), sqlFingerprint: 'f', verifiedQueryId: null };
       db.$queryRaw.mockImplementation(async (sql: any) => {
@@ -834,7 +834,7 @@ describe('Real responses match the API reference', () => {
       const tier = { answers: 1, tokensTotal: 0, answersWithTokens: 0, llmCalls: 0 };
       const pattern = {
         v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [{ field: 'orders.region', op: '=' }],
-        time: { field: 'orders.order_date', grain: 'month' }, datasets: ['orders'],
+        time: { field: 'orders.order_date', grain: 'month' }, datasets: ['orders'], relationships: ['order_customer'],
       };
       const group = {
         patternKey: 'a', pattern, patternStatus: 'complete', gaps: null, answers: 2, people: 1, verified: 0, tokens: 10, tokensPerAnswer: 5,
@@ -868,7 +868,7 @@ describe('Real responses match the API reference', () => {
       expect(groups.items.map((g: any) => g.example)).toEqual([{ messageId: ID, question: 'How many orders?' }, null]);
 
       const elements = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=field' })).data;
-      expect(elements).toMatchObject({ total: 2, modelTotal: null });
+      expect(elements).toMatchObject({ total: 2, modelTotal: null, untracked: 0 });
       db.ontology.findUnique.mockResolvedValue({ ...ontology(), semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } } });
       const unused = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=dataset&used=false' })).data;
       expect(unused).toMatchObject({ items: [{ name: 'orders' }], modelTotal: 1, usedInModel: 0 });

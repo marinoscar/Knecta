@@ -2,7 +2,7 @@ import { patternLabel } from '../pattern-label';
 import type { UsagePattern } from '../usage.types';
 
 const pattern = (values: Partial<UsagePattern> = {}): UsagePattern => ({
-  v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], ...values,
+  v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], relationships: ['order_customer'], ...values,
 });
 const filter = (field: string, op = '=') => ({ field, op });
 
@@ -22,10 +22,17 @@ describe('patternLabel', () => {
     ['a date without a grain', { time: { field: 'o.d', grain: null } }, 'revenue over o.d'],
     ['a field filtered twice', { filters: [filter('x.y', 'range'), filter('x.y')] }, 'revenue filtered by x.y'],
   ])('%s', (_name, values, label) => {
-    expect(patternLabel(pattern(values))).toBe(label);
+    expect(patternLabel(pattern(values), new Set())).toBe(label);
   });
 
   it('never shows the hash of a changed metric', () => {
-    expect(patternLabel(pattern({ adaptedMetrics: ['deadbeef'] }))).not.toContain('deadbeef');
+    expect(patternLabel(pattern({ adaptedMetrics: ['deadbeef'] }), new Set())).not.toContain('deadbeef');
+  });
+
+  it('names a relationship only when the model has several between the two datasets', () => {
+    const paired = new Set(['order_customer', 'order_bill_to']);
+    const of = (relationships: string[]) => patternLabel(pattern({ groupBy: ['c.region'], relationships }), paired);
+    expect(of(['items_order', 'order_bill_to'])).toBe('revenue by c.region, through order_bill_to');
+    expect(of(['items_order'])).toBe('revenue by c.region');
   });
 });

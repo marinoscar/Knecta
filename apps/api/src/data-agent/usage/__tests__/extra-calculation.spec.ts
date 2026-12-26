@@ -15,7 +15,7 @@ describe('hasExtraCalculation (QU.2)', () => {
     ['the metric through a CTE', `WITH x AS (SELECT SUM(oi.amount) AS r FROM t oi) SELECT r FROM x`, [REVENUE]],
     ['every column of a subquery', `SELECT * FROM (SELECT SUM(oi.amount) AS r FROM t oi) s`, [REVENUE]],
   ])('finds none in %s', (_case, sql, formulas) => {
-    expect(hasExtraCalculation(sql, formulas)).toBe(false);
+    expect(hasExtraCalculation({ sql }, formulas.map((f) => ({ sql: f })))).toBe(false);
   });
 
   it.each([
@@ -30,6 +30,6 @@ describe('hasExtraCalculation (QU.2)', () => {
     ['an unknown function', `SELECT SUM(oi.amount), my_total(oi.quantity) FROM t`, [REVENUE]],
     ['a statement that cannot be read', `SELECT 'open`, [REVENUE]],
   ])('finds %s', (_case, sql, formulas) => {
-    expect(hasExtraCalculation(sql, formulas)).toBe(true);
+    expect(hasExtraCalculation({ sql }, formulas.map((f) => ({ sql: f })))).toBe(true);
   });
 });

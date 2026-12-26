@@ -3,6 +3,7 @@ import { VerifiedQueryAnswersService } from '../../../ontologies/verified-querie
 import { AnswerSuggestionsService } from '../answer-suggestions.service';
 import { sqlFingerprint } from '../derive-usage';
 import { UsageGroupsReader } from '../usage-groups.reader';
+import { UsageModelFactsReader } from '../usage-model-facts';
 
 const page = { page: 1, pageSize: 20 };
 const KEY = 'a'.repeat(64);
@@ -21,7 +22,7 @@ function setup({ rows = [row('k', 'm1'), row('k', 'm2')], stored = { m1: savable
       const text = (sql.strings ?? sql).join('?');
       if (text.includes('FOR SHARE')) return [{ status }];
       if (text.includes('AS "messageId"')) return rows;
-      if (text.includes('AS "pattern"')) return [...new Set(rows.map((r) => r.patternKey))].map((patternKey) => ({ patternKey, pattern: { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'] } }));
+      if (text.includes('AS "pattern"')) return [...new Set(rows.map((r) => r.patternKey))].map((patternKey) => ({ patternKey, pattern: { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], relationships: [] } }));
       const asked: string[] = sql.values.find(Array.isArray);
       return asked.filter((id) => stored[id]).map((id) => ({ id, ...stored[id] }));
     }),
@@ -47,7 +48,7 @@ function setup({ rows = [row('k', 'm1'), row('k', 'm2')], stored = { m1: savable
     auditEvent: { create: jest.fn() },
   };
   const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
-  const service = new AnswerSuggestionsService(prisma, settings as never, new UsageGroupsReader(prisma), new VerifiedQueryAnswersService(prisma));
+  const service = new AnswerSuggestionsService(prisma, settings as never, new UsageGroupsReader(prisma), new VerifiedQueryAnswersService(prisma), new UsageModelFactsReader(prisma));
   return { prisma, service };
 }
 const audits = (prisma: any) => prisma.auditEvent.create.mock.calls.map(([{ data }]: any) => data);

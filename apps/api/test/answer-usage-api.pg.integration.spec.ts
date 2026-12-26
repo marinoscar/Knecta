@@ -106,6 +106,7 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
     filters: [],
     time: null,
     datasets: ['salesorderdetail', 'salesorderheader'],
+    relationships: [],
     ...over,
   });
 
@@ -702,7 +703,7 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
            'parsed_sql', 1, md5('s' || g || '-' || (i % 3)),
            jsonb_build_object('v', 1, 'metrics', jsonb_build_array('net_sales_revenue'), 'adaptedMetrics', '[]'::jsonb,
              'groupBy', jsonb_build_array('product.color'), 'filters', jsonb_build_array(jsonb_build_object('field', 'salesterritory.name', 'op', '=')),
-             'time', jsonb_build_object('field', 'salesorderheader.orderdate', 'grain', 'month'), 'datasets', jsonb_build_array('salesorderdetail', 'product')),
+             'time', jsonb_build_object('field', 'salesorderheader.orderdate', 'grain', 'month'), 'datasets', jsonb_build_array('salesorderdetail', 'product'), 'relationships', '[]'::jsonb),
            md5('p' || g) || md5('q' || g),
            CASE WHEN g % 5 = 0 THEN 'partial' ELSE 'complete' END,
            CASE WHEN g % 5 = 0 THEN ARRAY['no_model_metric'] ELSE ARRAY[]::text[] END,
