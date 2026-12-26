@@ -11,7 +11,7 @@
  * for #904 it904*) and one role named after the database (knecta_it904_*).
  *   DRIVER_NAMES_IT_DATABASE=it740 npx jest --config ./test/jest.config.js driver-names.pg
  */
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
@@ -172,7 +172,7 @@ describeIfDb('PostgreSQLDriver.listColumnsOfTables against listColumns (#904)', 
   ];
   const TOO_LONG = `${LONGEST}-2`;
   const ROLE = `knecta_it904_${(database ?? '').replace(/\W/g, '_')}`.slice(0, 63);
-  const PASSWORD = 'it904-reader';
+  const PASSWORD = randomUUID();
   let client: Client;
 
   const dropAll = async () => {
