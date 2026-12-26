@@ -9,10 +9,10 @@ import { MAX_IMPORT_DOCUMENT_CHARS } from '../interchange/import-document';
  * (0.1.1, or 0.3.0.dev0, which is read as 0.1.1) is checked by the structural
  * validator and the Ossie schema of its version, which answer 422 with located problems; this schema only checks the envelope.
  */
+const document = z.union([z.string().min(1).max(MAX_IMPORT_DOCUMENT_CHARS), z.record(z.unknown())]);
+
 /** The name of the file the document came from, for the change history. */
 const fileName = z.string().trim().max(200).optional();
-
-const document = z.union([z.string().min(1).max(MAX_IMPORT_DOCUMENT_CHARS), z.record(z.unknown())]);
 
 export const importModelSchema = z.object({
   /** Ossie 0.1.1 or 0.3.0.dev0 document (its `version` says which): YAML or JSON text, or a JSON object. */
