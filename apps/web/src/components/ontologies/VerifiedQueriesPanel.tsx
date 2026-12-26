@@ -76,20 +76,28 @@ export function VerifiedQueriesPanel({ ontologyId, semanticModelId, canWrite, re
   const [choice, setChoice] = useState<{ item: VerifiedQuery; refusal: SourceRefusal; retry: (sourceKey: string) => Promise<void> } | null>(null);
   const sources = useModelSources(semanticModelId, choice !== null || items.some((i) => i.sourceKey));
 
+  /** Raised by every read and when the panel goes, so a late answer (also of another ontology) is dropped. */
+  const request = useRef(0);
+
   const load = useCallback(async () => {
+    const id = ++request.current;
     setError(null);
     try {
       const result = await getVerifiedQueries(ontologyId);
+      if (id !== request.current) return;
       setItems(result.items);
     } catch (err) {
+      if (id !== request.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load verified queries');
-    } finally {
-      setLoaded(true);
     }
+    setLoaded(true);
   }, [ontologyId]);
 
   useEffect(() => {
     void load();
+    return () => {
+      request.current += 1;
+    };
   }, [load, reloadKey]);
 
   // A link to one query: open its editor once, or say that it is gone.
