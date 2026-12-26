@@ -346,10 +346,18 @@ The picture is made in the browser: nothing is sent to the server except the req
 
 ### 4.17 Doctor tab
 
-**Built (epic #565).** A tab of the ontology page, after Graph, Glossary, Verified queries and Review, answers "the source changed: what broke and how do I fix it?". Its badge counts the breaking findings of the last check-up. The diagnosis gives one verdict (Healthy, Needs attention, Needs treatment), what was examined in four layers, and the findings grouped by business concept, so the owner reads "Customer" before a column name. A finding's page shows the change, what it affects and the treatment as steps. The tab also has History, Schedule and Export. It changes nothing by itself. For owners: [the guide](guides/ONTOLOGY-DOCTOR.md); how it behaves: [the specification](specs/ONTOLOGY-DOCTOR.md#web).
+**Built (epic #565).** A tab of the ontology page, after Graph, Glossary, Verified queries, Review and History, answers "the source changed: what broke and how do I fix it?". Its badge counts the breaking findings of the last check-up. The diagnosis gives one verdict (Healthy, Needs attention, Needs treatment), what was examined in four layers, and the findings grouped by business concept, so the owner reads "Customer" before a column name. A finding's page shows the change, what it affects and the treatment as steps. The tab also has History, Schedule and Export. It changes nothing by itself. For owners: [the guide](guides/ONTOLOGY-DOCTOR.md); how it behaves: [the specification](specs/ONTOLOGY-DOCTOR.md#web).
 
 <table>
 <tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
+</table>
+
+### 4.17a History tab
+
+**Built (epic #1146).** A tab between Review and Doctor answers "who changed the meaning of this, when, and can I have it back?". It lists every version of the business layer, newest first, with the person and one sentence about the change. **View** opens a panel that groups the change by concept: its definition, its mapping and its relationships as sentences, removed lines marked "−" and added ones "+". A deleted concept is still readable there, marked "Deleted", and **Restore this concept from version N** brings it back with its mapping and relationships. A preview shows everything first, and a restore is a new version: nothing in the history is lost. Everyone who can read the ontology sees the history; restoring and pinning need `ontologies:write`. The concept drawer links to the history of its concept. The data graph is not part of it: its source is the semantic model, which has its own history. How it behaves: [the specification](specs/CHANGE-HISTORY.md#7-the-business-ontology).
+
+<table>
+<tr><td align="center"><b>A deleted concept, dark</b><br><img src="ux/screenshots/web-ontology-history-deleted-desktop-dark.png" width="420" alt="The History tab with the panel of a deleted concept, its definition and the restore button, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-history-deleted-phone-dark.png" width="200" alt="A deleted concept with its definition, mapping and relationships on a phone, dark"></td></tr>
 </table>
 
 ### 4.18 While it is built
@@ -587,6 +595,7 @@ What the product had before this work, and what it has now.
 | YAML | The semantic model only; an ontology exported as RDF Turtle only | Concept, ontology, mapping and semantic model as YAML or JSON; editor with live checks (#213). **Built** |
 | Semantic model format | Ossie 0.1.1 | Unchanged |
 | Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, always on** (#538); not measured by a benchmark (no LLM key) |
+| History | None | Every version of the business layer, compare and restore (#1176). **Built** |
 | MCP | Listed datasets and relationships | Read-only `list_concepts` and `get_concept` (#216). **Built** |
 | Phone layout | Required by the design system | Every screen captured on a phone with no sideways scroll (#217). **Built** |
 | Scale | Not measured | Measured on a generated 3,000-concept ontology by `scripts/ontology-scale-check.mjs` (#217; results in the pull request). **Built** |
