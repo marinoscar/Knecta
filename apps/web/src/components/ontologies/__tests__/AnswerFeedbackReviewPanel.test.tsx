@@ -47,6 +47,13 @@ describe('AnswerFeedbackReviewPanel', () => {
     expect(seen[0].searchParams.get('rating')).toBeNull();
   });
 
+  it('opens the answer on the page of the ontology, never in Administration (#977)', async () => {
+    useQueue([item]);
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    const links = await screen.findAllByRole('link', { name: 'Open the answer' });
+    for (const link of links) expect(link).toHaveAttribute('href', '/ontologies/ont-1/answers/m-1');
+  });
+
   it('offers no "Save as verified query" for an answer without SQL', async () => {
     useQueue([{ ...item, sql: null }]);
     render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);

@@ -56,7 +56,7 @@ export function DiagnosticsSettingsForm({ settings, onSave, disabled }: Diagnost
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         A diagnostics file says what an answer used and what happened while the Data Agent worked on it. People
-        download it from their own chats; administrators find and export answers in Administration, Diagnostics.
+        download it from their own chats; administrators find and export answers in Administration, Answers.
       </Typography>
 
       <FormControlLabel

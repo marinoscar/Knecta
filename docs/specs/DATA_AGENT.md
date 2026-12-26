@@ -1260,8 +1260,8 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 
 - **Feedback.** On a finished assistant message of their own chat, the owner (`data_agent:write`) records `up` or `down` (`PUT .../messages/:messageId/feedback`); `down` carries a reason (`wrong_number`, `wrong_data`, `misunderstood`, `incomplete`, `other`) and an optional comment of at most 1,000 characters. "Ask for a review" sets `review_status` to `open`. One row per message and user in `data_agent_answer_feedback`; `DELETE` removes it. `GET /api/data-agent/chats/:id` adds `feedback` (the user's own `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or null) to each assistant message. Benchmark trial chats take none.
 - **Switch.** `dataAgent.feedback.enabled` (default true; ANS.4, #975). Off, `PUT` answers 403 `FEEDBACK_DISABLED` and `GET /api/data-agent/features` reports `feedback: { enabled: false }`. `DELETE` of one's own feedback still works, `GET /api/data-agent/chats/:id` still returns it, and stored feedback stays in the review queue and in [Answers](ANSWERS.md#settings-1).
-- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab.
-- **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
+- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab. Each item there has **Open the answer**, which leads to `/ontologies/:id/answers/:messageId` (`ontologies:write`): the answer, its query, conversation, feedback and verified query ([ANSWERS.md](ANSWERS.md#one-answer), ANS.6).
+- **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. The chat and the answer page share that step (`useSaveVerifiedQuery`) and send the answer as `sourceMessageId`, which is how the answer counts as verified. The Review tab's own dialog sends no `sourceMessageId`. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
 - **Review of an answer (DIAG2.3, #545).** A user with `ontologies:write` records one diagnosis per assistant message in `data_agent_answer_reviews`, shared by every reviewer (last write wins): a root cause, and optionally the expected outcome, datasets and concepts, corrected SQL, a note and `keep_traces`. It is separate from the owner's rating, and only an answer with feedback (or already reviewed) can get one. Routes, values, checks, errors and audit events: [API.md](../API.md#answer-reviews-diag23). Queue items carry `review` and `tracesPurged`. A review never creates or changes a verified query, concept or model, calls no model and feeds nothing back into retrieval; no agent node or tool, MCP tool or job writes one (`apps/api/test/architecture/answer-review.spec.ts`).
 - **Corrected SQL** is checked read-only and dry-run with the same calls verified queries use (`validateReadOnly`, then `DiscoveryService.validateQuery`), not `runValidatedQuery`, which would execute it. `corrected_sql_checked_at` is null when the engine cannot dry-run; an unreachable warehouse gives `SQL_CHECK_FAILED`. Only changed names and SQL are checked again.
 - **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
@@ -1374,7 +1374,7 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
 | DIAG.4 (#518): list and export for administrators, permission `data_agent:diagnostics` | done |
 | DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
-| DIAG.6 (#520): downloads in the chat, the Administration > Diagnostics page and the settings form ([Web](#web)) | done |
+| DIAG.6 (#520): downloads in the chat, the Administration > Diagnostics page (now **Answers**, #976) and the settings form ([Web](#web)) | done |
 | DIAG.7 (#521): the `app data-agent diagnostics` CLI commands ([CLI](#cli)) | done |
 
 A bundle is returned only by the owner's routes and the administrator routes (see "Endpoints").
@@ -1702,11 +1702,11 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 
 ### Web
 
-![The Administration Diagnostics page with an ontology selector, filters, an export button and a table of answers with their signals](../ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+![The Administration Answers page with an ontology and a period selector, four figures, filters, a Download button and a table of answers](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
-*Administration, Diagnostics. Sample data.*
+*Administration, Answers. Sample data.*
 
-The downloads and the administrator page (DIAG.6, #520). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `services/diagnostics.ts`, `pages/admin/DiagnosticsPage.tsx`.
+The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5, #976; [`ANSWERS.md`](ANSWERS.md)). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `components/answers/`, `services/diagnostics.ts`, `services/answers.ts`, `pages/admin/AnswersPage.tsx`.
 
 **Choosing a file.** Every download opens the same menu: first the level, "Safe to share" (`shareable`, selected on each opening) or "Full" (with the warning that the file can hold data values), then the format.
 
@@ -1721,13 +1721,12 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 - Neither is offered on a benchmark trial chat or on the public share view.
 - The Insights button is hidden while an answer is being written. The menu item stays; the API leaves out a message that is still `generating`.
 
-**Administrator** (`/admin/settings/diagnostics`, `data_agent:diagnostics`; uses the administrator routes of DIAG.4, #518).
+**Administrator** (`/admin/settings/answers`, `data_agent:diagnostics`). The **Answers** page; `/admin/settings/diagnostics` redirects there and keeps the query string. Its list comes from the Answers routes ([`ANSWERS.md`](ANSWERS.md)), not from the DIAG.4 list route.
 
-- Pick an ontology. Filter by date range (local days, both included), outcome, mode, rating and signal. The ontology, filters and page are kept in the address.
-- Columns: time, asked by, mode, outcome, tier, duration, model calls, cost, rating, signals. No question text. "Asked by" shows a name only to a viewer with `users:read`, else the start of the user id.
-- 25 (default), 50 or 100 rows per page.
-- A row's icon downloads that answer's bundle (JSON or Markdown).
-- **Export** downloads the filtered set (JSON Lines or Markdown). It holds at most the newest 500 answers; when the response says it was cut (`X-Diagnostics-Truncated`), the page says how many of how many were exported.
+- Pick an ontology and a period (the last 30 days by default). Filter by outcome, rating, verified state, mode, who asked, signal and model.
+- The list shows the question and who asked (the display name, never an email), then outcome, rating, verified state, model, tokens and duration. No cost. Signals are a filter, not a column.
+- **Download**, under Diagnostics, saves the filtered set as JSON Lines or Markdown through the DIAG.4 export. It holds at most the newest 500 answers; when the response says it was cut (`X-Diagnostics-Truncated`), the page says how many of how many were exported. The Verified and Model filters do not apply to it.
+- The page no longer downloads one answer from a row. `GET /api/ontologies/:id/diagnostics/:messageId` and the CLI are unchanged.
 
 **Settings.** Administration > Agent configuration has a **Diagnostics** section that saves `dataAgent.diagnostics`: the switch "Diagnostics downloads" and "Keep model traces for (days)" (`retentionDays`: 0 keeps everything, else 7 to 3650; DIAG.5, #519). Saving needs `system_settings:write`.
 

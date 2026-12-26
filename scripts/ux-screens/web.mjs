@@ -2721,27 +2721,74 @@ const CONCEPT_MAPPINGS = {
   },
 };
 
-// DIAG.6 (#520): Administration > Diagnostics. Rows in the shape of `GET /api/ontologies/:id/diagnostics`
-// (apps/web/src/types/diagnostics.ts): ids, outcome, timing, cost, rating and signal codes. The people
-// are the users fixture (Daniel Rojas, Ana Jiménez, Javier Castillo, Paola Vargas).
-const diagRow = (n, userId, minutes, mode, outcome, { status = 'complete', tier = 'simple', durationMs = 8400, llmCalls = 2, costUsd = 0.012, rating = null, reviewRequested = false, signals = [] } = {}) => ({
-  messageId: `dm-${n}`, chatId: `dc-${n}`, userId, createdAt: ago(minutes), mode, outcome, status, tier, durationMs, llmCalls, costUsd, rating, reviewRequested, signals,
+// ANS.5 (#976): Administration > Answers. Rows in the shape of `GET /api/ontologies/:id/answers`
+// (apps/web/src/types/answers.ts). The people, questions and figures are invented.
+const answerRow = (n, userId, userName, minutes, question, { outcome = 'answer', status = 'complete', mode = 'standard', tier = 'simple', followUp = false, durationMs = 6200, llmCalls = 3, tokens = 14200, provider = 'openai', model = 'gpt-5.5', models = model ? [model] : [], rating = null, reason = null, reviewRequested = false, verified = null, signals = [] } = {}) => ({
+  messageId: `am-${n}`, chatId: `ac-${n}`, userId, userName, createdAt: ago(minutes), question, followUp, mode, outcome, status, tier, durationMs, llmCalls,
+  tokens: tokens === null ? null : { prompt: Math.round(tokens * 0.85), completion: tokens - Math.round(tokens * 0.85), total: tokens },
+  provider, model, models, rating, reason, reviewRequested, reviewOpen: reviewRequested, verified, verifiedQueryId: verified ? `vq-${n}` : null, signals,
 });
-const DIAGNOSTICS_ROWS = [
-  diagRow(1, 'u-2', 14, 'standard', 'answer', { durationMs: 7200, rating: 'up' }),
-  diagRow(2, 'u-3', 52, 'standard', 'answer', { tier: 'analytical', durationMs: 31400, llmCalls: 6, costUsd: 0.084, signals: ['repair_used', 'slow_call'] }),
-  diagRow(3, 'u-5', 95, 'deep_research', 'answer', { tier: null, durationMs: 214000, llmCalls: 27, costUsd: 0.91, rating: 'down', reviewRequested: true, signals: ['budget_exhausted', 'check_inconclusive', 'result_truncated'] }),
-  diagRow(4, 'u-6', 60 * 3, 'standard', 'clarification', { durationMs: 3100, llmCalls: 1, costUsd: 0.004, signals: ['clarification_asked'] }),
-  diagRow(5, 'u-2', 60 * 5, 'standard', 'cannot_answer', { durationMs: 5600, costUsd: 0.009, signals: ['cannot_answer', 'guard_fired'] }),
-  diagRow(6, 'u-3', 60 * 8, 'standard', 'error', { status: 'failed', tier: 'analytical', durationMs: 124000, llmCalls: 4, costUsd: null, signals: ['llm_timeout', 'llm_retry'] }),
-  diagRow(7, 'u-5', 60 * 26, 'standard', 'answer', { durationMs: 9800, rating: 'up', signals: ['fallback_taken'] }),
-  diagRow(8, 'u-6', 60 * 30, 'standard', 'answer', { tier: 'analytical', durationMs: 18700, llmCalls: 5, costUsd: 0.051, signals: ['stream_fallback'] }),
+const ANSWER_ROWS = [
+  answerRow(1, 'u-2', 'María López', 14, 'What was gross revenue by store last month?', { rating: 'up' }),
+  answerRow(2, 'u-3', 'Javier Castillo', 52, 'Which products had the highest gross margin in Q3 2026?', { rating: 'up', tokens: 21800, durationMs: 9400 }),
+  answerRow(3, 'u-5', 'Andrés Morales', 95, 'Net revenue by region against last year', { rating: 'down', reason: 'wrong_number', reviewRequested: true, tokens: 17700, durationMs: 7900 }),
+  answerRow(4, 'u-6', 'Camila Rojas', 60 * 3, 'How many orders were returned last week?', { outcome: 'cannot_answer', provider: 'anthropic', model: 'claude-sonnet-5-6', tokens: 6400, durationMs: 3200, signals: ['cannot_answer'] }),
+  answerRow(5, 'u-2', 'María López', 60 * 5, 'Show the same for October', { followUp: true, rating: 'up', tokens: 12600, durationMs: 5800 }),
+  answerRow(6, 'u-4', 'Lucía Fernández', 60 * 8, 'Gross revenue by product name', { verified: 'saved', tokens: 13300, durationMs: 5500 }),
+  answerRow(7, 'u-7', 'Diego Herrera', 60 * 26, 'Why did net revenue in the north region fall between the second and the third quarter of 2026, and which stores, product categories and customer segments explain most of the difference?', { mode: 'deep_research', tier: null, provider: 'anthropic', model: 'claude-opus-5-6', models: ['claude-haiku-4-5', 'claude-opus-5-6', 'claude-sonnet-5-6'], tokens: 412600, durationMs: 214000, llmCalls: 27 }),
+  answerRow(8, 'u-3', 'Javier Castillo', 60 * 30, 'Units sold by product category this year', { outcome: 'error', status: 'failed', provider: null, model: null, tokens: null, durationMs: 124000 }),
+  answerRow(9, 'u-6', 'Camila Rojas', 60 * 31, 'Top 10 products by units on hand', { rating: 'up', verified: 'matched', provider: 'anthropic', model: 'claude-sonnet-5-6', tokens: 13900, durationMs: 4700 }),
 ];
-function diagnosticsList(q) {
-  const items = DIAGNOSTICS_ROWS.filter((r) => (!q.get('outcome') || r.outcome === q.get('outcome')) && (!q.get('mode') || r.mode === q.get('mode'))
-    && (!q.get('rating') || r.rating === q.get('rating')) && (!q.get('signal') || r.signals.includes(q.get('signal'))));
+function answersList(q) {
+  const is = (key, value) => !q.get(key) || q.get(key) === value;
+  const items = ANSWER_ROWS.filter((r) => is('outcome', r.outcome) && is('mode', r.mode) && is('rating', r.rating) && is('userId', r.userId) && is('model', r.model)
+    && (!q.get('signal') || r.signals.includes(q.get('signal'))) && (!q.get('verified') || (q.get('verified') === 'yes') === Boolean(r.verified)));
   return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
 }
+const ANSWERS_SUMMARY = { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, cannotAnswer: 18, toVerify: 34 };
+// ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
+// `am-1-saved` is the same one after "Save as verified query".
+const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
+const storeRevenueSql = "SELECT s.store_name, SUM(o.gross_amount) AS gross_revenue\nFROM sales.orders o\nJOIN sales.stores s ON s.store_id = o.store_id\nWHERE o.order_date >= DATE '2026-11-01'\n  AND o.order_date < DATE '2026-12-01'\nGROUP BY s.store_name\nORDER BY gross_revenue DESC";
+const answerDetail = (messageId) => {
+  const saved = messageId.endsWith('-saved');
+  const row = ANSWER_ROWS[0];
+  return {
+    summary: { ...row, messageId, llmCalls: 4, verified: saved ? 'saved' : null, verifiedQueryId: saved ? 'vq-1' : null },
+    question: row.question,
+    message: {
+      id: messageId, chatId: row.chatId, role: 'assistant', status: 'complete', createdAt: row.createdAt,
+      content: 'Gross revenue in November 2026 was **$170,810** across 5 stores. Centro had the most, with $48,210.',
+      metadata: {
+        durationMs: row.durationMs, tokensUsed: row.tokens, datasetsUsed: ['orders', 'stores'],
+        followUps: [{ kind: 'compare', text: 'How does that compare with October?' }],
+        stepResults: [{
+          stepId: 1, description: 'Gross revenue by store', strategy: 'sql',
+          sqlResult: { rowCount: 5, columns: ['store_name', 'gross_revenue'], data: '', truncated: false, rows: storeRevenue },
+          columns: [{ name: 'store_name', label: 'Store', type: 'string' }, { name: 'gross_revenue', label: 'Gross revenue', type: 'number' }],
+          chartSpec: { type: 'bar', title: 'Gross revenue by store', xAxisLabel: 'Store', yAxisLabel: 'Gross revenue', layout: 'horizontal', categories: storeRevenue.map((r) => r[0]), series: [{ label: 'Gross revenue', data: storeRevenue.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'] },
+        }],
+        evidence: {
+          version: 1, mappings: [], metrics: [{ name: 'gross_revenue', expression: 'SUM(orders.gross_amount)', fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['orders', 'stores'], columns: ['orders.gross_amount', 'orders.order_date', 'stores.store_name'],
+          joins: [{ relationship: 'order_store', from: 'orders', to: 'stores', on: 'orders.store_id = stores.store_id' }],
+          filters: [{ column: 'orders.order_date', operator: '>=', value: "DATE '2026-11-01'" }], timeWindow: 'November 2026', grain: 'store',
+          queries: [{ queryId: 'step-1', sql: storeRevenueSql, engine: 'warehouse', rowCount: 5, truncated: false, executedAt: row.createdAt }],
+          checks: [{ name: 'row_count', outcome: 'ok', detail: '5 rows' }], caveats: [], source: 'parsed_sql',
+        },
+      },
+    },
+    feedback: [{ userId: row.userId, userName: row.userName, rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', createdAt: ago(12) }],
+    review: null,
+    conversation: [
+      { messageId, question: row.question, outcome: 'answer', rating: 'up', current: true },
+      { messageId: 'am-1b', question: 'Show the same for October', outcome: 'answer', rating: 'up', current: false },
+      { messageId: 'am-1c', question: 'Which store grew the most between the two months?', outcome: 'answer', rating: null, current: false },
+    ],
+    verifiedQuery: saved ? { id: 'vq-1', status: 'active', createdAt: ago(0), createdByUserId: me.id, createdByUserName: me.displayName } : null,
+    canSaveVerified: { allowed: true, reason: null, sql: storeRevenueSql },
+  };
+};
 /** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
 const openDiagnosticsMenu = async (p) => {
   await openInsights(p);
@@ -2840,8 +2887,10 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
-    // DIAG.6 (#520): the administrator's list of answers; never a question.
-    [/^\/ontologies\/([^/]+)\/diagnostics$/, () => diagnosticsList(q)],
+    // ANS.5 (#976): the administrator's list of answers and its figures.
+    [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
+    [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -3707,10 +3756,15 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
-  // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
-  { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
-  { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
-  { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
+  // ANS.5 (#976): Administration > Answers: the list, "To verify", no ontology chosen, and the Download menu.
+  { name: 'admin-answers', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
+  { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
+  // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // DIAG.6 (#520): the diagnostics switch and retention on the Agent configuration page.
   { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },

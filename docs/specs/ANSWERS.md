@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)) and the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)). The rest, the screens included, is planned; today's behaviour of the screens is in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)) and the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
 
@@ -29,7 +29,7 @@ It is the Administration → Diagnostics page, renamed and extended. The downloa
 
 Where a mock and an issue differ, the issue wins: the mocks leave out the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. Today only the **Answers** tab exists.
 
 ### Answers list
 
@@ -37,12 +37,14 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 
 - **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `rating=up` and `verified=no`.
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
-- **Filters:** the existing ones (period, outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column.
-- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut.
+- **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
+- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. The To verify tile clears the other list filters and sets its two; pressed again it clears them.
+- **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them.
+- **Open** is hidden until the page of one answer is built (ANS.6).
 - When the history cuts the period, "History starts on {date}" is shown.
 - A question wraps to at most three lines on desktop.
 
-On a phone the list is cards.
+Below `md` (900 px), so also on a phone, the list is cards.
 
 <img src="../ux/mocks/answers/07-answers-list-phone-dark.png" alt="Answers list on a phone, as cards" width="300">
 
@@ -54,37 +56,61 @@ One page at two addresses:
 
 | Address | Needs | Back link |
 |---|---|---|
-| `/admin/settings/answers/:ontologyId/:messageId` | `data_agent:diagnostics` | The list |
-| `/ontologies/:id/answers/:messageId` | `ontologies:write` | The ontology's Review tab |
+| `/admin/settings/answers/:ontologyId/:messageId` | `data_agent:diagnostics` (the guard of the Answers card) | "Answers": the list with the filters and page it was left with. A pasted address has none, so the list opens on this ontology |
+| `/ontologies/:id/answers/:messageId` | `ontologies:write` (checked by the page; without it nothing is requested) | "Review": `/ontologies/:id?section=review` |
+
+Both mount `components/answers/AnswerDetail.tsx`. It calls `GET /api/ontologies/:id/answers/:messageId`. The list's **Open** and the Review tab's **Open the answer** lead here. The links to other answers of the chat stay on the same address family, and the page itself never links into Administration.
 
 It shows:
 
-- The question, who asked, when, the mode and the ontology.
-- **Answer:** as in the chat, read-only.
-- **Query:** the final SQL, with copy.
-- **Conversation:** the answers of the same chat, the current one marked. A caller without `data_agent:diagnostics` sees only the answers with feedback or a review.
-- **Feedback:** each rating with who, when, reason and comment.
-- **Run:** model (all models when several), duration, tokens (prompt and completion), model calls, mode. No cost.
+- **Header:** the question as the title; who asked, when, the mode and the ontology's name (left out without `ontologies:read`).
+- **Answer:** the chat's `ChatMessage` with `readOnly`: no feedback buttons, no "Investigate further", no follow-up suggestions, no way to answer a clarification. A failed answer shows its error.
+- **Query:** the final SQL, with copy; "This answer ran no query." without one.
+- **Conversation:** the answers of the same chat, oldest first, the current one marked and with a Follow-up chip when it is one. See below.
+- **Feedback:** each rating with who, when, reason, comment and whether a review was asked; "No feedback yet" otherwise. A recorded review is summarised under it.
 - **Verified query:** see below.
-- **More:** "Record the correct answer" (the existing answer review) and "Download diagnostics".
-- A line that says opening the answer is recorded in the audit log.
+- **Run:** model (all models when several), duration, tokens (prompt and completion), model calls, mode. "Not recorded" for a value that was not stored. An outcome other than an answer is shown as a chip. No cost.
+- **More:** the review action, "Download diagnostics" (only with `data_agent:diagnostics`) and the line "Opening this answer is recorded in the audit log."
 
-The Verified query card:
+From `md` it has two columns; below, one.
+
+**Conversation without `data_agent:diagnostics`.** The API lists only the answers of the chat that have feedback or a review. The page then says "Only answers with feedback or a review are listed.", and neither numbers them nor counts them in the heading. With the permission it lists every answer, numbered, under "Conversation · N questions".
+
+**Review rule.** "Record the correct answer" opens the existing answer review dialog. It is offered only to a user with `ontologies:write`, and only when the answer has feedback or a review, as the API requires. It reads "Edit review" once a review exists. Such a user sees "The correct answer can be recorded once the answer has feedback." otherwise.
+
+**Closed answers.** Each has its own sentence and no retry:
+
+| Response | Title | Sentence |
+|---|---|---|
+| 403 | You cannot open this answer | You can open an answer of this ontology once someone gave feedback on it or reviewed it. |
+| 404 | This answer is not available | It may have been deleted, or it is still being written. |
+| 404 `ANSWER_OUTSIDE_HISTORY` (returned by the API once the history window, [#975](https://github.com/marinoscar/knecta/issues/975), is built) | This answer is older than the history | Answers are shown for a limited time. This one was given before that. |
+
+Any other failure shows an error with a retry.
+
+**Audit.** Each time the API returns the answer it writes `data_agent.answer_viewed` (ids only). The page reads it again after a save or a review, so those are recorded too.
+
+The Verified query card, first match wins:
 
 | State | Card |
 |---|---|
-| An active verified query was saved from this answer | "Verified", who and when, a link to the ontology's Verified queries |
-| The verified query saved from this answer is disabled | "The verified query saved from this answer is disabled", with the same link. No save button. The answer counts as "to verify" |
-| The answer used a verified query | Says so, with the same link |
-| It can be saved, and the user has `ontologies:write` | **Save as verified query**: the existing dialog, prefilled. The person can edit the question and SQL. The query is checked read-only and dry-run before saving |
-| It cannot be saved | The reason: no SQL, verification failed, across connections, not finished, or no permission to manage the ontology |
+| An active verified query was saved from this answer | A "Verified" chip, who saved it ("by you" for the viewer) and when, a link to the ontology's Verified queries (`?section=verified`) |
+| The verified query saved from this answer is disabled | "The verified query saved from this answer is disabled.", with the same link. No save button. The answer counts as "to verify" |
+| The answer used a verified query (`verified: matched`) | "This answer used a verified query.", with the same link |
+| It cannot be saved | The reason in words: no query was run, the checks failed, it joined several connections, or it did not finish |
+| It can be saved, but the user lacks `ontologies:write` | "You need permission to manage this ontology." |
+| It can be saved, and the user has `ontologies:write` | **Save as verified query**: the existing dialog, prefilled with the question and SQL, with the answer as its source. The person can edit both. The query is checked read-only and dry-run before saving |
 
-Two warnings are built in code. They never block saving:
+The chat's "Save as verified query" and this page share the dialog, request and confirmation (`components/data-agent/useSaveVerifiedQuery.tsx`).
 
-- **Follow-up:** "This is a follow-up. Rewrite the question so it stands alone."
-- **Period:** the question holds a relative period and the SQL holds a date literal.
+Two warnings are built in code (`components/data-agent/verifiedQuery.ts`). They never block saving:
 
-After saving:
+- **Follow-up** (the question is not the first of its chat): "This is a follow-up. Rewrite the question so it stands alone."
+- **Period** (the question has words such as "last month", "this year", "yesterday" or "recent", and the SQL has a date written out): "The question says a relative period and the query has fixed dates." A date written out is a quoted date, a date built from numbers or a year compared with a number. Comments do not count.
+
+This page shows them in the card and in its dialog. The dialog recomputes them as the question and SQL are edited; the follow-up one stays. The chat's own save dialog shows none, and neither do the dialogs of the Review tab and of Verified queries.
+
+After saving, the card shows the "Verified" state:
 
 ![The same answer after it was saved as a verified query](../ux/mocks/answers/04-answer-saved-dark.png)
 

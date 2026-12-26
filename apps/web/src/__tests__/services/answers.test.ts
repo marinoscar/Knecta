@@ -1,0 +1,78 @@
+// The Answers client (ANS.5, #976): the list, the figures and the spreadsheet.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { api } from '../../services/api';
+import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
+import { DiagnosticsRateLimitError } from '../../services/diagnostics';
+
+const fetchMock = vi.fn();
+const urlOf = () => String(fetchMock.mock.calls[0][0]);
+const pathOf = () => urlOf().replace(/^.*?\/api\//, '/');
+const paramsOf = () => Object.fromEntries(new URL(urlOf(), 'http://localhost').searchParams);
+const json = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
+
+beforeEach(() => {
+  vi.stubEnv('TZ', 'America/Costa_Rica');
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+  api.setAccessToken('token-1');
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  api.setAccessToken(null);
+});
+
+describe('the list', () => {
+  beforeEach(() => fetchMock.mockImplementation(async () => json({ items: [], total: 0, page: 1, pageSize: 25, totalPages: 0 })));
+
+  it('has no query string when nothing is set', async () => {
+    await getOntologyAnswers('o/1');
+    expect(pathOf()).toBe('/ontologies/o%2F1/answers');
+  });
+
+  it('sends every filter, the local days as instants, and the page', async () => {
+    await getOntologyAnswers('o1', {
+      from: '2026-12-01', to: '2026-12-01', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', model: 'gpt-5.5', page: 2, pageSize: 50,
+    });
+    expect(paramsOf()).toEqual({
+      from: '2026-12-01T06:00:00.000Z', to: '2026-12-02T06:00:00.000Z', outcome: 'answer', mode: 'deep_research', rating: 'up', signal: 'slow_call', userId: 'u1', verified: 'no', model: 'gpt-5.5', page: '2', pageSize: '50',
+    });
+  });
+
+  it('never asks for more than 100 rows a page', async () => {
+    await getOntologyAnswers('o1', { pageSize: 500 });
+    expect(paramsOf().pageSize).toBe('100');
+  });
+});
+
+it('asks for the figures of a period only', async () => {
+  fetchMock.mockImplementation(async () => json({}));
+  await getAnswersSummary('o1', { from: '2026-12-01', rating: 'up' } as { from: string });
+  expect(pathOf()).toBe('/ontologies/o1/answers/summary?from=2026-12-01T06%3A00%3A00.000Z');
+});
+
+it('opens one answer', async () => {
+  fetchMock.mockImplementation(async () => json({}));
+  await getOntologyAnswer('o/1', 'm/1');
+  expect(pathOf()).toBe('/ontologies/o%2F1/answers/m%2F1');
+});
+
+describe('the spreadsheet', () => {
+  it('sends the filters and the format, and reads the X-Answers headers', async () => {
+    fetchMock.mockImplementation(
+      async () => new Response('x', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="answers-ventas.xlsx"', 'X-Answers-Truncated': 'true', 'X-Answers-Count': '10000', 'X-Answers-Total': '12480' } }),
+    );
+    const file = await exportOntologyAnswers('o1', { rating: 'up', verified: 'no' }, 'xlsx');
+    expect(pathOf()).toBe('/ontologies/o1/answers/export?rating=up&verified=no&format=xlsx');
+    expect(file).toMatchObject({ filename: 'answers-ventas.xlsx', truncated: true, count: 10000, total: 12480 });
+  });
+
+  it('says how long to wait on a 429, and names Answers on a 404', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('{}', { status: 429, headers: { 'Retry-After': '30' } }));
+    const limited = await exportOntologyAnswers('o1', {}, 'csv').catch((e) => e);
+    expect(limited).toBeInstanceOf(DiagnosticsRateLimitError);
+    expect(limited.message).toBe('Too many downloads. Try again in 30 seconds.');
+    fetchMock.mockImplementationOnce(async () => new Response('{}', { status: 404 }));
+    await expect(exportOntologyAnswers('o1', {}, 'csv')).rejects.toMatchObject({ message: 'Answers are not available here.' });
+  });
+});
