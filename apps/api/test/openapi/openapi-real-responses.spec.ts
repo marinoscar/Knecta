@@ -310,6 +310,8 @@ describe('Real responses match the API reference', () => {
     const person = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
     const pin = { pinName: 'Before the audit', pinnedAt: new Date(), pinnedByUser: person };
 
+    beforeEach(() => mockPrismaTransaction());
+
     /** Every route of a layer: the list and its people, a version, a comparison, and one element three ways. */
     async function everyRoute(base: string, version: number, lineageId: string, byName: [path: string, params: Record<string, string>]) {
       const params = { id: ID };
@@ -324,10 +326,19 @@ describe('Real responses match the API reference', () => {
       expect(timeline.items.map((e: any) => e.change)).toContain('unchanged');
       expect((await matches('get', byName[0], 200, { params: byName[1] })).data).toEqual(timeline);
 
+      const pinPath = `${base}/{version}/pin`;
+      const at = { params: { ...params, version: '1' } };
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      const pinned = (await matches('put', pinPath, 200, { ...at, body: { name: 'Audit 2026' } })).data;
+      expect(pinned).toMatchObject({ version: 1, pin: { name: 'Audit 2026', by: { displayName: 'Lucía Herrera' } } });
+      expect((await matches('put', pinPath, 422, { ...at, body: { name: '' } })).code).toBe('PIN_NAME_INVALID');
+      await matches('delete', pinPath, 204, at);
+      expect((await matches('delete', pinPath, 404, { params: { ...params, version: '99' } })).code).toBe('HISTORY_VERSION_NOT_FOUND');
+
       await matches('get', base, 400, { params, query: '?type=nothing' });
       expect((await matches('get', `${base}/{version}`, 404, { params: { ...params, version: '99' } })).code).toBe('HISTORY_VERSION_NOT_FOUND');
       expect((await matches('get', `${base}/elements/{lineageId}`, 404, { params: { ...params, lineageId: OTHER } })).code).toBe('HISTORY_ELEMENT_NOT_FOUND');
-      expect(JSON.stringify([list, detail, compared, timeline])).not.toContain('lucia.herrera@');
+      expect(JSON.stringify([list, detail, compared, timeline, pinned])).not.toContain('lucia.herrera@');
     }
 
     it('of a semantic model', async () => {

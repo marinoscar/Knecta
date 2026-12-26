@@ -328,6 +328,20 @@ export async function markVersion(
   await tx.changeVersion.updateMany({ where: { ...subject, version }, data: marks });
 }
 
+/** Names a version, or with null takes its name away. False when no version changed: there is none, or it had no name. */
+export async function setPin(
+  tx: HistoryDb,
+  subject: HistorySubject,
+  version: number,
+  pin: { name: string; userId: string } | null,
+): Promise<boolean> {
+  const { count } = await tx.changeVersion.updateMany({
+    where: { ...subject, version, ...(pin ? {} : { pinnedAt: { not: null } }) },
+    data: { pinName: pin?.name ?? null, pinnedByUserId: pin?.userId ?? null, pinnedAt: pin ? new Date() : null },
+  });
+  return count > 0;
+}
+
 // ---------------------------------------------------------------- context texts
 
 /** Stores the texts that are not stored yet for this model. */

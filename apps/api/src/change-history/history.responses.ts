@@ -1,4 +1,4 @@
-/** Response schemas of the change history routes (CH.5, #1166), the same for a semantic model and a business layer. */
+/** Response schemas of the change history routes (CH.5, #1166; pins CH.9, #1170), the same for a semantic model and a business layer. */
 import { z } from 'zod';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 import { BUSINESS_ITEM_KINDS, CHANGE_ACTIONS, CHANGED_FIELDS, MODEL_ITEM_KINDS } from './change-types';
@@ -13,6 +13,8 @@ const CountsSchema = z
   .record(z.object({ added: z.number(), changed: z.number(), removed: z.number(), affected: z.number() }))
   .describe('Per kind of element. `affected`: only its check status changed; not in `changed`.');
 
+const PinSchema = z.object({ name: z.string(), by: PersonSchema.nullable().describe('Null when the person was deleted.'), at: dateTime() });
+
 const version = {
   version: z.number(),
   action: z.enum(CHANGE_ACTIONS),
@@ -25,13 +27,15 @@ const version = {
   fileName: z.string().nullable(),
   restoredFromVersion: z.number().nullable(),
   current: z.boolean(),
-  pin: z.object({ name: z.string(), by: PersonSchema.nullable(), at: dateTime() }).nullable(),
+  pin: PinSchema.nullable(),
   marks: z.array(z.enum(HISTORY_MARKS)),
   untrackedBefore: z.boolean().describe('A change made before this version was not recorded, so its elements can include that change.'),
   detailOmitted: z.boolean().describe('It touched too many elements to record one by one: they are worked out from two full copies.'),
 };
 
 export const HistoryVersionSchema = component('HistoryVersion', z.object(version));
+
+export const HistoryPinnedVersionSchema = component('HistoryPinnedVersion', z.object({ version: z.number(), pin: PinSchema }));
 
 export const HistoryPageSchema = component(
   'HistoryPage',

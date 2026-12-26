@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)); a whole model and the business layer not yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)); a whole model and the business layer not yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -358,7 +358,7 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
 
 `marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version (`null` without one). `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
 
-A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline.
+A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline; one that takes too long is 503 `BULK_TIMEOUT` and stores nothing.
 
 `type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
 
@@ -418,7 +418,7 @@ Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user
 
 ### `PUT H/{version}/pin` and `DELETE H/{version}/pin`
 
-`PUT` body `{ name }` (1-120, trimmed). 200 `{ version, pin: { name, by, at } }`; replaces an earlier name. `DELETE` is 204, also when not pinned. 404 `HISTORY_VERSION_NOT_FOUND`, 422 `PIN_NAME_INVALID`, 409 `HISTORY_UNREADABLE` (the full copy cannot be built). Audit `…version_pinned` / `…version_unpinned` with ids and the version, never the name.
+`PUT` body `{ name }` (1-120 characters, trimmed, no control characters). 200 `{ version, pin: { name, by, at } }`; replaces an earlier name. `DELETE` is 204, also when not pinned. 404 `HISTORY_VERSION_NOT_FOUND`, 422 `PIN_NAME_INVALID`, 409 `HISTORY_UNREADABLE` (the full copy cannot be built). Audit `…version_pinned` / `…version_unpinned` with ids and the version, never the name; an unpin that changes nothing is not audited. Both take the lock of the writers of the subject, so they wait for a write that is going on.
 
 ### `GET /change-history/stats`
 
@@ -530,6 +530,17 @@ The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched
 
 A person with write permission names a version. Pinning stores a full copy if the version has none. A pinned version is never deleted by age. Unpinning keeps the version until the next retention run.
 
+One service does this for both layers (`change-history/history-pins.service.ts`); only the two history controllers use it.
+
+## The version an ontology was built from
+
+A build reads the document of the semantic model and its version number together, once. That number, not the current one, goes into `ontologies.source_model_version`, so an edit during the build does not move it.
+
+- When the graph is loaded, and before the ontology is `ready`, the version is marked `builtOntology` and gets a full copy (`change-history/built-version.ts`). A model without history gets its baseline first.
+- This is a transaction of its own, because the full copy of a large model takes longer than the end of a build may. When it fails, the build still ends well and a warning is logged with ids and a code.
+- A version that cannot be read back exactly is marked without a full copy. A version that retention removed during the build cannot be marked.
+- A rebuild, and a retry of a `failed` ontology, read the model again. A retry of a later step does not build the graph again, so it keeps the version and the mark. A build that fails to load the graph changes neither.
+
 ## Retention
 
 A daily job at `40 5 * * *` UTC (copy the pattern of `ai-usage/retention/`). It deletes versions older than `changeHistory.retentionDays`, counting whole UTC days. 0 keeps everything.
@@ -594,6 +605,8 @@ No migration script. The first read or write of an existing model or layer store
 **Measured** (#1164, dev container, PostgreSQL 16, about 100 datasets and 5,000 fields, median of 5): reviewing one element takes 0.98 s instead of 0.15 s; accepting all 5,006 fields 1.2 s instead of 0.4 s (above the listing limit); accepting 4,906 fields, all listed, 3.3 s instead of 0.4 s. That last one is over the 1.5 s above: only a write that lists nearly 5,000 elements at once is. The first write of an older model also stores its baseline: 0.2 to 0.6 s more.
 
 `scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss.
+
+**First read** (#1166, same kind of machine, two runs, the second beside other tests): the baseline is made and listed in 1.6 to 2.2 s for a model of 500 datasets and 5,000 fields without element rows, and in 0.9 to 1.4 s for a layer of 5,000 concepts, each with a mapping and a relationship.
 
 ## The screens
 

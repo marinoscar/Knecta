@@ -909,6 +909,8 @@ export interface Ontology {
   errorMessage: string | null;
   /** Offered in the Data Agent (chat picker, new messages, MCP). Absent on older APIs: treat as on. */
   dataAgentEnabled?: boolean;
+  /** Version of the semantic model the graph was last built from; null when not recorded. Absent on older APIs. */
+  sourceModelVersion?: number | null;
   /**
    * Key of the benchmark suite that owns the ontology (its gold ontology or its
    * generated variant; BM.29, #300); null when none does. Absent on older APIs.

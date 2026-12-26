@@ -51,6 +51,7 @@ import { DatasetQueryDraftController } from './dataset-queries/dataset-query-dra
 import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 import { SemanticModelTraceRetentionService } from './trace-retention/semantic-model-trace-retention.service';
 import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-model-trace-retention.task';
+import { HistoryPinsService } from '../change-history/history-pins.service';
 import { ElementRestoreController } from './history/element-restore.controller';
 import { ElementRestoreService } from './history/element-restore.service';
 import { SemanticModelHistoryController } from './history/semantic-model-history.controller';
@@ -112,6 +113,7 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
     SemanticModelTraceRetentionTask,
     SemanticModelHistoryService,
     ElementRestoreService,
+    HistoryPinsService,
   ],
   exports: [
     SemanticModelsService,

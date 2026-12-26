@@ -3159,10 +3159,10 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 What changed in a semantic model or in the business layer of an ontology, who did it and when. Design and field meanings: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#api). `H` is one of:
 
-- `/semantic-models/:id/history` (`semantic_models:read`)
-- `/ontologies/:id/business/history` (`ontologies:read`)
+- `/semantic-models/:id/history` (`semantic_models:read`; to pin, `semantic_models:write`)
+- `/ontologies/:id/business/history` (`ontologies:read`; to pin, `ontologies:write`)
 
-Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text is logged. One element of a semantic model can also be [restored](#restoring-one-element).
+Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text or name of a version is logged. One element of a semantic model can also be [restored](#restoring-one-element).
 
 | Route | Answer |
 |---|---|
@@ -3171,6 +3171,8 @@ Both have the same routes and answers. A personal access token is accepted. Read
 | `GET H/:version` | One version with the elements it changed |
 | `GET H/compare?from=&to=` | The elements that differ between two versions |
 | `GET H/elements/:lineageId` | One element through time |
+| `PUT H/:version/pin` | Names a version, so that it is never deleted by age |
+| `DELETE H/:version/pin` | Takes the name away |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
 
@@ -3195,7 +3197,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements).
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3211,7 +3213,15 @@ Both have the same routes and answers. A personal access token is accepted. Read
 
 `usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
 
-Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+**`PUT H/:version/pin`** takes `{ "name": "Before the audit" }`: 1 to 120 characters after trimming, without control characters. It replaces an earlier name, also that of another person, and stores a full copy of the version when it has none:
+
+```json
+{ "data": { "version": 48, "pin": { "name": "Before the audit", "by": { "id": "8d0c...", "displayName": "Javier Castillo" }, "at": "2026-12-26T15:20:00.000Z" } } }
+```
+
+**`DELETE H/:version/pin`** answers 204, also for a version without a name. The version stays until it is deleted by age. Both wait for a write of the model or layer that is going on. Audited `semantic_model.version_pinned` and `semantic_model.version_unpinned`, or `ontology.business_version_pinned` and `ontology.business_version_unpinned`, with the version and never the name; an unpin that changes nothing is not audited. Errors of the two: 422 `PIN_NAME_INVALID`; 409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING`; 503 `BULK_TIMEOUT`, nothing changed.
+
+Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
 
 ##### Restoring one element
 
@@ -3281,7 +3291,7 @@ Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create
 
 `status` is `creating`, `ready`, `failed` or `deleting` (`GET /ontologies?status=` takes each).
 
-Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). Every ontology object also carries `sourceModelVersion`: the version of the semantic model that the graph was last built from, read when the build started, so an edit during the build does not change it; `null` when it was never built, or before versions were recorded. `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
 
 #### The `deletion` object (#744)
 
@@ -6412,7 +6422,8 @@ The common codes; routes with their own codes list them in their sections.
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `HISTORY_VERSION_NOT_FOUND` | 404 | The change history does not have this version: never recorded, or removed by retention |
 | `HISTORY_ELEMENT_NOT_FOUND` | 404 | The change history does not have this element |
-| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown |
+| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly |
+| `PIN_NAME_INVALID` | 422 | The name of a version is not 1 to 120 characters, or has a control character |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
