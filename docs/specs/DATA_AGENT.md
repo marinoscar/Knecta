@@ -793,7 +793,7 @@ These are the practices the Data Agent aims at for conversation context. Not all
 
 - **A small, curated context is built for each turn, never a growing transcript.** Accuracy falls as the input grows, well before the model's window is full [3] [10].
 - **The agent works on one full statement of the request, built in code.** Models do worse when a task is revealed over several turns, and do not recover from an early wrong assumption [1] [2] [9].
-- **Session state lives outside the model window and is read again each turn.** It is the common pattern for long work [7] [11].
+- **Session state lives outside the model window and is read again each turn.** It is the common pattern for long work [7] [11]. Here the stored turn summaries are that state; no second store is added.
 - **Compact, do not truncate, with structure code already has, not a narrative a model writes.** Plain truncation loses what a long session needs [4], and a model-written summary can add errors that are hard to notice [5].
 - **Earlier results are passed by reference, not as rows in every prompt.** Old tool output is cleared from context and fetched when needed [7] [11].
 - **The server keeps the thread and grounds every turn on the ontology.** A follow-up then starts from the previous query and from the model, not from what the words suggest [6].
@@ -809,6 +809,7 @@ Deliberately not done:
 | Replaying the whole agent state (messages and tool calls) each turn | It costs more each turn [10], and would put warehouse values and dataset query text into later prompts, against the Data Agent rules |
 | Automatic memory built from past answers | A verified query, saved by a person, is the cross-chat memory for answers. Clarification replies are a separate case: by default they are saved as preferences without a further step ([Preferences](#preferences)) |
 | A budget enlarged to the model's window | A larger input lowers accuracy [3] [10] |
+| A stored session scope with a control in the chat to clear it | Owner decision of 2026-12-26. No data agent read for epic [#1101](https://github.com/marinoscar/Knecta/issues/1101) keeps a standing filter or shows a control for one. A filter the agent carries on its own needs a way to undo it. After a change of topic the person restates the filter |
 
 ### How a follow-up is carried
 
@@ -830,7 +831,7 @@ The Router, or the Planner, decides whether the question builds on the previous 
 |---|---|---|
 | A small, curated context each turn | Built | `buildConversationContext` (`agent/conversation/conversation-context.ts`): no model call, 3 data turns, 500 characters per message, `dataAgent.conversation.contextBudgetTokens` |
 | One full statement of the request | Partly built | Only for a reply to a clarification: `resolveQuestion` (`agent/conversation/resolve-question.ts`). Any other follow-up is grounded on the question as typed |
-| State outside the model window | Partly built | Each answer stores a `TurnSummary` (`agent/conversation/turn-summary.ts`) that later turns read again. Nothing holds the scope of the whole chat. Its filters and time window are display text |
+| State outside the model window | Built | Each answer stores a `TurnSummary` (`agent/conversation/turn-summary.ts`) that later turns read again. Its filters and time window are display text |
 | Compact, do not truncate | Not built | Over budget, content is dropped: older turns' SQL, then the oldest messages, then older turn summaries, then the latest SQL is cut. The person is not told |
 | Earlier results by reference | Not built | A turn summary holds the result's columns and row count, never a row, and no reference to the result |
 | The server keeps the thread and grounds every turn | Built | Messages are stored and read by `executeAgent`; `GroundingService.buildContextPack` runs on each question |
@@ -842,16 +843,17 @@ Deep research reads the same conversation context. Its scope stage gets it with 
 
 ### Known limits and plan
 
-**Everything in the "Planned in" column is planned in epic [#1101](https://github.com/marinoscar/Knecta/issues/1101) and is NOT built.** The new behaviour will ship behind switches that default off until it is measured.
+**Every change named in the "Planned in" column is planned in epic [#1101](https://github.com/marinoscar/Knecta/issues/1101) and is NOT built.** The epic changes no screen. The new behaviour will ship behind switches that default off until it is measured.
 
 | Limit: what a person does, and what happens | Cause | Planned in |
 |---|---|---|
-| 1. Sets a filter ("only the West region"), asks something unrelated, then returns: the filter is not carried forward | A filter lives in each turn's summary. Nothing holds the scope of the session | [#1105](https://github.com/marinoscar/Knecta/issues/1105) (session scope), [#1106](https://github.com/marinoscar/Knecta/issues/1106) (show it, and let the person remove it) |
+| 1. Sets a filter ("only the West region"), asks something unrelated, then returns: the filter is not carried forward | A filter lives in each turn's summary and carries only while each follow-up carries it | Accepted, not planned: the person restates the filter, as in the other data agents read. [#1108](https://github.com/marinoscar/Knecta/issues/1108) lets them return to the earlier turn instead |
 | 2. Says "go back to the monthly breakdown" some questions later: the agent has to rebuild it from the words | `followUpOf` accepts only `'previous'` (`nodes/planner.node.ts`, `nodes/router.node.ts`) | [#1108](https://github.com/marinoscar/Knecta/issues/1108) |
 | 3. Asks "why is the third one so low?": it works only if the name is in the message text that is kept (500 characters) | A turn summary holds no result row | [#1109](https://github.com/marinoscar/Knecta/issues/1109): a design and an owner decision, nothing built |
 | 4. Answers two clarifications, then asks a follow-up: the first messages are close to leaving the history | The history is cut to 10 messages before the token budget is applied; one clarified question takes four | [#1107](https://github.com/marinoscar/Knecta/issues/1107) |
 | 5. Keeps a session going past five or six questions: early framing disappears with no sign | Dropped content leaves nothing behind and the answer has no caveat | [#1107](https://github.com/marinoscar/Knecta/issues/1107) |
 | 6. Asks a Deep research follow-up to a Standard answer: the investigation gets the text, not the structured previous turn | Sub-runs get `previousTurn: null` (not traced end to end) | [#1105](https://github.com/marinoscar/Knecta/issues/1105) |
+| 7. Asks a follow-up such as "now by region": it is grounded on the words typed, not on the whole question | Grounding searches on the message as typed; only the previous datasets keep a follow-up on its tables | [#1105](https://github.com/marinoscar/Knecta/issues/1105): one consolidated question, built in code, stated in the answer |
 
 Longer follow-up chains for the benchmark come first, in [#1104](https://github.com/marinoscar/Knecta/issues/1104), so that each change can be measured; [#1110](https://github.com/marinoscar/Knecta/issues/1110) proves the conversation context end to end and updates these documents.
 
