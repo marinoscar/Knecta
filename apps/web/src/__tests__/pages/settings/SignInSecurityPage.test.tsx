@@ -1,10 +1,10 @@
 // Settings → Sign-in and security (mock 05, issue #391), with password sign-in on and off.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../utils/test-utils';
-import { formatRelative } from '../../../ui';
+import { setPreferredTimeZone } from '../../../ui';
 import type { AccountSecurity, SignInMethods } from '../../../types/account-security';
 
 vi.mock('../../../services/accountSecurity', () => ({
@@ -20,18 +20,27 @@ import SignInSecurityPage from '../../../pages/settings/SignInSecurityPage';
 const BOTH: SignInMethods = { password: true, sso: ['google', 'microsoft'] };
 const SSO_ONLY: SignInMethods = { password: false, sso: ['google'] };
 
+const NOW = Date.parse('2026-12-26T12:00:00Z');
+
 const account = (over: Partial<AccountSecurity> = {}): AccountSecurity => ({
   email: 'maria.lopez@example.com',
   displayName: 'María López',
   signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: '2026-03-04T10:00:00Z' }],
-  password: { set: true, changedAt: new Date(Date.now() - 5 * 86_400_000).toISOString(), mustChange: false },
+  password: { set: true, changedAt: new Date(NOW - 5 * 86_400_000).toISOString(), mustChange: false },
   activeSessions: 3,
   passwordChangeRequired: false,
   ...over,
 });
 
 describe('SignInSecurityPage', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setPreferredTimeZone(null);
+  });
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
     vi.mocked(getSignInMethods).mockResolvedValue(BOTH);
     vi.mocked(getAccountSecurity).mockResolvedValue(account());
@@ -49,10 +58,20 @@ describe('SignInSecurityPage', () => {
     render(<SignInSecurityPage />);
     const password = await screen.findByRole('region', { name: 'Password' });
     expect(within(password).getByText('Password is set')).toBeInTheDocument();
-    expect(password).toHaveTextContent(`Last changed ${formatRelative(account().password.changedAt)} · maria.lopez@example.com`);
+    expect(password).toHaveTextContent('Last changed Dec 21, 12:00 · maria.lopez@example.com');
     await userEvent.setup().click(within(password).getByRole('button', { name: 'Change password' }));
     expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument();
     expect(screen.getByLabelText('Current password')).toBeInTheDocument();
+  });
+
+  it('dates the password and the linked account in the profile zone', async () => {
+    setPreferredTimeZone('Asia/Tokyo');
+    vi.mocked(getAccountSecurity).mockResolvedValue(
+      account({ signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: '2026-03-04T23:30:00Z' }] }),
+    );
+    render(<SignInSecurityPage />);
+    expect(await screen.findByRole('region', { name: 'Password' })).toHaveTextContent('Last changed Dec 21, 21:00');
+    expect(screen.getByRole('region', { name: 'Single sign-on' })).toHaveTextContent('linked Mar 5, 2026');
   });
 
   it('offers Set a password, without a current one, when the account has none', async () => {

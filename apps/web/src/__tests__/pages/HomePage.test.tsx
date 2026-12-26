@@ -1,10 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, type MockUser } from '../utils/test-utils';
 import { aiBudget, nearBudget } from '../helpers/aiBudget';
 import HomePage, { HOME_ONTOLOGY_STORAGE_KEY } from '../../pages/HomePage';
-import { formatRelative } from '../../ui';
+import { setPreferredTimeZone } from '../../ui';
 import { NotificationContext } from '../../contexts/NotificationContext';
 import type { HomeSummary } from '../../types';
 import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
@@ -189,6 +189,9 @@ describe('HomePage, ready to ask', () => {
   });
 
   it('shows the status line of the selected ontology', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T12:00:00Z'));
+    mockSummary(readySummary());
     renderAs();
 
     const status = screen.getByTestId('home-ontology-status');
@@ -196,8 +199,9 @@ describe('HomePage, ready to ask', () => {
     expect(status).toHaveTextContent('214 business concepts');
     expect(status).toHaveTextContent('42 datasets');
     expect(status).toHaveTextContent('18 verified answers');
-    expect(status).toHaveTextContent(`Values refreshed ${formatRelative(minutesAgo(120))}`);
+    expect(status).toHaveTextContent('Values refreshed 2 h ago');
     expect(within(status).getByRole('link', { name: "Explore what's in Sales" })).toHaveAttribute('href', '/ontologies/ont-sales');
+    vi.useRealTimers();
   });
 
   it('says an out-of-date ontology may be out of date and omits missing figures', () => {
@@ -836,5 +840,47 @@ describe('HomePage and the daily AI budget (#998)', () => {
     expect(await screen.findByText("You reached today's AI budget.")).toBeInTheDocument();
     expect(screen.getByLabelText('Your question')).toBeDisabled();
     expect(screen.getByText('You can ask again at 12:00 AM UTC')).toBeInTheDocument();
+  });
+});
+
+describe('HomePage, times in the profile zone', () => {
+  const at = (now: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
+    setPreferredTimeZone('Asia/Kolkata');
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    setPreferredTimeZone(null);
+  });
+
+  // Kolkata is UTC+5:30: its noon is 06:30 UTC and its 18:00 is 12:30 UTC.
+  it.each([
+    ['2026-12-26T06:29:59Z', 'Good morning'],
+    ['2026-12-26T06:30:00Z', 'Good afternoon'],
+    ['2026-12-26T12:29:59Z', 'Good afternoon'],
+    ['2026-12-26T12:30:00Z', 'Good evening'],
+  ])('greets by the hour of the zone at %s', (now, greeting) => {
+    at(now);
+    renderAs();
+    expect(screen.getByText(`${greeting}, María`)).toBeInTheDocument();
+  });
+
+  it('dates the recent chats, the attention list and the status line in the zone', () => {
+    at('2026-12-26T06:00:00Z');
+    const base = readySummary();
+    const lateYesterday = '2026-12-25T18:10:00Z';
+    mockSummary(
+      readySummary({
+        ontologies: [{ ...base.ontologies![0], valuesRefreshedAt: lateYesterday }],
+        recentChats: [{ ...base.recentChats![0], updatedAt: lateYesterday }],
+        attention: [{ kind: 'semantic_model_run_failed', severity: 'error', entityId: 'sm-9', entityName: 'Inventory', at: lateYesterday, count: null }],
+      }),
+    );
+    renderAs();
+
+    expect(screen.getByTestId('home-ontology-status')).toHaveTextContent('Values refreshed yesterday 23:40');
+    expect(screen.getByTestId('home-recent-chats')).toHaveTextContent('Sales · yesterday 23:40');
+    expect(screen.getByTestId('home-attention')).toHaveTextContent('Inventory, yesterday 23:40. See the error and retry.');
   });
 });
