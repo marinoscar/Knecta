@@ -1,7 +1,8 @@
 /**
  * Change history in the browser (#1178, epic #1146): edit a metric, see the
  * version and what changed, restore it, rebuild the ontology it put out of
- * date; undo an import; and what a person without write access sees.
+ * date; undo an import; edit, delete and restore a business concept; and what a
+ * person without write access sees.
  *
  * Run by `scripts/e2e/long-running.mjs --suite change-history`: the real API,
  * warehouse, Neo4j and web app, with the built-in sample suite. No model is
@@ -268,5 +269,184 @@ test.describe('change history of a semantic model', () => {
   });
 });
 
-// The business ontology flow (delete a concept, restore it) goes here, as its own
-// `test.describe`, when its screens are in the branch (#1176).
+// ------------------------------------------------------------------ the business ontology
+
+const CONCEPT = 'Customer';
+const CONCEPT_DESCRIPTION = 'Cliente según Sofía Ramírez: persona o empresa que hace pedidos.';
+/** The other concepts whose relationships name it: they go before it can be deleted. */
+const REFERRING = { Order: 'placed_by', CustomerSatisfaction: 'given_by' } as const;
+
+const business = () => `/ontologies/${ONTOLOGY}/business`;
+const businessHistory = (page: Page) => read(page, `${business()}/history`);
+const actorOf = (version: any): string => version.actor.displayName ?? version.actor.email;
+
+const byName = <T extends { name: string }>(list: T[] = []) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+
+/** Definition and mapping of a concept, with its version for `If-Match`. */
+async function concept(page: Page, name: string) {
+  const { document, version } = await read(page, `${business()}/concepts/${name}`);
+  const { mapping } = await read(page, `${business()}/concepts/${name}/mapping`);
+  return { document, version, mapping };
+}
+
+/** What a restore has to bring back. The order of relationships and of their mappings carries no meaning here. */
+async function conceptSnapshot(page: Page, name: string) {
+  const { document, mapping } = await concept(page, name);
+  return {
+    document: { ...document, relationships: byName(document.relationships) },
+    mapping: mapping && {
+      ...mapping,
+      link_mappings: mapping.link_mappings?.map((l: any) => ({
+        ...l,
+        children: [...(l.children ?? [])].sort((a: any, b: any) => a.relationship.localeCompare(b.relationship)),
+      })),
+    },
+  };
+}
+
+/** The web app has no way to delete a concept (only an import that replaces), so this goes through the API. */
+async function writeConcept(page: Page, method: 'PUT' | 'DELETE', path: string, version: number, data?: unknown) {
+  return page.request.fetch(`/api${business()}/concepts/${path}`, { method, data, headers: { ...headers(), 'if-match': `${version}` } });
+}
+
+/** The newest version first; `View` opens the panel beside the list. */
+async function openBusinessVersion(page: Page, version: number) {
+  await page.getByRole('link', { name: `View version ${version}`, exact: true }).click();
+  const panel = page.getByRole('dialog', { name: `Version ${version}`, exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+let conceptEditedIn = 0;
+
+test.describe('change history of the business ontology', () => {
+  test('edit a concept: the History tab says who, when and what, and the panel shows before and after', async ({ page }) => {
+    await signIn(page);
+    const was = (await concept(page, CONCEPT)).document.description as string;
+
+    await test.step('edit its YAML', async () => {
+      const { document } = await concept(page, CONCEPT);
+      await page.goto(`/ontologies/${ONTOLOGY}?concept=${CONCEPT}&tab=yaml`);
+      await page.getByRole('button', { name: 'Edit YAML' }).click();
+      const editor = page.getByTestId('yaml-document-editor').locator('.cm-content');
+      // JSON is YAML too, and needs no care for indentation
+      await editor.fill(JSON.stringify({ ...document, description: CONCEPT_DESCRIPTION }, null, 2));
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(async () => (await concept(page, CONCEPT)).document.description).toBe(CONCEPT_DESCRIPTION);
+    });
+    const recorded = await businessHistory(page);
+    conceptEditedIn = recorded.currentVersion;
+    const [latest] = recorded.items;
+    expect(latest.action).toBe('concept_edited');
+
+    await test.step('who, when and what in the History tab', async () => {
+      await page.goto(`/ontologies/${ONTOLOGY}?section=history`);
+      const row = historyRows(page).first();
+      await expect(row).toContainText(actorOf(latest));
+      await expect(row).toContainText(CONCEPT);
+      await expect(row).toContainText(/edited/i);
+      // The exact moment, whatever zone and words it is shown in
+      await expect(row.locator(`time[datetime="${new Date(latest.createdAt).toISOString()}"]`)).toBeVisible();
+    });
+
+    await test.step('the version panel', async () => {
+      const panel = await openBusinessVersion(page, conceptEditedIn);
+      await expect(panel).toContainText(actorOf(latest));
+      await expect(panel.locator(`time[datetime="${new Date(latest.createdAt).toISOString()}"]`)).toBeVisible();
+      await expect(panel.getByRole('heading', { name: CONCEPT, exact: true })).toBeVisible();
+      await expect(panel).toContainText(was);
+      await expect(panel).toContainText(CONCEPT_DESCRIPTION);
+    });
+  });
+
+  test('delete a concept and restore it with its mapping and the relationships of other concepts', async ({ page }) => {
+    await signIn(page);
+    const names = [CONCEPT, ...Object.keys(REFERRING)];
+    const was = new Map<string, Awaited<ReturnType<typeof conceptSnapshot>>>();
+    for (const name of names) was.set(name, await conceptSnapshot(page, name));
+    expect(was.get(CONCEPT)!.mapping).toBeTruthy();
+    expect(was.get(CONCEPT)!.document.relationships.length).toBeGreaterThan(0);
+
+    let mappingEditedIn = 0;
+    await test.step('remove what the API demands, then delete', async () => {
+      const refused = await writeConcept(page, 'DELETE', CONCEPT, (await concept(page, CONCEPT)).version);
+      expect(refused.status()).toBe(409);
+      expect((await refused.json()).details.concepts.sort()).toEqual(Object.keys(REFERRING).sort());
+
+      for (const [name, relationship] of Object.entries(REFERRING)) {
+        const current = await concept(page, name);
+        // A mapped relationship leaves the mapping first
+        if (current.mapping) {
+          const link_mappings = current.mapping.link_mappings.map((l: any) => ({ ...l, children: l.children.filter((c: any) => c.relationship !== relationship) }));
+          expect((await writeConcept(page, 'PUT', `${name}/mapping`, current.version, { ...current.mapping, link_mappings })).status()).toBe(200);
+          mappingEditedIn = (await businessHistory(page)).currentVersion;
+        }
+        const next = await concept(page, name);
+        const relationships = next.document.relationships.filter((r: any) => r.name !== relationship);
+        expect((await writeConcept(page, 'PUT', name, next.version, { ...next.document, relationships })).status()).toBe(200);
+      }
+      expect((await writeConcept(page, 'DELETE', CONCEPT, (await concept(page, CONCEPT)).version)).status()).toBe(204);
+    });
+    const deletedIn = (await businessHistory(page)).currentVersion;
+
+    await test.step('restore it from the version that deleted it', async () => {
+      await page.goto(`/ontologies/${ONTOLOGY}?section=history`);
+      await expect(historyRows(page).first()).toContainText(`Deleted`);
+      await expect(historyRows(page).first()).toContainText(CONCEPT);
+      const panel = await openBusinessVersion(page, deletedIn);
+      await panel.getByRole('button', { name: `Restore this concept from version ${deletedIn - 1}` }).click();
+      const dialog = page.getByRole('dialog', { name: `Restore concept ${CONCEPT}` });
+      await expect(dialog).toContainText('The concept is not there now.');
+      await expect(dialog.getByRole('checkbox', { name: /Bring back the relationships/ })).toBeChecked();
+      for (const relationship of Object.values(REFERRING)) await expect(dialog).toContainText(relationship);
+      await dialog.getByRole('textbox', { name: /Reason/ }).fill('Lucía Ortega lo pidió de vuelta');
+      await dialog.getByRole('button', { name: `Restore as version ${deletedIn + 1}` }).click();
+      await expect(restoredNotice(page)).toContainText(`restored as version ${deletedIn + 1}`);
+      await expect(historyRows(page).first()).toContainText('Lucía Ortega lo pidió');
+    });
+
+    await test.step('the mapping of another concept is restored by itself', async () => {
+      // As the design says: a relationship that comes back has no link mapping of its own
+      const panel = await openBusinessVersion(page, mappingEditedIn);
+      await panel.getByRole('button', { name: /^Restore this mapping/ }).click();
+      await page.getByRole('menuitem', { name: `As in version ${mappingEditedIn - 1}, before this change` }).click();
+      const dialog = page.getByRole('dialog', { name: /^Restore .*mapping/i });
+      await dialog.getByRole('button', { name: `Restore as version ${deletedIn + 2}` }).click();
+      await expect(restoredNotice(page)).toContainText(`restored as version ${deletedIn + 2}`);
+    });
+
+    await test.step('definition, mapping and relationships are as they were', async () => {
+      expect(await conceptSnapshot(page, CONCEPT)).toEqual(was.get(CONCEPT));
+      expect(await conceptSnapshot(page, 'CustomerSatisfaction')).toEqual(was.get('CustomerSatisfaction'));
+      // The restore also brings back relationships removed up to 10 versions before the deletion
+      // (CHANGE-HISTORY.md, "Business layer"): here one that the seed wrote and the sample's import replaced.
+      const order = await conceptSnapshot(page, 'Order');
+      const extra = 'orders_to_customers';
+      expect(order.document.relationships.filter((r: any) => r.name === extra)).toHaveLength(1);
+      expect({ ...order, document: { ...order.document, relationships: order.document.relationships.filter((r: any) => r.name !== extra) } }).toEqual(was.get('Order'));
+    });
+  });
+
+  test('a person who cannot write reads the history of the ontology and is offered no restore', async ({ page }) => {
+    await signIn(page, VIEWER_EMAIL, 'viewer');
+    const restoreButtons = () => page.getByRole('button', { name: /restore/i });
+
+    await test.step('the History tab and a version', async () => {
+      await page.goto(`/ontologies/${ONTOLOGY}?section=history`);
+      await expect(historyRows(page).first()).toBeVisible();
+      await expect(restoreButtons()).toHaveCount(0);
+      const panel = await openBusinessVersion(page, conceptEditedIn);
+      await expect(panel).toContainText(CONCEPT_DESCRIPTION);
+      await expect(restoreButtons()).toHaveCount(0);
+      await panel.getByRole('link', { name: /History of this concept/i }).click();
+      await expect(page).toHaveURL(/\/history\/elements\//);
+      await expect(page.getByRole('main')).toContainText(`Version ${conceptEditedIn}`);
+      await expect(restoreButtons()).toHaveCount(0);
+    });
+
+    await test.step('and the API refuses one', async () => {
+      const response = await page.request.post(`/api${business()}/history/1/restore`, { headers: headers(), data: { dryRun: true } });
+      expect(response.status()).toBe(403);
+    });
+  });
+});
