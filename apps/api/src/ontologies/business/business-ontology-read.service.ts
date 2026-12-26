@@ -308,14 +308,14 @@ export class BusinessOntologyReadService {
     const concepts: StoredConcept[] = [];
     for (let i = 0; i < order.length; i += LAYER_PAGE_SIZE) {
       if (i > 0) await yieldToEventLoop();
-      const page = await this.readConceptPage(db, order.slice(i, i + LAYER_PAGE_SIZE).map((c) => c.id));
+      const page = await this.loadConceptPage(db, order.slice(i, i + LAYER_PAGE_SIZE).map((c) => c.id));
       for (const c of page) concepts.push(c);
     }
     return concepts;
   }
 
-  /** The concepts of these ids with their relationships and mappings, in the order of the ids. */
-  private async readConceptPage(db: BusinessDbClient, ids: string[]): Promise<StoredConcept[]> {
+  /** The concepts of these ids with their relationships and mappings, in the order of the ids; at most `LAYER_PAGE_SIZE`. */
+  async loadConceptPage(db: BusinessDbClient, ids: string[]): Promise<StoredConcept[]> {
     const [rows, relationshipRows, mappingRows] = await Promise.all([
       db.ontologyConcept.findMany({ where: { id: { in: ids } }, select: CONCEPT_COLUMNS }),
       db.ontologyConceptRelationship.findMany({ where: { conceptId: { in: ids } }, select: RELATIONSHIP_COLUMNS }),
