@@ -61,6 +61,18 @@ describe('versionSentence', () => {
     }
   });
 
+  it('names the parts of the whole as what they are, not by their label', () => {
+    const counted = { metric: counts({ added: 1 }), model: counts({ changed: 1 }) };
+    expect(say({ action: 'restored', restoredFromVersion: 4, labels: [label('metric', 'gross_margin'), label('model', 'model')], counts: counted, elementCount: 2 })).toBe(
+      'Restored gross_margin and the model properties from v4',
+    );
+    expect(say({ action: 'restored', restoredFromVersion: 4, ...one('model', 'model') })).toBe('Restored the model properties from v4');
+  });
+
+  it('writes "a document" as words, not as the name of a file, for an import without one', () => {
+    expect(versionSentence(historyVersion({ action: 'imported', fileName: null, ...nothing }), 'model')).toEqual(['Imported a document']);
+  });
+
   it('leads with the renamed element, whatever else the rename changed', () => {
     expect(say(one('field', 'orders.total_amount', 'changed', ['name']))).toBe('Renamed a field to orders.total_amount');
     expect(
