@@ -46,6 +46,15 @@ export const AnswerReviewSchema = component(
   }).describe('Response of GET and PUT .../answer-reviews/:messageId, and `review` of a queue item.'),
 );
 
+export const CanSaveVerifiedSchema = component(
+  'CanSaveVerified',
+  z.object({
+    allowed: z.boolean(),
+    reason: z.enum(['not_finished', 'verification_failed', 'cross_connection', 'no_sql']).nullable(),
+    sql: z.string().nullable(),
+  }).describe('Whether the answer has a query that can be saved as a verified query. It does not say whether you may save one.'),
+);
+
 export const AnswerFeedbackQueueItemSchema = component(
   'AnswerFeedbackQueueItem',
   z.object({
@@ -59,7 +68,8 @@ export const AnswerFeedbackQueueItemSchema = component(
     reviewRequested: z.boolean(),
     reviewStatus: z.enum(['none', 'open', 'resolved', 'dismissed']),
     question: z.string().nullable(),
-    sql: z.string().nullable(),
+    sql: z.string().nullable().describe('The last query that ran, to show it. To save one, use `canSaveVerified.sql`.'),
+    canSaveVerified: CanSaveVerifiedSchema,
     evidenceSummary: AnswerEvidenceSummarySchema.nullable(),
     outcome: z.enum(['error', 'answer', 'clarification', 'cannot_answer', 'stopped']),
     user: z.object({

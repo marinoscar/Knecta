@@ -20,6 +20,7 @@ import {
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
 import { questionsOfAnswers } from '../answer-question';
+import { canSaveVerified } from '../answers/answers.types';
 import { readTracesPurged } from '../diagnostics/types';
 import { errorKind } from '../../common/utils/error-kind';
 import { totalPagesOf } from '../../common/utils/paging';
@@ -291,6 +292,7 @@ export class AnswerFeedbackService {
         reviewStatus: r.reviewStatus,
         question: questions.get(r.messageId)?.question ?? null,
         sql: finalSql(r.message.metadata),
+        canSaveVerified: canSaveVerified(r.message),
         evidenceSummary: evidenceSummary(r.message.metadata),
         outcome: answerOutcome(r.message.status, r.message.metadata),
         user: r.user ? { id: r.user.id, displayName: r.user.displayName ?? null } : null,

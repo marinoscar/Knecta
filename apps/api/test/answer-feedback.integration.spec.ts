@@ -380,6 +380,31 @@ describe('Answer feedback (Integration)', () => {
       expect(res.body.data.items[0]).toMatchObject({ outcome: 'stopped', sql: null });
     });
 
+    it('each item says whether its query can be saved as a verified query, and still shows it when not (#1017)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      const ran = { ...assistantMessage.metadata, toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: SQL } }] };
+      const no = (reason: string) => ({ allowed: false, reason, sql: null });
+      const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+        [{ metadata: ran }, { allowed: true, reason: null, sql: SQL }],
+        [{ metadata: { ...ran, verificationReport: { status: 'failed', passed: false, checks: [] } } }, no('verification_failed')],
+        [{ metadata: { ...ran, crossSource: { queries: [] } } }, no('cross_connection')],
+        [{ metadata: ran, status: 'cancelled' }, no('not_finished')],
+        // A Deep research report: several queries in the evidence, only concept tools in the tool calls
+        [{ metadata: { ...assistantMessage.metadata, mode: 'deep_research', toolCalls: [{ phase: 'research_scope', name: 'search_concepts', args: {} }] } }, no('no_sql')],
+      ];
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue(
+        cases.map(([message]) => ({ ...queueRow(), message: { id: messageId, status: 'complete', createdAt: answerCreatedAt, ...message } })),
+      );
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(cases.length);
+      context.prismaMock.dataChatMessage.findMany.mockResolvedValue([]);
+
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+
+      expect(res.body.data.items.map((i: any) => i.canSaveVerified)).toEqual(cases.map(([, expected]) => expected));
+      expect(res.body.data.items.map((i: any) => i.sql)).toEqual(cases.map(() => SQL));
+    });
+
     it('each item carries the review of its answer and whether its traces were purged (#545)', async () => {
       const reviewer = await createMockContributorUser(context);
       const otherId = '12121212-1212-4212-8212-121212121212';
@@ -434,7 +459,7 @@ describe('Answer feedback (Integration)', () => {
         .send({ reviewStatus: 'resolved' })
         .expect(200);
 
-      expect(res.body.data).toMatchObject({ id: feedbackId, reviewStatus: 'resolved' });
+      expect(res.body.data).toMatchObject({ id: feedbackId, reviewStatus: 'resolved', canSaveVerified: { allowed: false, reason: 'no_sql', sql: null } });
       const update = context.prismaMock.dataAgentAnswerFeedback.update.mock.calls[0][0];
       expect(update.data).toMatchObject({ reviewStatus: 'resolved', resolvedById: reviewer.id });
       expect(update.data.resolvedAt).toBeInstanceOf(Date);

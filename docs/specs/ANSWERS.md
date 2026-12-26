@@ -101,7 +101,7 @@ The Verified query card, first match wins:
 | It can be saved, but the user lacks `ontologies:write` | "You need permission to manage this ontology." |
 | It can be saved, and the user has `ontologies:write` | **Save as verified query**: the existing dialog, prefilled with the question and SQL, with the answer as its source. The person can edit both. The query is checked read-only and dry-run before saving |
 
-The chat's "Save as verified query" and this page share the dialog, request and confirmation (`components/data-agent/useSaveVerifiedQuery.tsx`). A save from the ontology's Review tab also sends the answer as the source ([#1017](https://github.com/marinoscar/knecta/issues/1017)), so that answer counts as verified too.
+The chat's "Save as verified query" and this page share the dialog, request and confirmation (`components/data-agent/useSaveVerifiedQuery.tsx`). A save from the ontology's Review tab also sends the answer as the source ([#1017](https://github.com/marinoscar/knecta/issues/1017)), so that answer counts as verified too. The Review tab offers it under the same rule: each item of its queue carries the same `canSaveVerified`.
 
 Two warnings are built in code (`components/data-agent/verifiedQuery.ts`). They never block saving:
 
@@ -231,7 +231,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 
 - Returns `summary`, `question`, `message` (as the chat returns it), `feedback` (with `userName`), `review`, `conversation` (oldest first, the opened one `current`), `verifiedQuery` (with `createdByUserName`) and `canSaveVerified`.
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
-- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step.
+- `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
 - 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
 - Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.

@@ -661,6 +661,25 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {
+    const item = (metadata: unknown) => ({
+      ...prismaRow('DataAgentAnswerFeedback', { id: ID, chatId: ID, messageId: ID, ontologyId: ID, rating: 'down', reason: 'other', reviewStatus: 'open' }),
+      message: { id: ID, status: 'complete', metadata, createdAt: new Date() },
+      user: { id: OTHER, displayName: 'Lucía Herrera' },
+      resolvedBy: null,
+    });
+    db.ontology.findUnique.mockResolvedValue({ id: ID });
+    db.dataAgentAnswerFeedback.findMany.mockResolvedValue([
+      item({ toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] }),
+      item({ evidence: { queries: [{ sql: 'SELECT 2' }] } }),
+    ]);
+    db.dataAgentAnswerFeedback.count.mockResolvedValue(2);
+    db.dataChatMessage.findMany.mockResolvedValue([]);
+    db.dataAgentAnswerReview.findMany.mockResolvedValue([]);
+    const { data } = await matches('get', '/api/ontologies/{id}/answer-feedback', 200, { params: { id: ID } });
+    expect(data.items.map((i: any) => i.canSaveVerified.reason)).toEqual([null, 'no_sql']);
+  });
+
   // Their services return loosely typed values, which the compiler cannot compare with the schema
   describe('responses the compiler cannot check', () => {
     const run = (values = {}) => semanticRun({ semanticModel: { id: ID, name: 'Sales' }, ...values });

@@ -3600,7 +3600,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 
 #### Answer feedback review queue (DA4.18)
 
-Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
+Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app, offered only where `canSaveVerified.allowed` is true, opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -3621,6 +3621,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
   "reviewStatus": "open",
   "question": "Total revenue by region in 2024",
   "sql": "SELECT region, SUM(amount) ...",
+  "canSaveVerified": { "allowed": true, "reason": null, "sql": "SELECT region, SUM(amount) ..." },
   "evidenceSummary": {
     "datasets": ["orders"], "concepts": [], "metrics": ["revenue"],
     "queryCount": 1, "rowCount": 4, "timeWindow": "2024", "grain": "region",
@@ -3638,7 +3639,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
+`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
