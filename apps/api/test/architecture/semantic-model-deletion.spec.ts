@@ -5,7 +5,8 @@ import { join, relative } from 'path';
  * #826: every writer of a semantic model refuses one that is being deleted.
  * This spec lists them all: a transaction that writes a model, its elements,
  * sources, context or runs, or adds an ontology to it, takes the lock of the
- * model first (`deletion/model-deletion-guard.ts`). A new writer goes into the
+ * model first (`deletion/model-deletion-guard.ts`), itself or through
+ * `withModelHistory`, whose first statement is that lock. A new writer goes into the
  * list, and a new exception needs its reason. Only a person with
  * semantic_models:delete, or a benchmark suite with its own model, deletes one.
  */
@@ -28,7 +29,7 @@ const WRITE = new RegExp(`\\bsemanticModel(Element|Source|ContextPart|Run|Sugges
 
 /** Their transactions begin with the lock, and they write nowhere else, except what is said here. */
 const LOCKING: Record<string, { outside?: string[] }> = {
-  'benchmarks/suites/suite-install.service.ts': { outside: ['semanticModel.create('] }, // a new model
+  'benchmarks/suites/suite-install.service.ts': {},
   'ontologies/ontologies.service.ts': {},
   'semantic-models/context/generation-context.service.ts': {},
   'semantic-models/domains/semantic-model-domains.service.ts': {},
@@ -67,9 +68,9 @@ const EXCEPTIONS: Record<string, string> = {
 };
 const HELPERS = /\b(syncElements|applyReconcilePlan|writeGenerationRows|addRunSources|addModelSources|clearModelSources|setFirstSource)\(\s*(\w+(?:\.\w+)*)/g;
 
-/** The bodies of the transactions of a file, by matching their parentheses. */
-function transactions(text: string): { start: number; end: number; body: string }[] {
-  return [...text.matchAll(/(?:\$transaction|\brunBulkTransaction)\((?:this\.prisma, )?async \(tx\) => \{/g)].map((m) => {
+/** The bodies of the transactions of a file, by matching their parentheses. `recorded`: the body is the write that `withModelHistory` runs. */
+function transactions(text: string): { start: number; end: number; body: string; recorded: boolean }[] {
+  return [...text.matchAll(/(?:\$transaction|\brunBulkTransaction)\((?:this\.prisma, )?async \(tx\) => (withModelHistory\(tx, [^\n]*, async \(\) => )?\{/g)].map((m) => {
     const start = m.index! + m[0].length;
     let depth = 1;
     let end = start;
@@ -78,9 +79,12 @@ function transactions(text: string): { start: number; end: number; body: string 
       if (text[end] === '}') depth--;
       end++;
     }
-    return { start, end, body: text.slice(start, end) };
+    return { start, end, body: text.slice(start, end), recorded: m[1] !== undefined };
   });
 }
+
+/** A transaction that begins by creating the model: nobody can be deleting that one. */
+const CREATES_MODEL = /^const created = await tx\.semanticModel\.create\(/;
 
 /** The first statement of a transaction, without the comments before it. */
 const firstOf = (body: string) => body.replace(/^(\s*\/\/[^\n]*\n)+/, '').trimStart();
@@ -96,7 +100,8 @@ describe('deletion of a semantic model (architecture)', () => {
     const found = transactions(text);
     expect(found.length).toBeGreaterThan(0);
     expect(found.length).toBe([...text.matchAll(/\$transaction\(|\brunBulkTransaction\(/g)].length);
-    for (const { body } of found) {
+    for (const { body, recorded } of found) {
+      if (recorded || CREATES_MODEL.test(firstOf(body))) continue;
       expect(firstOf(body)).toMatch(/^(?:if \(data\.semanticModelId\) )?await (lockModelUnlessDeleting\(tx, |holdModelUnlessDeleting\(tx, |this\.(elements\.)?storeDocument\(tx, )/);
     }
   });
@@ -114,6 +119,12 @@ describe('deletion of a semantic model (architecture)', () => {
     expect(text).toMatch(/async storeDocument\([^)]*\) \{\s*await lockModelUnlessDeleting\(tx, semanticModelId\);/);
   });
 
+  it('withModelHistory takes the lock before anything else', () => {
+    expect(textOf('change-history/model-history.ts')).toMatch(
+      /export async function withModelHistory<T>\([^)]*\) => Promise<T>\): Promise<T> \{\s*await lockModelUnlessDeleting\(tx, semanticModelId\);/,
+    );
+  });
+
   it('a synonym job is added under the lock of its model', () => {
     const text = textOf('semantic-models/suggestions/synonym-jobs.service.ts');
     const adding = transactions(text).filter(({ body }) => body.includes('semanticModelSuggestionJob.create('));
@@ -126,8 +137,7 @@ describe('deletion of a semantic model (architecture)', () => {
     const loose = files.flatMap((f) =>
       [...f.text.matchAll(HELPERS)].filter(([, , client]) => /prisma/i.test(client)).map(([call]) => `${f.path}: ${call}`),
     );
-    // The rows of a gold model that was created the line before
-    expect(loose).toEqual(['benchmarks/suites/suite-install.service.ts: syncElements(this.prisma']);
+    expect(loose).toEqual([]);
   });
 
   it('the maintenance commands leave out a model that is being deleted', () => {

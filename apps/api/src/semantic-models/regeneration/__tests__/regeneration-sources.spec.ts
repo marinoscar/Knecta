@@ -44,7 +44,7 @@ async function storedModel() {
   prisma.models.push({ ...data, id: MODEL, modelVersion: 1, connectionId: SHOP, databaseName: 'shop', sources: [] });
   prisma.sources.push(sourceRow('shop', SHOP, 0));
   for (const [i, row] of generated.prisma.semanticModelElement.createMany.mock.calls.flatMap(([a]: any) => a.data).entries()) {
-    prisma.elements.push({ editedByUser: false, ...row, id: `el-${i}`, semanticModelId: MODEL });
+    prisma.elements.push({ editedByUser: false, decidedByUserId: null, decidedAt: null, proposal: null, ...row, id: `el-${i}`, semanticModelId: MODEL });
   }
   // The relation a findUnique of the model includes
   const findUnique = prisma.semanticModel.findUnique;
