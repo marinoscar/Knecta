@@ -46,10 +46,10 @@ jobs:
       # On a pull request the filter reads the changed files from the API.
       - name: Checkout
         if: github.event_name == 'push'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Filter paths
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         id: filter
         with:
           # "ci" and "deps" are anchors: a change to the CI files or to the
@@ -150,14 +150,14 @@ jobs:
       OSSIE: ${{ needs.changes.outputs.ossie }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # The script checks need Node only; the CLI and Ossie steps need the dependencies.
       - name: Setup Node.js
         if: env.CLI != 'true' && env.OSSIE != 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Setup Node and dependencies
         if: env.CLI == 'true' || env.OSSIE == 'true'
@@ -205,7 +205,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -238,7 +238,7 @@ jobs:
         shard: [1, 2]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -312,7 +312,7 @@ jobs:
       BENCHMARK_E2E_IT: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -403,7 +403,7 @@ jobs:
       BENCHMARK_E2E_IT: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -477,7 +477,7 @@ jobs:
       REQUEST_BUDGET_IT_DATABASE: postgres
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -597,7 +597,7 @@ jobs:
       NEO4J_PASSWORD: knecta-neo4j
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -667,7 +667,7 @@ jobs:
       NEO4J_PASSWORD: knecta-neo4j
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -775,6 +775,25 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ontology_deletion
           ONTOLOGY_DELETION_IT_DATABASE: ontology_deletion
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
+      # and pinned, the one an ontology was built from, and the graph after a restore, on a real PostgreSQL.
+      # `migrate deploy` creates the database.
+      - name: Run the change history specs
+        if: matrix.part == 1
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/change_history
+          CHANGE_HISTORY_IT_DATABASE: change_history
+          CHANGE_HISTORY_READS_IT_DATABASE: change_history
+          CHANGE_HISTORY_PINS_IT_DATABASE: change_history
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
@@ -895,7 +914,7 @@ jobs:
       AUTH_E2E_PG_PASSWORD: postgres
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -909,6 +928,7 @@ jobs:
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg ai-usage-retention.pg
+          change-history-retention.pg
         working-directory: apps/api
         env:
           AUTH_E2E_IT: '1'
@@ -972,7 +992,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1010,7 +1030,7 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1030,10 +1050,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
         with:
           # The runner is thrown away after the job; removing the builder
           # first only costs time.
@@ -1067,10 +1087,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
         with:
           # The runner is thrown away after the job; removing the builder
           # first only costs time.

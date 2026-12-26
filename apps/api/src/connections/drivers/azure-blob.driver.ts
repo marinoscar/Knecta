@@ -140,6 +140,34 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     }
   }
 
+  protected async partitionedTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+  ): Promise<Map<string, boolean>> {
+    const prefix = this.folderOf(params, schema);
+    const files = new Set<string>();
+    const folders = new Set<string>();
+    for await (const item of this.getContainerClient(params, database).listBlobsByHierarchy('/', { prefix })) {
+      const name = item.name.slice(prefix.length);
+      if (item.kind === 'prefix') folders.add(name.slice(0, -1));
+      else files.add(name);
+    }
+
+    const out = new Map<string, boolean>();
+    // A name with a slash is not a folder of this level: `listColumns` reads it
+    for (const table of tables.filter((t) => !t.includes('/'))) {
+      let partitioned = folders.has(table);
+      // Beside a file of its name, a folder is the table only if it holds Parquet files
+      if (partitioned && files.has(`${table}.parquet`)) {
+        partitioned = await this.isPartitionedDataset(params, database, schema, table);
+      }
+      out.set(table, partitioned);
+    }
+    return out;
+  }
+
   // ----------------------------------------
   // Abstract implementations: listing
   // ----------------------------------------

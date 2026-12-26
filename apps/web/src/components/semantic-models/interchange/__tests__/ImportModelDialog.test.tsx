@@ -243,7 +243,21 @@ describe('ImportModelDialog (SMQ.15)', () => {
     expect(screen.getByRole('radio', { name: 'JSON' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Dry run' }));
     await screen.findByTestId('import-preview');
-    expect(requests[0].body).toMatchObject({ document: '{"semantic_model": []}', format: 'json' });
+    expect(requests[0].body).toMatchObject({ document: '{"semantic_model": []}', format: 'json', fileName: 'model.json' });
+  });
+
+  it('sends a long file name cut to 200 characters, and none once the text is pasted', async () => {
+    const user = userEvent.setup();
+    serve();
+    setup();
+    await user.upload(screen.getByLabelText('Ossie document file'), new File(['{"semantic_model": []}'], `${'v'.repeat(240)}.json`, { type: 'application/json' }));
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].body.fileName).toBe('v'.repeat(200));
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].body).not.toHaveProperty('fileName');
   });
 
   it('is full screen on a phone', () => {

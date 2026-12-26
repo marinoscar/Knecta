@@ -46,6 +46,7 @@ import {
   unrecordedJobs,
   type BuildClaim,
 } from './build/ontology-build.service';
+import { markBuiltVersion } from '../change-history/built-version';
 import { assertModelNotDeleting, holdModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -102,7 +103,10 @@ type GraphLoad = { nodeCount: number; relationshipCount: number } | { error: unk
 
 /** What a graph is built from: the document of the semantic model and its connections. */
 interface ModelToBuild {
+  semanticModelId: string;
   model: unknown;
+  /** The version of the model that has this document, read with it: a later edit of the model does not change it. */
+  modelVersion: number;
   sources: readonly ModelSource[];
 }
 
@@ -229,9 +233,9 @@ export class OntologiesService {
    */
   async create(dto: CreateOntologyDto, userId: string) {
     // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
-    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId, null);
+    const { ontology, toBuild, recorder } = await this.createRecord(dto, userId, null);
     return this.whileHeld(recorder, ontology.id, () =>
-      withAiUsageDefault(buildUsage(ontology.id, userId), () => this.build(ontology, model, sources, userId, recorder)),
+      withAiUsageDefault(buildUsage(ontology.id, userId), () => this.build(ontology, toBuild, userId, recorder)),
     );
   }
 
@@ -245,8 +249,8 @@ export class OntologiesService {
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
     await assertAiBudget({ userId, feature: 'ontology_build' });
-    const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
-    return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
+    const { ontology, toBuild, recorder } = await this.createRecord(dto, userId);
+    return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, toBuild, userId, recorder));
   }
 
   /**
@@ -334,7 +338,7 @@ export class OntologiesService {
       this.modelToBuild(dto.semanticModelId, () =>
         new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
       );
-    const { model, sources } = await readModel();
+    const toBuild = await readModel();
     const build = this.builds?.creation(startedBy);
 
     const ontology = await this.prisma.$transaction(async (tx) => {
@@ -366,7 +370,7 @@ export class OntologiesService {
     });
 
     const recorder = build?.start(ontology.id) ?? OntologyBuildRecorder.unrecorded(ontology.id, 'create', this.prisma);
-    return { ontology, model, sources, recorder };
+    return { ontology, toBuild, recorder };
   }
 
   /** The document of a semantic model a graph can be built from, and its connections: 400 unless it is `ready` and has one. */
@@ -379,7 +383,7 @@ export class OntologiesService {
     assertModelNotDeleting(semanticModel);
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
-    return { model: semanticModel.model, sources: toModelSources(semanticModel.sources) };
+    return { semanticModelId, model: semanticModel.model, modelVersion: semanticModel.modelVersion, sources: toModelSources(semanticModel.sources) };
   }
 
   /**
@@ -389,12 +393,12 @@ export class OntologiesService {
    */
   private async build(
     created: any,
-    model: any,
-    sources: readonly ModelSource[],
+    toBuild: ModelToBuild,
     userId: string,
     recorder: OntologyBuildRecorder,
   ) {
     const id: string = created.id;
+    const { model, sources } = toBuild;
     let businessSeed: CreationSeedResult | undefined;
     const load = await this.loadGraph(recorder, id, model, { sources });
     if (!('error' in load)) {
@@ -409,7 +413,7 @@ export class OntologiesService {
         },
       });
     }
-    const ontology = await this.endBuild(recorder, id, model, load);
+    const ontology = await this.endBuild(recorder, id, toBuild, load);
     if (ontology.status === 'ready') this.logger.log(`Ontology ${ontology.name} created by user ${userId}`);
 
     // Create audit event
@@ -591,12 +595,13 @@ export class OntologiesService {
    * written, the status is written alone. Either way only while the build is
    * held: rejects with `BuildClaimLostError` otherwise. The
    * model hash marks what the graph was built from ("ontology out of date"
-   * when the model changes, BM.6). Returns the ontology with its build.
+   * when the model changes, BM.6), and the model version names it in the
+   * change history (CH.9). Returns the ontology with its build.
    */
   private async endBuild(
     recorder: OntologyBuildRecorder,
     id: string,
-    model: any,
+    { semanticModelId, model, modelVersion }: ModelToBuild,
     load: GraphLoad,
     report?: BuildReport,
   ): Promise<any> {
@@ -609,7 +614,9 @@ export class OntologiesService {
             relationshipCount: load.relationshipCount,
             errorMessage: null,
             sourceModelHash: hashSemanticModel(model),
+            sourceModelVersion: modelVersion,
           };
+    if (data.status === 'ready' && (await recorder.isHeld())) await this.keepBuiltVersion(id, semanticModelId, modelVersion);
     const update = (tx: Prisma.TransactionClient) =>
       tx.ontology.update({
         where: { id },
@@ -619,6 +626,17 @@ export class OntologiesService {
     // `finish` makes it `partial` when a step failed or never ran.
     const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', report, update)) ?? (await recorder.writeAlone(update));
     return { ...ontology, build: recorder.snapshot() };
+  }
+
+  /**
+   * The version of the model that the graph was built from stays in the change
+   * history. Before the ontology is `ready`, in a transaction of its own: a full
+   * copy of a large model takes longer than the end of a build may. A failure is
+   * logged, and never fails the build.
+   */
+  private async keepBuiltVersion(id: string, semanticModelId: string, version: number): Promise<void> {
+    const problem = await markBuiltVersion(this.prisma, semanticModelId, version).catch(errorClass);
+    if (problem) this.logger.warn(`Build of ontology ${id}: version ${version} of semantic model ${semanticModelId} may not be kept in its history (${problem})`);
   }
 
   /**
@@ -739,11 +757,11 @@ export class OntologiesService {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
     assertNotDeleting(ontology);
-    const { model, sources } = await this.modelToBuild(ontology.semanticModelId, () =>
+    const toBuild = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );
     const claim = await this.claim(id, startedBy, kind);
-    return { ...claim, ontology, model, sources, userId };
+    return { ...claim, ...toBuild, ontology, userId };
   }
 
   private async claim(id: string, userId: string | null, kind: 'rebuild' | 'retry'): Promise<BuildClaim> {
@@ -758,7 +776,8 @@ export class OntologiesService {
   }
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
-  private async runFullBuild({ recorder, ontology: existing, model, sources, userId }: BuildJob): Promise<any> {
+  private async runFullBuild(job: BuildJob): Promise<any> {
+    const { recorder, ontology: existing, model, sources, userId } = job;
     const { id } = existing;
     const report: BuildReport = {};
     const load = await this.loadGraph(recorder, id, model, { sources, replaceGraph: true });
@@ -777,7 +796,7 @@ export class OntologiesService {
         };
       }
     }
-    const ontology = await this.endBuild(recorder, id, model, load, 'error' in load ? undefined : report);
+    const ontology = await this.endBuild(recorder, id, job, load, 'error' in load ? undefined : report);
     if (ontology.status === 'ready') this.logger.log(`Ontology ${id} rebuilt by user ${userId}`);
 
     // The cached join topology is stale whether the rebuild worked or not
@@ -914,6 +933,7 @@ export class OntologiesService {
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
+      sourceModelVersion: ontology.sourceModelVersion ?? null,
       build: toBuildView(ontology.build, ontology.status),
       deletion: toDeletionView(ontology.deletion),
       createdByUserId: ontology.createdByUserId,

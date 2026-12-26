@@ -113,6 +113,11 @@ describe('NewModelFromFileDialog (#958)', () => {
     await user.upload(screen.getByLabelText('Ossie document file'), new File(['{"semantic_model": []}'], 'inventario.json', { type: 'application/json' }));
     await waitFor(() => expect(nameField()).toHaveValue('inventario'));
     expect(screen.getByRole('radio', { name: 'JSON' })).toBeChecked();
+
+    serve(accept());
+    await user.click(button('Dry run'));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ name: 'inventario', format: 'json', fileName: 'inventario.json', dryRun: true });
   });
 
   it('shows a valid dry run, then creates the model with the same input', async () => {

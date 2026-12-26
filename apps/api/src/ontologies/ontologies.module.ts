@@ -30,6 +30,9 @@ import { DeletionPreviewService } from './deletion/deletion-preview.service';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { OntologyDeletionStore } from './deletion/ontology-deletion.store';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
+import { HistoryPinsService } from '../change-history/history-pins.service';
+import { BusinessHistoryController } from './business/history/business-history.controller';
+import { BusinessHistoryService } from './business/history/business-history.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
@@ -41,7 +44,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
 // (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, DeletionPreviewController],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, BusinessHistoryController, DeletionPreviewController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -60,6 +63,8 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSeedService,
     BusinessSlicesService,
     BusinessSearchService,
+    BusinessHistoryService,
+    HistoryPinsService,
     DomainSuggestionService,
     OntologyBuildService,
     DeletionPreviewService,

@@ -51,6 +51,13 @@ import { DatasetQueryDraftController } from './dataset-queries/dataset-query-dra
 import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 import { SemanticModelTraceRetentionService } from './trace-retention/semantic-model-trace-retention.service';
 import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-model-trace-retention.task';
+import { HistoryPinsService } from '../change-history/history-pins.service';
+import { ElementRestoreController } from './history/element-restore.controller';
+import { ElementRestoreService } from './history/element-restore.service';
+import { ModelRestoreController } from './history/model-restore.controller';
+import { ModelRestoreService } from './history/model-restore.service';
+import { SemanticModelHistoryController } from './history/semantic-model-history.controller';
+import { SemanticModelHistoryService } from './history/semantic-model-history.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -70,6 +77,9 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     AuthoringTablesController,
     DatasetQueryDraftController,
     DatasetQueryTestController,
+    SemanticModelHistoryController,
+    ElementRestoreController,
+    ModelRestoreController,
   ],
   providers: [
     SemanticModelDeletionStore,
@@ -104,6 +114,10 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     SourceChoiceService,
     SemanticModelTraceRetentionService,
     SemanticModelTraceRetentionTask,
+    SemanticModelHistoryService,
+    ElementRestoreService,
+    ModelRestoreService,
+    HistoryPinsService,
   ],
   exports: [
     SemanticModelsService,

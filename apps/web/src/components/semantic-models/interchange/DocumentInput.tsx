@@ -10,6 +10,8 @@ import type { InterchangeFormat } from '../../../services/semanticModelInterchan
 
 /** The API reads at most 1,000,000 characters (and a 1 MiB body). */
 export const MAX_IMPORT_CHARS = 1_000_000;
+/** The longest file name the API takes. */
+const MAX_FILE_NAME_CHARS = 200;
 
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -69,6 +71,8 @@ export function useImportDocument({ onDocument, onFormat, onError, onText }: Imp
     pasted,
     format,
     text: source === 'file' ? (file?.text ?? '') : pasted,
+    /** For the request: the history of the model names the file (#1164). Empty for pasted text. */
+    fileNameForRequest: source === 'file' && file ? { fileName: file.name.slice(0, MAX_FILE_NAME_CHARS) } : {},
     pick,
     changeSource: (next: 'file' | 'paste') => {
       setSource(next);

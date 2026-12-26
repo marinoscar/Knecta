@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, type RunStatus } from '@prisma/client';
+import { withModelHistory } from '../change-history/model-history';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
@@ -340,7 +341,6 @@ export class SemanticModelsService {
 
       // Use the auto-fixed, normalized model
       data.model = checked.document;
-      data.modelVersion = (existing.modelVersion || 1) + 1;
       Object.assign(data, ossieSpecColumns(checked));
 
       // Recompute stats
@@ -361,8 +361,7 @@ export class SemanticModelsService {
             await lockModelUnlessDeleting(tx, id);
             return tx.semanticModel.update({ where: { id }, data, include });
           }))
-        : await runBulkTransaction(this.prisma, async (tx) => {
-            await lockModelUnlessDeleting(tx, id);
+        : await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId }, async () => {
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({
                 where: { id, modelVersion: existing.modelVersion },
@@ -375,14 +374,16 @@ export class SemanticModelsService {
                 });
               }
             }
-            const updated = await tx.semanticModel.update({ where: { id }, data, include });
-            // A model with no rows yet first gets rows for what it held before this edit
-            if (existing.model && (await tx.semanticModelElement.count({ where: { semanticModelId: id } })) === 0) {
-              await syncElements(tx, id, null, existing.model, { origin: 'imported' });
-            }
-            await syncElements(tx, id, existing.model, data.model, { origin: 'user', markEdits: true });
+            // Without If-Match another save may have come since `existing` was read: the edit is of what is stored now
+            const previous = expectedVersion === undefined ? await tx.semanticModel.findUnique({ where: { id }, select: { model: true } }) : existing;
+            const updated = await tx.semanticModel.update({
+              where: { id },
+              data: expectedVersion === undefined ? { ...data, modelVersion: { increment: 1 } } : data,
+              include,
+            });
+            await syncElements(tx, id, previous!.model, data.model, { origin: 'user', markEdits: true });
             return updated;
-          });
+          }));
     if (data.model !== undefined) announceModelChange(this.events, id, userId);
 
     // Create audit event

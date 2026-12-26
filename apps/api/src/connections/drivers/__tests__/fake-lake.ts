@@ -27,6 +27,11 @@ export async function createLake(files: Record<string, string>): Promise<void> {
   }
 }
 
+/** Where a file of the lake is on the disk, for a test that damages one. */
+export function lakeFile(path: string): string {
+  return join(root, path);
+}
+
 export function removeLake(): void {
   if (root) rmSync(root, { recursive: true, force: true });
 }
@@ -37,13 +42,22 @@ export function useLakeInDuckDb(): string[] {
   const prototype = DuckDBSession.prototype as unknown as {
     exec(sql: string): Promise<void>;
     configureCredentials(): Promise<void>;
+    query(sql: string): Promise<unknown>;
   };
   const exec = prototype.exec;
+  const query = prototype.query;
+  const local = (sql: string) => sql.replace(/'(?:s3|az):\/\//g, `'${root}/`);
   jest.spyOn(prototype, 'configureCredentials').mockResolvedValue(undefined);
   jest.spyOn(prototype, 'exec').mockImplementation(function (this: unknown, sql: string) {
     statements.push(sql);
     if (sql.includes('disabled_filesystems')) return Promise.resolve();
-    return exec.call(this, sql.replace(/'(?:s3|az):\/\//g, `'${root}/`));
+    return exec.call(this, local(sql));
+  });
+  // `describeParquet` names the files in a query. Only that one is rewritten: other queries can quote SQL.
+  jest.spyOn(prototype, 'query').mockImplementation(function (this: unknown, sql: string) {
+    if (!sql.startsWith('DESCRIBE SELECT * FROM read_parquet(')) return query.call(this, sql);
+    statements.push(sql);
+    return query.call(this, local(sql));
   });
   return statements;
 }

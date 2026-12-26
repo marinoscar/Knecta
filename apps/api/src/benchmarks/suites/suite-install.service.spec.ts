@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { changeHistoryTables } from '../../../test/helpers/change-history-tables';
 import { fakeSuiteJobs } from '../../../test/helpers/suite-jobs.fake';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { SuiteInstallService, suiteDatabaseName } from './suite-install.service';
@@ -10,7 +11,7 @@ import { SuiteRegistry } from './suite-registry';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 
-jest.mock('../../semantic-models/elements/element-sync', () => ({ syncElements: jest.fn() }));
+jest.mock('../../semantic-models/elements/element-sync', () => ({ syncElements: jest.fn(), createFirstRows: jest.fn() }));
 
 const admin = { id: 'u1', email: 'a@x', roles: ['Admin'], isActive: true, permissions: ['benchmarks:run', 'ontologies:write'] };
 
@@ -196,6 +197,7 @@ describe('SuiteInstallService', () => {
     };
     const update = jest.fn().mockResolvedValue(row);
     const jobs = fakeSuiteJobs();
+    const model = { model: {}, modelVersion: 4 };
     const prisma: any = {
       benchmarkSuiteJob: jobs.table,
       $queryRaw: jest.fn().mockResolvedValue([{ status: 'ready' }]),
@@ -206,10 +208,31 @@ describe('SuiteInstallService', () => {
         update,
       },
       benchmark: { count: jest.fn().mockResolvedValue(0) },
-      semanticModel: { findUnique: jest.fn().mockResolvedValue({ model: {} }), update: jest.fn().mockResolvedValue({}) },
+      semanticModel: {
+        findUnique: jest.fn(async () => ({ ...model })),
+        update: jest.fn(async ({ data }: any) => Object.assign(model, data, { modelVersion: model.modelVersion + data.modelVersion.increment })),
+      },
+      semanticModelElement: { findMany: jest.fn().mockResolvedValue([]) },
+      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue([]) },
+      ...changeHistoryTables(),
     };
     const ontologies = { rebuild: jest.fn().mockResolvedValue({ status: 'ready' }) };
-    const service = new SuiteInstallService(prisma as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, ontologies as any, {} as any, {} as any, {} as any, {} as any);
+    const events = { emit: jest.fn() };
+    const service = new SuiteInstallService(
+      prisma as any,
+      { get: jest.fn() } as any,
+      new SuiteRegistry(),
+      {} as any,
+      ontologies as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      undefined,
+      undefined,
+      undefined,
+      events as any,
+    );
     // Warehouse, Neo4j, embedding and value index steps are not under test
     const internals = service as any;
     jest.spyOn(internals, 'database').mockReturnValue({
@@ -235,6 +258,13 @@ describe('SuiteInstallService', () => {
     await service.waitForIdle('knecta-fixture');
 
     expect(syncElements).toHaveBeenCalled();
+    // The restored model is a new version, stored with who started it and announced (#1164)
+    expect(model.modelVersion).toBe(5);
+    expect(prisma.changeVersion.create.mock.calls.map(([c]: any) => [c.data.version, c.data.action, c.data.actorUserId])).toEqual([
+      [4, 'baseline', null],
+      [5, 'suite_reinstalled', 'u1'],
+    ]);
+    expect(events.emit).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenLastCalledWith({
       where: { id: 'r' },
       data: expect.objectContaining({ status: 'ready', restoredAt: expect.any(Date), suiteVersion: String(version) }),
@@ -289,7 +319,9 @@ describe('SuiteInstallService', () => {
           update: jest.fn(),
         },
         semanticModelSource,
-        semanticModelElement: { findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
+        semanticModelContextPart: { findMany: jest.fn(async () => []) },
+        ...changeHistoryTables(),
+        semanticModelElement: { findMany: jest.fn(async () => []), findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
         ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })), findMany: jest.fn(async () => []) },
         semanticModelRun: { findFirst: jest.fn(async () => null) },
         $queryRaw: jest.fn(async () => [{ status: 'ready' }]),

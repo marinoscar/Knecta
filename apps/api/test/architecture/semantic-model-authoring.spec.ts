@@ -63,7 +63,8 @@ describe('element authoring is a person\'s action (architecture)', () => {
 
   it('only the elements code and its module use it', () => {
     const outside = users().filter((p) => !p.startsWith('semantic-models/elements/') && p !== 'semantic-models/semantic-models.module.ts');
-    expect(outside).toEqual([]);
+    // #1167: a person's restore goes through the usual create and replace, with their rules and checks (`change-history-restore.spec.ts`)
+    expect(outside).toEqual(['semantic-models/history/element-restore.service.ts']);
   });
 
   it('the query dataset check is used by the authoring routes only (#670)', () => {

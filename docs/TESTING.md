@@ -1222,6 +1222,15 @@ Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
 | 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
 | 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
 
+**With change history (#1165)**, measured on 2026-12-26 with `--extra-checks` and no embedding delay, on the same 4 cores with other work running. The seed also stores version 1 of the layer:
+
+| Tables | Seed transaction, before / after | Longest block of create, before / after | Peak process memory of create, before / after |
+|---|---|---|---|
+| 500 | not measured / 3.5 s | not measured / 184 ms | not measured / 556 MB |
+| 2,000 | 6.6 s / 14.5 s | 357 / 353 ms | 939 / 996 MB |
+
+The rebuild of 2,000 tables, which stores no version, blocked the main thread for 1,312 ms before the change (a miss) and 921 ms after it: under load that figure is close to its limit.
+
 **Deletion in the background (epic #744)**, measured on 2026-12-24 with `--extra-checks --chats <n>` and no embedding delay. Other work ran on the same 4 cores, so the times are rough:
 
 | Tables, chats | Answer (202) | Preview, first read | Graph | Glossary | Chats | Rest | Delete, total | Longest block | Peak process memory, delete / whole run | Rows and nodes left |
@@ -1519,6 +1528,37 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=answer_usage npm run prisma:migrate
 ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
+```
+
+## Change History Tests (epic #1146)
+
+The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `business-history.spec.ts` there does the same for the state of a business layer. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. `test/model-history.pg.integration.spec.ts` starts the application on it, calls every route that writes a semantic model, and the writers no route reaches (generation, regeneration, benchmark suite, maintenance): one version for each raise of `modelVersion`, each rebuilt and compared with what is stored; also the baseline, a write outside the helper, refused writes and a merge that is tried again. `test/business-history.pg.integration.spec.ts` (#1165) runs every write of a business layer (routes, imports, seed modes, backfills, creation of an ontology) and checks that each stores one version that rebuilds to the layer as it was, and that a dry run stores none. They run only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/architecture/change-history.spec.ts` lists every writer of a model and fails for one that records nothing; `test/architecture/business-history.spec.ts` does so for a business layer. Mock-based specs take the history tables from `test/helpers/change-history-tables.ts`. `test/change-history-reads.pg.integration.spec.ts` (#1166) reads the history of a model and of a business layer through the services of the read routes: filters, pages, comparison, one element through time, what uses an element, and limits on time for 5,500 changed elements, 10,000 versions and the first read of a model with 5,000 fields or a layer with 5,000 concepts. The first read of a subject without history stores one baseline, also when several come at once. Its last part starts the application, writes a model and a business layer over HTTP and reads what was recorded, against the documented schemas. It runs only with `CHANGE_HISTORY_READS_IT_DATABASE`, which may name the same database. CI runs the PostgreSQL specs in part 1 of the "Semantic Model and Ontology Integration" job.
+
+`test/change-history-pins.pg.integration.spec.ts` (#1170) pins, renames and unpins a version of both layers, with the locks of the writers, and builds ontologies: the model version that is stored and marked, also when the model is edited during the build or a build is retried. It needs `CHANGE_HISTORY_PINS_IT_DATABASE`.
+
+`test/business-restore.pg.integration.spec.ts` (#1169) restores a deleted, a renamed and a seeded concept, single elements and the whole layer, on PostgreSQL and Neo4j; after each restore the rows, the history and the graph must agree. It runs with `CHANGE_HISTORY_IT_DATABASE` and needs Neo4j (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`, and those that restore a business layer, with every refusal, in `test/business-restore.integration.spec.ts`.
+
+The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
+
+The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
+
+`test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
+```
+
+The other specs on PostgreSQL:
+
+```bash
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
+CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
 ```
 
 ## Test Configuration
