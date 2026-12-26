@@ -61,7 +61,8 @@ const paths = (found: Source[]) => found.map((f) => f.path).sort();
 describe('answer usage (architecture)', () => {
   it('only the store writes a usage record and its elements', () => {
     expect(paths(files.filter(writes))).toEqual([STORE]);
-    expect(paths(files.filter(writesRaw))).toEqual([]);
+    // The store itself deletes old records with raw SQL (retention, #1055)
+    expect(paths(files.filter(writesRaw)).filter((p) => p !== STORE)).toEqual([]);
   });
 
   it('only the store and the deletion of an ontology delete one', () => {
