@@ -11,6 +11,7 @@ import { MY_JOBS_IDLE_POLL_MS, MY_JOBS_POLL_MS } from '../../../hooks/useMyJobs'
 import { api } from '../../../services/api';
 import type { MyJob, MyJobs } from '../../../services/jobs';
 import type { JobProgressView, JobStepState } from '../../../types/jobProgress';
+import { setPreferredTimeZone } from '../../../ui';
 import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
@@ -302,5 +303,29 @@ describe('the words', () => {
     const late = failedRun({ finishedAt: at(10, 13, 0) });
     const yesterday = built({ finishedAt: at(9, 23, 59) });
     expect(finishedToday([early, yesterday, generation(), late], now)).toEqual([late, early]);
+  });
+});
+
+describe('"Finished today" in the display zone', () => {
+  afterEach(() => setPreferredTimeZone(null));
+  const ids = (now: string, zone: string, ...times: string[]) =>
+    finishedToday(times.map((finishedAt) => built({ finishedAt })), new Date(now), zone).map((j) => j.progress.finishedAt);
+
+  it.each([
+    ['midnight of the zone', 'Asia/Kolkata', '2026-12-26T06:00:00Z', '2026-12-25T18:30:00Z', '2026-12-25T18:29:00Z'],
+    ['a day with a clock change', 'America/New_York', '2026-11-02T04:30:00Z', '2026-11-01T04:00:00Z', '2026-11-01T03:59:00Z'],
+  ])('starts at %s', (_name, zone, now, first, before) => {
+    expect(ids(now, zone, before, first)).toEqual([first]);
+  });
+
+  it('shows the end time on the clock of the profile zone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T06:00:00Z'));
+    setPreferredTimeZone('Asia/Kolkata');
+    answer = { items: [generation(), built({ finishedAt: '2026-12-25T18:40:00Z' })], unavailable: [] };
+    renderBar();
+    await userEvent.click(await button());
+    const finished = await screen.findByRole('list', { name: 'Finished today' });
+    expect(within(finished).getByRole('link', { name: /Ontology built · Sales/ })).toHaveTextContent('00:10');
   });
 });

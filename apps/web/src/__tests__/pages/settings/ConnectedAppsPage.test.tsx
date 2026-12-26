@@ -1,8 +1,9 @@
 // Settings → Connected apps (issue #101, contract §7).
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
+import { setPreferredTimeZone } from '../../../ui';
 import type { McpInfo, OAuthGrant } from '../../../types/oauth';
 
 vi.mock('../../../services/oauth', () => ({
@@ -22,25 +23,34 @@ const info: McpInfo = {
   acceptClientMetadataDocuments: true,
 };
 
+const NOW = Date.parse('2026-12-26T12:00:00Z');
+
 const grants: OAuthGrant[] = [
   {
     id: 'g-1',
     client: { name: 'ChatGPT', clientId: 'https://chatgpt.com/oauth/client.json', redirectHost: 'chatgpt.com', source: 'metadata_document' },
     scopes: ['ontologies:read', 'data_agent:write'],
-    createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-    lastUsedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    createdAt: new Date(NOW - 3 * 86_400_000).toISOString(),
+    lastUsedAt: new Date(NOW - 5 * 60_000).toISOString(),
   },
   {
     id: 'g-2',
     client: { name: 'Claude', clientId: 'kn_x', redirectHost: 'claude.ai', source: 'dynamic' },
     scopes: ['ontologies:read'],
-    createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+    createdAt: new Date(NOW - 86_400_000).toISOString(),
     lastUsedAt: null,
   },
 ];
 
 describe('ConnectedAppsPage', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setPreferredTimeZone(null);
+  });
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
     vi.mocked(getMcpInfo).mockResolvedValue(info);
     vi.mocked(getMyGrants).mockResolvedValue(grants);
@@ -68,9 +78,18 @@ describe('ConnectedAppsPage', () => {
     expect(within(list).getByText('ChatGPT')).toBeInTheDocument();
     expect(within(list).getByText('chatgpt.com')).toBeInTheDocument();
     expect(within(list).getByLabelText('Ask the Data Agent questions (creates chats)')).toBeInTheDocument();
-    expect(within(list).getByText('3d ago')).toBeInTheDocument();
-    expect(within(list).getByText('5m ago')).toBeInTheDocument();
+    expect(within(list).getByText('Dec 23, 12:00')).toBeInTheDocument();
+    expect(within(list).getByText('5 min ago')).toBeInTheDocument();
     expect(within(list).getByText('Never')).toBeInTheDocument();
+  });
+
+  it('tells when an app was connected on the clock of the profile zone', async () => {
+    setPreferredTimeZone('Asia/Tokyo');
+    render(<ConnectedAppsPage />);
+    const list = await screen.findByRole('table', { name: 'Connected apps' });
+    // 12:00 UTC is 21:00 in Tokyo.
+    expect(within(list).getByText('Dec 23, 21:00')).toBeInTheDocument();
+    expect(within(list).getByText('yesterday 21:00')).toBeInTheDocument();
   });
 
   it('shows the empty state when nothing is connected', async () => {

@@ -701,7 +701,7 @@ sx={{
 - **Button** before the avatar: outlined pill, "3 running"; below `sm` the icon and the number only, 44 px high. Its accessible name is "3 running, show work in progress". Hidden while nothing runs, also when something finished today; it stays while the panel is open, so the last job ends in front of the person.
 - **Panel:** a popover (400 px) under the button; below `sm` a full-width bottom sheet. It is a `dialog` named "Work in progress" that holds lists of links, not a `menu`: its rows have several lines and two headed lists. Tab moves through it; Escape or Close gives the focus back to the button.
 - **A running job:** what it does, the percentage, what it works on, a thin bar and the step line ("Step 2 of 6 · Describe tables and fields").
-- **Finished today:** what ended since midnight on the person's own clock, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
+- **Finished today:** what ended since the start of today in the person's time zone, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
 - **Every row is one link**, at least 44 px high, to the page that shows the job. The action is part of that link and starts nothing by itself.
 - **Reading it** (`hooks/useMyJobs.ts`): `usePolling` every 5 s while something runs or the panel is open, else every 60 s, and not in a hidden tab. It also asks when the panel opens and when a request answers 202, or 201 outside the Data Agent (`services/workStarted.ts`, called by the API client), so the button appears as soon as a page starts work.
 - **Failures are quiet.** The header never shows an error and keeps the last count. After 3 failed polls the open panel shows the connection notice (§9.9). Job types that the API could not read give one line at the foot: "Some work could not be listed right now."
@@ -1611,7 +1611,7 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 
 - **Search** ("Search your chats"): asks the API 300 ms after the last key and matches chat names.
 - **Chips** (`aria-pressed`): "All", one per ontology (6, the rest under "More"), and a "Deep research" chip that keeps the chats whose last answer is Deep research. Below `md` the chips scroll sideways in their own row.
-- **Day groups** by last update: Today, Yesterday, Earlier this month, then one per month.
+- **Day groups** by last update, as calendar days of the person's time zone: Today, Yesterday, Earlier this month, then one per month.
 - **Rows:** title, ontology, mode, outcome and time; a table from `md` up, link cards below (`ResponsiveList`).
 - **Load more:** 30 chats a page; the button appends the next page.
 - **States:** list skeleton on first load; `ErrorBanner` with Retry (rows already shown stay); "No chat matches" with "Clear filters"; "No chats yet" with "Ask your first question".
@@ -1657,7 +1657,7 @@ Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question
 
 | Block, top to bottom | What it shows | Data |
 |---|---|---|
-| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the local hour |
+| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the hour in their time zone |
 | Composer | `AskComposer` `hero` (§9.6a), focused on load. The chosen ontology is remembered in this browser; else `defaultOntologyId`, else the first offered | `ontologies` (only ready ones that are available in the Data Agent) |
 | Mode hint | One line about the selected mode, only when the mode control is shown | Built into the composer |
 | Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |

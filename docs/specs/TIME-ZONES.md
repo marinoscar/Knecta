@@ -194,6 +194,7 @@ export const NO_DATE = 'n/a';
 export interface FormatOptions { timeZone?: string; }
 export function formatDateTime(value: DateInput, o?: FormatOptions): string;
 export function formatDate(value: DateInput, o?: FormatOptions): string;
+export function formatMonth(dayKey: string, o?: { year?: boolean }): string;   // a group heading, never converted
 export function formatDayMonth(value: DateInput, now?: DateInput, o?: FormatOptions): string;
 export function formatTime(value: DateInput, o?: FormatOptions & { seconds?: boolean }): string;
 export function formatUtc(value: DateInput): string;
@@ -211,6 +212,7 @@ Examples for the instant `2026-12-26T15:14:07Z`, zone `America/Mexico_City`, now
 |---|---|
 | `formatDateTime` | `Dec 26, 2026, 09:14` |
 | `formatDate` | `Dec 26, 2026` |
+| `formatMonth('2025-11-04', { year: true })` | `November 2025` (`November` without the year) |
 | `formatDayMonth` | `Dec 26` (`Dec 26, 2025` in another year) |
 | `formatTime` | `09:14`; with seconds `09:14:07` |
 | `formatUtc` | `Dec 26, 2026, 15:14 UTC` |

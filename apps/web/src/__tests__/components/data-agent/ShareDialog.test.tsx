@@ -5,6 +5,7 @@ import { render } from '../../utils/test-utils';
 import { ShareDialog } from '../../../components/data-agent/ShareDialog';
 import * as api from '../../../services/api';
 import type { ChatShareInfo } from '../../../types';
+import { setPreferredTimeZone } from '../../../ui';
 
 vi.mock('../../../hooks/useChatShare', async () => {
   const actual = await vi.importActual('../../../hooks/useChatShare');
@@ -61,6 +62,14 @@ describe('ShareDialog', () => {
         expect(screen.getByRole('progressbar')).toBeInTheDocument();
       });
     });
+  });
+
+  it('dates the expiry of a link in the profile zone', async () => {
+    setPreferredTimeZone('Asia/Tokyo');
+    vi.mocked(api.getChatShareStatus).mockResolvedValue({ ...mockShareInfo, expiresAt: '2027-01-02T20:00:00Z' });
+    render(<ShareDialog {...defaultProps} />);
+    expect(await screen.findByText('Jan 3, 2027')).toBeInTheDocument();
+    act(() => setPreferredTimeZone(null));
   });
 
   describe('No active share', () => {

@@ -1,11 +1,12 @@
 // Settings → Access tokens (issue #153).
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
 import type { PersonalAccessToken } from '../../../types/pat';
+import { setPreferredTimeZone } from '../../../ui';
 
 vi.mock('../../../services/pat', () => ({
   getPersonalAccessTokens: vi.fn(),
@@ -23,7 +24,8 @@ import {
 import AccessTokensPage from '../../../pages/settings/AccessTokensPage';
 
 const DAY = 86_400_000;
-const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+const NOW = Date.parse('2026-12-26T12:00:00Z');
+const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
 
 const active: PersonalAccessToken = {
   id: 't-active',
@@ -55,7 +57,14 @@ const revoked: PersonalAccessToken = {
 const RAW = `pat_${'a'.repeat(64)}`;
 
 describe('AccessTokensPage', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setPreferredTimeZone(null);
+  });
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
     vi.mocked(getPersonalAccessTokens).mockResolvedValue([active, expired, revoked]);
     vi.mocked(revokePersonalAccessToken).mockResolvedValue(undefined);
@@ -119,10 +128,22 @@ describe('AccessTokensPage', () => {
     const row = (name: string) => within(table).getByText(name).closest('tr')!;
     expect(within(row('CI pipeline')).getByText('Active')).toBeInTheDocument();
     expect(within(row('CI pipeline')).getByText('pat_ab12…')).toBeInTheDocument();
-    expect(within(row('CI pipeline')).getByText('5m ago')).toBeInTheDocument();
+    expect(within(row('CI pipeline')).getByText('5 min ago')).toBeInTheDocument();
     expect(within(row('Old laptop')).getByText('Expired')).toBeInTheDocument();
     expect(within(row('Old laptop')).getByText('Never')).toBeInTheDocument();
     expect(within(row('Leaked script')).getByText('Revoked')).toBeInTheDocument();
+  });
+
+  it('dates a token on the calendar of the profile zone', async () => {
+    setPreferredTimeZone('Asia/Tokyo');
+    vi.mocked(getPersonalAccessTokens).mockResolvedValue([
+      { ...active, createdAt: '2026-12-20T20:00:00Z', expiresAt: '2027-01-19T20:00:00Z', lastUsedAt: '2026-12-25T14:30:00Z' },
+    ]);
+    render(<AccessTokensPage />);
+    const table = await screen.findByRole('table', { name: 'Access tokens' });
+    expect(within(table).getByText('Dec 21, 2026')).toBeInTheDocument();
+    expect(within(table).getByText('Jan 20, 2027')).toBeInTheDocument();
+    expect(within(table).getByText('yesterday 23:30')).toBeInTheDocument();
   });
 
   it('enables Revoke only for an active token and Delete only for a revoked or expired one', async () => {

@@ -1,13 +1,28 @@
 // The Create access token dialog and its expiry preview (issue #153).
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { CreatePatDialog } from '../../../components/pat/CreatePatDialog';
-import { computePatExpiresAt, formatPatDateTime, parsePatDuration } from '../../../components/pat/patExpiry';
+import { computePatExpiresAt, parsePatDuration } from '../../../components/pat/patExpiry';
+import { setPreferredTimeZone } from '../../../ui';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  setPreferredTimeZone(null);
+});
 
 describe('computePatExpiresAt', () => {
-  const at = (y: number, m: number, d: number, h = 9, min = 30) => new Date(y, m, d, h, min);
+  const at = (y: number, m: number, d: number, h = 9, min = 30) => new Date(Date.UTC(y, m, d, h, min));
+
+  it('keeps the UTC time of day across a clock change of the machine, as the API does', () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    // The stub took effect: the two ends are on different offsets.
+    expect(at(2026, 9, 31).getTimezoneOffset()).not.toBe(at(2026, 10, 1).getTimezoneOffset());
+    expect(computePatExpiresAt(1, 'days', at(2026, 9, 31)).toISOString()).toBe('2026-11-01T09:30:00.000Z');
+    expect(computePatExpiresAt(1, 'months', at(2026, 9, 15)).toISOString()).toBe('2026-11-15T09:30:00.000Z');
+  });
 
   it('adds minutes as elapsed time', () => {
     const now = at(2027, 0, 1, 23, 50);
@@ -43,6 +58,14 @@ describe('parsePatDuration', () => {
 });
 
 describe('CreatePatDialog', () => {
+  it('previews the expiry on the clock of the profile zone, across its clock change', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-01T08:00:00Z')); // 10:00 in Madrid, summer time
+    setPreferredTimeZone('Europe/Madrid');
+    render(<CreatePatDialog open onClose={vi.fn()} onCreate={vi.fn()} onCreated={vi.fn()} />);
+    expect(screen.getByTestId('pat-expiry-preview')).toHaveTextContent('Expires on Oct 31, 2026, 09:00');
+  });
+
   const setup = (onCreate = vi.fn()) => {
     const onClose = vi.fn();
     const onCreated = vi.fn();
@@ -58,6 +81,8 @@ describe('CreatePatDialog', () => {
   });
 
   it('updates the preview with the duration and hides it when the duration is out of range', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T12:00:00Z'));
     const user = userEvent.setup();
     const { dialog } = setup();
     const duration = within(dialog).getByRole('spinbutton', { name: 'Duration' });
@@ -65,9 +90,7 @@ describe('CreatePatDialog', () => {
     await user.type(duration, '1');
     await user.click(within(dialog).getByRole('combobox', { name: 'Unit' }));
     await user.click(await screen.findByRole('option', { name: 'Months' }));
-    const preview = within(dialog).getByTestId('pat-expiry-preview').textContent!;
-    const expected = formatPatDateTime(computePatExpiresAt(1, 'months'));
-    expect(preview).toBe(`Expires on ${expected}`);
+    expect(within(dialog).getByTestId('pat-expiry-preview').textContent).toBe('Expires on Jan 26, 2027, 12:00');
     await user.clear(duration);
     await user.type(duration, '1000');
     expect(within(dialog).queryByTestId('pat-expiry-preview')).toBeNull();

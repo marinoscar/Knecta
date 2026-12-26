@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
@@ -8,14 +8,16 @@ import type { DataChat } from '../../../types';
 
 const ONTOLOGY_NAME = 'Sales';
 
+const NOW = Date.parse('2026-12-26T12:00:00Z');
+
 const chat: DataChat = {
   id: 'chat-1',
   name: 'Top customers by revenue',
   ontologyId: 'ont-1',
   ontology: { id: 'ont-1', name: ONTOLOGY_NAME, status: 'ready', datasetCount: 3, semanticModelId: 'sm-1' },
   ownerId: 'user-1',
-  createdAt: new Date(Date.now() - 25 * 60_000).toISOString(),
-  updatedAt: new Date().toISOString(),
+  createdAt: new Date(NOW - 25 * 60_000).toISOString(),
+  updatedAt: new Date(NOW).toISOString(),
 };
 
 let restore: (() => void) | null = null;
@@ -33,7 +35,13 @@ function renderHeader(width: number, insightsOpen = false) {
   return handlers;
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   restore?.();
   restore = null;
 });
@@ -43,7 +51,7 @@ describe('ChatHeader on a desktop', () => {
     renderHeader(1440);
     expect(screen.getByRole('heading', { level: 1, name: chat.name })).toBeInTheDocument();
     const subtitle = screen.getByTestId('chat-subtitle');
-    expect(subtitle).toHaveTextContent(`Asking ${ONTOLOGY_NAME} · started 25m ago`);
+    expect(subtitle).toHaveTextContent(`Asking ${ONTOLOGY_NAME} · started 25 min ago`);
     expect(within(subtitle).getByRole('link', { name: ONTOLOGY_NAME })).toHaveAttribute('href', '/ontologies/ont-1');
   });
 

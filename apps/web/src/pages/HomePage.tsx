@@ -22,7 +22,8 @@ import { StarterQuestions } from '../components/home/StarterQuestions';
 import { YourDataFooter } from '../components/home/YourDataFooter';
 import { SectionLoadError } from '../components/home/HomeSection';
 import { LLM_PROVIDERS_ADMIN_PATH } from '../components/data-agent/NoLlmProviderBanner';
-import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint } from '../ui';
+import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint, useDisplayTimeZone } from '../ui';
+import { wallClock } from '../ui/timeZone';
 
 /** Where home remembers the data the user last chose to ask. */
 export const HOME_ONTOLOGY_STORAGE_KEY = 'knecta.home.ontologyId';
@@ -48,8 +49,9 @@ const sectionGridSx = (columns: 1 | 2) => ({
   minWidth: 0,
 });
 
-/** "Good morning" / "Good afternoon" / "Good evening", from the local hour. */
-function greeting(hour: number = new Date().getHours()): string {
+/** "Good morning" / "Good afternoon" / "Good evening", from the hour of the display zone. */
+function greeting(timeZone: string, now: Date = new Date()): string {
+  const { hour } = wallClock(now, timeZone);
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
@@ -121,7 +123,8 @@ export default function HomePage() {
   const { budget, reached: budgetReached, refused: budgetRefused } = useAiBudget();
 
   const name = firstName(user?.displayName, user?.email);
-  const greetingLine = name ? `${greeting()}, ${name}` : greeting();
+  const timeZone = useDisplayTimeZone();
+  const greetingLine = name ? `${greeting(timeZone)}, ${name}` : greeting(timeZone);
   const retry = () => void refresh();
 
   // --- First run or setup (epic #397 §3.3) -----------------------------------

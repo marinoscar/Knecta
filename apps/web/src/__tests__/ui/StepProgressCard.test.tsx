@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
-import { ConnectionNotice, StepProgressCard, type StepProgressCardProps } from '../../ui';
+import { ConnectionNotice, StepProgressCard, setPreferredTimeZone, type StepProgressCardProps } from '../../ui';
 
 const AT = new Date(2026, 11, 25, 10, 48, 12);
 
@@ -40,6 +40,13 @@ describe('StepProgressCard', () => {
     expect(lost.compareDocumentPosition(screen.getByRole('heading', { name: 'Building this ontology' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card()).toHaveTextContent('Step 1 of 2 · last update at 10:48:12');
     expect(card()).not.toHaveTextContent('2 min');
+  });
+
+  it('tells the last update on the clock of the profile zone', () => {
+    setPreferredTimeZone('Asia/Kolkata');
+    show({ notice, lastUpdateAt: '2026-12-25T18:40:05Z' });
+    expect(card()).toHaveTextContent('last update at 00:10:05');
+    act(() => setPreferredTimeZone(null));
   });
 
   it.each([null, undefined, 'not a date'])('keeps the extra when the time of the last update is %s', (lastUpdateAt) => {

@@ -1,7 +1,7 @@
 import { Box, Link } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { HomeOntology } from '../../types';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { RelativeTime } from '../../ui';
 import { StatusDot } from './HomeSection';
 
 function plural(n: number, one: string, many: string): string {
@@ -16,7 +16,6 @@ export function OntologyStatusLine({ ontology }: { ontology: HomeOntology }) {
   if (ontology.verifiedAnswerCount > 0) {
     parts.push(plural(ontology.verifiedAnswerCount, 'verified answer', 'verified answers'));
   }
-  if (ontology.valuesRefreshedAt) parts.push(`Values refreshed ${formatRelativeTime(ontology.valuesRefreshedAt)}`);
 
   return (
     <Box
@@ -39,6 +38,11 @@ export function OntologyStatusLine({ ontology }: { ontology: HomeOntology }) {
       {parts.map((p) => (
         <span key={p}>{p}</span>
       ))}
+      {ontology.valuesRefreshedAt && (
+        <span>
+          <RelativeTime value={ontology.valuesRefreshedAt} prefix="Values refreshed" />
+        </span>
+      )}
       <Link
         component={RouterLink}
         to={`/ontologies/${ontology.id}`}

@@ -30,7 +30,7 @@ import {
   Search as SearchIcon,
 } from '@mui/icons-material';
 import type { DataChat } from '../../types';
-import { useConfirm } from '../../ui';
+import { addDays, useConfirm, useDisplayTimeZone, zonedDateKey } from '../../ui';
 import { chatOutcome } from '../../utils/chatOutcome';
 
 interface ChatSidebarProps {
@@ -61,15 +61,12 @@ interface DateGroup {
   chats: DataChat[];
 }
 
-function groupChatsByDate(chats: DataChat[]): DateGroup[] {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const sevenDaysAgo = new Date(today);
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-  const thirtyDaysAgo = new Date(today);
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+/** Groups by the calendar day, in the display zone, each chat was last updated. */
+function groupChatsByDate(chats: DataChat[], timeZone: string): DateGroup[] {
+  const today = zonedDateKey(new Date(), timeZone)!;
+  const yesterday = addDays(today, -1);
+  const sevenDaysAgo = addDays(today, -7);
+  const thirtyDaysAgo = addDays(today, -30);
 
   const groups: DateGroup[] = [
     { label: 'Today', chats: [] },
@@ -80,14 +77,15 @@ function groupChatsByDate(chats: DataChat[]): DateGroup[] {
   ];
 
   for (const chat of chats) {
-    const chatDate = new Date(chat.updatedAt);
-    if (chatDate >= today) {
+    // An unreadable date sorts before every day: "Older".
+    const day = zonedDateKey(chat.updatedAt, timeZone) ?? '';
+    if (day >= today) {
       groups[0].chats.push(chat);
-    } else if (chatDate >= yesterday) {
+    } else if (day >= yesterday) {
       groups[1].chats.push(chat);
-    } else if (chatDate >= sevenDaysAgo) {
+    } else if (day >= sevenDaysAgo) {
       groups[2].chats.push(chat);
-    } else if (chatDate >= thirtyDaysAgo) {
+    } else if (day >= thirtyDaysAgo) {
       groups[3].chats.push(chat);
     } else {
       groups[4].chats.push(chat);
@@ -227,7 +225,8 @@ export function ChatSidebar({
     );
   }, [chats, searchQuery]);
 
-  const groupedChats = useMemo(() => groupChatsByDate(filteredChats), [filteredChats]);
+  const timeZone = useDisplayTimeZone();
+  const groupedChats = useMemo(() => groupChatsByDate(filteredChats, timeZone), [filteredChats, timeZone]);
 
   const handleRenameClick = (chat: DataChat) => {
     setRenamingChatId(chat.id);

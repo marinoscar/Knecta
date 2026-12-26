@@ -12,6 +12,8 @@ import { type ElementType, type ReactNode } from 'react';
 
 import { DISPLAY_FONT } from '../theme/brand';
 import type { JobStepState } from '../types/jobProgress';
+import { formatTime } from './time';
+import { toValidDate, useDisplayTimeZone } from './timeZone';
 
 export interface ProgressStep {
   key: string;
@@ -56,7 +58,8 @@ export interface StepProgressCardProps {
 
 export function StepProgressCard({ label, notice, lastUpdateAt, title, status, statusDetail, statusExtra, tone = null, percent, percentLabel, steps, stepsLabel, footer, actions, children }: StepProgressCardProps) {
   const barColor = tone ?? 'primary';
-  const lastUpdate = notice ? clockText(lastUpdateAt) : null;
+  const timeZone = useDisplayTimeZone();
+  const lastUpdate = notice && toValidDate(lastUpdateAt) ? formatTime(lastUpdateAt, { seconds: true, timeZone }) : null;
   return (
     <Card
       variant="outlined"
@@ -126,13 +129,6 @@ export function StepProgressCard({ label, notice, lastUpdateAt, title, status, s
       )}
     </Card>
   );
-}
-
-/** "10:48:12" on the person's own clock; null for no time. */
-function clockText(at: number | string | null | undefined): string | null {
-  if (at === null || at === undefined) return null;
-  const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 function StepRow({ step, failedTone, last }: { step: ProgressStep; failedTone: 'error' | 'warning'; last: boolean }) {
