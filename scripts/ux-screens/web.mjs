@@ -4004,6 +4004,12 @@ const SHOTS = [
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Time zones (#1162): the exact local and UTC time of a time in a list, on hover.
+  {
+    name: 'list-time-tooltip', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light', 'dark'], timezoneId: 'America/Bogota',
+    respond: (method, path) => (method === 'GET' && /\/auth\/me$/.test(path) ? { ...me, timeZone: 'America/Bogota' } : undefined),
+    action: async (p) => { await p.locator('tbody time').nth(1).hover(); await p.getByRole('tooltip').waitFor(); await p.waitForTimeout(500); },
+  },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'settings-change-password', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Change password' }).click(); await p.waitForTimeout(400); await p.getByLabel('Current password', { exact: true }).fill('old-password-1'); await p.getByLabel('New password', { exact: true }).fill('harbor-Violet-77-compass'); await p.getByLabel('Confirm new password', { exact: true }).fill('harbor-Violet-77-compass'); await p.waitForTimeout(300); } },

@@ -1,8 +1,8 @@
 # Time zones
 
-**Status:** Planned. **Not built.** Epic [#1145](https://github.com/marinoscar/knecta/issues/1145). The design documents (this file and the mocks) come with [#1147](https://github.com/marinoscar/knecta/issues/1147).
+**Status:** Built. Epic [#1145](https://github.com/marinoscar/knecta/issues/1145). Where the build changed a decision, see [Decisions changed during the build](#decisions-changed-during-the-build). The deprecated schedule keys are removed by [#1203](https://github.com/marinoscar/knecta/issues/1203), after the next release.
 
-Knecta does not yet do what this document describes. The images are [design mocks](../ux/mocks/time-zones/README.md) with invented people and dates, not product screenshots. Where a mock and an issue differ, the issue wins.
+The screenshots are the product with invented people and dates. The pictures drawn before the build are under [Design mocks](#design-mocks).
 
 ## What it is for
 
@@ -41,7 +41,7 @@ The change history design (epic [#1146](https://github.com/marinoscar/knecta/iss
 
 ## Findings
 
-Read on branch `claude/lucid-goodall-pffdim`, 2026-12-26.
+Read on 2026-12-26, **before the build**: they describe the code as it was then, line numbers included.
 
 | # | Finding | Evidence |
 |---|---|---|
@@ -123,9 +123,13 @@ Everything else is **400**: an offset (`+02:00`), an abbreviation (`CST`), a nam
 
 ### Profile screen
 
-![Settings, Profile: a notice that the browser's time zone is used, a search for a zone, a preview and where the zone is used (mock)](../ux/mocks/time-zones/01-profile-time-zone-dark.png)
+![Settings, Profile in the dark theme: the display name and picture, a notice that the browser's time zone is used, the zone search with each zone's offset and time now, the preview in local and UTC time, and where the zone is used](../ux/screenshots/web-settings-profile-desktop-dark.png)
 
-*Mock 01, planned and not built: Settings → Profile. The people and times are invented.*
+*Settings → Profile before a zone is chosen.*
+
+<img src="../ux/screenshots/web-settings-profile-saved-phone-dark.png" alt="The Profile page on a phone with a saved time zone: the chosen zone first in the list, no notice, and the preview" width="320">
+
+*On a phone, with a saved zone.*
 
 The page at `/settings/profile` keeps the display name and picture it has today and adds, below them:
 
@@ -138,8 +142,6 @@ The page at `/settings/profile` keeps the display name and picture it has today 
 - **Save**, inside the **Time zone** card, stores the selected zone. The app then reads `/auth/me` again, so every time on screen follows without a reload.
 
 The card description becomes "Your display name, picture and time zone."
-
-The mock shows only the time zone part of the page, and its subtitle; the orange step chip and "Mock · sample data" are not part of the product.
 
 ### The notice
 
@@ -254,9 +256,9 @@ A string that is built outside React (a chart label, a file name) uses a formatt
 
 `<TimeZoneNote />` is one line: "Times are shown in your time zone, **America/Mexico_City (UTC−6)**, and stored in UTC. Point at a time to see it in UTC. **Change time zone**" (a link to `/settings/profile`). Without a saved zone it says "your browser's time zone"; on a phone, "Tap a time". It stands above the change history list (epic #1146), the Answers list and the Ontology Doctor history.
 
-![A list with times in the person's zone, the line that names the zone, and the hover card with local and UTC time (mock)](../ux/mocks/time-zones/02-times-in-a-list-dark.png)
+![Administration, Users: the Added column in the reader's time, and a tooltip on one time showing the local time and the UTC time](../ux/screenshots/web-list-time-tooltip-desktop-dark.png)
 
-*Mock 02, planned and not built. The list is the History tab of the change history design (epic #1146); it is used here to show how a list shows times.*
+*A time in a list, pointed at: the reader's zone is `America/Bogota`, so 16:34 local is 21:34 UTC.*
 
 ### The test that forbids other formatting
 
@@ -268,16 +270,15 @@ A string that is built outside React (a chart label, a file name) uses a formatt
 - the local getters and setters of a `Date` (`getFullYear`, `getMonth`, `getDate`, `getDay`, `getHours`, `getMinutes`, `setDate`, `setMonth`, `setHours`);
 - `toISOString().slice(` (a hand-made UTC day).
 
-Two lists sit in the test:
+One list sits in the test, **`ALLOWED`**: file, the rules it may break and the reason, for code that is not formatting (the UTC days of AI usage; the UTC arithmetic of the PAT expiry preview, listed with no rule). The test fails on an entry whose file is gone or whose reason is empty. During the sweeps a second list, `PENDING`, held the files not yet converted; it ended empty and was removed.
 
-- **`ALLOWED`**: file and reason, for code that is not formatting (for example the UTC arithmetic of the PAT expiry preview, the UTC days of AI usage).
-- **`PENDING`**: files not yet converted. Each sweep removes its files. The test fails when a listed file no longer offends, so the list can only shrink. The last issue requires it to be empty.
+The CLI has its own scan of the same kind, `tools/app/test/time-scan.spec.ts`: only `utils/time.ts` formats a date (and `lib/token-budget.ts` keeps its "12:00 AM UTC").
 
 Durations and countdowns (`Elapsed`, `formatDuration`, `formatTimeUntil`) are not dates and stay.
 
 ## Sweep plan
 
-Each batch is one issue. Files are under `apps/web/src/`.
+Each batch was one issue; this is the plan they worked from. Files are under `apps/web/src/`.
 
 | Batch | Files |
 |---|---|
@@ -286,7 +287,7 @@ Each batch is one issue. Files are under `apps/web/src/`.
 | **Administration screens** | `components/admin/{UserList,AllowlistTable,LlmProviderTestChecks}.tsx`, `pages/admin/{SystemSettingsFrame,AboutPage,BenchmarkDetailPage}.tsx`, `components/oauth/OAuthClientsSection.tsx`, `components/benchmarks/{format.ts,suite/SuiteLayerCards.tsx,compare/CompareSideCards.tsx,ComponentChecksSection.tsx}`, `components/answers/{format.ts,AnswerDetail,AnswersDownloadMenu,AnswersListTab,AnswersSettingsTab,ElementsUsed,QuestionGroups,SuggestedVerifiedQueries,insightsView}`, `components/ai-usage/{period.ts,AiBudgetNotice.tsx,HistoryNotice.tsx}`, `pages/admin/AiUsagePersonPage.tsx`, `pages/settings/AiUsageSettingsPage.tsx` |
 | **With the schedule screen** | `components/ontologies/doctor/{doctorScheduleTime.ts,DoctorScheduleSection.tsx}`, `components/admin/OntologyDoctorSettingsForm.tsx` |
 
-The line numbers move; the architecture test is the complete list. `utils/formatRelativeTime.ts` is deleted by the change that removes its last caller. `components/data-agent/PeriodCoverageSection.tsx` prints dates of the data and does not change.
+The architecture test, not this table, is the complete list. `utils/formatRelativeTime.ts` is deleted. `components/data-agent/PeriodCoverageSection.tsx` prints dates of the data and does not change.
 
 Format changes people will see: one style everywhere (`Dec 26, 2026, 09:14`), where screens used the browser's locale or `en-GB` before. Tests that assert the old text are updated.
 
@@ -315,9 +316,13 @@ The address of a page keeps calendar days (`?from=2026-12-01`), so a link means 
 
 One schedule screen exists today: the Ontology Doctor's two times, system settings for every ontology. The fixed maintenance crons are not administrator settings; the same work pins them to `timeZone: 'UTC'` so a server's `TZ` cannot move them.
 
-![Administration, Ontology Doctor: each schedule has a clock time and a time zone, the UTC time and the next run, and a notice when its zone is not the reader's (mock)](../ux/mocks/time-zones/03-schedule-time-zone-dark.png)
+![Administration, Ontology Doctor: each schedule with a clock time and a time zone, the UTC time, the next run in the reader's time, a notice on the schedule that is not in the reader's zone, and how schedule times work](../ux/screenshots/web-admin-ontology-doctor-desktop-dark.png)
 
-*Mock 03, planned and not built. It shows the schedule part of the page only.*
+*Administration → Ontology Doctor. The full examination is set in `Europe/Madrid` by another administrator.*
+
+![The Schedule section of an ontology's Doctor tab: each check-up titled in the reader's time, with the schedule's zone when it differs, the UTC time and the next run](../ux/screenshots/web-ontology-doctor-schedule-desktop-dark.png)
+
+*The same schedules on an ontology's Doctor tab, read only.*
 
 ### Data model
 
@@ -434,7 +439,7 @@ The product rule stays: a relative date is counted from today, and no period is 
 
 **Limit:** a verified query or a model's SQL that still uses `CURRENT_DATE` is evaluated by the warehouse on its own clock. Within the hours where the two days differ, such a query can take a period one day off.
 
-**Measurement** (`AGENTS.md`: a change to prompts, routing, grounding or verification is measured before merge): the component checks (`app benchmarks checks --wait`) and the offline specs (`apps/api/test/benchmark/__tests__/`) run. The paid answer benchmark is **not run**: the owner provides no LLM key for benchmark runs. Benchmarks use UTC, so their prompts do not change.
+**Measurement** (`AGENTS.md`: a change to prompts, routing, grounding or verification is measured before merge): the offline specs ran; the component checks (`app benchmarks checks --wait`) were **not run** (they need a running API). The paid answer benchmark was **not run**: the owner provides no LLM key for benchmark runs. Benchmarks use UTC, so their prompts do not change.
 
 ## Emails
 
@@ -501,7 +506,33 @@ Nothing changes for a person until the sweeps: before they choose a zone the dis
 - Building the email channel.
 - Weekly or monthly AI caps, or a cap on a person's own day.
 
-## When it is built: documents to update
+## Decisions changed during the build
 
-- `AGENTS.md`: "UI and UX" (dates go through `ui/time.ts`), "API Endpoints" (user settings, `/auth/me`, insights `timeZone`, the schedule routes), the Data Agent rule on relative dates, "Environment Variables" → Ontology Doctor settings.
-- `docs/API.md`, `docs/specs/SETTINGS.md`, `docs/specs/ONTOLOGY-DOCTOR.md` (§5, §11.1, Web), `docs/specs/DATA_AGENT.md` (period coverage), `docs/specs/MCP.md`, `docs/specs/ANSWERS.md`, `docs/specs/AI-USAGE.md`, `docs/UX-DESIGN-SYSTEM.md`, `tools/app/README.md`, this file's status.
+| Decision | What changed |
+|---|---|
+| Saving settings | A stored `timeZone` that is no longer a zone is dropped on `PATCH`, so it cannot block the other settings |
+| Profile screen | Two faults found by its tests were fixed: a save refused with 409 no longer loses what was typed, and searching "utc" no longer says that nothing matches |
+| Sweeps | `RelationshipCheckView` and `DatasetCheckView`, missing from the sweep plan, were converted with the build screens. `doctorTime.ts` keeps only `formatDuration` |
+| Formatters | `formatMonth` was added for the month headings of chats |
+| PAT expiry preview | It now uses the API's UTC arithmetic (finding 21) |
+| `PENDING` | Empty and removed; `ALLOWED` entries must give a reason |
+| Schedule screen | `doctorScheduleTime.ts` is deleted and the web no longer reads `quickTimeUtc`/`fullTimeUtc`. The Doctor tab places the next clock time itself for display, because a switched-off schedule has no next run and `ontologies:read` cannot call the preview. On a default schedule, restoring the original time also restores the original zone |
+| Date filters | Suggested verified queries keep the API's window of 90 × 24 hours; no filter was added |
+| Data Agent | A zone that is UTC under another name counts as UTC |
+| Component checks | **Not run** for the change of "today" (they need a running API); the offline specs ran. The paid answer benchmark was **not run**. Benchmarks use UTC, so their prompts did not change |
+
+## Design mocks
+
+Drawn before the build, with invented people and dates; they are not product screenshots ([how they are made](../ux/mocks/time-zones/README.md)). Where a mock differs from the product, the product and this text are right: the mocks show parts of pages, and their step chip and "Mock · sample data" label are not in the product.
+
+![Design mock: Settings, Profile, with the notice, the zone search, the preview and where the zone is used](../ux/mocks/time-zones/01-profile-time-zone-dark.png)
+
+*Mock 01: choosing a time zone.*
+
+![Design mock: a list with times in the person's zone, the line that names the zone, and the hover card with local and UTC time](../ux/mocks/time-zones/02-times-in-a-list-dark.png)
+
+*Mock 02: times in a list. The list is the History tab of the change history design (epic #1146).*
+
+![Design mock: an Ontology Doctor schedule with a clock time, a time zone, the UTC time, the next run and a notice about another zone](../ux/mocks/time-zones/03-schedule-time-zone-dark.png)
+
+*Mock 03: a schedule in a time zone.*
