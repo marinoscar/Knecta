@@ -98,6 +98,7 @@ describe('publicRun', () => {
   it.each([
     ['import_failed', 'import_failed'],
     ['file_too_complex', 'file_too_complex'],
+    ['file_read_too_slow', 'file_read_too_slow'],
     ['interrupted', 'interrupted'],
     ['something of another version', 'internal'],
   ])('marks the running step of a run that failed with %s', (code, shown) => {

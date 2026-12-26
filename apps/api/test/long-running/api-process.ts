@@ -17,6 +17,7 @@ import { LlmService } from '../../src/llm/llm.service';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { DoctorPipeline } from '../../src/ontologies/doctor/doctor-pipeline.service';
+import { DoctorScheduleTask } from '../../src/ontologies/doctor/doctor-schedule.task';
 import { SemanticModelDeletionStore } from '../../src/semantic-models/deletion/semantic-model-deletion.store';
 import { SuiteDatabase } from '../../src/benchmarks/suites/suite-database';
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
@@ -246,6 +247,16 @@ DoctorPipeline.prototype.stagesOf = function (tier) {
     .map((stage, i) =>
       i === 0 ? stage : { ...stage, run: async (ctx) => (await gate('doctor'), stage.run(ctx)) }
     );
+};
+
+// The schedule is off (`world.ts`); the log of the process shows each tick and that it started nothing
+const tick = DoctorScheduleTask.prototype.tick;
+DoctorScheduleTask.prototype.tick = async function (this: DoctorScheduleTask) {
+  const result = await tick.call(this);
+  console.log(
+    `doctor schedule tick ${new Date().toISOString()} status=${result.status} started=${result.started}`
+  );
+  return result;
 };
 
 // The one download: a stand-in archive instead of the publisher's

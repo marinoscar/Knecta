@@ -17,7 +17,7 @@ export const IMPORT_STEPS = new JobSteps<ImportStepKey, ImportStepCode>(
     { key: 'uploading', weight: 13 },
     { key: 'connecting', weight: 2 },
   ],
-  ['import_failed', 'no_table_converted', 'file_too_complex', 'file_reader_stopped', 'cancelled', 'abandoned', 'tables_failed'],
+  ['import_failed', 'no_table_converted', 'file_too_complex', 'file_reader_stopped', 'file_read_too_slow', 'cancelled', 'abandoned', 'tables_failed'],
 );
 
 /** `DataImportRun.progress`, as stored. A run from before #823 has the fields of `LegacyProgress` instead of steps. */
