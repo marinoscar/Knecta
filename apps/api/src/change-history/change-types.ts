@@ -159,6 +159,12 @@ export interface ChangeMeta {
   fileName?: string | null;
   restoredFromVersion?: number | null;
   reason?: string | null;
+  /**
+   * Not stored: elements that come back in this write and the lineage each had,
+   * by `lineageKey`. A restore knows it also when the element was renamed before
+   * it was removed, which its kind and key do not tell (CH.6, #1167).
+   */
+  lineages?: ReadonlyMap<string, string>;
 }
 
 /** A semantic model, or the business layer of an ontology. */

@@ -3159,10 +3159,10 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 What changed in a semantic model or in the business layer of an ontology, who did it and when. Design and field meanings: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#api). `H` is one of:
 
-- `/semantic-models/:id/history` (`semantic_models:read`)
-- `/ontologies/:id/business/history` (`ontologies:read`)
+- `/semantic-models/:id/history` (`semantic_models:read`; to pin, `semantic_models:write`)
+- `/ontologies/:id/business/history` (`ontologies:read`; to pin, `ontologies:write`)
 
-Both have the same routes and answers. A personal access token is accepted. No read is audited, and no element text is logged.
+Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text or name of a version is logged. One element of a semantic model can also be [restored](#restoring-one-element), and so can [the business layer](#restores-of-the-business-layer-ch8) or one element of it.
 
 | Route | Answer |
 |---|---|
@@ -3171,6 +3171,8 @@ Both have the same routes and answers. A personal access token is accepted. No r
 | `GET H/:version` | One version with the elements it changed |
 | `GET H/compare?from=&to=` | The elements that differ between two versions |
 | `GET H/elements/:lineageId` | One element through time |
+| `PUT H/:version/pin` | Names a version, so that it is never deleted by age |
+| `DELETE H/:version/pin` | Takes the name away |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
 | `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | [Restore](#restores-of-the-business-layer-ch8) of one element |
@@ -3197,7 +3199,7 @@ Both have the same routes and answers. A personal access token is accepted. No r
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements).
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3213,7 +3215,67 @@ Both have the same routes and answers. A personal access token is accepted. No r
 
 `usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
 
-Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+**`PUT H/:version/pin`** takes `{ "name": "Before the audit" }`: 1 to 120 characters after trimming, without control characters. It replaces an earlier name, also that of another person, and stores a full copy of the version when it has none:
+
+```json
+{ "data": { "version": 48, "pin": { "name": "Before the audit", "by": { "id": "8d0c...", "displayName": "Javier Castillo" }, "at": "2026-12-26T15:20:00.000Z" } } }
+```
+
+**`DELETE H/:version/pin`** answers 204, also for a version without a name. The version stays until it is deleted by age. Both wait for a write of the model or layer that is going on. Audited `semantic_model.version_pinned` and `semantic_model.version_unpinned`, or `ontology.business_version_pinned` and `ontology.business_version_unpinned`, with the version and never the name; an unpin that changes nothing is not audited. Errors of the two: 422 `PIN_NAME_INVALID`; 409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING`; 503 `BULK_TIMEOUT`, nothing changed.
+
+Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
+
+##### Restoring one element
+
+`POST /semantic-models/:id/history/:version/elements/:lineageId/restore` (`semantic_models:write`) brings one element back as it was **after** version `:version`: a dataset, field, relationship or metric. With the lineage of the model, the domains or a context part, it brings back the model's own properties, all domains or the whole context. The restore is one new version; the older ones stay.
+
+- **Body:** `{ "dryRun": false, "reason": "..." }`, both optional; `reason` has at most 500 characters and is kept with the version, never logged or audited.
+- **`If-Match`:** the current model version. Required to restore (428 when absent); optional on a dry run. A stale one is 409 `MODEL_VERSION_STALE` in both.
+- **Limits:** 30 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`). Restoring another query of a dataset that is in the model also counts toward the 20 query tests per minute (429 `RATE_LIMITED`).
+- **Check:** before the write, the element is checked on the data source, read-only, and the outcome is stored in the same version. A relationship or metric that fails comes back with review status `needs_review`. A check that cannot run is `inconclusive`, with a warning.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "changes": [
+      { "kind": "metric", "key": "net_revenue", "previousKey": null, "fields": ["expression"], "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} } }
+    ],
+    "impact": {
+      "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "uuid", "id": "uuid", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "uuid", "name": "Net revenue", "effect": "mapping_affected" }],
+      "ontologiesOutOfDate": [{ "id": "uuid", "name": "Sales", "builtFromVersion": 43 }],
+      "warnings": []
+    }
+  }
+}
+```
+
+`check.type` is `relationship_proof`, `metric_dry_run`, `dataset_query` or `catalog`; `check` is null when nothing is checked. `dependents[].effect` is `rewritten`, `check_reset` or `needs_edit`. `warnings[].code` is `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE` or a warning of the check. Verified queries and concepts are listed, never changed.
+
+A restore answers 200 `{ version, element, impact }`; `element` is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
+| `RESTORE_REFERENCE_MISSING` | 409 | The older formula or join names a field that is not in the model (`details.missing`) |
+| `RESTORE_COLUMN_MISSING` | 409 | The data source no longer has the table or column (`details.missing`) |
+| `RESTORE_NAME_TAKEN` | 409 | Another element has the older name, table or query (`details.kind`, `details.key`) |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element was not in the model at that version: reject it instead |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is as it was |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of the dataset |
+| `RESTORE_INVALID` | 422 | The model would not be valid (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | A dataset from a query while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The older query no longer passes the rules or no longer runs |
+
+404 for an unknown model, `HISTORY_VERSION_NOT_FOUND` or `HISTORY_ELEMENT_NOT_FOUND`, and 409 `HISTORY_UNREADABLE`, on a dry run too. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, elementIds, kind, checkStatus }`.
 
 #### Generation context size
 
@@ -3231,7 +3293,7 @@ Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create
 
 `status` is `creating`, `ready`, `failed` or `deleting` (`GET /ontologies?status=` takes each).
 
-Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). Every ontology object also carries `sourceModelVersion`: the version of the semantic model that the graph was last built from, read when the build started, so an edit during the build does not change it; `null` when it was never built, or before versions were recorded. `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
 
 #### The `deletion` object (#744)
 
@@ -6394,6 +6456,7 @@ The common codes; routes with their own codes list them in their sections.
 | `RESTORE_REFERENCE_MISSING` | 409 | The old element names something that does not exist now; `details.missing` has the names |
 | `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name |
 | `RESTORE_INVALID` | 422 | The result of the restore would not be valid; see `details.problems` |
+| `PIN_NAME_INVALID` | 422 | The name of a version is not 1 to 120 characters, or has a control character |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |

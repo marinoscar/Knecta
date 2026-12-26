@@ -101,10 +101,12 @@ export function spliceCandidate(document: unknown, c: Candidate, databaseType: s
   };
   const root = '/semantic_model/0';
   const pointers: PointerMap[] = [];
-  if (c.kind === 'field') {
+  // A metric of a dataset only comes back in a restore (#1167): nobody can add one
+  if (c.kind === 'field' || (c.kind === 'metric' && c.dataset !== undefined)) {
+    const list = c.kind === 'field' ? 'fields' : 'metrics';
     const index = Array.isArray(def.datasets) ? def.datasets.findIndex((d: unknown) => isObj(d) && d.name === c.dataset) : -1;
     if (index < 0) throw new ElementDocumentError('parent_missing', `Dataset "${c.dataset}" is not in the document`, [String(c.dataset)]);
-    pointers.push(append(def.datasets[index], 'fields', `${root}/datasets/${index}`, c.fragment, ''));
+    pointers.push(append(def.datasets[index], list, `${root}/datasets/${index}`, c.fragment, ''));
   } else {
     pointers.push(append(def, LISTS[c.kind], root, c.fragment, ''));
   }
@@ -140,7 +142,7 @@ export function candidateKey(c: Candidate, document: unknown): string | null {
   if (typeof name !== 'string' || name === '') return null;
   const stored = c.replaceKey === undefined ? undefined : extractElements(document).find((e) => e.kind === c.kind && e.key === c.replaceKey);
   if (c.kind === 'field') return `${stored?.dataset ?? c.dataset}.${name}`;
-  return c.kind === 'metric' ? metricKey(name, stored?.dataset) : name;
+  return c.kind === 'metric' ? metricKey(name, stored?.dataset ?? c.dataset) : name;
 }
 
 /** What of the candidate the model already has: its key, or the dataset that reads the same table. */

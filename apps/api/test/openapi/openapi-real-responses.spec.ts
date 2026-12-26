@@ -311,6 +311,8 @@ describe('Real responses match the API reference', () => {
     const person = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
     const pin = { pinName: 'Before the audit', pinnedAt: new Date(), pinnedByUser: person };
 
+    beforeEach(() => mockPrismaTransaction());
+
     /** Every route of a layer: the list and its people, a version, a comparison, and one element three ways. */
     async function everyRoute(base: string, version: number, lineageId: string, byName: [path: string, params: Record<string, string>]) {
       const params = { id: ID };
@@ -325,10 +327,19 @@ describe('Real responses match the API reference', () => {
       expect(timeline.items.map((e: any) => e.change)).toContain('unchanged');
       expect((await matches('get', byName[0], 200, { params: byName[1] })).data).toEqual(timeline);
 
+      const pinPath = `${base}/{version}/pin`;
+      const at = { params: { ...params, version: '1' } };
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      const pinned = (await matches('put', pinPath, 200, { ...at, body: { name: 'Audit 2026' } })).data;
+      expect(pinned).toMatchObject({ version: 1, pin: { name: 'Audit 2026', by: { displayName: 'Lucía Herrera' } } });
+      expect((await matches('put', pinPath, 422, { ...at, body: { name: '' } })).code).toBe('PIN_NAME_INVALID');
+      await matches('delete', pinPath, 204, at);
+      expect((await matches('delete', pinPath, 404, { params: { ...params, version: '99' } })).code).toBe('HISTORY_VERSION_NOT_FOUND');
+
       await matches('get', base, 400, { params, query: '?type=nothing' });
       expect((await matches('get', `${base}/{version}`, 404, { params: { ...params, version: '99' } })).code).toBe('HISTORY_VERSION_NOT_FOUND');
       expect((await matches('get', `${base}/elements/{lineageId}`, 404, { params: { ...params, lineageId: OTHER } })).code).toBe('HISTORY_ELEMENT_NOT_FOUND');
-      expect(JSON.stringify([list, detail, compared, timeline])).not.toContain('lucia.herrera@');
+      expect(JSON.stringify([list, detail, compared, timeline, pinned])).not.toContain('lucia.herrera@');
     }
 
     it('of a semantic model', async () => {
@@ -353,6 +364,22 @@ describe('Real responses match the API reference', () => {
         '/api/semantic-models/{id}/elements/{elementId}/history',
         { id: ID, elementId: metric.elementId! },
       ]);
+
+      // A restore of the model's own properties runs no check, so a dry run and a refusal need no data source
+      db.semanticModelElement.count.mockResolvedValue(next.rows.length);
+      db.semanticModel.findUniqueOrThrow.mockResolvedValue(model());
+      mockPrismaTransaction();
+      const restore = '/api/semantic-models/{id}/history/{version}/elements/{lineageId}/restore';
+      const root = { id: ID, version: '1', lineageId: itemByKey(before, 'model', 'model').lineageId };
+      expect((await matches('post', restore, 200, { params: root, body: { dryRun: true } })).data).toMatchObject({
+        canRestore: false,
+        refusals: [{ code: 'RESTORE_NOTHING_TO_CHANGE' }],
+        fromVersion: 1,
+        nextVersion: 3,
+      });
+      await matches('post', restore, 428, { params: root, body: {} });
+      await matches('post', restore, 404, { params: { ...root, version: '99' }, body: { dryRun: true } });
+      await matches('post', restore, 400, { params: root, body: { reason: 'x'.repeat(501) } });
     });
 
     it('of a business layer', async () => {

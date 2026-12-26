@@ -49,6 +49,19 @@ describe('Reading change history (architecture)', () => {
     ]);
   });
 
+  it('only the controllers of the two layers name a version, and the name goes into no log and no audit row (CH.9, #1170)', () => {
+    expect(naming(/\bHistoryPinsService\b/).sort()).toEqual([
+      'change-history/history-pins.service.ts',
+      'ontologies/business/history/business-history.controller.ts',
+      'ontologies/ontologies.module.ts',
+      'semantic-models/history/semantic-model-history.controller.ts',
+      'semantic-models/semantic-models.module.ts',
+    ]);
+    const { text } = files.find((f) => f.path === 'change-history/history-pins.service.ts')!;
+    expect(text).not.toMatch(/\bLogger\b|console\./);
+    expect(text.match(/\bmeta: \{[^}]*\}/g)).toEqual(['meta: { version }']);
+  });
+
   it('writes no audit row, and logs in one place, without a message of an error', () => {
     const reads = files.filter((f) => READS.includes(f.path));
     expect(reads.filter((f) => /auditEvent|AuditService|audit_events/.test(f.text)).map((f) => f.path)).toEqual([]);

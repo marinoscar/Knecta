@@ -1,17 +1,26 @@
 /**
  * CH.5 (#1166): the read routes of change history on a real PostgreSQL, through
- * the services of both layers. The versions are stored with `insertVersion`.
+ * the services of both layers. Most versions are stored with `insertVersion`;
+ * the first read of a subject without history, and the last part, which writes
+ * and reads over HTTP on the real application, use the real recorders.
  *
  * Runs only when CHANGE_HISTORY_READS_IT_DATABASE names a throwaway database
  * with all migrations applied.
  */
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import { insertVersion, putBlobs } from '../src/change-history/change-store';
+import { insertVersion, loadState, putBlobs } from '../src/change-history/change-store';
 import { emptyState, type ChangeAction, type ChangeMeta, type HistoryItem, type HistoryState, type HistorySubject } from '../src/change-history/change-types';
+import { HistoryAuthorsSchema, HistoryComparisonSchema, HistoryPageSchema, HistoryTimelineSchema, HistoryVersionDetailSchema } from '../src/change-history/history.responses';
 import { historyElementsQuerySchema, historyListQuerySchema } from '../src/change-history/history-query';
-import { blobHash } from '../src/change-history/model-state';
+import { blobHash, documentFromState } from '../src/change-history/model-state';
 import { expr, field, itemByKey, read, rowsFor, salesDocument, type Stored } from '../src/change-history/__tests__/fixtures';
+import { businessDocumentsOf, mappingLineage, relationshipLineage } from '../src/change-history/business-history';
+import { REQUEST_BUDGET_MS, runWithRequestBudget } from '../src/common/request-budget';
+import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
+import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
+import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
+import { ApiClient, bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { readElementUses } from '../src/ontologies/field-dependents';
 import { sourcesToRead } from '../src/semantic-models/sources/source-rows';
 import { BusinessHistoryService } from '../src/ontologies/business/history/business-history.service';
@@ -286,11 +295,102 @@ describeIfDb('Change history reads (PostgreSQL integration, #1166)', () => {
     expect((await models.list(id, lucia, listed())).total).toBe(2);
   });
 
-  it('shows a model without history as such when it is being deleted', async () => {
-    const { id } = await model(sales(), 3);
-    await db.semanticModel.update({ where: { id }, data: { status: 'deleting' } });
-    expect(await models.list(id, lucia, listed())).toMatchObject({ items: [], total: 0, currentVersion: 3, historyStartsAt: null });
-    expect(await db.changeVersion.count({ where: { semanticModelId: id } })).toBe(0);
+  /** An ontology with a layer that was written before change history. */
+  async function olderLayer(concepts: number, version = 3) {
+    const { id: semanticModelId } = await model(sales());
+    const ontologyId = (await db.ontology.create({ data: { name: `ch1166-${randomUUID()}`, semanticModelId, status: 'ready' } })).id;
+    await db.ontologyBusinessModel.create({ data: { ontologyId, name: 'Ventas', version } });
+    const ids = Array.from({ length: concepts }, () => randomUUID());
+    await db.ontologyConcept.createMany({ data: ids.map((id, i) => ({ id, ontologyId, name: `Concept${i}`, type: 'entity' as const, description: `The concept ${i}`, position: i })) });
+    await db.ontologyConceptRelationship.createMany({
+      data: ids.slice(1).map((conceptId, i) => ({ ontologyId, conceptId, name: 'follows', roles: [{ concept: `Concept${i}` }], verbalizes: [`{Concept${i + 1}} follows {Concept${i}}`] })),
+    });
+    await db.ontologyConceptMapping.createMany({ data: ids.map((conceptId, i) => ({ ontologyId, conceptId, objectMappings: [{ concept: `Concept${i}`, expression: 'orders.id' }] })) });
+    return { ontologyId, ids };
+  }
+  /** A model that was written before change history, without its element rows. */
+  async function olderModel(document: any, version = 4) {
+    const { id } = await model({ document, rows: [], parts: [] }, version);
+    await db.semanticModelContextPart.create({ data: { semanticModelId: id, kind: 'text', title: 'Rules', text: 'Net of refunds.', position: 0 } });
+    return id;
+  }
+  const recorded = (subject: HistorySubject) =>
+    db.changeVersion.findMany({ where: subject, select: { version: true, action: true, actorUserId: true, itemCount: true, untrackedBefore: true } });
+  const baseline = (version: number) => ({ version, action: 'baseline', actorUserId: null, itemCount: 0, untrackedBefore: false });
+  const baselineView = (version: number) => ({
+    version, action: 'baseline', createdAt: expect.any(Date), actor: null, counts: {}, labels: [], elementCount: 0, reason: null, fileName: null,
+    restoredFromVersion: null, current: true, pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
+  });
+
+  describe('the first read', () => {
+    it('stores one baseline of a model without history, and without element rows', async () => {
+      const id = await olderModel(salesDocument());
+      const page = await models.list(id, lucia, listed());
+      expect(page).toMatchObject({ total: 1, currentVersion: 4, items: [baselineView(4)] });
+      expect(page.historyStartsAt).toEqual(page.items[0].createdAt);
+      expect(await recorded({ semanticModelId: id })).toEqual([baseline(4)]);
+      expect(documentFromState(await loadState(db, { semanticModelId: id }, 4))).toEqual((await db.semanticModel.findUniqueOrThrow({ where: { id } })).model);
+
+      expect(await models.authors(id)).toEqual({ items: [] });
+      expect(await models.getVersion(id, lucia, 4, paged())).toMatchObject({ previousVersion: null, restorableWhole: false, items: [], total: 0 });
+      // The rows were made with the baseline, and lead to their element in it
+      const rows = await db.semanticModelElement.findMany({ where: { semanticModelId: id } });
+      expect(rows).toHaveLength(rowsFor(salesDocument()).length);
+      const { id: rowId } = rows.find((r) => r.key === 'net_revenue')!;
+      expect(await models.ofElement(id, lucia, rowId, paged())).toMatchObject({ kind: 'metric', key: 'net_revenue', exists: true, total: 1, items: [{ version: 4, action: 'baseline', actor: null, change: 'unchanged' }] });
+      expect(await recorded({ semanticModelId: id })).toHaveLength(1);
+    });
+
+    it('stores one baseline of a layer without history', async () => {
+      const { ontologyId, ids } = await olderLayer(3);
+      expect(await layers.list(ontologyId, lucia, listed())).toMatchObject({ total: 1, currentVersion: 3, items: [baselineView(3)] });
+      expect(await recorded({ ontologyId })).toEqual([baseline(3)]);
+      const layer = await new BusinessOntologyReadService(db as unknown as PrismaService).loadLayer(ontologyId);
+      expect(businessDocumentsOf(await loadState(db, { ontologyId }, 3))).toMatchObject({ ontology: layer.document, mappings: layer.mappings });
+
+      const timeline = await layers.ofConcept(ontologyId, lucia, 'Concept1', paged());
+      expect(timeline).toMatchObject({ lineageId: ids[1], kind: 'concept', exists: true, items: [{ version: 3, change: 'unchanged' }] });
+      expect(await layers.element(ontologyId, lucia, mappingLineage(ids[1]), paged())).toMatchObject({ kind: 'mapping', key: 'Concept1', total: 1 });
+      expect(await recorded({ ontologyId })).toHaveLength(1);
+    });
+
+    it('stores one when several come at once, whatever they ask for', async () => {
+      const id = await olderModel(salesDocument());
+      const { ontologyId } = await olderLayer(3);
+      const pages = await Promise.all([
+        models.list(id, lucia, listed()),
+        models.list(id, javier, listed()),
+        models.authors(id).then(() => models.list(id, javier, listed())),
+        layers.list(ontologyId, lucia, listed()),
+        layers.list(ontologyId, javier, listed()),
+        layers.compare(ontologyId, javier, { from: 3, to: 3, ...paged() }),
+      ]);
+      expect(pages.map((p) => p.total)).toEqual([1, 1, 1, 1, 1, 0]);
+      expect(await recorded({ semanticModelId: id })).toEqual([baseline(4)]);
+      expect(await recorded({ ontologyId })).toEqual([baseline(3)]);
+    });
+
+    it('stores none for a subject that is being deleted', async () => {
+      const id = await olderModel(salesDocument());
+      const { ontologyId } = await olderLayer(2);
+      await db.semanticModel.update({ where: { id }, data: { status: 'deleting' } });
+      await db.ontology.update({ where: { id: ontologyId }, data: { status: 'deleting' } });
+      const nothing = { items: [], total: 0, historyStartsAt: null };
+      expect(await models.list(id, lucia, listed())).toMatchObject({ ...nothing, currentVersion: 4 });
+      expect(await layers.list(ontologyId, lucia, listed())).toMatchObject({ ...nothing, currentVersion: 3 });
+      expect(await code(models.getVersion(id, lucia, 4, paged()))).toEqual({ status: 404, code: 'HISTORY_VERSION_NOT_FOUND' });
+      expect(await db.changeVersion.count({ where: { OR: [{ semanticModelId: id }, { ontologyId }] } })).toBe(0);
+      expect(await db.semanticModelElement.count({ where: { semanticModelId: id } })).toBe(0);
+    });
+
+    it('stores none for an ontology without a layer', async () => {
+      const { id: semanticModelId } = await model(sales());
+      const ontologyId = (await db.ontology.create({ data: { name: `ch1166-${randomUUID()}`, semanticModelId, status: 'ready' } })).id;
+      expect(await layers.list(ontologyId, lucia, listed())).toMatchObject({ items: [], total: 0, currentVersion: 0, historyStartsAt: null });
+      expect(await layers.authors(ontologyId)).toEqual({ items: [] });
+      expect(await code(layers.ofConcept(ontologyId, lucia, 'Client', paged()))).toEqual({ status: 404, code: 'HISTORY_ELEMENT_NOT_FOUND' });
+      expect(await db.changeVersion.count({ where: { ontologyId } })).toBe(0);
+    });
   });
 
   describe('a business layer', () => {
@@ -300,8 +400,6 @@ describeIfDb('Change history reads (PostgreSQL integration, #1166)', () => {
     it('has the same reads', async () => {
       const { id: semanticModelId } = await model(sales());
       const ontologyId = (await db.ontology.create({ data: { name: `ch1166-${randomUUID()}`, semanticModelId, status: 'ready' } })).id;
-      expect(await layers.list(ontologyId, lucia, listed())).toMatchObject({ total: 0, currentVersion: 0, historyStartsAt: null });
-
       const root = (await db.ontologyBusinessModel.create({ data: { ontologyId, name: 'Ventas', version: 3 } })).id;
       const client = (await db.ontologyConcept.create({ data: { ontologyId, name: 'Client', type: 'entity' } })).id;
       const vip = (await db.ontologyConcept.create({ data: { ontologyId, name: 'Vip', type: 'entity', extends: ['Client'] } })).id;
@@ -348,15 +446,34 @@ describeIfDb('Change history reads (PostgreSQL integration, #1166)', () => {
       return result;
     };
 
+    const bigDocument = () => ({
+      version: '0.1.1',
+      semantic_model: [{
+        name: 'big',
+        datasets: Array.from({ length: 500 }, (_, d) => ({ name: `d${d}`, source: `ventas.public.d${d}`, primary_key: ['f0'], fields: Array.from({ length: 10 }, (_, f) => field(`f${f}`)) })),
+        metrics: [{ name: 'total', expression: expr('SUM(d0.f1)') }],
+      }],
+    });
+
+    // Far from the limits of its transaction (60 s) and of the request (50 s), also on a slower machine
+    it('makes the first version of a model of 5,000 fields within a request', async () => {
+      const id = await olderModel(bigDocument());
+      const page = await timed('the first read of a model with 5,000 fields', () => runWithRequestBudget(REQUEST_BUDGET_MS, () => models.list(id, lucia, listed())), 15_000);
+      expect(page).toMatchObject({ total: 1, items: [{ version: 4, action: 'baseline' }] });
+      expect(await db.semanticModelElement.count({ where: { semanticModelId: id } })).toBe(5_501);
+      expect((await loadState(db, { semanticModelId: id }, 4)).items.size).toBeGreaterThan(5_501);
+    });
+
+    it('makes the first version of a layer of 5,000 concepts within a request', async () => {
+      const { ontologyId } = await olderLayer(5_000);
+      const page = await timed('the first read of a layer with 5,000 concepts', () => runWithRequestBudget(REQUEST_BUDGET_MS, () => layers.list(ontologyId, lucia, listed())), 15_000);
+      expect(page).toMatchObject({ total: 1, items: [{ version: 3, action: 'baseline' }] });
+      // Each with its mapping, all but the first with a relationship, and the root
+      expect((await loadState(db, { ontologyId }, 3)).items.size).toBe(15_000);
+    });
+
     it('works out a version that touched 5,500 elements, in pages', async () => {
-      const document = {
-        version: '0.1.1',
-        semantic_model: [{
-          name: 'big',
-          datasets: Array.from({ length: 500 }, (_, d) => ({ name: `d${d}`, source: `ventas.public.d${d}`, primary_key: ['f0'], fields: Array.from({ length: 10 }, (_, f) => field(`f${f}`)) })),
-          metrics: [{ name: 'total', expression: expr('SUM(d0.f1)') }],
-        }],
-      };
+      const document = bigDocument();
       const { id, record, lineage } = await model({ document, rows: rowsFor(document), parts: [] });
       await record(() => undefined);
       await record((s) => {
@@ -392,6 +509,164 @@ describeIfDb('Change history reads (PostgreSQL integration, #1166)', () => {
       await db.$executeRaw`ANALYZE change_versions, change_items`;
       expect((await timed('GET H over 10,000 versions', () => models.list(id, lucia, listed()), 500)).totalPages).toBe(400);
       expect((await timed('GET H with q over 10,000 versions', () => models.list(id, lucia, listed({ q: 'metric_77' })), 500)).total).toBe(111);
+    });
+  });
+
+  describe('what the write routes record, read over HTTP', () => {
+    let real: RealApp;
+    let http: ApiClient;
+    let token: string;
+    let userId: string;
+
+    beforeAll(async () => {
+      seedDatabase(database!);
+      useEnvironment(database!, {});
+      real = await bootRealApp();
+      http = new ApiClient(real.app);
+      const role = await db.role.findUniqueOrThrow({ where: { name: 'admin' } });
+      const user = await db.user.create({
+        data: { email: `ch1166-${randomUUID()}@example.test`, displayName: 'Mateo Solano', userRoles: { create: { roleId: role.id } } },
+        include: { userRoles: { include: { role: true } } },
+      });
+      userId = user.id;
+      const { AuthService } = require('../src/auth/auth.service') as typeof import('../src/auth/auth.service');
+      token = (await real.module.get(AuthService, { strict: false }).generateTokens(user)).accessToken;
+    });
+
+    afterAll(async () => {
+      if (userId) {
+        await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
+        await db.user.delete({ where: { id: userId } });
+      }
+      await real?.close();
+    });
+
+    async function send(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, ifMatch?: number) {
+      const res = await http.send(method, `/api${path}`, { token, body, headers: ifMatch === undefined ? {} : { 'If-Match': `"${ifMatch}"` } });
+      if (res.status >= 300) throw new Error(`${method} ${path} answered ${res.status}: ${res.text}`);
+      return res.body?.data ?? res.body;
+    }
+    /** A read, whose answer has exactly the documented fields. */
+    async function get(schema: { parse(value: unknown): any }, path: string) {
+      const answer = await send('get', path);
+      expect(schema.parse(answer)).toEqual(answer);
+      return answer;
+    }
+    const me = () => ({ id: userId, displayName: 'Mateo Solano' });
+    /** Every version, and the elements of each as short text, newest first. */
+    async function story(history: string) {
+      const { items } = await get(HistoryPageSchema, `${history}?pageSize=100`);
+      const versions = [];
+      for (const v of items) {
+        const detail = await get(HistoryVersionDetailSchema, `${history}/${v.version}`);
+        expect(detail).toMatchObject(v);
+        expect(detail.total).toBe(detail.items.length);
+        versions.push({ v, detail, changes: detail.items.map((i: any) => `${i.change} ${i.kind} ${i.previousKey ? `${i.previousKey} > ` : ''}${i.key} [${i.fields}]`) });
+      }
+      return versions;
+    }
+
+    it('a semantic model', async () => {
+      const raw: any = {
+        version: '0.1.1',
+        semantic_model: [{
+          name: 'sales',
+          datasets: [
+            { name: 'customers', source: 'ventas.public.customers', primary_key: ['id'], fields: [field('id'), field('name')] },
+            { name: 'orders', source: 'ventas.public.orders', primary_key: ['id'], fields: [field('id'), field('customer_id'), field('amount')] },
+          ],
+          relationships: [{ name: 'orders_customers', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['id'] }],
+          metrics: [{ name: 'revenue', expression: expr('SUM(orders.amount)'), description: 'Revenue' }],
+        }],
+      };
+      validateAndFixModel(raw);
+      const id = await olderModel(checkOssieDocument(raw).document);
+      const at = `/semantic-models/${id}`;
+      const element = async (kind: string, key: string) =>
+        (await db.semanticModelElement.findUniqueOrThrow({ where: { semanticModelId_kind_key: { semanticModelId: id, kind: kind as any, key } } })).id;
+
+      expect(await get(HistoryPageSchema, `${at}/history`)).toMatchObject({ total: 1, items: [{ version: 4, action: 'baseline', actor: null }] });
+      const metricId = await element('metric', 'revenue');
+      await send('patch', `${at}/elements/${metricId}`, { reviewStatus: 'accepted' }, 4);
+      await send('put', `${at}/elements/${metricId}`, { fragment: { name: 'net_revenue', expression: expr('SUM(orders.amount) - 1'), description: 'Revenue' } }, 5);
+      await send('put', `${at}/domains`, { domains: [{ name: 'Sales' }], assignments: [{ dataset: 'orders', domain: 'Sales' }] }, 6);
+      await send('put', `${at}/context`, { parts: [{ kind: 'text', title: 'Notes', text: 'Amounts are net.' }] }, 7);
+      const document = (await db.semanticModel.findUniqueOrThrow({ where: { id } })).model as any;
+      document.semantic_model[0].datasets[0].description = 'People who buy';
+      await send('post', `${at}/import`, { document, mode: 'replace', fileName: 'ventas.yaml' }, 8);
+
+      const versions = await story(`${at}/history`);
+      expect(versions.map(({ v }) => [v.version, v.action, v.fileName, v.marks, v.actor, v.untrackedBefore])).toEqual([
+        [9, 'imported', 'ventas.yaml', [], me(), false],
+        [8, 'context_updated', null, ['before_import'], me(), false],
+        [7, 'domains_changed', null, [], me(), false],
+        [6, 'element_edited', null, [], me(), false],
+        [5, 'element_reviewed', null, [], me(), false],
+        [4, 'baseline', null, [], null, false],
+      ]);
+      expect(versions.map(({ v, changes }) => [v.version, v.elementCount, changes])).toEqual([
+        [9, 1, ['changed dataset customers [description]']],
+        [8, 2, ['added context Notes []', 'removed context Rules []']],
+        [7, 1, ['changed domains domains [content]']],
+        [6, 1, ['changed metric revenue > net_revenue [name,expression]']],
+        [5, 1, ['changed metric revenue [review_status]']],
+        [4, 0, []],
+      ]);
+      expect(versions[3].v.labels).toEqual([{ kind: 'metric', key: 'net_revenue', fields: ['name', 'expression'] }]);
+      expect(await get(HistoryAuthorsSchema, `${at}/history/authors`)).toEqual({ items: [me()] });
+
+      const timeline = await get(HistoryTimelineSchema, `${at}/elements/${metricId}/history`);
+      expect(timeline).toMatchObject({ kind: 'metric', key: 'net_revenue', exists: true, total: 3 });
+      expect(await get(HistoryTimelineSchema, `${at}/history/elements/${timeline.lineageId}`)).toEqual(timeline);
+      const context = versions.find(({ v }) => v.version === 8)!.detail.items.find((i: any) => i.after);
+      expect(context.after.fragment).toMatchObject({ title: 'Notes', text: 'Amounts are net.', textLength: 16, textTruncated: false });
+      expect(await get(HistoryComparisonSchema, `${at}/history/compare?from=4&to=9`)).toMatchObject({ from: 4, to: 9 });
+      for (const [type, found] of [['import', [9]], ['review', [5]], ['edit', [8, 7, 6]]] as const) {
+        expect((await get(HistoryPageSchema, `${at}/history?type=${type}`)).items.map((v: any) => v.version)).toEqual(found);
+      }
+    });
+
+    it('a business layer', async () => {
+      const { id: semanticModelId } = await model(sales());
+      const ontologyId = (await db.ontology.create({ data: { name: `ch1166-${randomUUID()}`, semanticModelId, status: 'ready' } })).id;
+      const at = `/ontologies/${ontologyId}/business`;
+      expect(await get(HistoryPageSchema, `${at}/history`)).toMatchObject({ total: 0, currentVersion: 0 });
+
+      const concept = (name: string, extra: object = {}) => ({ name, type: 'EntityType', ...extra });
+      const placed = (by: string) => ({ relationships: [{ name: 'placed_by', roles: [{ concept: by }], verbalizes: [`{Order} is placed by {${by}}`] }] });
+      await send('post', `${at}/concepts`, concept('Client', { description: 'Who buys' }));
+      await send('post', `${at}/concepts`, concept('Order', placed('Client')));
+      await send('put', `${at}/concepts/Order/mapping`, { object_mappings: [{ expression: 'orders.id' }] });
+      const { id: clientId, version } = await db.ontologyConcept.findFirstOrThrow({ where: { ontologyId, name: 'Client' } });
+      await send('put', `${at}/concepts/Client`, concept('Customer', { description: 'Who buys' }), version);
+      const { id: orderId } = await db.ontologyConcept.findFirstOrThrow({ where: { ontologyId, name: 'Order' } });
+      await send('delete', `${at}/concepts/Order`);
+
+      const versions = await story(`${at}/history`);
+      expect(versions.map(({ v }) => [v.version, v.action, v.actor])).toEqual([
+        [5, 'concept_deleted', me()], [4, 'concept_edited', me()], [3, 'mapping_edited', me()], [2, 'concept_added', me()], [1, 'concept_added', me()],
+      ]);
+      expect(versions.map(({ v, changes }) => [v.version, v.elementCount, changes])).toEqual([
+        [5, 3, ['removed concept Order []', 'removed concept_relationship placed_by []', 'removed mapping Order []']],
+        [4, 2, ['changed concept Client > Customer [name]', 'changed concept_relationship placed_by [other]']],
+        [3, 1, ['added mapping Order []']],
+        [2, 2, ['added concept Order []', 'added concept_relationship placed_by []']],
+        [1, 2, ['added concept Client []', 'added root root []']],
+      ]);
+      expect(versions[0].v.labels.map((l: any) => l.kind)).toEqual(['concept', 'concept_relationship', 'mapping']);
+
+      // Elements whose lineage is computed are found by it, gone or not
+      const relationship = await get(HistoryTimelineSchema, `${at}/history/elements/${relationshipLineage(orderId, 'placed_by')}`);
+      expect(relationship).toMatchObject({ kind: 'concept_relationship', key: 'placed_by', exists: false });
+      expect(relationship.items.map((e: any) => [e.version, e.change])).toEqual([[5, 'removed'], [4, 'changed'], [2, 'added']]);
+      const mapping = await get(HistoryTimelineSchema, `${at}/history/elements/${mappingLineage(orderId)}`);
+      expect(mapping.items.map((e: any) => [e.version, e.change])).toEqual([[5, 'removed'], [3, 'added']]);
+      const client = await get(HistoryTimelineSchema, `${at}/concepts/Customer/history`);
+      expect(client).toMatchObject({ lineageId: clientId, exists: true, total: 2 });
+      expect((await get(HistoryTimelineSchema, `${at}/concepts/Client/history`)).lineageId).toBe(clientId);
+      expect(await get(HistoryTimelineSchema, `${at}/concepts/Order/history`)).toMatchObject({ lineageId: orderId, exists: false });
+      expect(await get(HistoryComparisonSchema, `${at}/history/compare?from=2&to=5`)).toMatchObject({ total: 3 });
+      expect((await get(HistoryPageSchema, `${at}/history?type=edit&q=placed`)).items.map((v: any) => v.version)).toEqual([5, 4, 2]);
     });
   });
 });

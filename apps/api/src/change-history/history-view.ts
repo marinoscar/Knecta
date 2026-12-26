@@ -67,6 +67,16 @@ export const personOf = (user: Prisma.UserGetPayload<typeof PERSON_SELECT> | nul
 export const HISTORY_MARKS = ['before_import', 'before_restore', 'ontology_build'] as const;
 export type HistoryMark = (typeof HISTORY_MARKS)[number];
 
+export interface HistoryPin {
+  name: string;
+  /** Null when the person was deleted. */
+  by: HistoryPerson | null;
+  at: Date;
+}
+
+export const pinOf = (row: Pick<VersionRow, 'pinName' | 'pinnedAt' | 'pinnedByUser'>): HistoryPin | null =>
+  row.pinnedAt && { name: row.pinName ?? '', by: personOf(row.pinnedByUser), at: row.pinnedAt };
+
 export interface HistoryVersionView {
   version: number;
   action: ChangeAction;
@@ -81,7 +91,7 @@ export interface HistoryVersionView {
   fileName: string | null;
   restoredFromVersion: number | null;
   current: boolean;
-  pin: { name: string; by: HistoryPerson | null; at: Date } | null;
+  pin: HistoryPin | null;
   marks: HistoryMark[];
   untrackedBefore: boolean;
   detailOmitted: boolean;
@@ -106,7 +116,7 @@ export function versionViewOf(row: VersionRow, currentVersion: number): HistoryV
     fileName: row.fileName,
     restoredFromVersion: row.restoredFromVersion,
     current: row.version === currentVersion,
-    pin: row.pinnedAt && { name: row.pinName ?? '', by: personOf(row.pinnedByUser), at: row.pinnedAt },
+    pin: pinOf(row),
     marks: HISTORY_MARKS.filter((m) => ({ before_import: row.beforeImport, before_restore: row.beforeRestore, ontology_build: row.builtOntology })[m]),
     untrackedBefore: row.untrackedBefore,
     detailOmitted: row.detailOmitted,

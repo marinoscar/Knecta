@@ -141,8 +141,11 @@ export async function lineagesFor(
   subject: HistorySubject,
   previous: HistoryState | null,
   entries: readonly LineageEntry[],
+  /** The lineages of elements that a restore brings back, by `lineageKey`: before what the kind and key say. */
+  returning: ReadonlyMap<string, string> = new Map(),
 ): Promise<LineageOf> {
-  return createLineageOf({ previous, entries, removed: await removedLineages(db, subject, previous, entries) });
+  const removed = await removedLineages(db, subject, previous, entries);
+  return createLineageOf({ previous, entries, removed: new Map([...removed, ...returning]) });
 }
 
 async function removedLineages(
@@ -323,6 +326,20 @@ export async function markVersion(
   marks: { beforeImport?: true; beforeRestore?: true; builtOntology?: true },
 ): Promise<void> {
   await tx.changeVersion.updateMany({ where: { ...subject, version }, data: marks });
+}
+
+/** Names a version, or with null takes its name away. False when no version changed: there is none, or it had no name. */
+export async function setPin(
+  tx: HistoryDb,
+  subject: HistorySubject,
+  version: number,
+  pin: { name: string; userId: string } | null,
+): Promise<boolean> {
+  const { count } = await tx.changeVersion.updateMany({
+    where: { ...subject, version, ...(pin ? {} : { pinnedAt: { not: null } }) },
+    data: { pinName: pin?.name ?? null, pinnedByUserId: pin?.userId ?? null, pinnedAt: pin ? new Date() : null },
+  });
+  return count > 0;
 }
 
 // ---------------------------------------------------------------- context texts
