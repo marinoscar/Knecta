@@ -198,10 +198,14 @@ function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) 
   );
 }
 
-export function QuestionsTab({ ontologyId }: AnswersTabProps) {
+export function QuestionsTab({ ontologyId, onSwitchesChanged }: AnswersTabProps) {
   const { period, setValues } = useAnswersAddress();
-  // Turned off since the page was read: the Answers tab says what is left.
-  const leave = () => setValues({ tab: null });
+  // Turned off since the page was read: the Answers tab says what is left, and
+  // the page reads the switches again, so this tab goes away.
+  const leave = () => {
+    setValues({ tab: null });
+    onSwitchesChanged?.();
+  };
   return (
     <Box sx={STACK}>
       {/* They cover the last 90 days, whatever the period, so they stand outside the blocks below. */}

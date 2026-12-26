@@ -23,6 +23,7 @@ import { AnswerSuggestionsService } from '../src/data-agent/usage/answer-suggest
 import { AnswerUsageRecorder } from '../src/data-agent/usage/answer-usage.recorder';
 import { saveAnswerUsage } from '../src/data-agent/usage/answer-usage.store';
 import { UsageGroupsReader } from '../src/data-agent/usage/usage-groups.reader';
+import { UsageModelFactsReader } from '../src/data-agent/usage/usage-model-facts';
 import { answerMetadata, baseSql, derive, MODEL } from '../src/data-agent/usage/__tests__/usage.fixture';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { EmbeddingService } from '../src/embedding/embedding.service';
@@ -120,6 +121,7 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
       providers: [
         AnswerSuggestionsService,
         UsageGroupsReader,
+        UsageModelFactsReader,
         VerifiedQueriesService,
         VerifiedQueryAnswersService,
         { provide: PrismaService, useValue: db },

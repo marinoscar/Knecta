@@ -19,10 +19,10 @@ vi.mock('../../../services/answers', () => ({
 vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(), getDataAgentFeatures: vi.fn() }));
 // The Settings tab has its own tests.
 vi.mock('../../../components/answers/AnswersSettingsTab', () => ({
-  AnswersSettingsTab: ({ onSwitchesSaved }: { onSwitchesSaved: () => void }) => (
+  AnswersSettingsTab: ({ onSwitchesChanged }: { onSwitchesChanged: () => void }) => (
     <>
       <p>the settings</p>
-      <button onClick={onSwitchesSaved}>saved</button>
+      <button onClick={onSwitchesChanged}>saved</button>
     </>
   ),
 }));

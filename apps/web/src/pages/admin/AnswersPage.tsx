@@ -125,7 +125,7 @@ export default function AnswersPage() {
       </Tabs>
       <Box role="tabpanel" id="answers-tabpanel" aria-labelledby={`answers-tab-${tab.key}`}>
         {tab.scope === 'none' ? (
-          <tab.Component ontologyId="" ontologyName="" onSwitchesSaved={reloadSwitches} />
+          <tab.Component ontologyId="" ontologyName="" onSwitchesChanged={reloadSwitches} />
         ) : answersSwitch === 'loading' ? (
           <ListSkeleton rows={6} />
         ) : answersSwitch === 'off' ? (
@@ -140,7 +140,7 @@ export default function AnswersPage() {
             <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
             {ontologyId ? (
               // Keyed: a new ontology starts from nothing.
-              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} semanticModelId={selected?.semanticModelId} />
+              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} semanticModelId={selected?.semanticModelId} onSwitchesChanged={reloadSwitches} />
             ) : (
               <EmptyState Icon={QuestionAnswerOutlinedIcon} title="Choose an ontology" body="What people asked about it is listed here, with how each answer went." />
             )}

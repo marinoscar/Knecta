@@ -12,7 +12,7 @@ export interface AnswersSwitches {
   state: AnswersSwitch;
   /** Question usage is on; null until it is known. */
   usage: boolean | null;
-  /** Read them again: they were just saved. */
+  /** Read them again: they were just saved, or a route says that one is off. */
   reload: () => void;
 }
 

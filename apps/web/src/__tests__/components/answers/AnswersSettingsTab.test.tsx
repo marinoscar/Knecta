@@ -1,7 +1,7 @@
 // The Settings tab of Administration → Answers (ANS.9, #980). It took over the
 // diagnostics settings of Agent configuration (DIAG.5/DIAG.6, #520).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { AnswersSettingsTab, shortensHistory } from '../../../components/answers/AnswersSettingsTab';
@@ -29,9 +29,9 @@ const settings = (dataAgent: object | undefined, version = 1): SystemSettings =>
 const stored = (enabled = true, retentionDays = 90, feedback = true) => ({ diagnostics: { enabled, retentionDays }, feedback: { enabled: feedback } });
 const withUsage = (usage: object, base: object = stored()) => ({ ...base, usage });
 
-async function setup(dataAgent: object | undefined = stored(), permissions = ALL, route = '/admin/settings/answers?tab=settings', onSwitchesSaved?: () => void) {
+async function setup(dataAgent: object | undefined = stored(), permissions = ALL, route = '/admin/settings/answers?tab=settings', onSwitchesChanged?: () => void) {
   vi.mocked(api.get).mockResolvedValue(settings(dataAgent));
-  render(<AnswersSettingsTab onSwitchesSaved={onSwitchesSaved} />, { wrapperOptions: { route, user: { ...mockAdminUser, permissions } } });
+  render(<AnswersSettingsTab onSwitchesChanged={onSwitchesChanged} />, { wrapperOptions: { route, user: { ...mockAdminUser, permissions } } });
   await screen.findByRole('heading', { name: 'History' });
   return userEvent.setup();
 }
@@ -363,6 +363,41 @@ describe('Rebuild usage', () => {
     expect(region).not.toHaveTextContent(/boom|rebuild_failed/);
     expect(within(region).queryByRole('button')).not.toBeInTheDocument();
     expect(start()).toBeEnabled();
+  });
+
+  it('stops following when usage or Answers was turned off elsewhere, and says so', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValueOnce(job()).mockRejectedValue(new ApiError('Not Found', 404));
+    const user = await setup(stored(), ALL, CHOSEN);
+    await card();
+    // A tab that shows again asks at once.
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByText(/^Question usage or Answers was turned off, or this ontology was deleted\./)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Usage rebuild' })).not.toBeInTheDocument();
+    expect(getUsageRebuild).toHaveBeenCalledTimes(2);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(getUsageRebuild).toHaveBeenCalledTimes(2);
+    // Turned on again, it is found again.
+    vi.mocked(getUsageRebuild).mockResolvedValue(job());
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await card()).toHaveTextContent('Reading the stored answers');
+    expect(screen.queryByText(/was turned off/)).not.toBeInTheDocument();
+  });
+
+  it('says the same when a cancel finds it turned off, and keeps following after any other failure', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValue(job());
+    vi.mocked(cancelUsageRebuild).mockRejectedValueOnce(new ApiError('The server is not answering', 503)).mockRejectedValue(new ApiError('Not Found', 404));
+    const user = await setup(stored(), ALL, CHOSEN);
+    const cancel = async () => {
+      await user.click(within(await card()).getByRole('button', { name: 'Cancel' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel the rebuild' }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    };
+    await cancel();
+    expect(await screen.findByText('The server is not answering')).toBeInTheDocument();
+    await cancel();
+    expect(await screen.findByText(/^Question usage or Answers was turned off/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Usage rebuild' })).not.toBeInTheDocument();
   });
 
   it('follows the one that someone else started', async () => {

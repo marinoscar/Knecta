@@ -1,4 +1,5 @@
 /** QU.3 (#1054): what a usage record reads of the semantic model, and how long it is kept. */
+import { Logger } from '@nestjs/common';
 import type { ModelSource } from '../../../semantic-models/sources/source-rows';
 import { USAGE_FACTS_MAX, USAGE_FACTS_TTL_MS, usageModelFacts, UsageModelFactsReader } from '../usage-model-facts';
 
@@ -31,6 +32,22 @@ describe('usageModelFacts', () => {
     ]);
     expect([...facts.timeFields]).toEqual(['orders.Ordered']);
     expect(facts.databaseTypes.common).toBe('postgresql');
+  });
+
+  it('lists the relationships of a pair of datasets that has several', () => {
+    const rel = (name: string, from: string, to: string) => ({ name, from, to, from_columns: [`${name}_id`], to_columns: ['id'] });
+    const model = doc([orders, { name: 'customers' }, { name: 'stores' }]);
+    Object.assign(model.semantic_model[0], {
+      relationships: [rel('order_customer', 'orders', 'customers'), rel('last_order', 'customers', 'orders'), rel('order_store', 'orders', 'stores')],
+    });
+    expect([...usageModelFacts(model, [])!.pairedRelationships].sort()).toEqual(['last_order', 'order_customer']);
+  });
+
+  it('lists the datasets each metric names', () => {
+    const metric = (name: string, expression: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+    const model = doc([orders, { name: 'customers' }]);
+    Object.assign(model.semantic_model[0], { metrics: [metric('paid', "SUM(CASE WHEN customers.vip THEN orders.total END)"), metric('rows', 'COUNT(*)')] });
+    expect([...usageModelFacts(model, [])!.metricDatasets].map(([name, d]) => [name, [...d].sort()])).toEqual([['paid', ['customers', 'orders']], ['rows', []]]);
   });
 
   it('has no common database type over several kinds, and keys each source', () => {
@@ -103,6 +120,14 @@ describe('UsageModelFactsReader', () => {
     expect(loads()).toBe(before);
     await reader.factsOf('o1');
     expect(loads()).toBe(before + 1);
+  });
+
+  it('has empty label facts when the model cannot be read', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    prisma.ontology.findUnique.mockRejectedValueOnce(new Error('SECRET'));
+    expect(await reader.labelFacts('o1')).toEqual({ pairedRelationships: new Set(), metricDatasets: new Map() });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET');
+    warn.mockRestore();
   });
 
   it('is null for an ontology that is gone', async () => {

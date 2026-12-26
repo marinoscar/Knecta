@@ -55,6 +55,7 @@ const PatternSchema = component(
     filters: z.array(z.object({ field: z.string(), op: z.string() })).describe('Never a value.'),
     time: z.object({ field: z.string(), grain: z.string().nullable() }).nullable(),
     datasets: z.array(z.string()),
+    relationships: z.array(z.string()).describe('The declared relationships the datasets are joined through, by name.'),
     sqlFingerprint: z.string().optional().describe('Partial patterns only: the statements as one hash.'),
   }).describe('What an answer computed, in business terms.'),
 );
@@ -74,7 +75,7 @@ export const QuestionGroupPageSchema = component(
     verified: z.number().describe('Answers that used a verified query.'),
     tokensPerAnswer: z.number().nullable().describe('The mean of the answers that recorded tokens.'),
     medianDurationMs: z.number().nullable(),
-    sqlFingerprints: z.number().describe('Different queries in the group, apart from their literals.'),
+    sqlFingerprints: z.number().describe('Different queries in the group. The values of conditions do not count; the literals of a calculation do, such as the status in the CASE of a sum.'),
     firstAskedAt: dateTime(),
     lastAskedAt: dateTime(),
     example: z.object({
@@ -94,8 +95,9 @@ export const UsageElementPageSchema = component(
       people: z.number().optional(),
       lastUsedAt: dateTime().optional(),
     }).describe('With `used=false`, the name alone.')),
-    modelTotal: z.number().nullable().describe('Elements of the kind in the current model; null when it cannot be read.'),
+    modelTotal: z.number().nullable().describe('Elements of the kind in the current model, without those of `untracked`; null when it cannot be read.'),
     usedInModel: z.number().nullable().describe('How many of them an answer of the period used.'),
+    untracked: z.number().describe('Fields of the current model whose use is not recorded: calculated ones, and a second field on the same column. They are in no list of unused fields. 0 for the other kinds.'),
     truncated: z.boolean().describe('The list of unused fields was cut.'),
   }),
 );
@@ -111,7 +113,7 @@ export const QuerySuggestionPageSchema = component(
     helpful: z.number().describe('Answers rated `up` with no `down`.'),
     notRight: z.number().describe('Answers with any `down`.'),
     sqlAgreement: z.object({
-      dominant: z.number().describe('Answers with the most common query, apart from its literals.'),
+      dominant: z.number().describe('Answers with the most common query. The values of conditions do not count; the literals of a calculation do.'),
       total: z.number().describe('Answers whose query is known.'),
     }),
     lastAskedAt: dateTime(),
