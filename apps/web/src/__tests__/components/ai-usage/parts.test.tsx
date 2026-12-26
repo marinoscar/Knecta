@@ -28,6 +28,8 @@ vi.mock('@mui/x-charts', () => ({
 }));
 
 import { DayTooltip } from '../../../components/ai-usage/TokensPerDayBars';
+import { formatPeriod } from '../../../components/ai-usage/period';
+import { useFixedZone } from '../../utils/zone';
 
 describe('the period', () => {
   const now = new Date('2026-12-25T23:59:00Z');
@@ -170,5 +172,15 @@ describe('BudgetMeter', () => {
     expect(screen.getByText('410.0K')).toBeInTheDocument();
     expect(screen.getByText('No limit')).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+});
+
+describe('usage days, west of UTC', () => {
+  useFixedZone();
+
+  it('are UTC days, never converted', () => {
+    expect(formatPeriod({ from: '2026-12-24', to: '2026-12-25' })).toBe('Dec 24, 2026 to Dec 25, 2026');
+    render(<DayTooltip day={summaryOf().byDay[0]} />);
+    expect(screen.getByText('Dec 24, 2026')).toBeInTheDocument();
   });
 });

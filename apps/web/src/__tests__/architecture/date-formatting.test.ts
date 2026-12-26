@@ -37,16 +37,7 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  * list only shrinks.
  */
 const PENDING: string[] = [
-  'components/admin/AllowlistTable.tsx',
-  'components/admin/LlmProviderTestChecks.tsx',
-  'components/admin/UserList.tsx',
-  'components/ai-usage/AiBudgetNotice.tsx',
-  'components/ai-usage/period.ts',
-  'components/answers/AnswersSettingsTab.tsx',
-  'components/answers/format.ts',
-  'components/answers/insightsView.ts',
   'components/answers/useAnswersAddress.ts',
-  'components/benchmarks/format.ts',
   'components/ontologies/AnswerFeedbackReviewPanel.tsx',
   'components/ontologies/AnswerReviewSummary.tsx',
   'components/ontologies/ValueIndexStatus.tsx',
@@ -67,8 +58,6 @@ const PENDING: string[] = [
   'pages/OntologiesPage.tsx',
   'pages/SemanticModelDetailPage.tsx',
   'pages/SemanticModelsPage.tsx',
-  'pages/admin/AboutPage.tsx',
-  'pages/admin/SystemSettingsFrame.tsx',
   'services/diagnostics.ts',
   'services/semanticModelSuggestions.ts',
   'utils/formatRelativeTime.ts',

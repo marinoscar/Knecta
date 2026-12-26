@@ -20,6 +20,7 @@ vi.mock('../../../hooks/useAllowlist', () => ({
 }));
 
 import { useAllowlist } from '../../../hooks/useAllowlist';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const mockUseAllowlist = vi.mocked(useAllowlist);
 
@@ -605,5 +606,18 @@ describe('AllowlistTable', () => {
         expect(dateCell).toBeDefined();
       });
     });
+  });
+});
+
+describe('AllowlistTable times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when an email was added', () => {
+    vi.mocked(useAllowlist).mockReturnValue({
+      entries: [{ id: 'e', email: 'ana@example.com', notes: null, addedById: null, addedAt: EVENING_BEFORE, claimedById: null, claimedAt: null, addedBy: null, claimedBy: null }],
+      total: 1, isLoading: false, error: null, fetchAllowlist: vi.fn(), addEmail: vi.fn(), removeEmail: vi.fn(),
+    });
+    render(<AllowlistTable />, { wrapperOptions: { user: mockAdminUser } });
+    expect(screen.getByText('Dec 19, 20:00')).toBeInTheDocument();
   });
 });

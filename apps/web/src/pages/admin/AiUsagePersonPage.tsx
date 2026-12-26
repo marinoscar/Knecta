@@ -10,6 +10,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { DailyTokenCapDialog } from '../../components/admin/users/DailyTokenCapDialog';
 import { BudgetMeter, BudgetStateChip } from '../../components/ai-usage/BudgetMeter';
 import { HistoryNotice } from '../../components/ai-usage/HistoryNotice';
+import { resetText } from '../../components/ai-usage/budgetText';
 import { formatPeriod, periodDays, periodError, periodFromParams, periodSearch } from '../../components/ai-usage/period';
 import { StatTile } from '../../components/ai-usage/StatTile';
 import { TokenCount } from '../../components/ai-usage/TokenCount';
@@ -25,10 +26,11 @@ import { usageErrorText, useUsageSummary } from '../../components/ai-usage/useUs
 import { AI_USAGE_PATH } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { ApiError } from '../../services/http';
-import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint, useDisplayTimeZone } from '../../ui';
 import { formatTimeUntil } from '../../utils/timeUntil';
 
 export default function AiUsagePersonPage() {
+  const timeZone = useDisplayTimeZone();
   const { userId = '' } = useParams();
   const { hasPermission } = usePermissions();
   const { isPhone } = useBreakpoint();
@@ -82,7 +84,7 @@ export default function AiUsagePersonPage() {
       <HistoryNotice startsOn={summary?.historyStartsOn ?? null} />
       {budget?.state === 'reached' && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          <strong>{name} reached today&apos;s cap.</strong> New AI requests are refused until 12:00 AM UTC, in {formatTimeUntil(budget.resetsAt)}. A higher cap takes effect at once.
+          <strong>{name} reached today&apos;s cap.</strong> New AI requests are refused until {resetText(budget.resetsAt, timeZone)}, in {formatTimeUntil(budget.resetsAt)}. A higher cap takes effect at once.
         </Alert>
       )}
 

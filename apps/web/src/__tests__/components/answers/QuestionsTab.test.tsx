@@ -7,7 +7,6 @@ import { useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
 import AnswersPage from '../../../pages/admin/AnswersPage';
-import { dayText } from '../../../components/answers/format';
 import { tokensByTier } from '../../../components/answers/QuestionsTab';
 import { usedText } from '../../../components/answers/ElementsUsed';
 import { ELEMENT_WORDS, gapText, patternStatusText, roleText, suggestionReasonText } from '../../../components/answers/usageText';
@@ -33,6 +32,7 @@ vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 import { exportUsage, getUsageSummary, listUsageElements, listUsagePatterns } from '../../../services/answers';
 import { getDataAgentFeatures, getOntologies } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
 const switches = (usage: boolean | undefined, diagnostics = true) =>
@@ -351,8 +351,14 @@ it('gives every code its sentence, and an unknown one its own words', () => {
   expect(suggestionReasonText('asked_often')).toBe('Asked often');
 });
 
-it('names the year of a day only when it is another year', () => {
-  const today = new Date('2026-12-26T12:00:00Z');
-  expect(dayText('2026-12-20T12:00:00Z', today)).not.toContain('2026');
-  expect(dayText('2025-12-20T12:00:00Z', today)).toContain('2025');
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when questions were last asked and elements last used', async () => {
+    vi.mocked(listUsagePatterns).mockResolvedValue(patterns([group({ lastAskedAt: EVENING_BEFORE })]));
+    vi.mocked(listUsageElements).mockResolvedValue(elements([{ ...USED[0], lastUsedAt: '2026-12-18T02:00:00Z' }]));
+    renderPage();
+    expect(await screen.findByText('Dec 19, 20:00')).toBeInTheDocument();
+    expect(await screen.findByText('Dec 17, 20:00')).toBeInTheDocument();
+  });
 });

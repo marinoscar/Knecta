@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { BudgetMeter } from '../../components/ai-usage/BudgetMeter';
 import { HistoryNotice } from '../../components/ai-usage/HistoryNotice';
+import { resetText } from '../../components/ai-usage/budgetText';
 import { DEFAULT_PERIOD_DAYS, formatPeriod, lastDays } from '../../components/ai-usage/period';
 import { StatTile } from '../../components/ai-usage/StatTile';
 import { TokenCount } from '../../components/ai-usage/TokenCount';
@@ -21,19 +22,20 @@ import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
 import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
 import type { TokenBudget } from '../../types/aiUsage';
-import { CardSkeleton, EmptyState, ErrorBanner, useBreakpoint } from '../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, useBreakpoint, useDisplayTimeZone } from '../../ui';
 import { formatTimeUntil } from '../../utils/timeUntil';
 
 const PERIODS = [7, 30, 90];
 
-function BudgetAlert({ budget: { state, used, limit } }: { budget: TokenBudget }) {
+function BudgetAlert({ budget: { state, used, limit, resetsAt } }: { budget: TokenBudget }) {
+  const timeZone = useDisplayTimeZone();
   if (state === 'warning' && limit) {
     return <Alert severity="warning">You used {Math.floor((used / limit) * 100)}% of today&apos;s AI budget.</Alert>;
   }
   if (state === 'reached') {
     return (
       <Alert severity="error">
-        <strong>You reached today&apos;s AI budget.</strong> You can ask again at 12:00 AM UTC, or when an administrator raises your cap.
+        <strong>You reached today&apos;s AI budget.</strong> You can ask again at {resetText(resetsAt, timeZone)}, or when an administrator raises your cap.
       </Alert>
     );
   }
@@ -47,6 +49,7 @@ export default function AiUsageSettingsPage() {
   const days = PERIODS.includes(asked) ? asked : DEFAULT_PERIOD_DAYS;
 
   // Each minute, for the time left; a new UTC day also asks for its figures.
+  const timeZone = useDisplayTimeZone();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60_000);
@@ -82,7 +85,7 @@ export default function AiUsageSettingsPage() {
             </Box>
             {budget.limit !== null && (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                <TokenCount value={budget.remaining ?? 0} /> left. The count starts again at 12:00 AM UTC, in {formatTimeUntil(budget.resetsAt, now)}.
+                <TokenCount value={budget.remaining ?? 0} /> left. The count starts again at {resetText(budget.resetsAt, timeZone)}, in {formatTimeUntil(budget.resetsAt, now)}.
               </Typography>
             )}
           </UsagePanel>

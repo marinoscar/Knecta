@@ -30,6 +30,7 @@ vi.mock('../../../components/answers/RatingsPerWeekChart', () => ({
 import { exportOntologyAnswers, getAnswerInsights } from '../../../services/answers';
 import { getOntologies } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
+import { useFixedZone } from '../../utils/zone';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
 
@@ -406,5 +407,13 @@ describe('the Insights tab', () => {
     for (const file of ['InsightsTab.tsx', 'RatingsPerWeekChart.tsx', 'insightsView.ts']) {
       expect(readFileSync(resolve(process.cwd(), 'src/components/answers', file), 'utf8').replace(/#\d+\)/g, '')).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     }
+  });
+});
+
+describe('insights weeks, west of UTC', () => {
+  useFixedZone();
+
+  it('labels a week by its Monday, not converted', () => {
+    expect(weekText('2026-12-21')).toBe('Dec 21');
   });
 });
