@@ -813,7 +813,7 @@ Deliberately not done:
 
 ### How a follow-up is carried
 
-**History.** `executeAgent` (`agent/agent.service.ts`, "Step 2") reads the last 10 messages of the chat with status `complete` or `clarification_needed`, newest first, then reverses them. The current question is one of the 10. A failed or cancelled answer is not history.
+**History.** `executeAgent` (`agent/agent.service.ts`, "Step 2") reads the last `dataAgent.conversation.historyMessages` messages (a system setting, default 10, 10 to 50) of the chat with status `complete` or `clarification_needed`, newest first, then reverses them. The current question is one of them. A failed or cancelled answer is not history.
 
 **`TurnSummary`** is built after every answer (`buildTurnSummary`) and stored in `metadata.turnSummary`. It holds names and SQL, never result rows: `version` (1), `question`, `route`, `followUpOf`, `datasets`, `relationshipsUsed`, `metrics` and `metricDefinitions`, `filters`, `timeWindow`, `grain`, `sql[]` (each capped at 4000 characters, with a truncation marker), `resultShape`, `assumptions`, and optional `verifiedQueryId` and `derived`. For messages stored before it existed, `turnSummaryFromMetadata` rebuilds one from the old metadata (the `query_database` tool calls).
 
@@ -822,6 +822,8 @@ Deliberately not done:
 - up to 3 data turns are described with their summaries, each message text cut to 500 characters;
 - when over budget it drops, in order: older turns' SQL, the oldest messages, older turn summaries, and finally cuts the latest turn's SQL;
 - a clarification question and its reply are not cut to 500 characters (they can still be dropped with the oldest messages).
+
+When messages or turn summaries are dropped to fit the budget, or the chat has more history messages than were read, a message that ends `complete` (Standard and Deep research) has the caveat "Earlier parts of this conversation were not used for this answer." in `metadata.caveats` and counts in `metadata.conversation` (`conversationUse`); dropping only the SQL of an older turn is not reported.
 
 The Router, or the Planner, decides whether the question builds on the previous answer (`followUpOf: 'previous'`). Its prompt has a follow-up section about the previous turn; when `followUpOf` is `previous` and the SQL is available, the SQL Builder prompt gets the previous SQL too (`buildSqlBuilderFollowUpSection`). The datasets of the last answer (`turnSummary.datasets`, else `dataLineage.datasets`) join the grounding candidates, so a follow-up keeps its tables even when the new wording does not retrieve them.
 
@@ -832,7 +834,7 @@ The Router, or the Planner, decides whether the question builds on the previous 
 | A small, curated context each turn | Built | `buildConversationContext` (`agent/conversation/conversation-context.ts`): no model call, 3 data turns, 500 characters per message, `dataAgent.conversation.contextBudgetTokens` |
 | One full statement of the request | Partly built | Only for a reply to a clarification: `resolveQuestion` (`agent/conversation/resolve-question.ts`). Any other follow-up is grounded on the question as typed |
 | State outside the model window | Built | Each answer stores a `TurnSummary` (`agent/conversation/turn-summary.ts`) that later turns read again. Its filters and time window are display text |
-| Compact, do not truncate | Not built | Over budget, content is dropped: older turns' SQL, then the oldest messages, then older turn summaries, then the latest SQL is cut. The person is not told |
+| Compact, do not truncate | Not built | Over budget, content is dropped: older turns' SQL, then the oldest messages, then older turn summaries, then the latest SQL is cut. Nothing is compacted, but the answer says when earlier parts were not used (dropped SQL alone is not reported) |
 | Earlier results by reference | Not built | A turn summary holds the result's columns and row count, never a row, and no reference to the result |
 | The server keeps the thread and grounds every turn | Built | Messages are stored and read by `executeAgent`; `GroundingService.buildContextPack` runs on each question |
 | Ask when ambiguous | Built | The Planner's clarification and the guards of [section 10](#10-clarification-and-preferences) |
@@ -843,15 +845,15 @@ Deep research reads the same conversation context. Its scope stage gets it with 
 
 ### Known limits and plan
 
-**Nothing in the "Plan" column is built.** Of epic [#1101](https://github.com/marinoscar/Knecta/issues/1101), [#1104](https://github.com/marinoscar/Knecta/issues/1104) (the follow-up chains above) is built and [#1107](https://github.com/marinoscar/Knecta/issues/1107) is being built now. The others are on hold until a review of the [#1104](https://github.com/marinoscar/Knecta/issues/1104) chain results and of the Answers data on long chats; after that review each is built or closed as not planned. The epic changes no screen. Behaviour changes ship behind a switch or setting whose default keeps today's behaviour.
+**In the "Plan" column, only rows 4 and 5 are built** ([#1107](https://github.com/marinoscar/Knecta/issues/1107)). Of epic [#1101](https://github.com/marinoscar/Knecta/issues/1101), [#1104](https://github.com/marinoscar/Knecta/issues/1104) (the follow-up chains above) is built too. The others are on hold until a review of the [#1104](https://github.com/marinoscar/Knecta/issues/1104) chain results and of the Answers data on long chats; after that review each is built or closed as not planned. The epic changes no screen. A change to what the agent reads or writes ships behind a switch or setting whose default keeps today's behaviour; the caveat of [#1107](https://github.com/marinoscar/Knecta/issues/1107) changes no prompt and has no switch.
 
 | Limit: what a person does, and what happens | Cause | Plan |
 |---|---|---|
 | 1. Sets a filter ("only the West region"), asks something unrelated, then returns: the filter is not carried forward | A filter lives in each turn's summary and carries only while each follow-up carries it | Accepted, not planned: the person restates the filter, as in the other data agents read. [#1108](https://github.com/marinoscar/Knecta/issues/1108), on hold, would let them return to the earlier turn instead |
 | 2. Says "go back to the monthly breakdown" some questions later: the agent has to rebuild it from the words | `followUpOf` accepts only `'previous'` (`nodes/planner.node.ts`, `nodes/router.node.ts`) | On hold: [#1108](https://github.com/marinoscar/Knecta/issues/1108) |
 | 3. Asks "why is the third one so low?": it works only if the name is in the message text that is kept (500 characters) | A turn summary holds no result row | On hold: [#1109](https://github.com/marinoscar/Knecta/issues/1109): a design and an owner decision, nothing built |
-| 4. Answers two clarifications, then asks a follow-up: the first messages are close to leaving the history | The history is cut to 10 messages before the token budget is applied; one clarified question takes four | [#1107](https://github.com/marinoscar/Knecta/issues/1107): the number of messages read becomes a setting (default 10) |
-| 5. Keeps a session going past five or six questions: early framing disappears with no sign | Dropped content leaves nothing behind and the answer has no caveat | [#1107](https://github.com/marinoscar/Knecta/issues/1107): the answer says so. Keeping older turns in short form is deferred, with no issue |
+| 4. Answers two clarifications, then asks a follow-up: the first messages are close to leaving the history | The history is cut to 10 messages before the token budget is applied; one clarified question takes four | Built in [#1107](https://github.com/marinoscar/Knecta/issues/1107): the number of messages read is `dataAgent.conversation.historyMessages` (default still 10; raise it to read more) |
+| 5. Keeps a session going past five or six questions: early framing disappears with no sign | Dropped content leaves nothing behind and the answer has no caveat | Built in [#1107](https://github.com/marinoscar/Knecta/issues/1107): the answer says so. Keeping older turns in short form stays deferred, with no issue |
 | 6. Asks a Deep research follow-up to a Standard answer: the investigation gets the text, not the structured previous turn | Sub-runs get `previousTurn: null` (not traced end to end) | On hold: [#1105](https://github.com/marinoscar/Knecta/issues/1105) |
 | 7. Asks a follow-up such as "now by region": it is grounded on the words typed, not on the whole question | Grounding searches on the message as typed; only the previous datasets keep a follow-up on its tables | On hold: [#1105](https://github.com/marinoscar/Knecta/issues/1105): one consolidated question, built in code, stated in the answer |
 
@@ -1072,6 +1074,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `resolvedQuestion` | `isReply`, `rounds`: whether the message replied to a clarification, and the rounds of its chain; never the text (section 10, #850) | new |
+| `conversation` | `read`, `dataTurns`, `droppedMessages`, `droppedTurns`, `olderMessages`: counts only, on a `complete` message only when part of the conversation was not used, with its caveat in `caveats` (section 9, #1107) | new |
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned`, `setup_failed`, `budget_exceeded`, `no_user_message` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the time limit (DA5.1; no `limitSeconds` when the model stopped making progress) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
