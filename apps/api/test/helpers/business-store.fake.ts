@@ -101,13 +101,14 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
       }
       return concepts.deleteMany({ where });
     },
-    /** SMQ.20: `groupBy({ by, where, _count })`, the only shape getDomains uses. */
+    /** `groupBy({ by, where, _count, _min: { position } })`, the shapes getDomains (SMQ.20) and getConceptOverview (#732) use. */
     groupBy: async ({ by, where }: any) => {
       const groups = new Map<string, any>();
       for (const c of store.concepts.filter((x) => matches(x, where))) {
         const key = JSON.stringify(by.map((k: string) => c[k] ?? null));
-        const g = groups.get(key) ?? { ...Object.fromEntries(by.map((k: string) => [k, c[k] ?? null])), _count: { _all: 0 } };
+        const g = groups.get(key) ?? { ...Object.fromEntries(by.map((k: string) => [k, c[k] ?? null])), _count: { _all: 0 }, _min: { position: c.position } };
         g._count._all += 1;
+        g._min.position = Math.min(g._min.position, c.position);
         groups.set(key, g);
       }
       return [...groups.values()];

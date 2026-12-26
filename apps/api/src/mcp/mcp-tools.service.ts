@@ -36,7 +36,6 @@ import {
 import {
   conceptListItem,
   conceptOutput,
-  conceptOverview,
   decodeCursor,
   encodeCursor,
   getConceptOutput,
@@ -663,9 +662,10 @@ export class McpToolsService {
     const relationships = await this.neoOntologyService.getAllRelationships(
       ontology.id,
     );
-    const { conceptCount, domains } = conceptOverview(
-      await this.businessRead.loadLayer(ontology.id),
-    );
+    // Counted in the database: the business layer is never read whole here (#732)
+    const overview = await this.businessRead.getConceptOverview(ontology.id);
+    const { conceptCount } = overview;
+    const domains = [...overview.domains].sort((a, b) => a.localeCompare(b));
 
     let structured: Record<string, unknown> = {
       id: ontology.id,

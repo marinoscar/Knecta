@@ -1,8 +1,10 @@
 import { randomUUID } from 'crypto';
-import type { BusinessLayer } from '../../src/ontologies/business/business-ontology-read.service';
+import { PrismaClient } from '@prisma/client';
+import { mockDeep } from 'jest-mock-extended';
+import { BusinessOntologyReadService, type BusinessLayer } from '../../src/ontologies/business/business-ontology-read.service';
 import { conceptMappingToRow, conceptToRow } from '../../src/ontologies/business/business-rows';
 import type { ConceptDocument, ConceptMapping } from '../../src/ontologies/business/business.types';
-import type { BusinessStore } from './business-store.fake';
+import { installBusinessStore, type BusinessStore } from './business-store.fake';
 
 type Row = Record<string, any>;
 
@@ -105,4 +107,18 @@ export function fillStore(store: BusinessStore, layer: Pick<BusinessLayer, 'onto
   store.concepts.push(...rows.concepts);
   store.relationships.push(...rows.relationships);
   store.mappings.push(...rows.mappings);
+}
+
+/** The real read service over the rows of a layer built in a spec (#732). */
+export function readerOverLayer(layer: Pick<BusinessLayer, 'ontology' | 'document' | 'concepts'>): BusinessOntologyReadService {
+  const prisma = mockDeep<PrismaClient>() as any;
+  const store = installBusinessStore(prisma);
+  fillStore(store, {
+    ontology: layer.ontology,
+    document: { ...layer.document, concepts: layer.concepts.map((c) => c.document) },
+    mappings: layer.concepts.flatMap((c) => (c.mapping ? [c.mapping] : [])),
+  });
+  const origins = new Map(layer.concepts.map((c) => [c.name, c.origin]));
+  for (const c of store.concepts) c.origin = origins.get(c.name) ?? c.origin;
+  return new BusinessOntologyReadService(prisma);
 }

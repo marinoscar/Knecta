@@ -464,7 +464,7 @@ Output: `{ ontologies: [{ id, name, description, status, datasetCount, relations
 ### `get_ontology`
 
 Input: `{ ontologyId: uuid }`.
-Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], conceptCount, domains: string[], truncated? }`. The ontology must be ready and available in the Data Agent. `conceptCount` and `domains` (the distinct `knecta:domain` values, sorted) come from the business layer through `BusinessOntologyReadService` (BO.14); both are `0` and `[]` before the layer has concepts.
+Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], conceptCount, domains: string[], truncated? }`. The ontology must be ready and available in the Data Agent. `conceptCount` and `domains` (the distinct `knecta:domain` values, sorted) describe the business layer (BO.14) and are counted in the database (`BusinessOntologyReadService.getConceptOverview`), without reading the concepts; both are `0` and `[]` before the layer has concepts.
 
 ### Ontologies switched off for the Data Agent
 

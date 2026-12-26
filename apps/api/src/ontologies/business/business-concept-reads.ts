@@ -12,6 +12,8 @@ import { conceptReferences } from './business-edit';
 import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
 import type { BusinessDbClient, StoredConcept } from './business-ontology-read.service';
 import { rowToConcept, rowToConceptMapping } from './business-rows';
+import { deriveStatus, type MappingStatus } from './mapping-status';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import type {
   Annotations,
   ConceptDocument,
@@ -25,6 +27,9 @@ import type {
 
 /** Names or ids in one `IN` list (PostgreSQL takes at most 32,767 parameters). */
 const IN_LIST_SIZE = 5000;
+
+/** Concepts read whole at once when many use one value type. */
+const USER_PAGE_SIZE = 200;
 
 /** Layer order: as `loadLayer`. */
 export const LAYER_ORDER: Prisma.OntologyConceptOrderByWithRelationInput[] = [{ position: 'asc' }, { name: 'asc' }];
@@ -143,6 +148,53 @@ export async function readValueTypeOwners(db: BusinessDbClient, ontologyId: stri
     ORDER BY c.position, c.name, r.position, r.name`;
   for (const r of rows) if (!owners.has(r.valueType)) owners.set(r.valueType, r.owner);
   return owners;
+}
+
+/** An entity concept that uses a value type. */
+export interface ValueTypeUser {
+  name: string;
+  /** Status of each of its relationships in which the value type plays a role; null for a calculated one. */
+  statuses: Array<MappingStatus | null>;
+}
+
+/**
+ * Every entity concept with a relationship in which each value type plays a
+ * role, in layer order (#732). A value type no entity uses is not in the map.
+ * A shared type can have thousands of users: they are read in pages, and only
+ * names and statuses are kept.
+ */
+export async function readValueTypeUsers(
+  db: BusinessDbClient,
+  ontologyId: string,
+  names: readonly string[],
+  semanticModel: SemanticModelIndex | null,
+): Promise<Map<string, ValueTypeUser[]>> {
+  const users = new Map<string, ValueTypeUser[]>();
+  if (names.length === 0) return users;
+  const roles = names.map((concept) => JSON.stringify([{ concept }]));
+  const rows = await db.$queryRaw<Array<{ owner: string }>>`
+    SELECT c.name AS owner
+    FROM ontology_concept_relationships r
+    JOIN ontology_concepts c ON c.id = r.concept_id
+    WHERE r.ontology_id = ${ontologyId}::uuid AND c.type = 'entity' AND r.roles @> ANY(${roles}::text[]::jsonb[])
+    ORDER BY c.position, c.name`;
+  for (const [i, page] of chunks([...new Set(rows.map((r) => r.owner))], USER_PAGE_SIZE).entries()) {
+    if (i > 0) await yieldToEventLoop();
+    for (const user of await readConceptsByName(db, ontologyId, page)) {
+      if (user.document.type === 'ValueType') continue;
+      // The kind of a relationship (link or attribute) has no part in its status, so no role types are read
+      const status = new Map(deriveStatus(user.document, user.mapping, semanticModel).relationships.map((r) => [r.name, r.status]));
+      for (const name of names) {
+        const uses = (user.document.relationships ?? []).filter((r) => (r.roles ?? []).some((role) => role?.concept === name));
+        if (uses.length === 0) continue;
+        const entry = { name: user.name, statuses: uses.map((r) => status.get(r.name) ?? null) };
+        const list = users.get(name);
+        if (list) list.push(entry);
+        else users.set(name, [entry]);
+      }
+    }
+  }
+  return users;
 }
 
 /**

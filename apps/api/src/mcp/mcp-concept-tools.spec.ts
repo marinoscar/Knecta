@@ -33,7 +33,7 @@ const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
 describe('MCP concept tools (BO.14)', () => {
   let prisma: any;
   let metrics: { toolCalled: jest.Mock };
-  let businessRead: { loadLayer: jest.Mock; listConcepts: jest.Mock; getConcept: jest.Mock };
+  let businessRead: { loadLayer: jest.Mock; getConceptOverview: jest.Mock; listConcepts: jest.Mock; getConcept: jest.Mock };
   let service: McpToolsService;
   let layer = makeBusinessLayer(ONTOLOGY_ID);
 
@@ -57,7 +57,8 @@ describe('MCP concept tools (BO.14)', () => {
     fillStore(installBusinessStore(stored), layer);
     const reader = new BusinessOntologyReadService(stored);
     businessRead = {
-      loadLayer: jest.fn(async () => layer),
+      loadLayer: jest.fn(),
+      getConceptOverview: jest.fn((id: string) => reader.getConceptOverview(id)),
       listConcepts: jest.fn((id: string, q: any) => reader.listConcepts(id, q)),
       getConcept: jest.fn(async (_id: string, name: string) => describeConcept(layer, findConcept(layer, name))),
     };

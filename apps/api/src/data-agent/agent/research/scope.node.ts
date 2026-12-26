@@ -4,16 +4,10 @@ import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { z } from 'zod';
-// Read services only (types), and the pure status helpers of the read surface. Never the write service.
-import {
-  describeConcept,
-  type BusinessLayer,
-  type BusinessOntologyReadService,
-  type StoredConcept,
-} from '../../../ontologies/business/business-ontology-read.service';
+// Read services only (types). Never the write service.
+import type { BusinessOntologyReadService } from '../../../ontologies/business/business-ontology-read.service';
 import type { BusinessSlicesService } from '../../../ontologies/business/business-slices.service';
 import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
-import { deriveStatus, type MappingStatus } from '../../../ontologies/business/mapping-status';
 import type { EmitFn } from '../graph';
 import type { CannotAnswerArtifact, CannotAnswerConcept } from '../types';
 import type { ToolCallingModel } from '../../../llm/llm.service';
@@ -25,6 +19,7 @@ import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/co
 import { noDataYetSentence } from '../utils/result-caveats';
 import { sameOptionsAsShown, type ClarificationChoiceHow } from '../utils/clarification-preferences';
 import { ResearchBudgetStopError } from './budget';
+import { ConceptFactsUnavailableError, createConceptFactsReader, type ConceptFacts, type ConceptFactsReader } from './concept-facts';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { placeholderToNull } from '../utils/placeholder-text';
 import { utcDay } from '../prompts/output-rules.prompt';
@@ -54,7 +49,6 @@ import {
   type ScopeStartingConcept,
 } from './prompts/scope.prompt';
 import type {
-  ConceptStatus,
   ConceptToolsUnavailable,
   ResearchAlternative,
   ResearchBrief,
@@ -78,7 +72,7 @@ import type {
  * 3. Code checks it, with no model: drops concepts and sub-questions naming a
  *    concept neither the starting search nor a tool returned (`dropped`),
  *    sets status, definition and source from the read service
- *    (`deriveStatus`), refuses with `no_data_yet` / `no_matching_data` when no
+ *    (`concept-facts.ts`), refuses with `no_data_yet` / `no_matching_data` when no
  *    measure or entity concept has data, synthesizes a sub-question when there
  *    is none, caps sub-questions at `maxSubQuestions`. It drops the
  *    model's time scope only when code and the model's checked quote of the
@@ -107,9 +101,6 @@ const STARTING_VALUE_HITS = 6;
 
 /** Matched attributes listed under one starting concept. */
 const MAX_MATCHED_ATTRIBUTES = 3;
-
-/** Longest concept definition in the brief (characters). */
-export const BRIEF_DEFINITION_MAX_CHARS = 1200;
 
 /** Structured attempts of the brief call (first call + one retry). */
 const MAX_BRIEF_ATTEMPTS = 2;
@@ -186,7 +177,7 @@ export interface ResearchScopeDeps {
   tracer: DataAgentTracer;
   /** The run's ontology (the chat's). */
   ontologyId: string;
-  readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
+  readService: Pick<BusinessOntologyReadService, 'getConcept' | 'getConceptOverview' | 'getSemanticModelIndex' | 'getConceptStatuses'>;
   slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
   search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
   /** From `dataAgent.research`, read once at the start of the run. */
@@ -270,92 +261,11 @@ export interface ResearchScopeResult {
   durationMs: number;
 }
 
-/** One concept of the layer as the brief needs it, from the read service. */
-interface ConceptFacts {
-  name: string;
-  displayName: string;
-  type: 'entity' | 'value';
-  /** Value types: the entities whose attribute it is, best mapped first, then layer order. */
-  owners: string[];
-  domain: string | null;
-  status: ConceptStatus;
-  definition: string | null;
-  source: 'business_model' | 'semantic_model';
-}
-
-const STATUS_RANK: Record<ConceptStatus, number> = { none: 0, partial: 1, full: 2 };
-
-function toConceptStatus(status: MappingStatus | null): ConceptStatus | null {
-  switch (status) {
-    case 'mapped':
-      return 'full';
-    case 'partial':
-    case 'conflicting':
-      return 'partial';
-    case 'none':
-      return 'none';
-    default:
-      return null;
-  }
-}
-
-/**
- * Facts of the layer's concepts, computed once per name with `describeConcept`
- * (status from `deriveStatus`). A value type has no status of its own: it
- * takes the best status of the attribute relationships that use it (none
- * when no mapped attribute uses it). A calculated concept counts as `partial`.
- */
-export function createConceptFacts(layer: BusinessLayer): (name: string) => ConceptFacts | null {
-  const byName = new Map<string, StoredConcept>(layer.concepts.map((c) => [c.name, c]));
-  const cache = new Map<string, ConceptFacts | null>();
-  const docs = layer.document.concepts;
-  const semanticModel = layer.ontology.semanticModel ?? null;
-
-  const valueTypeOwners = (name: string): Array<{ name: string; status: ConceptStatus }> => {
-    const owners: Array<{ name: string; status: ConceptStatus }> = [];
-    for (const owner of layer.concepts) {
-      const rels = (owner.document.relationships ?? []).filter((r) => (r.roles ?? []).some((role) => role.concept === name));
-      if (rels.length === 0 || owner.document.type === 'ValueType') continue;
-      let best: ConceptStatus = 'none';
-      const derived = deriveStatus(owner.document, owner.mapping, semanticModel, docs);
-      for (const rel of rels) {
-        const s = toConceptStatus(derived.relationships.find((r) => r.name === rel.name)?.status ?? null);
-        if (s && STATUS_RANK[s] > STATUS_RANK[best]) best = s;
-      }
-      owners.push({ name: owner.name, status: best });
-    }
-    return owners.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
-  };
-
-  return (name: string) => {
-    if (cache.has(name)) return cache.get(name) ?? null;
-    const stored = byName.get(name);
-    let facts: ConceptFacts | null = null;
-    if (stored) {
-      const detail = describeConcept(layer, stored);
-      const isValue = stored.document.type === 'ValueType';
-      const owners = isValue ? valueTypeOwners(name) : [];
-      const status = toConceptStatus(detail.status) ?? (isValue ? (owners[0]?.status ?? 'none') : 'partial');
-      facts = {
-        name: detail.name,
-        displayName: detail.displayName ?? detail.name,
-        type: isValue ? 'value' : 'entity',
-        owners: owners.map((o) => o.name),
-        domain: detail.domain,
-        status,
-        definition: cut(detail.document.description ?? null, BRIEF_DEFINITION_MAX_CHARS),
-        source: stored.origin === 'seeded' ? 'semantic_model' : 'business_model',
-      };
-    }
-    cache.set(name, facts);
-    return facts;
-  };
-}
-
 export interface FinalizeBriefContext {
   question: string;
   /** Names the starting search or a tool returned. */
   returned: ReadonlySet<string>;
+  /** Facts of a returned concept, or of the owner of a returned value type; null when it does not exist. */
   facts: (name: string) => ConceptFacts | null;
   maxSubQuestions: number;
   toolCalls: number;
@@ -454,6 +364,19 @@ export interface FinalizedBrief {
 }
 
 const uniq = <T>(values: T[]): T[] => [...new Set(values)];
+
+/** The entity a value type stands for: the best one the run already names, else the best mapped. */
+const ownerOf = (value: ConceptFacts, named: (name: string) => boolean): string | undefined => value.owners.find(named) ?? value.owners[0];
+
+/** Read what `finalizeBrief` looks up: the returned concepts the brief names, and the owners of its value types. */
+async function loadBriefFacts(facts: ConceptFactsReader, raw: ResearchBriefOutput, returned: ReadonlySet<string>): Promise<void> {
+  const named = [...(raw.concepts ?? []).map((c) => c.name), ...(raw.noData ?? []), ...(raw.subQuestions ?? []).flatMap((sq) => sq.concepts ?? [])]
+    .map((n) => (n ?? '').trim())
+    .filter((n) => returned.has(n));
+  await facts.load(named);
+  const owners = named.map((n) => facts.get(n)).map((f) => (f ? ownerOf(f, (o) => returned.has(o)) : undefined));
+  await facts.load(owners.filter((o): o is string => o !== undefined));
+}
 
 /** The checks of the brief, in code, no model call (section 2, stage 1). Pure. */
 export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContext): FinalizedBrief {
@@ -586,8 +509,7 @@ export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContex
   // Only value types: add the entities they belong to, so Locate has a mapping to follow (#851)
   if (concepts.every((c) => ctx.facts(c.name)!.type === 'value')) {
     for (const c of concepts.filter((k) => k.status !== 'none')) {
-      const { owners } = ctx.facts(c.name)!;
-      const owner = owners.find((o) => ctx.returned.has(o)) ?? owners[0];
+      const owner = ownerOf(ctx.facts(c.name)!, (o) => ctx.returned.has(o));
       if (owner && ctx.facts(owner)!.status !== 'none') addConcept(owner, 'entity');
     }
   }
@@ -721,22 +643,27 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       return full;
     };
 
-    // The business layer, read once: statuses, definitions and the existence check.
-    let layer: BusinessLayer;
-    try {
-      layer = await readService.loadLayer(ontologyId, { withSemanticModel: true });
-    } catch (error) {
-      logger.warn(`Research scope could not read the business layer of ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
+    const layerUnavailable = (error: unknown): ResearchScopeResult => {
+      const cause = error instanceof ConceptFactsUnavailableError ? error.reason : error;
+      logger.warn(`Research scope could not read the business layer of ontology ${ontologyId} (${cause instanceof Error ? cause.constructor.name : 'error'})`);
       return finish({ outcome: 'failed', brief: null, error: 'business_layer_unavailable' });
+    };
+
+    // Whether there is any concept; statuses and definitions are read for the concepts the run touches (#732).
+    let conceptCount: number;
+    try {
+      ({ conceptCount } = await readService.getConceptOverview(ontologyId));
+    } catch (error) {
+      return layerUnavailable(error);
     }
-    if (layer.concepts.length === 0) {
+    if (conceptCount === 0) {
       return finish({
         outcome: 'cannot_answer',
         brief: null,
         cannotAnswer: { reason: NO_MATCHING_DATA, detail: 'The business model of this ontology has no concepts yet.', missingConcepts: [] },
       });
     }
-    const facts = createConceptFacts(layer);
+    const facts = createConceptFactsReader(readService, ontologyId);
     const returned = new Set<string>();
 
     // Business model summary: domains with counts, no concept list.
@@ -758,10 +685,12 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           search.search(ontologyId, { q, types: ['concept'], conceptKind: 'entity', limit: STARTING_ENTITY_HITS }, embedding),
           search.search(ontologyId, { q, types: ['concept'], conceptKind: 'value', limit: STARTING_VALUE_HITS }, embedding),
         ]);
+        await facts.load([...entityHits.results, ...valueHits.results].map((hit) => hit.key));
+        await facts.load(valueHits.results.flatMap((hit) => facts.get(hit.key)?.owners.slice(0, 1) ?? []));
         const startWith = (name: string): ScopeStartingConcept | null => {
           const listed = startingConcepts.find((s) => s.name === name);
           if (listed) return listed;
-          const f = facts(name);
+          const f = facts.get(name);
           if (f?.type !== 'entity' || startingConcepts.length >= MAX_STARTING_CONCEPTS) return null;
           returned.add(f.name);
           const added: ScopeStartingConcept = {
@@ -777,15 +706,16 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         };
         for (const hit of entityHits.results) startWith(hit.key);
         for (const hit of valueHits.results) {
-          const value = facts(hit.key);
+          const value = facts.get(hit.key);
           // A value type no entity uses has no data and no place in the list.
-          const owner = value?.owners.find((o) => startingConcepts.some((s) => s.name === o)) ?? value?.owners[0];
+          const owner = value ? ownerOf(value, (o) => startingConcepts.some((s) => s.name === o)) : undefined;
           const entity = owner ? startWith(owner) : null;
           if (!value || !entity || entity.attributes.length >= MAX_MATCHED_ATTRIBUTES) continue;
           returned.add(value.name);
           entity.attributes.push({ name: value.name, status: value.status });
         }
       } catch (error) {
+        if (error instanceof ConceptFactsUnavailableError) return layerUnavailable(error);
         caveats.push('The business search for starting concepts failed; scope relied on the concept tools.');
         logger.warn(`Research scope starting search failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
       }
@@ -1004,11 +934,16 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         logger.warn(`Research scope could not read the stored date ranges of ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
       }
     }
+    try {
+      await loadBriefFacts(facts, raw, returned);
+    } catch (error) {
+      return layerUnavailable(error);
+    }
     const finalized = finalizeBrief(raw, {
       period,
       question: input.question,
       returned,
-      facts,
+      facts: facts.get,
       maxSubQuestions: limits.maxSubQuestions,
       toolCalls: budget.used,
       clarificationRound: input.clarificationRound ?? 0,

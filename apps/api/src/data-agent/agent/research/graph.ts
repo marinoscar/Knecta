@@ -12,6 +12,7 @@ import type { BusinessOntologyReadService } from '../../../ontologies/business/b
 import type { BusinessSlicesService } from '../../../ontologies/business/business-slices.service';
 import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
 import { ResearchBudget, emitResearchActivity } from './budget';
+import { createConceptFactsReader } from './concept-facts';
 import { corroborateFindings, type ResearchCorroborateResult } from './corroborate';
 import {
   createResearchInvestigateNode,
@@ -21,9 +22,9 @@ import {
 import { briefContextConcepts, locateSubQuestion, type LocateDeps, type LocateResult, type LocateSubQuestionInput } from './locate';
 import { RESEARCH_REPORT_LIMIT_MS, createResearchReportNode, type ResearchReportInput, type ResearchReportResult } from './report.node';
 import {
-  createConceptFacts,
   createResearchScopeNode,
   type ResearchClarificationQuestion,
+  type ResearchScopeDeps,
   type ResearchScopeInput,
   type ResearchScopeResult,
 } from './scope.node';
@@ -69,7 +70,7 @@ const logger = new Logger('ResearchGraph');
 
 /** The business read services the scope stage (and `fetchConcept`) read through. Never the write service. */
 export interface ResearchBusinessServices {
-  readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
+  readService: ResearchScopeDeps['readService'];
   slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
   search: Pick<BusinessSearchService, 'search' | 'embedQuery'>;
 }
@@ -393,12 +394,12 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
 
     // A concept a reflection adds: one read through the business read service, counted against maxConceptToolCalls
     let conceptCalls = brief.toolCalls ?? scope.toolCalls.length;
-    let facts: Promise<ReturnType<typeof createConceptFacts>> | null = null;
+    const facts = createConceptFactsReader(deps.business.readService, ontologyId);
     const fetchConcept = async (name: string): Promise<ResearchBriefConcept | null> => {
       if (conceptCalls >= limits.maxConceptToolCalls) return null;
       conceptCalls += 1;
-      facts ??= deps.business.readService.loadLayer(ontologyId, { withSemanticModel: true }).then(createConceptFacts);
-      const f = (await facts)(name);
+      await facts.load([name]);
+      const f = facts.get(name);
       if (!f) return null;
       return {
         name: f.name,

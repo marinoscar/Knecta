@@ -13,6 +13,7 @@ import {
 import { deriveStatus } from '../../../ontologies/business/mapping-status';
 import { OVERVIEW_NO_STATUS, OVERVIEW_STATUS_CODES } from '../../../ontologies/business/business-slices';
 import type { ConceptDocument, ConceptMapping } from '../../../ontologies/business/business.types';
+import { readerOverLayer } from '../../../../test/helpers/business-concept-reads.fake';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import {
   CLARIFICATION_QUESTION,
@@ -130,8 +131,11 @@ const domainOf = (doc: ConceptDocument) => (doc.annotations?.['knecta:domain'] a
 function makeServices(startingNames: string[], layer: BusinessLayer = FIXTURE) {
   const entities = layer.concepts.filter((c) => c.document.type === 'EntityType');
   const domains = [...new Set(entities.map((c) => domainOf(c.document)))];
+  const reader = readerOverLayer(layer);
   const readService = {
-    loadLayer: jest.fn(async () => layer),
+    getConceptOverview: jest.fn((id: string) => reader.getConceptOverview(id)),
+    getSemanticModelIndex: jest.fn((id: string) => reader.getSemanticModelIndex(id)),
+    getConceptStatuses: jest.fn((...args: Parameters<typeof reader.getConceptStatuses>) => reader.getConceptStatuses(...args)),
     getConcept: jest.fn(async (_ontologyId: string, name: string) => describeConcept(layer, findConcept(layer, name))),
   };
   const slices = {
@@ -1321,5 +1325,64 @@ describe('a question that names no period (#962)', () => {
     expect(loadConceptTimeRanges).toHaveBeenCalledWith(ONTOLOGY, ['LineAmount']);
     expect(out.brief!.periodSource).toBe('data');
     expect(out.scope.periodDropped).toBe(true);
+  });
+});
+
+describe('when the business layer cannot be read (#732)', () => {
+  const fail = async () => {
+    throw new Error('connection lost');
+  };
+  const expectLayerUnavailable = (result: Awaited<ReturnType<ReturnType<typeof setup>['node']>>, events: Array<{ type: string }>) => {
+    expect(result).toMatchObject({ outcome: 'failed', brief: null, error: 'business_layer_unavailable' });
+    expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['phase_start', 'phase_complete']));
+    expect(events.map((e) => e.type)).not.toContain('research_brief');
+  };
+  const named = brief({ concepts: [{ name: 'Store', role: 'entity' }] });
+
+  it('at the start: no search and no model call', async () => {
+    const { node, model, services, events } = setup({ starting: ['Order'], brief: named });
+    services.readService.getConceptOverview.mockImplementation(fail);
+    expectLayerUnavailable(await node({ question: 'Stores?' }), events);
+    expect(services.search.search).not.toHaveBeenCalled();
+    expect(model.loopInvoke).not.toHaveBeenCalled();
+    expect(model.briefInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each(['getSemanticModelIndex', 'getConceptStatuses'] as const)('during the starting search (%s): not a search caveat, no model call', async (read) => {
+    const { node, model, services, events } = setup({ starting: ['Order'], brief: named });
+    services.readService[read].mockImplementation(fail);
+    const result = await node({ question: 'Stores?' });
+    expectLayerUnavailable(result, events);
+    expect(result.caveats).toEqual([]);
+    expect(model.loopInvoke).not.toHaveBeenCalled();
+    expect(model.briefInvoke).not.toHaveBeenCalled();
+  });
+
+  it('before the brief check: no invented brief', async () => {
+    // Store comes from a tool, so its facts are first read after the brief
+    const { node, model, services, events } = setup({
+      starting: ['Order'],
+      turns: [callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1')), new AIMessage('ready')],
+      brief: named,
+    });
+    services.readService.getConceptStatuses.mockImplementation(async (ontology, names, model_) => {
+      if (names.includes('Store')) return fail();
+      return readerOverLayer(FIXTURE).getConceptStatuses(ontology, names, model_);
+    });
+    expectLayerUnavailable(await node({ question: 'Stores?' }), events);
+    expect(model.briefInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failure of the search itself stays a caveat, and the brief is written', async () => {
+    const { node, services } = setup({
+      starting: ['Order'],
+      turns: [callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1')), new AIMessage('ready')],
+      brief: named,
+    });
+    services.search.search.mockImplementation(fail);
+    const result = await node({ question: 'Stores?' });
+    expect(result.outcome).toBe('brief');
+    expect(result.brief!.concepts.map((c) => c.name)).toEqual(['Store']);
+    expect(result.caveats).toContain('The business search for starting concepts failed; scope relied on the concept tools.');
   });
 });

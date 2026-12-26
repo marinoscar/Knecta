@@ -70,6 +70,31 @@ export function findOffenders(list: SourceFile[]): string[] {
   return list.filter((f) => RESTRICTED.test(f.path) && importsWriteService(f.text)).map((f) => f.path);
 }
 
+/** `loadLayer` reads every concept of an ontology: too much for one MCP call or one Data Agent run (#732). */
+const NARROW_READERS = /^(mcp|data-agent)\//;
+
+export function findWholeLayerReaders(list: SourceFile[]): string[] {
+  return list.filter((f) => NARROW_READERS.test(f.path) && /\bloadLayer\b/.test(f.text)).map((f) => f.path);
+}
+
+describe('MCP and the Data Agent never read the whole business layer (architecture, #732)', () => {
+  it('no file under mcp/ or data-agent/ uses loadLayer', () => {
+    // The walk must see both trees, or the rule would pass on nothing
+    for (const tree of ['mcp/', 'data-agent/']) expect(files.some((f) => f.path.startsWith(tree))).toBe(true);
+    expect(findWholeLayerReaders(files)).toEqual([]);
+  });
+
+  it('the rule fails when one does (self-test)', () => {
+    const planted: SourceFile[] = [
+      { path: 'mcp/mcp-tools.service.ts', text: 'const l = await this.businessRead.loadLayer(id);' },
+      { path: 'data-agent/agent/research/graph.ts', text: "readService: Pick<BusinessOntologyReadService, 'loadLayer'>;" },
+      { path: 'ontologies/doctor/doctor-inputs.service.ts', text: 'this.business.loadLayer(ontologyId)' },
+      { path: 'data-agent/agent/research/scope.node.ts', text: 'readService.getConceptStatuses(id, names, model)' },
+    ];
+    expect(findWholeLayerReaders(planted)).toEqual(['mcp/mcp-tools.service.ts', 'data-agent/agent/research/graph.ts']);
+  });
+});
+
 describe('business layer: only a user action writes it (architecture)', () => {
   it('only the controller, the module and the seed import the write service', () => {
     const importers = files

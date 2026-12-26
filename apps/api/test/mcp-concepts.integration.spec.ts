@@ -78,7 +78,8 @@ describe('MCP concept tools (integration, BO.14)', () => {
     const pages = new BusinessOntologyReadService(stored);
     const read = readService();
     jest.spyOn(read, 'listConcepts').mockImplementation((id, q) => pages.listConcepts(id, q));
-    jest.spyOn(read, 'loadLayer').mockResolvedValue(layer);
+    jest.spyOn(read, 'loadLayer');
+    jest.spyOn(read, 'getConceptOverview').mockImplementation((id) => pages.getConceptOverview(id));
     jest.spyOn(read, 'getConcept').mockImplementation(async (_id: string, name: string) =>
       describeConcept(layer, findConcept(layer, name)),
     );

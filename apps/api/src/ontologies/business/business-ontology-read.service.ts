@@ -23,6 +23,7 @@ import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToCo
 import { classifyRelationship } from './business-validator';
 import { conceptReferences } from './business-edit';
 import { listDomains, type DomainList } from './business-domains';
+import type { SemanticModelIndex } from './business-expressions';
 import {
   LAYER_ORDER,
   readAttributeDisplayNames,
@@ -33,6 +34,8 @@ import {
   readSemanticModelIndex,
   readSubtypes,
   readSupertypes,
+  readValueTypeUsers,
+  type ValueTypeUser,
 } from './business-concept-reads';
 import { deriveStatus, type ConceptStatus, type MappedSource, type MappingStatus, type MappingStatusReason } from './mapping-status';
 // Circular file import (the projection builds its own reader): resolved lazily through forwardRef.
@@ -113,6 +116,15 @@ export interface BusinessModelSummary {
 
 /** A concept without what other concepts say about it: no hierarchy, no referrers. */
 export type ConceptSummary = Omit<ConceptDetail, 'kindOf' | 'subtypes' | 'inherited' | 'referencedBy'>;
+
+/** A stored concept with its derived status (#732). */
+export interface ConceptStatusRead {
+  stored: StoredConcept;
+  /** Null for value types and calculated concepts. */
+  status: MappingStatus | null;
+  /** Value types: the entity concepts whose attribute it is, in layer order. */
+  users: ValueTypeUser[];
+}
 
 export interface ConceptPageQuery {
   /** Exact, letter case ignored. */
@@ -451,6 +463,52 @@ export class BusinessOntologyReadService {
       groups.map((g) => ({ type: g.type === 'value' ? ('value' as const) : ('entity' as const), domain: g.domain, count: g._count._all })),
     );
     return { layerVersion: model?.version ?? 0, ...list };
+  }
+
+  /**
+   * How many concepts the ontology has, value types included, and the distinct
+   * domains they name, by first use in layer order (#732). Counts in the
+   * database; reads no document.
+   */
+  async getConceptOverview(ontologyId: string): Promise<{ conceptCount: number; domains: string[] }> {
+    await this.requireOntology(ontologyId);
+    const groups = await this.prisma.ontologyConcept.groupBy({
+      by: ['domain'],
+      where: { ontologyId },
+      _count: { _all: true },
+      _min: { position: true },
+    });
+    groups.sort((a, b) => (a._min.position ?? 0) - (b._min.position ?? 0));
+    return {
+      conceptCount: groups.reduce((n, g) => n + g._count._all, 0),
+      domains: groups.map((g) => g.domain).filter((d): d is string => !!d),
+    };
+  }
+
+  /** Dataset and field names of the ontology's semantic model, for `getConceptStatuses`; null without a readable one. */
+  async getSemanticModelIndex(ontologyId: string): Promise<SemanticModelIndex | null> {
+    return readSemanticModelIndex(this.prisma, ontologyId);
+  }
+
+  /**
+   * The named concepts that exist, with the status `describeConcept` gives
+   * them over the whole layer (#732). Reads these concepts and, for a value
+   * type, the entity concepts that use it; never the layer.
+   */
+  async getConceptStatuses(
+    ontologyId: string,
+    names: readonly string[],
+    semanticModel: SemanticModelIndex | null,
+  ): Promise<Map<string, ConceptStatusRead>> {
+    const stored = await readConceptsByName(this.prisma, ontologyId, names);
+    const valueTypes = stored.filter((c) => c.document.type === 'ValueType').map((c) => c.name);
+    const users = await readValueTypeUsers(this.prisma, ontologyId, valueTypes, semanticModel);
+    return new Map(
+      stored.map((c) => [
+        c.name,
+        { stored: c, status: deriveStatus(c.document, c.mapping, semanticModel).status, users: users.get(c.name) ?? [] },
+      ]),
+    );
   }
 
   /** The names of every concept of the ontology, in layer order. Reads names only, never the layer. */

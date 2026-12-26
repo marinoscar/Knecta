@@ -1,4 +1,10 @@
-import { describeConcept, type BusinessOntologyReadService, type ConceptSummary } from '../../src/ontologies/business/business-ontology-read.service';
+import { indexSemanticModel } from '../../src/ontologies/business/business-expressions';
+import {
+  describeConcept,
+  type BusinessOntologyReadService,
+  type ConceptDetail,
+  type ConceptSummary,
+} from '../../src/ontologies/business/business-ontology-read.service';
 
 type Reader = BusinessOntologyReadService;
 
@@ -37,11 +43,52 @@ export async function expectReadsMatchLayer(reader: Reader, ontologyId: string):
         });
       }
     }
+    await expectOverviewAndStatuses(reader, ontologyId, details, indexSemanticModel(layer.ontology.semanticModel));
     expect(loadLayer).not.toHaveBeenCalled();
   } finally {
     loadLayer.mockRestore();
   }
   return layer.concepts.map((c) => c.name);
+}
+
+/**
+ * The reads of #732 against `describeConcept` of every concept of the whole
+ * layer: the counts and domains of `get_ontology`, the names of the semantic
+ * model, and the status and users of the concepts the research scope asks for.
+ */
+async function expectOverviewAndStatuses(
+  reader: Reader,
+  ontologyId: string,
+  details: ConceptDetail[],
+  index: ReturnType<typeof indexSemanticModel>,
+): Promise<void> {
+  expect(await reader.getConceptOverview(ontologyId)).toEqual({
+    conceptCount: details.length,
+    // Distinct, by first use in layer order
+    domains: [...new Set(details.map((d) => d.domain).filter((d): d is string => !!d))],
+  });
+  const semanticModel = await reader.getSemanticModelIndex(ontologyId);
+  expect(semanticModel).toEqual(index);
+
+  const names = details.map((d) => d.name);
+  const read = await reader.getConceptStatuses(ontologyId, [...names, 'Nowhere', 'Or\0der', names[0] ?? 'Nowhere'], semanticModel);
+  expect([...read.keys()]).toEqual(names);
+  for (const detail of details) {
+    const concept = read.get(detail.name)!;
+    expect(concept.stored.document).toEqual(detail.document);
+    expect(concept.stored.origin).toBe(detail.origin);
+    expect(concept.status).toBe(detail.status);
+    // A value type's users: the entity concepts with a relationship it plays a role in, in layer order
+    const users = (detail.type === 'ValueType' ? details : [])
+      .filter((d) => d.type !== 'ValueType')
+      .map((d) => ({
+        name: d.name,
+        statuses: [...d.attributes, ...d.links, ...d.flags].filter((r) => r.concepts.includes(detail.name)).map((r) => r.status),
+      }))
+      .filter((u) => u.statuses.length > 0);
+    const sorted = (list: typeof users) => list.map((u) => ({ name: u.name, statuses: [...u.statuses].map(String).sort() }));
+    expect(sorted(concept.users as typeof users)).toEqual(sorted(users));
+  }
 }
 
 /** Who refers to `Order` in the reference fixture. */

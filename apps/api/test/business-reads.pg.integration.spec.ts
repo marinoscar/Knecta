@@ -86,6 +86,21 @@ describeIfDb('business reads without the whole layer on PostgreSQL (integration,
     expect((await expectReadsMatchLayer(reader, id)).length).toBeGreaterThan(0);
   });
 
+  it('reads the users of a value type shared by more entities than one page, in layer order (#732)', async () => {
+    // Names run against layer order, so neither names nor ids can stand in for it
+    const users = Array.from({ length: 450 }, (_, i) => ({
+      name: `User${String(449 - i).padStart(3, '0')}`,
+      type: 'EntityType' as const,
+      relationships: [{ name: 'costs', roles: [{ concept: 'Money' }], verbalizes: ['{Money}'] }],
+    }));
+    const layer = makeReferenceLayer(randomUUID());
+    const concepts = [{ name: 'Money', type: 'ValueType' as const }, ...users];
+    const id = await store({ ...layer, document: { ...layer.document, concepts }, mappings: [] });
+    const read = await reader.getConceptStatuses(id, ['Money'], await reader.getSemanticModelIndex(id));
+    expect(read.get('Money')!.users.map((u) => u.name)).toEqual(users.map((u) => u.name));
+    expect(await reader.getConceptOverview(id)).toEqual({ conceptCount: 451, domains: [] });
+  });
+
   it('indexes the names of any stored semantic model as indexSemanticModel does', async () => {
     const layer = makeReferenceLayer(randomUUID());
     const id = await store({ ...layer, document: { ...layer.document, concepts: [] }, mappings: [] });
