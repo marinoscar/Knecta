@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client';
-import { answersScopeSql, answersSummarySql } from './answers.sql';
+import { answersInsightsSql, answersScopeSql, answersSummarySql, IS_SAVABLE_SQL } from './answers.sql';
 
 /**
- * The `verified` filter of the Answers list and downloads (#1063). What the
+ * The `verified` (#1063) and `savable` (#1061) filters of the Answers list and downloads. What the
  * statements select, with one answer of each outcome, is proved on PostgreSQL
  * by `test/data-agent-answers.pg.integration.spec.ts`.
  */
@@ -41,9 +41,46 @@ describe('answersScopeSql: the verified filter', () => {
     expect(added(scope({ verified: 'no' }, []))).toMatch(/= 'answer' AND NOT \(.* OR FALSE\)\)$/);
   });
 
-  it('toVerify of the summary is the condition of verified=no, for the helpful answers', () => {
+  it('toVerify of the summary is the conditions of verified=no and savable=yes, for the helpful answers (#1061)', () => {
     const notYet = added(scope({ verified: 'no' })).replace(/^AND /, '');
     const summary = text(answersSummarySql(scope({}), { up: ['u'], down: [], openReview: [], verified: VERIFIED }));
-    expect(summary).toContain(`(WHERE m.id = ANY(?::uuid[]) AND ${notYet}))::int AS "toVerify"`);
+    expect(summary).toContain(`(WHERE m.id = ANY(?::uuid[]) AND ${notYet} AND ${SAVABLE}))::int AS "toVerify"`);
+  });
+});
+
+/** The one rule "can be saved as a verified query". */
+const SAVABLE = text(IS_SAVABLE_SQL);
+
+describe('answersScopeSql: the savable filter (#1061)', () => {
+  it('adds nothing without the filter', () => {
+    expect(text(scope({}))).not.toContain('toolCalls');
+  });
+
+  it('the rule reads what canSaveVerified reads, and leaves out a Deep research answer', () => {
+    expect(SAVABLE).toMatch(/^\(m\.status = 'complete' AND NOT \(.*'deep_research'.*'research'.*\) AND NOT \(.*'verificationReport'.*\) AND NOT \(.*'crossSource'.*\) AND EXISTS \(/);
+    for (const read of ["'toolCalls'", "'name' = '\"query_database\"'", "'phase' <> '\"executor\"'", "'result' ~* '^Pilot\\M'", "'{args,sql}' ~ '\\S'"]) {
+      expect(SAVABLE).toContain(read);
+    }
+    // No value of a request is in it: the same text for every caller
+    expect(IS_SAVABLE_SQL.values).toEqual([]);
+  });
+
+  it('yes: the rule, whatever the outcome', () => {
+    expect(added(scope({ savable: 'yes' }))).toBe(`AND ${SAVABLE}`);
+  });
+
+  it('no: only an answer of outcome answer for which the rule does not hold', () => {
+    const no = added(scope({ savable: 'no' }));
+    expect(no).toMatch(/^AND \(\(CASE .* ELSE 'answer' END\) = 'answer' AND NOT \(m\.status = 'complete'/);
+    expect(no.endsWith(`= 'answer' AND NOT ${SAVABLE})`)).toBe(true);
+  });
+
+  it('goes with the verified filter: what the To verify tile sets', () => {
+    const both = added(scope({ verified: 'no', savable: 'yes' }));
+    expect(both).toBe(`${added(scope({ verified: 'no' }))} AND ${SAVABLE}`);
+  });
+
+  it('Insights reads the same rule as a column of each answer', () => {
+    expect(text(answersInsightsSql(scope({}), 10))).toContain(`${SAVABLE} AS "savable"`);
   });
 });

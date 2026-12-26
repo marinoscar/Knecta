@@ -443,6 +443,7 @@ describe('Data Agent Answers (Integration)', () => {
       'signal=anything',
       'userId=1',
       'verified=maybe',
+      'savable=maybe',
       `model=${encodeURIComponent('gpt 5')}`,
       `model=${'a'.repeat(201)}`,
       'from=2026-01-01',
