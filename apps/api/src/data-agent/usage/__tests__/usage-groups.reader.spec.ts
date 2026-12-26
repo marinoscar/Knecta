@@ -2,7 +2,7 @@ import { UsageGroupsReader, type GroupMember } from '../usage-groups.reader';
 
 const scope = { ontologyId: 'o', from: new Date(0), to: new Date() };
 const at = (day: number) => new Date(Date.UTC(2026, 11, day));
-const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', rating: null });
+const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', verifiedQueryId: null, rating: null });
 
 function setup({ rows = [], feedback = [], stored = [] }: { rows?: unknown[]; feedback?: unknown[]; stored?: string[] } = {}) {
   const prisma = {
@@ -42,6 +42,17 @@ describe('UsageGroupsReader', () => {
     const found = await reader.firstStored(new Map([['a', long], ['b', [member('b0'), member('b1')]], ['c', [member('gone')]]]), null);
     expect([...found].sort()).toEqual([['a', 'a11999'], ['b', 'b0']]);
     for (const [{ where }] of prisma.dataChatMessage.findMany.mock.calls) expect(where.id.in.length).toBeLessThanOrEqual(5_000);
+  });
+
+  it('finds the first answer that can be saved, reading one per list and more only where that one cannot', async () => {
+    const { prisma, reader } = setup();
+    const canSave = new Set(['a0', 'b2']);
+    prisma.$queryRaw.mockImplementation(async (sql: any) =>
+      sql.values.find(Array.isArray).map((id: string) => ({ id, status: 'complete', metadata: canSave.has(id) ? { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] } : null })),
+    );
+    const lists = new Map(['a', 'b', 'c'].map((key) => [key, [0, 1, 2].map((i) => member(`${key}${i}`))]));
+    expect([...(await reader.firstSavable(lists, null))]).toEqual([['a', 'a0'], ['b', 'b2']]);
+    expect(prisma.$queryRaw.mock.calls.map(([sql]: any) => sql.values.find(Array.isArray))).toEqual([['a0', 'b0', 'c0'], ['b1', 'b2', 'c1', 'c2']]);
   });
 
   it('skips an answer outside the history unless it is kept', async () => {

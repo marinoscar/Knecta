@@ -181,16 +181,27 @@ export interface GroupMemberRow {
   userId: string | null;
   answeredAt: Date;
   sqlFingerprint: string | null;
+  /** The verified query the answer used. */
+  verifiedQueryId: string | null;
 }
 
 /** The answers of every group of the period, or of these groups, newest first. */
 export function groupMembersSql(scope: UsageScope, patternKeys?: readonly string[]): Prisma.Sql {
   return Prisma.sql`SELECT
       u.pattern_key AS "patternKey", u.message_id AS "messageId", u.user_id AS "userId",
-      u.answered_at AS "answeredAt", u.sql_fingerprint AS "sqlFingerprint"
+      u.answered_at AS "answeredAt", u.sql_fingerprint AS "sqlFingerprint", u.verified_query_id AS "verifiedQueryId"
     FROM data_agent_answer_usage u
     WHERE ${inGroup(scope)} ${patternKeys ? Prisma.sql`AND u.pattern_key = ANY(${[...patternKeys]}::text[])` : Prisma.empty}
     ORDER BY u.answered_at DESC, u.id DESC`;
+}
+
+/** The pattern of each key, whatever the period. A key no record has is left out. */
+export function patternsOfKeysSql(ontologyId: string, patternKeys: readonly string[]): Prisma.Sql {
+  return Prisma.sql`SELECT k.key AS "patternKey", one.pattern AS "pattern"
+    FROM unnest(${[...patternKeys]}::text[]) AS k(key)
+    CROSS JOIN LATERAL (
+      SELECT u.pattern FROM data_agent_answer_usage u WHERE u.ontology_id = ${ontologyId}::uuid AND u.pattern_key = k.key LIMIT 1
+    ) one`;
 }
 
 // ─── Elements ───

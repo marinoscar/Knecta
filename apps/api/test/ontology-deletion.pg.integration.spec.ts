@@ -287,6 +287,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     await db.dataAgentAnswerUsageElement.create({
       data: { usageId: usage.id, ontologyId: id, answeredAt: usage.answeredAt, kind: 'dataset', name: 't0' },
     });
+    await db.dataAgentQuerySuggestionDismissal.create({ data: { ontologyId: id, patternKey: 'a'.repeat(64), dismissedById: ana } });
     await db.ontologyFieldValue.create({ data: { ontologyId: id, datasetName: 't0', fieldName: 'f0', value: SECRET, valueNormalized: 'z' } });
     await db.ontologyFieldValueStat.create({ data: { ontologyId: id, datasetName: 't0', fieldName: 'f0', indexed: true } });
     const run = await db.ontologyDoctorRun.create({ data: { ontologyId: id, tier: 'quick', trigger: 'manual', status: 'completed' } as any });

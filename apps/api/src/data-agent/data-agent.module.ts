@@ -29,6 +29,8 @@ import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard
 import { AnswersService } from './answers/answers.service';
 import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
+import { AnswerSuggestionsController } from './usage/answer-suggestions.controller';
+import { AnswerSuggestionsService } from './usage/answer-suggestions.service';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 import { AnswerUsageController } from './usage/answer-usage.controller';
 import { AnswerUsageService } from './usage/answer-usage.service';
@@ -66,9 +68,10 @@ import {
     AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
-    // Before AnswersController: `answers/export` and `answers/usage` are not message ids
+    // Before AnswersController: `answers/export`, `answers/usage` and `answers/suggestions` are not message ids
     AnswersExportController,
     AnswerUsageController,
+    AnswerSuggestionsController,
     AnswerUsageJobsController,
     AnswersController,
   ],
@@ -82,6 +85,7 @@ import {
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
   // AnswerUsageService, UsageGroupsReader (QU.5, #1056): the figures and question groups of the Questions tab; not exported
+  // AnswerSuggestionsService (QU.6, #1057): suggested verified queries and their dismissals; it never writes a verified query; not exported
   // UsageRebuildService and UsageRetentionService (QU.4, #1055): usage records of stored answers, and the end of old ones
   providers: [
     DataAgentService,
@@ -103,6 +107,7 @@ import {
     UsageEnabledGuard,
     AnswerUsageService,
     UsageGroupsReader,
+    AnswerSuggestionsService,
     UsageRebuildWorker,
     UsageRebuildService,
     UsageRetentionService,

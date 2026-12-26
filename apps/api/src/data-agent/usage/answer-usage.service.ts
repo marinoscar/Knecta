@@ -305,4 +305,4 @@ export class AnswerUsageService {
 }
 
 /** The period as it was asked for; null means the default. */
-const auditedPeriod = ({ from, to }: { from?: Date; to?: Date }) => ({ from: from?.toISOString() ?? null, to: to?.toISOString() ?? null });
+export const auditedPeriod = ({ from, to }: { from?: Date; to?: Date }) => ({ from: from?.toISOString() ?? null, to: to?.toISOString() ?? null });

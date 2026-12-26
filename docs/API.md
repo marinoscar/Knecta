@@ -3788,7 +3788,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 #### Answers on an ontology (ANS.2)
 
-`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent. `.../answers/usage/*` says what is asked and what the answers used: see [Question usage](#question-usage-qu5).
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent. `.../answers/usage/*` says what is asked and what the answers used: see [Question usage](#question-usage-qu5). `.../answers/suggestions` lists the questions worth saving as verified queries: see [Suggested verified queries](#suggested-verified-queries-qu6).
 
 #### Business layer (BO.4)
 
@@ -4775,6 +4775,70 @@ All need `data_agent:diagnostics` (401 and 403 come first) and answer 404 while 
 - `answersRead` is `recordsWritten` plus `skipped`. Skipped: the record is up to date, the answer is older than `dataAgent.usage.retentionDays`, or its record could not be written.
 - `status` is `running`, `completed`, `failed` or `cancelled` (also when usage was switched off or the ontology is being deleted). `errorCode`: `rebuild_failed` (no record that was due could be written), `interrupted` (its process stopped) or `internal`.
 - A rebuild is deleted 30 days after it ended.
+
+#### Suggested verified queries (QU.6)
+Questions worth saving as verified queries, from the same usage records (tag **Answers**; design and rules: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md#suggestions)). No model ranks them, and no route here creates or changes a verified query: a person opens the answer and saves it with `POST /ontologies/:id/verified-queries`, after which the suggestion is gone. No MCP tool, share view or public route reaches these routes.
+
+| Route | Permissions | Per user per minute | Audit |
+|---|---|---|---|
+| `GET /ontologies/:id/answers/suggestions?from=&to=&page=&pageSize=` | `data_agent:diagnostics` | 30 | `data_agent.query_suggestions_listed` |
+| `GET /ontologies/:id/answers/suggestions/dismissed?page=&pageSize=` | `data_agent:diagnostics` | 30 | not audited |
+| `PUT /ontologies/:id/answers/suggestions/:patternKey/dismissal` | `data_agent:diagnostics` and `ontologies:write` | 30 | `data_agent.query_suggestion_dismissed` |
+| `DELETE /ontologies/:id/answers/suggestions/:patternKey/dismissal` | `data_agent:diagnostics` and `ontologies:write` | 30 | `data_agent.query_suggestion_restored` |
+
+The order of checks and the period are those of [Question usage](#question-usage-qu5), except that without `from` the period starts 90 days before its end.
+
+**List.** 20 per page, at most 50. Most helpful answers first, then most people, most answers, and the latest.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "patternKey": "5f0c...",
+        "label": "revenue by customers.region, per month, filtered by orders.status",
+        "pattern": {
+          "v": 1,
+          "metrics": ["revenue"],
+          "adaptedMetrics": [],
+          "groupBy": ["customers.region"],
+          "filters": [{ "field": "orders.status", "op": "=" }],
+          "time": { "field": "orders.order_date", "grain": "month" },
+          "datasets": ["customers", "order_items", "orders"]
+        },
+        "answers": 12,
+        "people": 4,
+        "helpful": 3,
+        "notRight": 0,
+        "sqlAgreement": { "dominant": 11, "total": 12 },
+        "lastAskedAt": "2026-12-20T16:40:00.000Z",
+        "answer": { "messageId": "b1f0c7e2-...", "question": "Monthly revenue by region for shipped orders" },
+        "reasons": ["asked_often", "rated_helpful", "several_people"]
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+- `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
+- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query apart from its literals.
+- `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
+
+**Dismissed.** `{ patternKey, label, dismissedBy, dismissedAt }`, latest first, 20 per page, at most 50. `label` is null when no usage record has the key any more. `dismissedBy` is a display name, never an email, or null.
+
+**Dismiss and restore.** 204 with no body, for everyone who uses the ontology. Both also answer 204 when there is nothing to change; a repeated dismissal keeps who dismissed it first and when.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `BAD_REQUEST` | `patternKey` is not 64 hex characters (lower case) |
+| 404 | `SUGGESTION_NOT_FOUND` | `PUT` only: no usage record of the ontology has the key |
+| 409 | `ONTOLOGY_DELETING` | The ontology is being deleted |
+
+**Audit.** The list: `ontologyId`, `filters` (`from`, `to`), `page`, `pageSize`, `count`, `total`. Dismiss and restore: `ontologyId` and `patternKey`, and only when something changed. Never a question, a label or a pattern. A failed audit write does not fail the request.
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.

@@ -234,7 +234,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 **Summary** (`.../answers/summary`)
 
 - `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify`: counts of answers for `from` (inclusive) to `to` (exclusive).
-- `toVerify` is outcome `answer`, rating `up`, not verified.
+- `toVerify` is outcome `answer`, rating `up`, not verified. It counts single answers. The [suggested verified queries](QUESTION-USAGE.md#suggestions) are groups of the same question, rated or not, so the two numbers need not match.
 
 **One answer** (`.../answers/:messageId`)
 

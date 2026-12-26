@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { component, dateTime, jsonColumn, pageOf } from '../../openapi/response-schema';
+import { SUGGESTION_REASONS } from './suggestions';
 import { FIELD_ROLES, METRIC_ROLES, PERIOD_KINDS, USAGE_GAPS } from './usage-codes';
 
 export const UsageSummarySchema = component(
@@ -97,4 +98,37 @@ export const UsageElementPageSchema = component(
     usedInModel: z.number().nullable().describe('How many of them an answer of the period used.'),
     truncated: z.boolean().describe('The list of unused fields was cut.'),
   }),
+);
+
+export const QuerySuggestionPageSchema = component(
+  'QuerySuggestionPage',
+  z.object(pageOf(component('QuerySuggestion', z.object({
+    patternKey: z.string(),
+    label: z.string().describe('The pattern in words, built from names of the semantic model.'),
+    pattern: jsonColumn(PatternSchema),
+    answers: z.number(),
+    people: z.number().describe('Different people; deleted users are not counted.'),
+    helpful: z.number().describe('Answers rated `up` with no `down`.'),
+    notRight: z.number().describe('Answers with any `down`.'),
+    sqlAgreement: z.object({
+      dominant: z.number().describe('Answers with the most common query, apart from its literals.'),
+      total: z.number().describe('Answers whose query is known.'),
+    }),
+    lastAskedAt: dateTime(),
+    answer: z.object({
+      messageId: z.string(),
+      question: z.string().nullable().describe('Null when the chat has no user message before the answer.'),
+    }).describe('The answer to open and save: the latest helpful one with the most common query that can be saved, else the latest that can.'),
+    reasons: z.array(z.enum(SUGGESTION_REASONS)),
+  })))),
+);
+
+export const DismissedSuggestionPageSchema = component(
+  'DismissedQuerySuggestionPage',
+  z.object(pageOf(z.object({
+    patternKey: z.string(),
+    label: z.string().nullable().describe('Null when no usage record has the key any more.'),
+    dismissedBy: z.string().nullable().describe('A display name, never an email; null when it has none or the user was deleted.'),
+    dismissedAt: dateTime(),
+  }))),
 );

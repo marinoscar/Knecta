@@ -9,6 +9,7 @@ import {
   type DiagnosticsSummaryRow,
   type RatingScope,
 } from '../diagnostics/admin-diagnostics.sql';
+import { SAVABLE_METADATA_KEYS } from './answers.types';
 import type { AnswersFilters } from './dto/answers-query.dto';
 import type { HistoryWindow } from './history-window';
 import type { InsightsAnswerRow } from './insights';
@@ -151,4 +152,15 @@ export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql 
     ${scope}
     ${NEWEST_FIRST_SQL}
     LIMIT ${take}`;
+}
+
+/**
+ * What `canSaveVerified` needs of these answers: `id`, `status` and a
+ * `metadata` with its keys only (QU.6, #1057). The SQL in it is for that check
+ * and goes nowhere.
+ */
+export function answersToSaveSql(messageIds: readonly string[]): Prisma.Sql {
+  const parts = SAVABLE_METADATA_KEYS.map((key) => Prisma.sql`${key}::text, m.metadata -> ${key}::text`);
+  return Prisma.sql`SELECT m.id AS "id", m.status AS "status", jsonb_build_object(${Prisma.join(parts)}) AS "metadata"
+    FROM data_chat_messages m WHERE ${isOneOf(messageIds)}`;
 }
