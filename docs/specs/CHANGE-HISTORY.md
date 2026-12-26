@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)); a whole model and the business layer not yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -441,6 +441,16 @@ A restore brings back the element **as it was after the chosen version**: its fr
 
 A dataset restores its own properties. Its current fields stay. A removed dataset comes back with the fields it had at that version; relationships and metrics are restored one by one.
 
+As built ([#1167](https://github.com/marinoscar/knecta/issues/1167), `apps/api/src/semantic-models/history/element-restore.service.ts`):
+
+- **Same** means the same content, name and review state. A difference in the stored check alone is not a reason to restore: a recheck does that.
+- **Names today.** A field, or a metric inside a dataset, comes back into its dataset under the name the dataset has now. The ends of a relationship are not translated: a dataset renamed since then is `RESTORE_PARENT_MISSING`.
+- **An element that comes back** goes to the end of its list. The domain of a removed dataset is not given back; the domains are an element of their own.
+- **Accepted or rejected** again is the decision of the person who restores, at the time of the restore.
+- **A column that a field of a dataset in the model lost** does not refuse the restore of the dataset, which keeps that field: the failed check is stored. A missing table does.
+- **A changed dataset query** is run first with zero rows, as in a replace, and counts toward the 20 query tests per minute (429 `RATE_LIMITED`). A connection that does not answer is then 503 `CONNECTION_UNAVAILABLE`, on a dry run too. A field the older query does not return is `RESTORE_COLUMN_MISSING`.
+- **Rejected in both versions:** nothing is checked (`impact.check` is null), and the stored check is the one of that version.
+
 **The check runs before the write and is stored in the same version** (as `elements/from-query` does): a relationship is proven, a metric is dry-run, a field is checked against its column, a query dataset against its query. All read-only.
 
 | Result of the check | Effect |
@@ -455,16 +465,18 @@ A dataset restores its own properties. Its current fields stay. A removed datase
 | `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
 | `RESTORE_REFERENCE_MISSING` | 409 | A field or dataset the old expression or join names is not in the model (`details.missing`) |
 | `RESTORE_COLUMN_MISSING` | 409 | The warehouse no longer has the table or column |
-| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name, or uses the old table or query |
+| `RESTORE_NAME_TAKEN` | 409 | Another element, in the model or rejected, now has the old name, or uses the old table or query (`details.kind`, `details.key`) |
 | `RESTORE_SOURCE_MISSING` | 422 | The dataset names a source the model does not have |
 | `RESTORE_INVALID` | 422 | The resulting document is not valid (`details.problems`) |
 | `QUERY_DATASETS_DISABLED` | 403 | A query dataset while the switch is off |
-| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules, or no longer runs |
 | `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE` | 409 | See above |
 | `HISTORY_UNREADABLE` | 409 | The version cannot be rebuilt |
 | `MODEL_VERSION_STALE` / 428 | 409 / 428 | As other element writes |
 
-A **context** restore replaces the whole context with the list of parts of that version. The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
+A dry run lists the refusals in its 200 answer. It answers with an error only when there is nothing to preview: 404 for an unknown model, version or element, 409 `HISTORY_UNREADABLE`, `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, 429 and 503.
+
+A **context** restore replaces the whole context with the list of parts of that version. A part added later does the same, unless that version had no context at all (`RESTORE_ELEMENT_ABSENT`). The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
 
 ### Business layer
 
