@@ -132,29 +132,69 @@ jobs:
               - *ci
               - 'apps/web/**'
 
-  scripts:
-    name: Agent Instructions Sync and Script Tests
+  # The small checks on one runner: each step runs only when its own filter
+  # matches. The Ossie step is OS3.1 (#764): the official Apache Ossie
+  # validator, at the commit pinned with the vendored schemas, on every 0.3
+  # document Knecta writes.
+  checks:
+    name: Script, CLI and Ossie Checks
     needs: changes
-    if: needs.changes.outputs.scripts == 'true'
+    if: >-
+      needs.changes.outputs.scripts == 'true' || needs.changes.outputs.cli == 'true' ||
+      needs.changes.outputs.ossie == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      SCRIPTS: ${{ needs.changes.outputs.scripts }}
+      CLI: ${{ needs.changes.outputs.cli }}
+      OSSIE: ${{ needs.changes.outputs.ossie }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The script checks need Node only; the CLI and Ossie steps need the dependencies.
       - name: Setup Node.js
+        if: env.CLI != 'true' && env.OSSIE != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
+      - name: Setup Node and dependencies
+        if: env.CLI == 'true' || env.OSSIE == 'true'
+        uses: ./.github/actions/setup-node-deps
+
       - name: Check CLAUDE.md imports AGENTS.md without duplication
+        if: env.SCRIPTS == 'true'
         run: node scripts/check-agent-sync.mjs
 
       - name: Check that the links and images of the documents resolve
+        if: env.SCRIPTS == 'true'
         run: node scripts/check-doc-links.mjs
 
       - name: Unit tests of the repo scripts
+        if: env.SCRIPTS == 'true'
         run: npm run test:scripts
+
+      - name: Type check CLI
+        if: env.CLI == 'true'
+        run: npm run typecheck --workspace=@enterprise/app-cli
+
+      - name: Run the CLI tests
+        if: env.CLI == 'true'
+        run: npm test --workspace=@enterprise/app-cli
+
+      - name: Generate Prisma Client
+        if: env.OSSIE == 'true'
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install uv
+        if: env.OSSIE == 'true'
+        run: pipx install uv
+
+      - name: Validate the 0.3 documents with the official Ossie validator
+        if: env.OSSIE == 'true'
+        run: node scripts/ossie-conformance.mjs
 
   # One runner for both typechecks, so no test shard carries one.
   typecheck:
@@ -185,25 +225,6 @@ jobs:
       - name: Type check Web
         if: needs.changes.outputs.web == 'true'
         run: npm run typecheck --workspace=web
-
-  cli:
-    name: CLI Tests
-    needs: changes
-    if: needs.changes.outputs.cli == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node and dependencies
-        uses: ./.github/actions/setup-node-deps
-
-      - name: Type check CLI
-        run: npm run typecheck --workspace=@enterprise/app-cli
-
-      - name: Run tests
-        run: npm test --workspace=@enterprise/app-cli
 
   api:
     name: API Tests (${{ matrix.shard }}/2)
@@ -241,31 +262,6 @@ jobs:
         run: npm test --workspace=api -- --shard=${{ matrix.shard }}/2
         env:
           NODE_ENV: test
-
-  # OS3.1 (#764): the official Apache Ossie validator, at the commit pinned with
-  # the vendored schemas, on every 0.3 document Knecta writes.
-  ossie-conformance:
-    name: Official Ossie Validator
-    needs: changes
-    if: needs.changes.outputs.ossie == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node and dependencies
-        uses: ./.github/actions/setup-node-deps
-
-      - name: Generate Prisma Client
-        run: npx prisma generate
-        working-directory: apps/api
-
-      - name: Install uv
-        run: pipx install uv
-
-      - name: Validate the 0.3 documents
-        run: node scripts/ossie-conformance.mjs
 
   # The whole benchmark feature on real PostgreSQL and Neo4j, through the HTTP
   # API, with a fake chat model: no provider key, no network, no token spent.
@@ -1009,7 +1005,7 @@ jobs:
       fail-fast: false
       matrix:
         # To change the number of shards, change only this list.
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1101,7 +1097,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, web, docker-api, docker-web]
+    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
