@@ -14,6 +14,8 @@ export interface BusinessStore {
   concepts: any[];
   relationships: any[];
   mappings: any[];
+  /** Change history (#1165): the versions of every layer, each with its `items` and its `snapshot` (null without a full copy). */
+  versions: any[];
 }
 
 function normalize(data: Record<string, any>, current?: Record<string, any>): Record<string, any> {
@@ -76,8 +78,38 @@ function table(rows: any[], defaults: () => Record<string, any>) {
   };
 }
 
+/** The history tables, for the queries of `change-store.ts` that a write of a layer makes; the SQL is covered by `business-history.pg`. */
+function installHistory(prismaMock: any, store: BusinessStore): void {
+  const fits = (value: any, cond: any) =>
+    cond && typeof cond === 'object' && !Array.isArray(cond)
+      ? (cond.in ? cond.in.includes(value) : true) && (cond.lte === undefined || value <= cond.lte) && (cond.gt === undefined || value > cond.gt) && (!('isNot' in cond) || value !== cond.isNot)
+      : value === cond;
+  const find = (where: any) => store.versions.filter((v) => Object.entries(where).every(([k, cond]) => fits(v[k] ?? null, cond)));
+  const versionOf = (id: string) => store.versions.find((v) => v.id === id);
+
+  prismaMock.changeVersion.findFirst.mockImplementation(async ({ where, orderBy }: any) => {
+    const sorted = find(where).sort((a, b) => a.version - b.version);
+    return (orderBy?.version === 'desc' ? sorted.pop() : sorted[0]) ?? null;
+  });
+  prismaMock.changeVersion.findMany.mockImplementation(async ({ where }: any) => find(where).sort((a, b) => a.version - b.version));
+  prismaMock.changeVersion.create.mockImplementation(async ({ data }: any) => {
+    const row = { id: randomUUID(), beforeImport: false, items: [], snapshot: null, ...data };
+    store.versions.push(row);
+    return row;
+  });
+  prismaMock.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => ({ count: find(where).map((v) => Object.assign(v, data)).length }));
+  prismaMock.changeItem.createMany.mockImplementation(async ({ data }: any) => {
+    for (const d of data) versionOf(d.versionId).items.push({ ...normalize(d) });
+    return { count: data.length };
+  });
+  prismaMock.changeItem.findMany.mockImplementation(async ({ where: { version, ...where } }: any) =>
+    find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version } }))),
+  );
+  prismaMock.changeSnapshot.create.mockImplementation(async ({ data }: any) => (versionOf(data.versionId).snapshot = data));
+}
+
 export function installBusinessStore(prismaMock: any): BusinessStore {
-  const store: BusinessStore = { ontologies: new Map(), models: [], concepts: [], relationships: [], mappings: [] };
+  const store: BusinessStore = { ontologies: new Map(), models: [], concepts: [], relationships: [], mappings: [], versions: [] };
 
   const install = (delegate: any, impl: Record<string, (...args: any[]) => any>) => {
     for (const [name, fn] of Object.entries(impl)) delegate[name].mockImplementation(fn);
@@ -88,7 +120,8 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
     return o ? JSON.parse(JSON.stringify(o)) : null;
   });
 
-  install(prismaMock.ontologyBusinessModel, table(store.models, () => ({ version: 1, specVersion: '0.3.0.dev0', requires: [] })));
+  const models = table(store.models, () => ({ version: 1, specVersion: '0.3.0.dev0', requires: [] }));
+  install(prismaMock.ontologyBusinessModel, { ...models, findUniqueOrThrow: models.findUnique } as any);
 
   const concepts = table(store.concepts, () => ({ version: 1, position: 0, origin: 'user', reviewStatus: 'draft' }));
   install(prismaMock.ontologyConcept, {
@@ -149,6 +182,7 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
     return (await delegate.createMany({ data })).count;
   });
   installConceptReads(prismaMock, store);
+  installHistory(prismaMock, store);
   prismaMock.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(prismaMock) : Promise.all(arg)));
   prismaMock.auditEvent.create.mockResolvedValue({});
   return store;
