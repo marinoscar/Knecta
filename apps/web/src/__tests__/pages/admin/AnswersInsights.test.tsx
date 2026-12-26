@@ -9,6 +9,7 @@ import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
 import AnswersPage from '../../../pages/admin/AnswersPage';
 import { chartWeeks, helpfulRate, largeNumberText, listLink, nextSteps, topicText, weakestDataset, weekText } from '../../../components/answers/insightsView';
+import { UNANSWERED_REASON_TEXT } from '../../../components/data-agent/researchView';
 import type { AnswerInsights, InsightsDataset } from '../../../types/answers';
 
 vi.mock('../../../services/diagnostics', () => ({ DIAGNOSTICS_EXPORT_MAX: 500, exportOntologyDiagnostics: vi.fn() }));
@@ -134,9 +135,35 @@ describe('insightsView', () => {
     expect(topicText({ topic: 'no_join_path', kind: 'reason' })).toBe('The datasets are not joined by a relationship');
     expect(topicText({ topic: 'several_connections', kind: 'reason' })).toBe('The data is in several connections');
     expect(topicText({ topic: 'brand_new_code', kind: 'reason' })).toBe('Brand new code');
-    expect(topicText({ topic: 'maxQueries', kind: 'reason' })).toBe('Max queries');
+    expect(topicText({ topic: 'someNewCap', kind: 'reason' })).toBe('Some new cap');
     expect(topicText({ topic: 'constructor', kind: 'reason' })).toBe('Constructor');
     expect(topicText({ topic: 'budgetUsd', kind: 'reason' })).not.toMatch(/usd|cost|spend/i);
+  });
+
+  // Every code `refusalTopics` of the API can return: `cannotAnswer.reason` in both modes, `reasonCode` and the caps of a run (#1027)
+  it.each([
+    'no_matching_data', 'no_data_yet', 'no_data_for_period', 'no_datasets', 'no_join_path', 'join_check_failed', 'sql_generation_failed',
+    'source_changed', 'read_only', 'llm_timeout', 'other',
+    'several_connections', 'connections_not_related', 'connection_link_not_checked', 'connection_unknown', 'cross_source_metric',
+    'input_truncated', 'combine_failed', 'dataset_query_refused',
+    'no_tool_call', 'tool_budget_exhausted', 'cannot_combine', 'dependency_failed', 'dependency_not_run', 'no_result', 'not_run',
+    'clarification_not_available', 'enough_evidence', 'refused', 'user',
+    'maxSubQuestions', 'maxQueries', 'maxLlmCalls', 'maxDurationSeconds', 'maxConceptToolCalls', 'budgetUsd',
+  ])('has a plain phrase for the reason %s, with no word of a price', (topic) => {
+    const text = topicText({ topic, kind: 'reason' });
+    const bare = (s: string) => s.replace(/[^a-z]/gi, '').toLowerCase();
+    // The code itself, spaced out, is what an unknown code shows
+    expect(bare(text)).not.toBe(bare(topic));
+    expect(text).toMatch(/^[A-Z]/);
+    expect(text).not.toMatch(/_|usd|cost|spen[dt]|price|money|budget/i);
+  });
+
+  it('has a phrase for every reason the Deep research report words', () => {
+    // `budget` is the reason of one check, never of a refusal
+    const unknown = Object.keys(UNANSWERED_REASON_TEXT).filter((code) => code !== 'budget' && topicText({ topic: code, kind: 'reason' }) === topicText({ topic: `${code}_`, kind: 'reason' }));
+    expect(unknown).toEqual([]);
+    expect(topicText({ topic: 'no_tool_call', kind: 'reason' })).toBe('The model did not take a step');
+    expect(topicText({ topic: 'maxQueries', kind: 'reason' })).toBe('The query limit was reached');
   });
 
   it('keeps the UTC day of a week, and the newest 52 weeks', () => {
