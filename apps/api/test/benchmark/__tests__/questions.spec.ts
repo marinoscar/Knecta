@@ -1,5 +1,13 @@
 import { CATEGORIES } from '../lib/types';
-import { loadQuestions, parseQuestionsYaml, referencedTables, selectQuestions, validateQuestions } from '../../../src/benchmarks/suites/questions';
+import {
+  MAX_CHAIN_QUESTIONS,
+  loadQuestions,
+  parseQuestionsYaml,
+  referencedTables,
+  selectQuestions,
+  validateQuestions,
+} from '../../../src/benchmarks/suites/questions';
+import { questionChains } from '../../../src/benchmarks/runner/trial-order';
 import { QUESTIONS_PATH } from '../lib/pack';
 import { FIXTURE_SCHEMA, TABLE_ORDER } from '../../../src/benchmarks/packs/knecta-fixture/data';
 
@@ -16,6 +24,9 @@ describe('questions.yaml', () => {
   const MIN_QUESTIONS: Partial<Record<string, number>> = {
     empty_result: 3,
     information: 4,
+    // CTX.2 (#1104): the 7 single follow-ups plus the first step of 5 chains, and the later steps.
+    follow_up: 12,
+    follow_up_chain: 10,
     join_5: 0,
     bridge: 0,
     difficulty_simple: 0,
@@ -47,12 +58,25 @@ describe('questions.yaml', () => {
   });
 
   it('chains every follow-up to an earlier question', () => {
-    const followUps = questions.filter((q) => q.category === 'follow_up');
-    expect(followUps.length).toBeGreaterThanOrEqual(6);
+    const followUps = questions.filter((q) => q.category === 'follow_up' || q.category === 'follow_up_chain');
+    expect(followUps.length).toBeGreaterThanOrEqual(22);
     const ids = questions.map((q) => q.id);
     for (const q of followUps) {
       expect(ids.indexOf(q.followUpOf!)).toBeGreaterThanOrEqual(0);
       expect(ids.indexOf(q.followUpOf!)).toBeLessThan(ids.indexOf(q.id));
+    }
+  });
+
+  it('has chains of 3 to 6 questions in one chat (CTX.2, #1104)', () => {
+    const chains = questionChains(questions).filter((c) => c.length >= 3);
+    expect(chains.length).toBeGreaterThanOrEqual(5);
+    expect(chains.reduce((n, c) => n + c.length, 0)).toBeGreaterThanOrEqual(18);
+    expect(chains.filter((c) => c.length === MAX_CHAIN_QUESTIONS).length).toBeGreaterThanOrEqual(1);
+    for (const chain of chains) {
+      expect(chain.length).toBeLessThanOrEqual(MAX_CHAIN_QUESTIONS);
+      // Linear: each question follows the one before, so no sibling shares the chat.
+      expect(chain.slice(1).map((q) => q.followUpOf)).toEqual(chain.slice(0, -1).map((q) => q.id));
+      expect(chain.slice(1).map((q) => q.category)).toEqual(['follow_up', ...chain.slice(2).map(() => 'follow_up_chain')]);
     }
   });
 
@@ -121,6 +145,48 @@ describe('validateQuestions', () => {
     expect(() => validateQuestions({ questions: [child, parent] })).toThrow(/earlier question/);
   });
 
+  describe('follow-up chains (CTX.2, #1104)', () => {
+    /** A valid chain of `length` questions: q1, then follow_up, then follow_up_chain. */
+    const chain = (length: number) =>
+      Array.from({ length }, (_, i) => ({
+        ...ok,
+        id: `q${i + 1}`,
+        category: i === 0 ? 'single_table' : i === 1 ? 'follow_up' : 'follow_up_chain',
+        ...(i > 0 ? { followUpOf: `q${i}` } : {}),
+      }));
+
+    it('accepts a three-step chain', () => {
+      expect(validateQuestions({ questions: chain(3) })).toHaveLength(3);
+    });
+
+    it('accepts a sixth question and rejects a seventh', () => {
+      expect(validateQuestions({ questions: chain(MAX_CHAIN_QUESTIONS) })).toHaveLength(6);
+      expect(() => validateQuestions({ questions: chain(MAX_CHAIN_QUESTIONS + 1) })).toThrow(
+        /q7: a chain holds at most 6 questions \(this is number 7\)/,
+      );
+    });
+
+    it('rejects follow_up_chain without followUpOf', () => {
+      expect(() => validateQuestions({ questions: [{ ...ok, category: 'follow_up_chain' }] })).toThrow(
+        /category follow_up_chain requires followUpOf/,
+      );
+    });
+
+    it('rejects a follow_up whose parent is itself a follow-up', () => {
+      const [root, child, grandchild] = chain(3);
+      expect(() => validateQuestions({ questions: [root, child, { ...grandchild, category: 'follow_up' }] })).toThrow(
+        /q3: its parent q2 is itself a follow-up, so the category must be follow_up_chain/,
+      );
+    });
+
+    it('rejects a follow_up_chain whose parent is a first question', () => {
+      const [root, child] = chain(2);
+      expect(() => validateQuestions({ questions: [root, { ...child, category: 'follow_up_chain' }] })).toThrow(
+        /q2: category follow_up_chain requires a parent that is itself a follow-up/,
+      );
+    });
+  });
+
   it('accepts an information question (DA3.6)', () => {
     const q = { id: 'i', question: 'What does net revenue mean?', category: 'information', expect: 'information' };
     expect(validateQuestions({ questions: [q] })[0].expect).toBe('information');
@@ -152,6 +218,18 @@ describe('selectQuestions', () => {
     const ids = selected.map((q) => q.id);
     for (const q of selected.filter((x) => x.category === 'follow_up')) expect(ids).toContain(q.followUpOf);
     expect(selected.filter((q) => q.category === 'follow_up').length).toBe(all.filter((q) => q.category === 'follow_up').length);
+  });
+
+  it('pulls in every ancestor of the last question of a chain (CTX.2, #1104)', () => {
+    const six = questionChains(all).find((c) => c.length === MAX_CHAIN_QUESTIONS)!;
+    const selected = selectQuestions(all, { ids: [six[six.length - 1].id] });
+    expect(selected.map((q) => q.id)).toEqual(six.map((q) => q.id));
+  });
+
+  it('pulls in the whole chain behind each follow_up_chain question', () => {
+    const selected = selectQuestions(all, { category: 'follow_up_chain' });
+    const chains = questionChains(all).filter((c) => c.some((q) => q.category === 'follow_up_chain'));
+    expect(selected.map((q) => q.id).sort()).toEqual(chains.flatMap((c) => c.map((q) => q.id)).sort());
   });
 
   it('keeps file order and honours ids and limit', () => {

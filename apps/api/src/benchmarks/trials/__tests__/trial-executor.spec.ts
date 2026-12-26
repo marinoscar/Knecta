@@ -418,6 +418,31 @@ describe('TrialExecutor', () => {
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('parent-chat', followUp.question, USER_ID, { allowDisabled: true });
   });
 
+  it('keeps a chain of three in the chat of its first question (CTX.2, #1104)', async () => {
+    const { executor, prisma, dataAgentService } = setup({ agent: (emit) => answerEvents(emit) });
+    // The chat each trial saved, by trial id; a follow-up looks up its parent's trial.
+    const saved = new Map<string, string>();
+    prisma.benchmarkTrial.updateMany.mockImplementation(async ({ where, data }: any) => {
+      if (data.chatId) saved.set(where.id, data.chatId);
+      return { count: 1 };
+    });
+    prisma.benchmarkTrial.findFirst.mockImplementation(async ({ where }: any) => ({ chatId: saved.get(`t-${where.questionId}`) }));
+    prisma.dataChat.findFirst.mockImplementation(async ({ where }: any) => ({ id: where.id }));
+
+    const chain = [
+      ANSWER_Q,
+      { ...ANSWER_Q, id: 'q2', category: 'follow_up', followUpOf: 'q1' },
+      { ...ANSWER_Q, id: 'q3', category: 'follow_up_chain', followUpOf: 'q2' },
+    ] as BenchmarkQuestion[];
+    for (const q of chain) await executor.run(trial({ id: `t-${q.id}`, questionId: q.id }), ctx(q));
+
+    expect(dataAgentService.createChat).toHaveBeenCalledTimes(1);
+    expect(dataAgentService.createMessagePair.mock.calls.map((c) => c[0])).toEqual(['chat-1', 'chat-1', 'chat-1']);
+    expect(prisma.benchmarkTrial.findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { benchmarkId: BENCHMARK_ID, questionId: 'q2', armRef: 'a1', trialIndex: 1 } }),
+    );
+  });
+
   it('starts a new chat for a follow-up whose parent has no chat', async () => {
     const followUp = { ...ANSWER_Q, id: 'q2', category: 'follow_up', followUpOf: 'q1' } as BenchmarkQuestion;
     const { executor, dataAgentService } = setup({ agent: (emit) => answerEvents(emit), parentTrial: null });
