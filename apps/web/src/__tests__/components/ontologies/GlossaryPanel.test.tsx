@@ -63,6 +63,34 @@ describe('GlossaryPanel', () => {
     expect(screen.getByRole('button', { name: 'Print' })).toBeInTheDocument();
   });
 
+  describe('domain text of an entry (#1133)', () => {
+    async function renderEntry(entry: ConceptListRow) {
+      vi.mocked(listConcepts).mockResolvedValue({ items: [entry], total: 1, page: 1, pageSize: 100, totalPages: 1 });
+      render(<GlossaryPanel ontologyId="o1" ontologyName="Upstream" q="" onSearch={vi.fn()} />);
+      return screen.findByRole('article', { name: entry.name });
+    }
+
+    it('shows no domain text for a value type with no domain', async () => {
+      const entry = await renderEntry(row('Depth', { type: 'value', domain: null }));
+      expect(within(entry).getByText('Value type')).toBeInTheDocument();
+      expect(within(entry).queryByText('Unassigned')).not.toBeInTheDocument();
+    });
+
+    it('shows the domain of a value type that has one', async () => {
+      const entry = await renderEntry(row('Depth', { type: 'value', domain: 'Drilling' }));
+      expect(within(entry).getByText('Value type')).toBeInTheDocument();
+      expect(within(entry).getByText('Drilling')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['Drilling', 'Drilling'],
+      [null, 'Unassigned'],
+    ])('shows the domain or "Unassigned" for an entity concept (domain %s)', async (domain, text) => {
+      const entry = await renderEntry(row('Rig', { domain }));
+      expect(within(entry).getByText(text)).toBeInTheDocument();
+    });
+  });
+
   it('expands a long description by loading the concept', async () => {
     const full = `${LONG} It is licensed by the regulator and split into leases.`;
     vi.mocked(getConcept).mockResolvedValue({ name: 'Field', synonyms: ['Oilfield'], document: { description: full } } as unknown as ConceptDetail);
