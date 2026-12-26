@@ -1418,7 +1418,7 @@ DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
 
 `apps/api/test/long-running/` proves that work that takes a while does not depend on the request or the browser that started it, and that a restart leaves nothing "running" for ever (#832, epic #812). One table of processes (`processes.ts`) and the same cases over every row (`long-running.pg.integration.spec.ts`).
 
-The API processes are real (`src/main.ts`, over HTTP) on a real PostgreSQL and Neo4j. The chat model, the embeddings and the object storage are fakes (`api-process.ts`); the warehouse is a database the test creates on the same PostgreSQL. No provider is called and no token is spent. Each process has one place where the fake can hold the work in its middle.
+The API processes are real (`src/main.ts`, over HTTP) on a real PostgreSQL and Neo4j. The chat model, the embeddings and the object storage are fakes (`api-process.ts`); the warehouse is a database the test creates on the same PostgreSQL. No provider is called and no token is spent. Each process has one place where the fake can hold the work in its middle. The scheduled Ontology Doctor check-ups are off in the test's system settings (`ontologyDoctor.schedule.enabled`, #1019), and each scheduler tick is written to the API process log with the number of check-ups it started.
 
 | Case | What it does | What it proves |
 |------|--------------|----------------|

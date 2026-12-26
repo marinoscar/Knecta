@@ -1,7 +1,8 @@
 /**
  * #818, #823: a data import starts by itself and needs no connection, Cancel
  * stops it, one run is live at a time, a new run leaves the result of the one
- * before alone until it ends well, and a failure has one shape. Real PostgreSQL,
+ * before alone until it ends well, and a failure has one shape. #948: a run
+ * whose file read passes its limit fails. Real PostgreSQL,
  * real HTTP server, real reading (in its process) and Parquet writing; only the
  * object storage is fake.
  *
@@ -66,6 +67,8 @@ describeIfDb('data import runs (PostgreSQL)', () => {
   let service: DataImportsService;
   let userId: string;
   let port: number;
+  const fileReader = new ImportFileReader();
+  const runReadLimitMs = fileReader.runReadLimitMs;
   const importIds: string[] = [];
 
   /** The table files in the storage. */
@@ -111,7 +114,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     userId = (await prisma.user.create({ data: { email: `lucia.ramirez-${randomUUID()}@example.com` } })).id;
 
     const db = prisma as unknown as PrismaService;
-    service = new DataImportsService(db, { get: () => undefined } as never, storage as never, new ImportFileReader(), new LiveImportRunsService(db));
+    service = new DataImportsService(db, { get: () => undefined } as never, storage as never, fileReader, new LiveImportRunsService(db));
     const signedIn = {
       canActivate: (context: { switchToHttp(): { getRequest(): { user?: unknown } } }) => {
         context.switchToHttp().getRequest().user = { id: userId };
@@ -136,6 +139,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     tableUploads = [];
     uploadGate = null;
     uploadDelayMs = 0;
+    fileReader.runReadLimitMs = runReadLimitMs;
   });
 
   afterEach(async () => {
@@ -734,6 +738,122 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
     expect(client.events().at(-1)).toEqual({ type: 'run_error', data: { code: 'import_failed', message: "Sheet 'No existe' not found in workbook" }, timestamp: expect.any(String) });
     expect(await runRow(runId)).toMatchObject({ status: 'failed', progress: expect.objectContaining({ code: 'import_failed' }) });
+  });
+
+  // ─── The time limit of the read (#948) ────────────────────────────────────
+
+  const tooSlow =
+    'Reading this file took more than 30 minutes, so the import was stopped. Split it into smaller files and import each one.';
+
+  /**
+   * The reader of the next run is over its limit just as it is asked for the
+   * first batch of rows, that is, while converting: its second question.
+   */
+  function overTheLimitWhileConverting() {
+    const limit = 987_654;
+    fileReader.runReadLimitMs = limit;
+    const timeout = global.setTimeout;
+    let asked = 0;
+    jest.spyOn(global, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: []) => {
+      // Only the limit of a question to the reader is this long
+      if (ms !== undefined && ms > limit - 60_000 && ms <= limit && ++asked === 2) {
+        run();
+        return timeout(() => undefined, 0);
+      }
+      return timeout(run, ms, ...rest);
+    }) as typeof setTimeout);
+    return () => asked;
+  }
+
+  const localFolderOf = (importId: string, runId: string) => join('/tmp', 'data-imports', importId, 'runs', runId);
+
+  it('fails a run whose read is over the limit, and completes the one that waited behind it', async () => {
+    const [slow, next] = [await newImport(['Ventas']), await newImport(['Ventas'])];
+    const connectionsBefore = await connections();
+    const held = gate();
+    opens.push(held.open);
+    const read = fileReader.read.bind(fileReader);
+    // No worker can start and answer within 1 ms; the run behind keeps the usual limit
+    jest.spyOn(fileReader, 'read').mockImplementation((file, source, options, use) =>
+      read(
+        async () => {
+          const path = await file();
+          const isSlow = path.includes(slow.id);
+          if (isSlow) await held.opened;
+          fileReader.runReadLimitMs = isSlow ? 1 : runReadLimitMs;
+          return path;
+        },
+        source,
+        options,
+        use,
+      ),
+    );
+    const first = await newRun(slow.id);
+    const client = stream(first);
+    await until(() => client.events().length > 0);
+    const second = await newRun(next.id);
+
+    held.open();
+    await client.done;
+
+    expect(await ended(first)).toMatchObject({ status: 'failed', errorMessage: tooSlow, progress: expect.objectContaining({ code: 'file_read_too_slow' }) });
+    expect((await call('GET', `/data-imports/runs/${first}`)).body.data.progress).toMatchObject({
+      status: 'failed',
+      errorCode: 'file_read_too_slow',
+      canRetry: true,
+    });
+    expect(client.events().at(-1)).toEqual({ type: 'run_error', data: { code: 'file_read_too_slow', message: tooSlow }, timestamp: expect.any(String) });
+    expect(await importRow(slow.id)).toMatchObject({ status: 'failed', errorMessage: tooSlow, connectionId: null });
+    expect((await ended(second)).status).toBe('completed');
+    expect((await importRow(next.id)).status).toBe('ready');
+    expect(filesOf(slow.id)).toEqual([]);
+    expect(await connections()).toBe(connectionsBefore + 1);
+  });
+
+  it('leaves no files when the limit passes while converting', async () => {
+    const { id: importId } = await newImport();
+    const connectionsBefore = await connections();
+    const asked = overTheLimitWhileConverting();
+
+    const runId = await newRun(importId);
+    const run = await ended(runId);
+
+    expect(asked()).toBe(2);
+    expect(run).toMatchObject({ status: 'failed', errorMessage: tooSlow, progress: expect.objectContaining({ code: 'file_read_too_slow' }) });
+    const { progress } = (await call('GET', `/data-imports/runs/${runId}`)).body.data;
+    expect(progress).toMatchObject({ status: 'failed', errorCode: 'file_read_too_slow', stepIndex: 2 });
+    expect(await importRow(importId)).toMatchObject({ status: 'failed', errorMessage: tooSlow, connectionId: null, outputTables: null });
+    await until(() => access(localFolderOf(importId, runId)).then(() => false, () => true));
+    expect(tableUploads).toEqual([]);
+    expect(filesOf(importId)).toEqual([]);
+    expect(await connections()).toBe(connectionsBefore);
+  });
+
+  it('stays cancelled when the limit passes after a cancel, and leaves no files', async () => {
+    const { id: importId } = await newImport();
+    const connectionsBefore = await connections();
+    const asked = overTheLimitWhileConverting();
+    const prove = JobRecorder.prototype.prove;
+    let cancelled: number | undefined;
+    // After the worker proved that it holds the run, before it asks for rows
+    jest.spyOn(JobRecorder.prototype, 'prove').mockImplementationOnce(async function (this: JobRecorder) {
+      await prove.call(this);
+      cancelled = (await call('POST', `/data-imports/runs/${runId}/cancel`)).status;
+    });
+
+    const runId: string = await newRun(importId);
+    await until(() => asked() >= 2);
+    await until(() => access(localFolderOf(importId, runId)).then(() => false, () => true));
+
+    expect(cancelled).toBe(202);
+    expect(await runRow(runId)).toMatchObject({ status: 'cancelled', claimToken: null });
+    const { progress } = (await call('GET', `/data-imports/runs/${runId}`)).body.data;
+    expect(progress).toMatchObject({ status: 'cancelled', phase: 'converting' });
+    expect(progress.errorCode).not.toBe('file_read_too_slow');
+    expect(await importRow(importId)).toMatchObject({ status: 'failed', errorMessage: 'Cancelled', connectionId: null, outputTables: null });
+    expect(tableUploads).toEqual([]);
+    expect(filesOf(importId)).toEqual([]);
+    expect(await connections()).toBe(connectionsBefore);
   });
 
   // ─── Progress ─────────────────────────────────────────────────────────────
