@@ -468,9 +468,11 @@ After a scheduled or triggered run has completed, `DoctorAlertService.announce` 
 | Field | Content |
 |-------|---------|
 | `title` | `Ontology Doctor: <ontology> needs treatment` |
-| `body` | `New breaking findings: <count> (<codes>)`, each code once |
+| `body` | `New breaking findings: <count> (<codes>)`, each code once; then, on its own line, when the run finished (`Checked ...`, below) |
 | `clickUrl` | `<APP_URL>/ontologies/<id>?section=doctor` |
 | `module`, `severity` | `ontologies`, `error` |
+
+**The `Checked` line** gives the time the run finished, in the zone saved in that administrator's settings, with UTC beside it: `Checked Dec 26, 2026, 06:00 America/Mexico_City (12:00 UTC).` When the UTC day differs, the brackets hold the UTC date too. With no saved zone, an invalid one or `UTC`: `Checked Dec 26, 2026, 12:00 UTC.` A run with no stored finish time has no such line.
 
 - **Never twice for one run.** Only the process that completed the run sends, once, after the result is stored. An API that stops in between sends nothing for that run.
 - **Never blocks or fails a run.** The run waits at most 10 seconds for the channels, then ends while they go on. An error is logged with ids.

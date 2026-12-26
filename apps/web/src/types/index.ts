@@ -23,6 +23,8 @@ export interface User {
    * only one who can switch password sign-in (#477). Absent on an older API.
    */
   isSuperAdmin?: boolean;
+  /** The profile time zone (an IANA id or "UTC"); null while none is chosen. */
+  timeZone: string | null;
 }
 
 export interface UserSettings {

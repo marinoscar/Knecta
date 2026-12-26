@@ -254,6 +254,7 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
   "displayName": "John Doe",
   "profileImageUrl": "https://...",
   "isActive": true,
+  "timeZone": "America/Mexico_City",
   "roles": [
     {
       "id": "uuid",
@@ -273,6 +274,7 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
 }
 ```
 
+- `timeZone`: the time zone saved in the user's settings (an IANA id or `UTC`), or `null` when none is saved or the stored value is not a zone.
 - `signInMethods`: the linked identities; `local` is email and password.
 - `password`: status only, never the password or a hash. `set: false`, `changedAt: null` for a user without one.
 - `activeSessions`: refresh tokens neither revoked nor expired.
@@ -1140,6 +1142,7 @@ Remove email from allowlist.
 | `defaultProvider` | string | Optional. Preferred LLM provider |
 | `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
 | `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
+| `timeZone` | string | Optional. The person's time zone: an IANA id such as `America/Mexico_City`, or `UTC`. Absent when not chosen. Accepted values: `docs/specs/TIME-ZONES.md`, "The profile time zone" |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `version` | number | Version number for optimistic concurrency control |
 
@@ -1174,7 +1177,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object: an optional object left out (`notifications`, `dataAgent`) is removed. Use PATCH for partial updates.
+**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`) is removed. Use PATCH for partial updates. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
 
 ---
 
@@ -1219,7 +1222,7 @@ If-Match: 1
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates in concurrent scenarios
 
-**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value.
+**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value. `timeZone: "America/Bogota"` sets the time zone and `timeZone: null` removes it; an unknown zone is **400**.
 
 ---
 

@@ -78,6 +78,8 @@ describe('data-agent diagnostics commands', () => {
     const brand = await import('../../src/utils/brand.js');
     brand.setColorEnabled(false);
     cmd = await import('../../src/commands/data-agent.js');
+    // As with --utc: the times do not depend on the machine, and no call reads the profile.
+    (await import('../../src/utils/time.js')).setUtc(true);
   });
 
   beforeEach(() => {
@@ -505,7 +507,7 @@ describe('data-agent diagnostics commands', () => {
         expect(out).toContain(column);
       }
       const row = logs.find((line) => line.includes(MSG))!;
-      for (const cell of ['2026-12-20 10:11Z', 'abcdefgh…', 'standard', 'answer', 'simple', '12.3s', '$0.0123', 'down*', 'repair_used, slow_call']) {
+      for (const cell of ['2026-12-20 10:11', 'abcdefgh…', 'standard', 'answer', 'simple', '12.3s', '$0.0123', 'down*', 'repair_used, slow_call']) {
         expect(row).toContain(cell);
       }
       expect(out).not.toContain(USER);

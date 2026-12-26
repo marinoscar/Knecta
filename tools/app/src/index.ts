@@ -19,6 +19,7 @@ import { registerAiUsageCommands } from './commands/ai-usage.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
+import { setUtc } from './utils/time.js';
 
 // The reader went away (`app … | head`, `| grep -q`): stop quietly, as Unix
 // tools do, instead of crashing on EPIPE.
@@ -39,7 +40,9 @@ program
   .description('Knecta CLI — development and API management')
   .version(cliVersion())
   .option('-i, --interactive', 'Force interactive mode')
-  .option('--no-color', 'Turn colour off (also NO_COLOR=1 or TERM=dumb)');
+  .option('--no-color', 'Turn colour off (also NO_COLOR=1 or TERM=dumb)')
+  .option('--utc', 'Show times in UTC instead of your time zone')
+  .hook('preAction', () => setUtc(program.opts().utc === true));
 
 // Register all command groups
 registerDockerCommands(program);
@@ -155,8 +158,10 @@ const args = process.argv.slice(2);
 if (isTopLevelHelp(args)) process.stdout.write(helpBanner(process.stdout, process.env, args));
 
 // If no arguments or -i flag, show interactive menu
-const menuArgs = args.filter((arg) => arg !== '--no-color');
+const menuArgs = args.filter((arg) => arg !== '--no-color' && arg !== '--utc');
 if (menuArgs.length === 0 || menuArgs[0] === '-i' || menuArgs[0] === '--interactive') {
+  // No command runs, so no hook does.
+  setUtc(args.includes('--utc'));
   showMainMenu().catch((error) => {
     console.error('Error:', error.message);
     process.exit(1);

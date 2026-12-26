@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime } from '../utils/time.js';
 
 interface User {
   id: string;
@@ -96,6 +97,7 @@ async function getUser(
     return;
   }
 
+  const time = await cliTimeOptions();
   output.header('User Details');
   output.blank();
   output.keyValue('ID', user.id);
@@ -103,7 +105,7 @@ async function getUser(
   output.keyValue('Display Name', user.displayName);
   output.keyValue('Roles', user.roles.join(', '));
   output.keyValue('Active', user.isActive ? 'Yes' : 'No');
-  output.keyValue('Created', new Date(user.createdAt).toLocaleString());
+  output.keyValue('Created', formatCliTime(user.createdAt, time));
 }
 
 /**

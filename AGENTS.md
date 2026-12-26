@@ -272,6 +272,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). Read it before changing how anything looks or behaves.
 
 - **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`, `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`). Work that runs in the background is followed with `apps/web/src/hooks/usePolling.ts` ("Long-running work" in the design doc). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
+- **Dates and times:** every date shown goes through `apps/web/src/ui/time.ts`, in the person's time zone: `<RelativeTime>` and `<DateTime>` on screen, the formatters for strings built outside React (design doc §8.14; `apps/web/src/__tests__/architecture/date-formatting.test.ts`).
 - **Requests:** call the API through `api` or `fetchWithSession` (`apps/web/src/services/`), never raw `fetch`: failures then get a plain sentence and a 401 refreshes the session (§8.6 of the design doc).
 - **Questions:** `AskComposer` (`apps/web/src/components/ask`) is the only question box; no screen builds its own.
 - **Navigation** lives in one table, `NAVIGATION` in `apps/web/src/components/shell/navigation.ts`. Add destinations there only.
@@ -433,7 +434,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `POST /api/auth/logout-all` - Logout from all devices
 - `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
 - `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
-- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions`, `passwordChangeRequired` and `isSuperAdmin`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions`, `passwordChangeRequired`, `isSuperAdmin` and `timeZone` (the saved zone, or `null`)
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
@@ -467,8 +468,8 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
-- `PUT /api/user-settings` - Replace user settings
-- `PATCH /api/user-settings` - Partial update user settings
+- `PUT /api/user-settings` - Replace user settings (an optional key left out is removed)
+- `PATCH /api/user-settings` - Partial update user settings (`timeZone`: an IANA id or `UTC`, `null` removes it, an unknown zone is 400; `docs/specs/TIME-ZONES.md`. All time zone calculations of the API are in `apps/api/src/common/time/time-zone.ts`; the zone is personal data: never logged with content, never in user lists or exports)
 - `GET /api/system-settings` - Get system settings
 - `PUT /api/system-settings` - Replace system settings (Admin)
 - `PATCH /api/system-settings` - Partial update system settings (Admin)
@@ -1017,7 +1018,7 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **A stored query dataset is read only as checked**: through `semantic-models/sources/dataset-relation-session.ts` and the checked relation of `sources/dataset-relation.ts`, with the read-only validator on every final statement. The quick check-up sends one zero-row statement per query dataset (at most `ontologyDoctor.quick.maxQueryDatasets`); the full examination also reads a bounded sample of its rows and keeps none. No finding, log, audit row, export or email holds the query text.
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
 - **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; in 5 minutes at most one after a rebuild, and none after a model change that follows either). Ontologies of a benchmark suite get none.
-- **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count and codes, goes through `NotificationsService`, and never blocks or fails a run.
+- **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count, codes and the time the run finished (in that administrator's saved zone, with UTC beside it), goes through `NotificationsService`, and never blocks or fails a run.
 - **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
 - **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.

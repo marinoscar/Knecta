@@ -19,6 +19,7 @@ export const UserSettingsSchema = component(
     dataAgent: z.object({
       activityLogOpen: z.boolean().optional(),
     }).optional(),
+    timeZone: z.string().optional().describe('IANA time zone id or "UTC"; absent when not chosen'),
     updatedAt: dateTime(),
     version: z.number(),
   }),

@@ -1052,6 +1052,10 @@ export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
 export { YamlCodeEditor, type YamlLineMark } from './YamlCodeEditor';
 export { SqlCodeEditor, type SqlLineMark } from './SqlCodeEditor';
+// Dates and times (§8.14): the formatters of './time', the zone store and math of './timeZone'
+export { DateTime } from './DateTime';
+export { RelativeTime } from './RelativeTime';
+export { TimeZoneNote } from './TimeZoneNote';
 ```
 
 ### 8.1 `PageContainer`
@@ -1245,6 +1249,17 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 ### 8.13 `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`
 
 The progress of work that runs in the background: its card, its compact list form and the amber "Connection lost." notice. Rules in [§9.9](#99-long-running-work).
+
+### 8.14 Dates and times: `ui/time.ts`, `DateTime`, `RelativeTime`, `TimeZoneNote`
+
+**Every date the web app shows goes through `ui/time.ts`**, in the display zone: the profile time zone, else the browser's (`TimeZoneSync` feeds it from the signed-in user). No component calls `toLocale*`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat` or the local getters and setters of a `Date`; `src/__tests__/architecture/date-formatting.test.ts` fails when one does. Formats, `formatRelative` cases and zone math: [`specs/TIME-ZONES.md`, "The shared time module"](specs/TIME-ZONES.md#the-shared-time-module).
+
+- **A moment in a list or card:** `<RelativeTime value prefix? />` ("5 min ago", "yesterday 17:40"). **A fixed date:** `<DateTime value format="dateTime"|"date"|"time" />`. **A next or planned moment:** `format="dayTime"` ("tomorrow 06:00").
+- Both show the local and UTC time in a tooltip on hover, focus and tap. Inside a link or a button pass `interactive={false}`: the two lines are then the `title`.
+- **A string built outside React** (a chart label, a file name) uses a formatter (`formatFileDay` for a file name), and the component that shows it calls `useDisplayTimeZone()`.
+- **A calendar day** (`YYYY-MM-DD`, such as a UTC usage day) is written with `formatCalendarDay`, which never converts it. Dates that are values of warehouse data are not converted either.
+- **Over a list of times:** `<TimeZoneNote />` names the zone and links to the profile.
+- Durations and countdowns are not dates and keep their own helpers.
 
 ---
 
