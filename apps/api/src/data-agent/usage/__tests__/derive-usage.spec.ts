@@ -749,6 +749,32 @@ describe('deriveAnswerUsage (QU.2)', () => {
     });
   });
 
+  // #1094: aliases, quoting and the names of result columns are the author's choice
+  describe('keys of partial patterns whose SQL differs only in chosen names', () => {
+    const one = (select: string, from: string) => answer(`SELECT ${select} ${from}`, { metrics: [] });
+
+    it.each([
+      ['a table alias and a quoted output name', 'COUNT(*) AS "order_count"', 'FROM public.orders AS o', 'COUNT(*) AS order_count', 'FROM public.orders'],
+      ['an output name or none', 'COUNT(*) AS n', 'FROM public.orders o', 'COUNT(*)', 'FROM public.orders'],
+      ['how a column is qualified', 'COUNT(o.status)', 'FROM public.orders o', 'COUNT(status)', 'FROM public.orders'],
+    ])('are one key: %s', (_case, select, from, otherSelect, otherFrom) => {
+      const [a, b] = [one(select, from), one(otherSelect, otherFrom)];
+      expect(a).toMatchObject({ patternStatus: 'partial', patternGaps: ['no_model_metric'] });
+      expect(a.patternKey).toMatch(/^[0-9a-f]{64}$/);
+      expect(b.sqlFingerprint).toBe(a.sqlFingerprint);
+      expect(b.patternKey).toBe(a.patternKey);
+    });
+
+    it.each([
+      ['COUNT(DISTINCT id)', 'COUNT(*)'],
+      ['COUNT(id)', 'COUNT(*)'],
+      ['COUNT(DISTINCT id)', 'COUNT(id)'],
+    ])('stay two keys: %s and %s', (select, otherSelect) => {
+      const [a, b] = [one(select, 'FROM public.orders'), one(otherSelect, 'FROM public.orders')];
+      expect(b.patternKey).not.toBe(a.patternKey);
+    });
+  });
+
   describe('answers with no pattern', () => {
     const NONE = { patternStatus: 'none', pattern: null, patternKey: null, elements: [] };
 
