@@ -2866,7 +2866,7 @@ const USAGE_GROUPS = [
   ['average_order_value by customer.customer_type, per quarter', null, 6, 2, 0, 0, null, 60 * 24 * 21],
 ].map(([label, question, answers, people, helpful, notRight, tokensPerAnswer, minutes, gaps = []], i) => ({
   patternKey: String(i).padStart(64, '0'), label, patternStatus: gaps.length ? 'partial' : 'complete', gaps,
-  pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'] },
+  pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
   answers, people, helpful, notRight, verified: 0, tokensPerAnswer, medianDurationMs: 6800, sqlFingerprints: 1, firstAskedAt: ago(minutes + 60 * 200), lastAskedAt: ago(minutes),
   example: question ? { messageId: `am-${i + 1}`, question } : null,
 }));
@@ -2897,7 +2897,7 @@ const QUERY_SUGGESTIONS = [
   ['freight_to_sales_ratio by salesterritory.countryregioncode', 'How much of our sales goes to freight in each country?', 4, 2, 2, 4, 4, 15, ['rated_helpful', 'same_query_every_time']],
   ['discount_rate by product.category', 'What discount do we give on each product category?', 3, 2, 1, 2, 3, 22, ['rated_helpful']],
 ].map(([label, question, answers, people, helpful, dominant, total, days, reasons], i) => ({
-  patternKey: String(i + 100).padStart(64, '0'), label, pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'] },
+  patternKey: String(i + 100).padStart(64, '0'), label, pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
   answers, people, helpful, notRight: 0, sqlAgreement: { dominant, total }, lastAskedAt: ago(60 * 24 * days), answer: { messageId: `am-${i + 1}`, question }, reasons,
 }));
 const DISMISSED_SUGGESTIONS = [{ patternKey: '7'.padStart(64, '0'), label: 'quota_attainment_rate by salesperson_quota_performance.quota_start_date', dismissedBy: 'Lucía Fernández', dismissedAt: ago(60 * 24 * 4) }];

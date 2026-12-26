@@ -217,6 +217,8 @@ export interface UsagePattern {
   filters: Array<{ field: string; op: string }>;
   time: { field: string; grain: string | null } | null;
   datasets: string[];
+  /** The declared relationships the datasets are joined through, by name; empty without a join. */
+  relationships: string[];
   sqlFingerprint?: string;
 }
 

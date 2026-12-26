@@ -55,7 +55,7 @@ const summary = (over: Partial<UsageSummary> = {}): UsageSummary => ({
   ...over,
 });
 const group = (over: Partial<UsagePatternGroup> = {}): UsagePatternGroup => ({
-  patternKey: 'k1', pattern: { v: 1, metrics: ['net_sales'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'] },
+  patternKey: 'k1', pattern: { v: 1, metrics: ['net_sales'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], relationships: [] },
   patternStatus: 'complete', gaps: [], label: 'net_sales by category, per month', answers: 1240, people: 9, helpful: 11, notRight: 1, verified: 0, tokensPerAnswer: 11200,
   medianDurationMs: 6800, sqlFingerprints: 1, firstAskedAt: '2026-12-01T12:00:00Z', lastAskedAt: '2026-12-20T12:00:00Z', example: { messageId: 'm/1', question: 'What were net sales by category?' }, ...over,
 });
@@ -345,6 +345,7 @@ it('downloads the period and says when the file is cut', async () => {
 it('gives every code its sentence, and an unknown one its own words', () => {
   expect(patternStatusText('partial')).toBe('Only part of what this answer computed is described.');
   expect(gapText('grain_untyped')).toBe('The time step (day, month, year) could not be read');
+  expect(gapText('repeated_dataset')).toBe('It reads the same dataset more than once');
   expect(gapText('brand_new_code')).toBe('Brand new code');
   expect(roleText('group_by')).toBe('Used to group results');
   expect(suggestionReasonText('asked_often')).toBe('Asked often');
