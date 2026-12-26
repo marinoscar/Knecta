@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 43 embed images, 362 rows below.
-- 1296 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. Their new rows say `no` and `added`.
+- 87 Markdown files (this one not counted); 44 embed images, 364 rows below.
+- 1314 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -197,6 +197,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-settings-security` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-user-menu` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-work-in-progress` | screenshot (ux-screens) | desktop dark | yes | added |
+| `web-admin-sample-data-not-installed` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/brand/README.md
 
@@ -420,6 +421,12 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-ontology-overview` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-ontology-physical` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-ontology-verified-queries` | screenshot (ux-screens) | desktop dark | no | unchanged |
+
+### docs/specs/SAMPLE-DATA.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-admin-sample-data-ready` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/SEMANTIC-MODELS.md
 
@@ -674,6 +681,14 @@ A shot still writes them.
 | `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
 | `web-admin-llm-providers` | desktop light | no | regenerated |
 | `web-admin-ontology-doctor` | desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-sample-data-blocked` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-failed` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-in-use` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-installing` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-no-embeddings` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-not-installed` | phone dark | no | added |
+| `web-admin-sample-data-ready` | phone dark | no | added |
+| `web-admin-sample-data-remove` | desktop dark, phone dark | no | added |
 | `web-admin-semantic-models` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-set-password` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-users` | desktop light, phone dark, phone light | no | regenerated |
@@ -751,6 +766,7 @@ A shot still writes them.
 | `web-data-imports` | desktop light, phone dark, phone light | yes | added |
 | `web-forgot-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-home-first-run` | desktop light, phone light | no | unchanged |
+| `web-home-first-run-connect` | desktop dark, phone dark | no | added |
 | `web-home-research` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-login` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-login-locked` | phone dark | no | unchanged |

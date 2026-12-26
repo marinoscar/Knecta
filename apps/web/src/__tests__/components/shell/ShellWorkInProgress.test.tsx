@@ -164,6 +164,9 @@ describe('the panel', () => {
     ['benchmark_public_pack', 'pack_install', 'download', 'Installing a public pack', 'Download the files'],
     ['benchmark_public_pack', 'pack_uninstall', 'delete_files', 'Uninstalling a public pack', 'Delete the downloaded files'],
     ['benchmark_checks', 'component_checks', 'join_paths', 'Running component checks', 'Join paths'],
+    // The kind "install" is also that of a benchmark suite
+    ['sample_data', 'install', 'add_questions', 'Installing sample data', 'Add the verified questions'],
+    ['sample_data', 'remove', 'drop_database', 'Removing sample data', 'Delete the database'],
   ])('names a job of type %s, kind %s, and its step', async (type, kind, step, title, stepTitle) => {
     answer = { items: [job(type, 'Compras', { kind, percent: 40, stepIndex: 2, steps: steps(2, 'running', 'before', step) })], unavailable: [] };
     renderBar();
