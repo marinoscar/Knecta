@@ -26,6 +26,7 @@ jobs:
     outputs:
       scripts: ${{ steps.filter.outputs.scripts }}
       api: ${{ steps.filter.outputs.api }}
+      doctor: ${{ steps.filter.outputs.doctor }}
       web: ${{ steps.filter.outputs.web }}
       long-running: ${{ steps.filter.outputs.long-running }}
       cli: ${{ steps.filter.outputs.cli }}
@@ -66,6 +67,32 @@ jobs:
               - *deps
               - 'apps/api/**'
               - 'examples/adventure-works/**'
+            # What the Ontology Doctor specs import directly, the database
+            # schema and the specs themselves. Almost every file of the API is
+            # reachable from them through imports, so this is a choice, not a
+            # proof: a push to main runs them for any change of the API.
+            doctor:
+              - *ci
+              - *deps
+              - 'apps/api/package.json'
+              - 'apps/api/prisma/**'
+              - 'apps/api/src/ontologies/**'
+              - 'apps/api/src/semantic-models/**'
+              - 'apps/api/src/neo-graph/**'
+              - 'apps/api/src/prisma/**'
+              - 'apps/api/src/discovery/**'
+              - 'apps/api/src/connections/**'
+              - 'apps/api/src/common/**'
+              - 'apps/api/src/embedding/**'
+              - 'apps/api/src/settings/**'
+              - 'apps/api/src/notifications/**'
+              - 'apps/api/test/ontology-doctor*'
+              - 'apps/api/test/helpers/**'
+              - 'apps/api/test/fixtures/**'
+              - 'apps/api/test/mocks/**'
+              - 'apps/api/test/jest.config.js'
+              - 'apps/api/test/setup.ts'
+              - 'apps/api/test/teardown.ts'
             web:
               - *ci
               - *deps
@@ -320,10 +347,70 @@ jobs:
           SAMPLE_DATA_IT: '1'
           MANAGED_DATABASE_IT: '1'
 
-      # Every long-running process over real API processes: a dropped
-      # connection, a SIGKILL and a restart, and two processes at once (#832).
-      # It empties its database, so it has its own; `prisma migrate deploy`
-      # creates it.
+  # Every long-running process over real API processes: a dropped
+  # connection, a SIGKILL and a restart, and two processes at once (#832).
+  # It empties its database, so it has its own; `prisma migrate deploy`
+  # creates it. Its own job, so it does not wait for the benchmarks test.
+  long-running-pg:
+    name: Long-running Work on PostgreSQL
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: appdb_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    env:
+      NODE_ENV: test
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: '5432'
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb_e2e
+      NEO4J_HOST: 127.0.0.1
+      NEO4J_PORT: '7687'
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: knecta-neo4j
+      BENCHMARK_DB_NAME: knecta_benchmark_e2e
+      BENCHMARK_E2E_IT: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Apply migrations
+        run: npm run prisma:migrate
+        working-directory: apps/api
+
       - name: Apply migrations to the long-running database
         run: npm run prisma:migrate
         working-directory: apps/api
@@ -450,11 +537,20 @@ jobs:
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end
   # scenario. Every spec named ontology-doctor*.pg or
-  # ontology-doctor.e2e runs here. No provider key.
+  # ontology-doctor.e2e runs here, in shards. No provider key.
   ontology-doctor-e2e:
-    name: Ontology Doctor End to End
+    name: Ontology Doctor End to End (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
-    if: needs.changes.outputs.api == 'true'
+    # A pull request runs it when a path of the `doctor` filter changed; a push
+    # to main runs it for every change of the API, so nothing is missed for long.
+    if: >-
+      needs.changes.outputs.api == 'true' &&
+      (github.event_name == 'push' || needs.changes.outputs.doctor == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        # To change the number of shards, change only this list.
+        shard: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -508,7 +604,65 @@ jobs:
       - name: Run the Ontology Doctor specs
         # Each spec makes, migrates and drops its own database. `e2e` is the
         # scripted source change (test/ontology-doctor.e2e.spec.ts).
-        run: npx jest --config ./test/jest.config.js -w 1 'ontology-doctor.*\.(pg|e2e)'
+        run: npx jest --config ./test/jest.config.js -w 1 --shard=${{ matrix.shard }}/${{ strategy.job-total }} 'ontology-doctor.*\.(pg|e2e)'
+        working-directory: apps/api
+
+  # The other specs on a real PostgreSQL and Neo4j, one group per step: data
+  # import runs, semantic model authoring, business reads and ontology builds,
+  # value index refreshes, deletions, interrupted work, synonym jobs, work in
+  # progress, answer usage and Answers. No provider key.
+  model-integration:
+    name: Semantic Model and Ontology Integration
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    env:
+      NODE_ENV: test
+      ONTOLOGY_DOCTOR_IT: '1'
+      AUTH_E2E_PG_HOST: 127.0.0.1
+      AUTH_E2E_PG_PORT: '5432'
+      AUTH_E2E_PG_USER: postgres
+      AUTH_E2E_PG_PASSWORD: postgres
+      NEO4J_HOST: 127.0.0.1
+      NEO4J_PORT: '7687'
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: knecta-neo4j
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
         working-directory: apps/api
 
       # A data import that outlives its connection, is cancelled and runs once
@@ -908,7 +1062,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, dataset-query-integration, ontology-doctor-e2e, password-e2e, long-running-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, cli, api, ossie-conformance, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
