@@ -31,6 +31,8 @@ export function nameList(all: readonly string[], limit = NAMED): string {
   const shown = all.slice(0, limit);
   return joined(all.length > limit ? [...shown, `${num(all.length - limit)} more`] : shown).join('');
 }
+/** A code without a sentence of its own, with what the API says about it. */
+const unknownText = (code: string, message: string) => (message.trim() ? sentence(message) : `Knecta says no more about it than its code, ${code}.`);
 const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 // ------------------------------------------------------------------ what can be restored
@@ -83,7 +85,7 @@ export function canRestoreEntry(entry: HistoryTimelineEntry, { items, page, omit
 /**
  * Whether a restored element can go back to how it was before: the API
  * restores nothing from a version where the element was not there. Then the
- * way back is to reject or delete it.
+ * way back is another one: `insteadOfUndo`.
  */
 export function canUndo(changes: readonly RestoreChange[], lineageId: string): boolean {
   const own = changes.find((c) => c.lineageId === lineageId);
@@ -93,13 +95,25 @@ export function canUndo(changes: readonly RestoreChange[], lineageId: string): b
   return own.before !== null && (own.before.fragment !== null || !wasThere(own.after));
 }
 
-/** What to do in place of an undo. */
-export function insteadOfUndo(kind: HistoryKind, layer: HistoryLayer): string {
-  if (kind === 'context') return 'There was no generation context before. To take it out again, clear it in the model.';
-  const thing = kindNoun(kind);
-  return layer === 'model'
-    ? `The ${thing} was not in the model before, so there is no earlier state to go back to. To take it out again, reject it.`
-    : `The ${thing} was not there before, so there is no earlier state to go back to. To take it out again, delete it.`;
+/** The kinds a person can reject in the review of a model. */
+const REVIEWED: readonly HistoryKind[] = ['dataset', 'field', 'relationship', 'metric'];
+
+/**
+ * How a person takes an element away in the web app, to follow "To take it out again,". The web has no
+ * action that deletes a concept or its mapping: the whole layer goes back to `without`, a version that lacks it.
+ */
+function takeAway(kind: HistoryKind | null, layer: HistoryLayer, without: number): string {
+  if (kind === 'context') return 'clear it in the model';
+  if (kind !== null && REVIEWED.includes(kind)) return 'reject it';
+  if (kind === 'concept_relationship') return 'remove it in the YAML of its concept. If the mapping of that concept links it to data, remove the link first';
+  return `restore the whole ${SUBJECT_NOUN[layer]} to version ${without}, on the page of that version`;
+}
+
+/** What to do in place of an undo of the restore that made `version`. */
+export function insteadOfUndo(kind: HistoryKind, layer: HistoryLayer, version: number): string {
+  const back = `To take it out again, ${takeAway(kind, layer, version - 1)}.`;
+  if (kind === 'context') return `There was no generation context before. ${back}`;
+  return `The ${kindNoun(kind)} was not ${layer === 'model' ? 'in the model' : 'there'} before, so there is no earlier state to go back to. ${back}`;
 }
 
 // ------------------------------------------------------------------ refusals and errors
@@ -141,7 +155,7 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
     case 'RESTORE_INVALID':
       return `The ${subject} would not be valid after it. ${problemsText(details)}`.trim();
     case 'RESTORE_ELEMENT_ABSENT':
-      return layer === 'model' ? `It was not in the model in version ${version}. To take it out of the model, reject it.` : `It was not there in version ${version}. To take it away, delete it.`;
+      return `It was not ${layer === 'model' ? 'in the model' : 'there'} in version ${version}. To take it ${layer === 'model' ? 'out of the model' : 'away'}, ${takeAway(kind, layer, version)}.`;
     case 'RESTORE_NOTHING_TO_CHANGE':
       return kind === null ? `The ${subject} is already as it was in version ${version}.` : `It is already as it was in version ${version}.`;
     case HISTORY_UNREADABLE:
@@ -165,7 +179,7 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
     case 'RUN_IN_PROGRESS':
       return 'A generation run is changing this model. Try again when it has ended.';
     default:
-      return sentence(message);
+      return unknownText(code, message);
   }
 }
 
@@ -241,8 +255,29 @@ const WARNING_CHIP: Record<string, string> = {
   DATASET_GONE: 'Left out',
   RELATIONSHIP_NOT_RESTORED: 'Not restored',
   MAPPING_TARGET_MISSING: 'No data',
+  LINK_MAPPING_NOT_RESTORED: 'Not linked',
   VERSION_NOT_LISTED: 'Not known',
 };
+
+/**
+ * The relationship of a `LINK_MAPPING_NOT_RESTORED` as "Order.placed_by", and the concept whose mapping lacks its link.
+ * The API names a relationship with its concept; one without it takes the concept of the details.
+ */
+function unlinked({ details = {} }: RestoreWarning): { name: string; concept: string } | null {
+  const { relationship, concept } = details;
+  if (typeof relationship !== 'string' || !relationship) return null;
+  if (typeof concept === 'string' && concept && (relationship.startsWith(`${concept}.`) || !relationship.includes('.'))) {
+    return { concept, name: relationship.includes('.') ? relationship : `${concept}.${relationship}` };
+  }
+  const dot = relationship.lastIndexOf('.');
+  return dot > 0 ? { concept: relationship.slice(0, dot), name: relationship } : null;
+}
+
+/** What the notice after a restore says about such a relationship. */
+export function unlinkedReminder(warning: RestoreWarning): string {
+  const link = unlinked(warning);
+  return link ? `The relationship ${link.name} came back without its link to data. Add the link in the mapping of ${link.concept}.` : unknownText(warning.code, warning.message);
+}
 
 function warningTouch({ code, message, details = {} }: RestoreWarning, index: number, version: number): Touch {
   const row = (title: string, text: string): Touch => ({ key: `${code} ${index}`, tone: 'warning', chip: WARNING_CHIP[code] ?? 'Note', title, text });
@@ -259,10 +294,16 @@ function warningTouch({ code, message, details = {} }: RestoreWarning, index: nu
       return row(typeof details.concept === 'string' ? `The mapping of ${details.concept}` : 'Mappings of business concepts', sentence(message));
     case 'RELATIONSHIP_NOT_RESTORED':
       return row(typeof details.relationship === 'string' ? `The relationship ${details.relationship}` : 'A relationship', sentence(message));
+    case 'LINK_MAPPING_NOT_RESTORED': {
+      const link = unlinked({ code, message, details });
+      return link
+        ? row(`The relationship ${link.name}`, `The relationship comes back, but its link to data does not. Add the link in the mapping of ${link.concept} after the restore.`)
+        : row('A relationship without its link to data', unknownText(code, message));
+    }
     case 'VERSION_NOT_LISTED':
       return row('Versions that do not list their elements', sentence(message));
     default:
-      return row('Good to know', sentence(message));
+      return row('Good to know', unknownText(code, message));
   }
 }
 

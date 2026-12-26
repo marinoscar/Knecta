@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { canRestoreEntry, canUndo, impactTouches, refusalText, restoreChoices, restoreErrorText } from '../../../components/history/restoreText';
-import { isStaleRestore } from '../../../services/changeHistory';
+import { canRestoreEntry, canUndo, impactTouches, insteadOfUndo, refusalText, restoreChoices, restoreErrorText, unlinkedReminder } from '../../../components/history/restoreText';
+import { BUSINESS_KINDS, MODEL_KINDS, isStaleRestore } from '../../../services/changeHistory';
 import { ApiError } from '../../../services/http';
 import { historyElement, historyTimeline, timelineEntry } from '../../helpers/historyElements';
 import { QUERIES, SALES, impact, restoreChange } from '../../helpers/historyRestore';
 
+const HISTORY_KINDS = [...MODEL_KINDS, ...BUSINESS_KINDS];
 const REJECTED = { fragment: null, row: { reviewStatus: 'rejected', inModel: false, proposal: { fragment: { name: 'net_revenue' } } } };
 const at = (version: number, current = false, previousVersion: number | null = version - 1) => ({ version, current, previousVersion });
 const versions = (...args: Parameters<typeof restoreChoices>) => restoreChoices(...args).map((c) => c.version);
@@ -49,6 +50,29 @@ describe('what can be brought back', () => {
   });
 });
 
+describe('the way back without an undo', () => {
+  const WHOLE = 'restore the whole business ontology to version 48, on the page of that version.';
+  it.each([
+    ['metric', 'model', 'The metric was not in the model before, so there is no earlier state to go back to. To take it out again, reject it.'],
+    ['context', 'model', 'There was no generation context before. To take it out again, clear it in the model.'],
+    ['concept', 'business', `The concept was not there before, so there is no earlier state to go back to. To take it out again, ${WHOLE}`],
+    ['mapping', 'business', `The mapping was not there before, so there is no earlier state to go back to. To take it out again, ${WHOLE}`],
+    [
+      'concept_relationship',
+      'business',
+      'The relationship was not there before, so there is no earlier state to go back to. To take it out again, remove it in the YAML of its concept. If the mapping of that concept links it to data, remove the link first.',
+    ],
+  ] as const)('names what the web app can do for a %s', (kind, layer, expected) => {
+    expect(insteadOfUndo(kind, layer, 49)).toBe(expected);
+  });
+
+  it.each(HISTORY_KINDS)('never tells a person to delete a %s: the web has no such action', (kind) => {
+    const layer = (BUSINESS_KINDS as readonly string[]).includes(kind) ? 'business' : 'model';
+    expect(insteadOfUndo(kind, layer, 49)).not.toMatch(/delete/i);
+    expect(refusalText({ code: 'RESTORE_ELEMENT_ABSENT', message: '' }, { layer, kind, version: 5 })).not.toMatch(/delete/i);
+  });
+});
+
 describe('refusals', () => {
   const model = { layer: 'model', kind: 'metric', version: 44 } as const;
   it.each([
@@ -68,7 +92,9 @@ describe('refusals', () => {
   });
 
   it('speaks of a business ontology where it is one', () => {
-    expect(refusalText({ code: 'RESTORE_ELEMENT_ABSENT', message: '' }, { layer: 'business', kind: 'concept', version: 5 })).toBe('It was not there in version 5. To take it away, delete it.');
+    expect(refusalText({ code: 'RESTORE_ELEMENT_ABSENT', message: '' }, { layer: 'business', kind: 'concept', version: 5 })).toBe(
+      'It was not there in version 5. To take it away, restore the whole business ontology to version 5, on the page of that version.',
+    );
     expect(refusalText({ code: 'RESTORE_NAME_TAKEN', message: '', details: { name: 'Customer' } }, { layer: 'business', kind: 'concept', version: 5 })).toBe('Another concept is named Customer now. Rename that one first.');
     expect(refusalText({ code: 'RESTORE_NOTHING_TO_CHANGE', message: '' }, { layer: 'business', kind: null, version: 5 })).toBe('The business ontology is already as it was in version 5.');
   });
@@ -141,7 +167,27 @@ describe('what else it touches', () => {
     expect(rows.join(' ')).not.toMatch(/valid\b/);
   });
 
+  it.each([
+    ['its full name', { relationship: 'Order.placed_by' }],
+    ['its full name and its concept', { concept: 'Order', relationship: 'Order.placed_by' }],
+    ['its own name and its concept', { concept: 'Order', relationship: 'placed_by' }],
+    ['its full name beside another concept', { concept: 'Customer', relationship: 'Order.placed_by' }],
+  ])('says that a relationship comes back without its link to data, given %s', (_what, details) => {
+    const warning = { code: 'LINK_MAPPING_NOT_RESTORED', message: 'From the API', details };
+    expect(text({ check: null, warnings: [warning] })).toEqual([
+      'Not linked | The relationship Order.placed_by | The relationship comes back, but its link to data does not. Add the link in the mapping of Order after the restore.',
+    ]);
+    expect(unlinkedReminder(warning)).toBe('The relationship Order.placed_by came back without its link to data. Add the link in the mapping of Order.');
+  });
+
+  it('keeps what the API says when it does not name the relationship', () => {
+    const warning = { code: 'LINK_MAPPING_NOT_RESTORED', message: 'A link was not restored' };
+    expect(text({ check: null, warnings: [warning] })).toEqual(['Not linked | A relationship without its link to data | A link was not restored.']);
+    expect(unlinkedReminder(warning)).toBe('A link was not restored.');
+  });
+
   it('keeps a warning it does not know', () => {
     expect(text({ check: null, warnings: [{ code: 'NEW_ONE', message: 'Something to know' }] })).toEqual(['Note | Good to know | Something to know.']);
+    expect(text({ check: null, warnings: [{ code: 'NEW_ONE', message: '' }] })).toEqual(['Note | Good to know | Knecta says no more about it than its code, NEW_ONE.']);
   });
 });
