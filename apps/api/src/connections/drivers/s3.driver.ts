@@ -139,6 +139,42 @@ export class S3Driver extends DataLakeBaseDriver {
     }
   }
 
+  protected async partitionedTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+  ): Promise<Map<string, boolean>> {
+    const client = this.buildS3Client(params);
+    const prefix = this.folderPrefix(params, schema);
+    const folders = new Set<string>();
+    let continuationToken: string | undefined;
+    do {
+      const response = await client.send(
+        new ListObjectsV2Command({
+          Bucket: database,
+          Prefix: prefix,
+          Delimiter: '/',
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const folder of response.CommonPrefixes ?? []) {
+        if (folder.Prefix) folders.add(folder.Prefix.slice(prefix.length, -1));
+      }
+      continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    // A name with a slash is not a folder of this level: `listColumns` reads it
+    return new Map(tables.filter((t) => !t.includes('/')).map((t) => [t, folders.has(t)]));
+  }
+
+  /** The key prefix of a folder; `_root` is the bucket (or pathPrefix) itself. */
+  private folderPrefix(params: ConnectionParams, schema: string): string {
+    const pathPrefix = (params.options?.pathPrefix as string) || '';
+    if (schema === '_root') return pathPrefix ? `${pathPrefix}/` : '';
+    return pathPrefix ? `${pathPrefix}/${schema}/` : `${schema}/`;
+  }
+
   // ----------------------------------------
   // Connection test
   // ----------------------------------------

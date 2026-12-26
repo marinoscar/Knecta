@@ -12,7 +12,7 @@
  * These keys are display-only (`KNECTA_DISPLAY_ONLY_KEYS`): they are not part
  * of the model hash, of the element content or of any prompt.
  */
-import { datasetLabel, readKnectaExtension, setKnectaValues } from '../agent/osi/knecta-extensions';
+import { attachKnectaValues, datasetLabel, detachKnectaValues, readKnectaExtension, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { datasetTable } from '../sources/dataset-source';
 
 export const DOMAIN_ORIGINS = ['schema', 'ai', 'user'] as const;
@@ -154,6 +154,29 @@ export function writeDomains(document: unknown, domains: DomainEntry[], assignme
   }
   return copy;
 }
+
+/** The domain list of the model object (`semantic_model[0]`) taken out of it, as stored; null when it has none (#1163). */
+export function detachDomainList(def: Obj): { element: Obj; domains: unknown[] | null } {
+  const { domains } = readKnectaExtension(def);
+  if (!Array.isArray(domains) || domains.length === 0) return { element: def, domains: null };
+  return { element: detachKnectaValues(def, ['domains']).element, domains };
+}
+
+/** The domain of a dataset taken out of it, as stored; null when it has none (#1163). */
+export function detachDomain(dataset: Obj): { element: Obj; assignment: { domain: string; reason?: string } | null } {
+  const { domain, domain_reason: reason } = readKnectaExtension(dataset);
+  if (typeof domain !== 'string' || domain === '') return { element: dataset, assignment: null };
+  const hasReason = typeof reason === 'string';
+  const { element } = detachKnectaValues(dataset, hasReason ? ['domain', 'domain_reason'] : ['domain']);
+  return { element, assignment: { domain, ...(hasReason ? { reason } : {}) } };
+}
+
+/** The inverse of `detachDomainList`. */
+export const attachDomainList = (def: Obj, domains: unknown[]): Obj => (domains.length > 0 ? attachKnectaValues(def, { domains }) : def);
+
+/** The inverse of `detachDomain`. */
+export const attachDomain = (dataset: Obj, { domain, reason }: { domain: string; reason?: string }): Obj =>
+  attachKnectaValues(dataset, { domain, ...(reason === undefined ? {} : { domain_reason: reason }) });
 
 /**
  * Problems of a wanted domain state: names unique (letter case ignored), not

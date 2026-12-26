@@ -923,7 +923,7 @@ A route of a semantic model that reaches a data source or a model inside its req
 - One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
 - One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
 - A write that has started is finished and answered as usual (`commitWithinBudget`).
-- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `POST .../elements/:elementId/recheck`, `POST .../elements/:elementId/remap`, `PUT .../domains`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
 - Generation runs work in the background and have no such budget.
 
 All endpoints require authentication. Base path: `/api/semantic-models`
@@ -1043,7 +1043,7 @@ A model is deleted in the background (`semantic-models/deletion/`, #826). The re
 | Step | Deletes |
 |---|---|
 | `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
-| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_review` | Element review state (`semantic_model_elements`), then the change history: `change_items`, `change_snapshots`, `change_versions` and `change_blobs` |
 | `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
 | `delete_model` | Context parts, then the model row, with its sources, its synonym suggestion jobs and the deletion record |
 
@@ -2594,6 +2594,16 @@ Stored models are Ossie 0.1.1 documents (the schema is vendored; see [Ossie sche
 
 ---
 
+## Change history (#1164)
+
+Every write of a model's document, element rows or generation context stores one version of its [change history](CHANGE-HISTORY.md), in the same transaction: who, what and the number `modelVersion` has after it. Nothing shows it yet.
+
+- A writer runs its statements inside `withModelHistory`; a new model is recorded by `recordModelCreated` (`apps/api/src/change-history/model-history.ts`). `apps/api/test/architecture/change-history.spec.ts` lists every writer and fails for one that skips them.
+- A model from before change history gets a `baseline` at its current version on its first write. A write that is refused, fails or changes nothing stores no version, nor does a `PATCH` of only `name` or `description`.
+- A change must raise `modelVersion`: the helper throws otherwise. `PATCH` without `If-Match` therefore counts from the version it finds under the model's lock, a benchmark suite's gold model gets a new version when it is put back, and so does a document that the Ossie backfill changes.
+- Both imports take an optional `fileName` (at most 200 characters), which the web sends when the document came from a file. The version keeps it; no log or audit row does.
+- **Cost**, measured on 5,000 fields: [Limits](CHANGE-HISTORY.md#limits).
+
 ## Element review state (SMQ.5)
 
 Every dataset, field, relationship and metric of a model has a review row in `semantic_model_elements`, outside the Ossie document, so an exported model stays a clean Ossie file. The document in `semantic_models.model` remains the source of truth for content; the rows hold who proposed an element, whether a person accepted it and what checks found. Code: `apps/api/src/semantic-models/elements/` (`element-document.ts` pure document edits, `reconcile-elements.ts` the planner, `element-sync.ts` the database side, `generation-elements.ts` rows at generation, `semantic-model-elements.service.ts` and `.controller.ts`), DTOs in `dto/elements.dto.ts`.
@@ -2637,7 +2647,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 #### Large models
 
 - **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
-- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `.../recheck`, `.../remap`, `PUT .../domains`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 
@@ -3202,7 +3212,7 @@ A catalog read that fails makes that schema (`schemas[].status: inconclusive` wi
 - **Grants.** The catalog lists only what the login has a privilege on. On PostgreSQL the drift also asks what exists (`listTableAccess`): a table that exists and the login may not read, or a column of a field without a `SELECT` grant, is in `inconclusiveTables` with `permission_denied` (the column in `column`), never in `removedTables` or `removedColumns`; `status` is then `partial`. A table the login may read but the listing leaves out (a materialized view) is `discovery_failed`. When the question itself fails, nothing of that source is reported removed (`discovery_failed`). The element check answers `inconclusive` `permission_denied` for such a column, not `COLUMN_NOT_FOUND`.
 - **Other engines** cannot tell a table or column that is gone from one the login may not see, so there it is still reported as removed.
 
-**Column reads.** On PostgreSQL and Snowflake, the names and types of the columns are read for up to 500 tables of a schema in one statement. A table that the batch does not answer for, or that is in a failed batch, is read on its own, so it gets its own columns or its own reason code. Data lake connections (S3, Azure Blob) read one table at a time, so the check of a very large data lake model can still pass the [time budget](#time-budget-of-a-request-828) and end with 504 `REQUEST_TIMED_OUT`. On a local PostgreSQL 16, a model of 2,000 tables with 40,000 columns took about 1 s, against about 13.5 s table by table.
+**Column reads.** The names and types of the columns are read for up to 500 tables of a schema in one batch: one statement on PostgreSQL and Snowflake, a few DuckDB sessions on a data lake ([Columns of many tables](CLOUD-STORAGE-CONNECTIONS.md#columns-of-many-tables-1136)). A table that the batch does not answer for, or that is in a failed batch, is read on its own, so it gets its own columns or its own reason code. On a local PostgreSQL 16, a model of 2,000 tables with 40,000 columns took about 1 s, against about 13.5 s table by table. A data lake needs two requests per table, so a large enough model or a slow store can still pass the [time budget](#time-budget-of-a-request-828) and end with 504 `REQUEST_TIMED_OUT`.
 
 **Several sources.** The response adds `sources: [{ key, status, reasonCode? }]`, and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` carries `sourceKey`, and `database` when the source has several databases. A source's `status` is `checked`; `partial` when some of its reads failed; `unavailable` when none answered. A source with nothing to read (no dataset in the model and no schema from a run) is left out of `sources`. The datasets of an unavailable source are in `inconclusiveTables`: nothing is said about their changes. A dataset whose source cannot be told is there with `source_unknown`, and makes the overall status `partial` (or `inconclusive` when nothing was read). With one source there is no `sources` and no `sourceKey`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
 

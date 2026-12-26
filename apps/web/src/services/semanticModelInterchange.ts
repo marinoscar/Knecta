@@ -77,6 +77,8 @@ export interface ImportBody {
   format?: InterchangeFormat;
   mode: ImportMode;
   dryRun?: boolean;
+  /** The name of the chosen file, for the history of the model; at most 200 characters. */
+  fileName?: string;
   /** #647: a database or source key of the document to a source key of the model. */
   sourceMap?: Record<string, string>;
 }
@@ -115,6 +117,8 @@ export interface NewModelImportBody {
   document: string | Record<string, unknown>;
   format?: InterchangeFormat;
   dryRun?: boolean;
+  /** The name of the chosen file, for the history of the model; at most 200 characters. */
+  fileName?: string;
   /** By database or source key of the document. */
   sourceMap?: Record<string, NewModelSourceTarget>;
   /** For datasets that name neither. */

@@ -166,7 +166,7 @@ export function NewModelFromFileDialog({ onClose, onCreated }: NewModelFromFileD
     setRefused([]);
     setRefusedName(null);
     try {
-      const result = await importNewSemanticModel({ name: name.trim(), document: text, format, dryRun, ...answersForRequest(answers) });
+      const result = await importNewSemanticModel({ name: name.trim(), document: text, format, dryRun, ...document.fileNameForRequest, ...answersForRequest(answers) });
       if (result.semanticModel) {
         onCreated(result.semanticModel);
         return;

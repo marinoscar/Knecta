@@ -10,6 +10,9 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/api\/ontologies\/?$/, params: ['search'] },
   // OB.8 (#698): the search of the data graph.
   { path: /\/ontologies\/[^/]+\/graph\/search\/?$/, params: ['q'] },
+  // CH.5 (#1166): the text typed to find a version of a semantic model or a business layer.
+  { path: /\/semantic-models\/[^/]+\/history\/?$/, params: ['q'] },
+  { path: /\/ontologies\/[^/]+\/business\/history\/?$/, params: ['q'] },
   // HOME.8 (#405): the chat list search text is never logged.
   { path: /\/data-agent\/chats\/?$/, params: ['search'] },
   // #640: the text typed to find a connection or a table.

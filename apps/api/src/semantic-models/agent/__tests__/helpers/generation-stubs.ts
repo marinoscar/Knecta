@@ -6,6 +6,7 @@
  * `ossie-generation.spec.ts` (SMQ.4) and the Ossie 0.3 conformance replay
  * (`osi/__tests__/helpers/replay-generation.ts`, SMQ.17).
  */
+import { createdModelReads } from '../../../../../test/helpers/change-history-tables';
 import { NO_PROGRESS } from '../../run-progress';
 import { runScope } from '../../../sources/run-sources';
 import { selectionOfLegacyBody } from '../../../sources/run-selection';
@@ -202,10 +203,14 @@ export function stubDiscovery() {
 }
 
 export function stubPrisma() {
+  const create = jest.fn(async (args: any) => ({ id: 'model-1', ...args.data }));
+  const history = createdModelReads(create);
   const self: any = {
     // #638: the source row takes its key from the connection name
     dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
-    semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
+    semanticModel: { create, ...history.reads },
+    semanticModelContextPart: { findMany: jest.fn(async () => []) },
+    ...history.tables,
     semanticModelRun: {
       update: jest.fn(async (_args: any) => ({})),
       findUnique: jest.fn(async () => ({ report: null })),

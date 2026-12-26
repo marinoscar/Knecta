@@ -28,6 +28,8 @@ const CONTROLLER = 'ontologies/verified-queries/verified-queries.controller.ts';
 const DELETION_ROWS = 'ontologies/deletion/deletion-rows.ts';
 const WRITE_METHODS = ['create', 'update', 'delete', 'validate'];
 const DEPENDENTS = 'ontologies/field-dependents.ts';
+/** Change history (CH.5, #1166) counts the verified queries that use an element; it returns no SQL or question. */
+const HISTORY_SERVICE = 'semantic-models/history/semantic-model-history.service.ts';
 const REMAP_SERVICE = 'semantic-models/elements/field-remap.service.ts';
 
 describe('verified queries: only a user action writes them (architecture)', () => {
@@ -116,9 +118,9 @@ describe('verified queries: only a user action writes them (architecture)', () =
     expect(text).not.toMatch(/\.(create|createMany|update|updateMany|upsert|deleteMany)\(|dataAgentVerifiedQuery/);
   });
 
-  it('only the field remap service imports the field dependents, and only its controller and module import that', () => {
+  it('only the field remap and change history services import the field dependents, and only the remap controller and module import that', () => {
     const importersOf = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.path).sort();
-    expect(importersOf(/\/field-dependents['"]/)).toEqual([REMAP_SERVICE]);
+    expect(importersOf(/\/field-dependents['"]/)).toEqual([REMAP_SERVICE, HISTORY_SERVICE]);
     expect(importersOf(/\/field-remap\.service['"]/)).toEqual([
       'semantic-models/elements/field-remap.controller.ts',
       'semantic-models/semantic-models.module.ts',

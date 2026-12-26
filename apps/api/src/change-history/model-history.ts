@@ -1,0 +1,101 @@
+/**
+ * Records the versions of a semantic model (CH.3, #1164;
+ * docs/specs/CHANGE-HISTORY.md, "How a version is recorded"). Every write of
+ * a model's document, element rows or generation context goes through
+ * `withModelHistory` or `recordModelCreated`, inside its own transaction: the
+ * version is stored with the write or not at all, and a transaction that is
+ * tried again records once. `test/architecture/change-history.spec.ts` lists
+ * the writers.
+ *
+ * It reads the whole model before and after the write, so the transaction
+ * needs the limits of a bulk write (`BULK_TRANSACTION_OPTIONS`).
+ */
+import { NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
+import { createFirstRows } from '../semantic-models/elements/element-sync';
+import { insertVersion, latestVersion, lineagesFor, putBlobs } from './change-store';
+import { emptyState, type ChangeMeta, type HistoryState } from './change-types';
+import { fullCopyEvery } from './history-settings';
+import { MODEL_CONTEXT_SELECT, MODEL_ELEMENT_SELECT, modelEntriesOf, modelStateOf } from './model-state';
+import { stateHash } from './rebuild';
+
+type Tx = Prisma.TransactionClient;
+
+interface ModelNow {
+  version: number;
+  state: HistoryState;
+  /** The texts of the context parts that `state` names by their hash. */
+  texts: string[];
+}
+
+/** The model as this transaction sees it. `previous` gives the elements their lineages. */
+async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState | null): Promise<ModelNow> {
+  const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true, modelVersion: true } });
+  if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+  const rows = await tx.semanticModelElement.findMany({ where: { semanticModelId }, select: MODEL_ELEMENT_SELECT });
+  const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
+  const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts));
+  return { version: model.modelVersion, state: modelStateOf(model.model, rows, parts, lineageOf), texts: parts.map((p) => p.text) };
+}
+
+async function record(tx: Tx, semanticModelId: string, now: ModelNow, before: HistoryState | null, meta: ChangeMeta): Promise<void> {
+  await putBlobs(tx, semanticModelId, now.texts);
+  await insertVersion(tx, { semanticModelId }, { version: now.version, meta, before, after: now.state, fullCopyEvery: await fullCopyEvery() });
+}
+
+/**
+ * The model before a write, under its lock. A model without history gets its
+ * missing element rows (a model older than those rows) and a `baseline` first.
+ */
+async function startOf(tx: Tx, semanticModelId: string): Promise<ModelNow> {
+  const previous = await latestVersion(tx, { semanticModelId });
+  if (previous) return readModel(tx, semanticModelId, previous.state);
+  await createFirstRows(tx, semanticModelId);
+  const now = await readModel(tx, semanticModelId, null);
+  await record(tx, semanticModelId, now, null, { action: 'baseline', actorUserId: null });
+  return now;
+}
+
+/**
+ * Runs `write`, the statements that change the model, and stores what they
+ * changed as one version. First in its transaction: it takes the lock of the
+ * model (404, 409 `SEMANTIC_MODEL_DELETING`). A write that throws stores no
+ * version. A write that changes the state without raising `modelVersion` is a
+ * programming error and throws; one that changes neither stores nothing.
+ */
+export async function withModelHistory<T>(tx: Tx, semanticModelId: string, meta: ChangeMeta, write: () => Promise<T>): Promise<T> {
+  await lockModelUnlessDeleting(tx, semanticModelId);
+  const before = await startOf(tx, semanticModelId);
+  const result = await write();
+  const after = await readModel(tx, semanticModelId, before.state);
+  if (after.version === before.version) {
+    if (stateHash(after.state) === stateHash(before.state)) return result;
+    throw new Error(`Change history: semantic model ${semanticModelId} was changed without raising its version`);
+  }
+  await record(tx, semanticModelId, after, before.state, meta);
+  return result;
+}
+
+/** Stores the first version of a model created in this transaction, after its element rows and context parts. */
+export async function recordModelCreated(tx: Tx, semanticModelId: string, meta: ChangeMeta): Promise<void> {
+  const none = emptyState();
+  await record(tx, semanticModelId, await readModel(tx, semanticModelId, none), none, meta);
+}
+
+/**
+ * Gives a model without history its `baseline`, for a reader that needs one.
+ * Does nothing for a model that has history, is gone or is being deleted.
+ */
+export async function ensureModelHistory(tx: Tx, semanticModelId: string): Promise<void> {
+  if (await tx.changeVersion.findFirst({ where: { semanticModelId }, select: { id: true } })) return;
+  try {
+    await lockModelUnlessDeleting(tx, semanticModelId);
+  } catch (error) {
+    if (error instanceof NotFoundException || isSemanticModelDeleting(error)) return;
+    throw error;
+  }
+  // Another transaction can have recorded one while this one waited for the lock
+  if (await tx.changeVersion.findFirst({ where: { semanticModelId }, select: { id: true } })) return;
+  await startOf(tx, semanticModelId);
+}

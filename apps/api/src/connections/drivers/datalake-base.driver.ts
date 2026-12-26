@@ -6,6 +6,7 @@ import {
   SchemaInfo,
   TableInfo,
   ColumnInfo,
+  TableColumn,
   ForeignKeyInfo,
   SampleDataResult,
   ColumnStatsResult,
@@ -22,6 +23,8 @@ import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, ma
 import { isStatementTimeout, timeLimited, withinTimeLimit, type TimeLimitedSession } from './duckdb-tables';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
+import { createConcurrencyLimiter } from '../../semantic-models/agent/utils/concurrency';
+import { AsyncResource } from 'async_hooks';
 
 /**
  * Time limit of a statement on a data lake when the caller gives none: agent
@@ -30,6 +33,17 @@ import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
  * databases, because the files are read over the network.
  */
 export const LAKE_STATEMENT_TIMEOUT_MS = 120_000;
+
+/**
+ * DuckDB processes that read the columns of many tables at once (#1136), over
+ * the whole API process. One process reads one footer at a time (the binding
+ * queues the statements of a database), so this is the number of tables read
+ * at a time. Each gets this share of `DUCKDB_MEMORY_LIMIT`.
+ */
+export const LAKE_COLUMN_SESSIONS = 8;
+/** A further session is opened only for this many more tables: opening one has its own cost. */
+const TABLES_PER_SESSION = 4;
+const columnSessions = createConcurrencyLimiter(LAKE_COLUMN_SESSIONS);
 
 // ==========================================
 // Table manifest entry (stored in params.options.tableManifest)
@@ -138,6 +152,18 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     table: string,
   ): Promise<boolean>;
 
+  /**
+   * Which of these tables of one folder are folders of files (`true`) and which
+   * a single file, from one listing of the folder: the answer of
+   * `isPartitionedDataset` for each. A table it cannot tell is left out.
+   */
+  protected abstract partitionedTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+  ): Promise<Map<string, boolean>>;
+
   // ----------------------------------------
   // Concrete: listForeignKeys — always empty
   // ----------------------------------------
@@ -182,6 +208,73 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
 
       return rows.map((row) => this.mapDescribeRow(row, columns));
     });
+  }
+
+  // ----------------------------------------
+  // Concrete: listColumnsOfTables
+  // ----------------------------------------
+
+  /**
+   * `listColumns` for many tables of one folder (#1136, the contract of #904):
+   * one listing of the folder, then the tables are shared out among a few
+   * sessions that each read one table after the other. A table that cannot be
+   * read is left out, so that `listColumns` gives it its own error.
+   */
+  async listColumnsOfTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+  ): Promise<TableColumn[]> {
+    const names = [...new Set(tables)].filter((table) => {
+      try {
+        quoteAddress({ database, schema, table });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (names.length === 0) return [];
+    const queue = [...(await this.partitionedTables(params, database, schema, names))];
+    const out: TableColumn[] = [];
+    let next = 0;
+
+    const work = async () => {
+      // Another read may have taken its turn while the tables ran out
+      if (next >= queue.length) return;
+      const session = await DuckDBSession.create(this.buildSessionOptions(params), {
+        killable: true,
+        memoryShare: LAKE_COLUMN_SESSIONS,
+      });
+      const limited = timeLimited(session, this.readTimeoutMs);
+      try {
+        while (next < queue.length) {
+          const [table, partitioned] = queue[next++];
+          const uri = partitioned
+            ? this.buildPartitionedUri(params, database, schema, table)
+            : this.buildParquetUri(params, database, schema, table);
+          try {
+            const { columns, rows } = await limited.within(() => session.describeParquet(uri, partitioned));
+            for (const row of rows) {
+              const { name, dataType } = this.mapDescribeRow(row, columns);
+              out.push({ table, name, dataType });
+            }
+          } catch (error) {
+            // The session is gone: the others go on with the rest
+            if (isStatementTimeout(error) || errorMessage(error).startsWith('connection closed:')) return;
+          }
+        }
+      } finally {
+        await session.close();
+      }
+    };
+
+    const sessions = Math.min(LAKE_COLUMN_SESSIONS, Math.ceil(queue.length / TABLES_PER_SESSION));
+    // `bind`: a read that waits for its turn is started by another request, and keeps its own time budget
+    const results = await Promise.allSettled(Array.from({ length: sessions }, () => columnSessions(AsyncResource.bind(work))));
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed && out.length === 0) throw failed.reason;
+    return out;
   }
 
   // ----------------------------------------
