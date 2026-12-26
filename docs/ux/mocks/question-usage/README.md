@@ -1,6 +1,6 @@
 # Question usage design mocks
 
-Design mocks for epic [#1051](https://github.com/marinoscar/knecta/issues/1051), which adds a **Questions** tab to the Answers page. **The feature is being built.** These are design mocks, not product screenshots: the product may differ. The people, questions and figures are invented; the names of metrics, fields and datasets follow the Adventure Works example. The design is described in [`docs/specs/QUESTION-USAGE.md`](../../../specs/QUESTION-USAGE.md).
+Design mocks for epic [#1051](https://github.com/marinoscar/knecta/issues/1051), which adds a **Questions** tab to the Answers page. **The feature is built.** These are the design mocks it was built from, not product screenshots: the product differs in places. Screenshots of the product are in [`docs/ux/screenshots/`](../../screenshots/). The people, questions and figures are invented; the names of metrics, fields and datasets follow the Adventure Works example. The design is described in [`docs/specs/QUESTION-USAGE.md`](../../../specs/QUESTION-USAGE.md).
 
 | Mock | Shows |
 |---|---|

@@ -305,7 +305,7 @@ export function AnswersSettingsTab({ onSwitchesSaved }: Pick<AnswersTabProps, 'o
         stored={stored.usage}
         states={{
           on: `New answers are recorded. The Questions tab is ${stored.answers ? 'shown' : 'hidden while Answers for administrators is off'}.`,
-          off: 'New answers are not recorded and the Questions tab is hidden. What was recorded is kept.',
+          off: 'New answers are not recorded and the Questions tab is hidden. What was recorded is kept. A later rebuild also records answers given while this is off.',
         }}
         checked={usageOn}
         onChange={(value) => change({ usage: value })}

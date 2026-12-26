@@ -1167,6 +1167,8 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
+- Question usage rebuild started (`data_agent.usage_rebuild_started`), with ids only
+- Question usage retention (`data_agent.usage_purged`): system actor (no user), with the cut-off and the number of records deleted
 - AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
 
 **Audit Event Structure:**
@@ -1746,7 +1748,8 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Download.** At most 50,000 records, `Cache-Control: no-store`, a file name of ids only. Text is never read as a formula.
 - **Limits.** 30 requests per route and 10 downloads per user per minute (429, in memory, per API process).
 - **Audited with ids, filters and counts only.** `data_agent.question_groups_listed` and `data_agent.usage_exported`. The suggestions list and each change of a dismissal are audited too. The summary, the elements and the dismissed list are not. No question, label, pattern, SQL or value is logged or audited. A failed audit write never fails the request.
-- **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). It writes nothing but dismissals and audit rows.
+- **Rebuild and retention.** `POST .../answers/usage/rebuild`, its two reads and its cancel need `data_agent:diagnostics`. A rebuild reads stored answers, calls no model and writes usage records only; its job row holds ids, codes, counts and times. It also records answers given while recording was off. A daily job deletes records older than `dataAgent.usage.retentionDays` (0 keeps everything).
+- **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). The routes write dismissals, rebuild jobs, usage records and audit rows, nothing else.
 
 ### Answer audit
 

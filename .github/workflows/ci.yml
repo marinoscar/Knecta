@@ -803,6 +803,9 @@ jobs:
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e/long-running.mjs --build
 
+      - name: Question usage in the browser (same stack, scripted stand-in model)
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
+
   web:
     name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes

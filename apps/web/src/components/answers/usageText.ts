@@ -31,13 +31,6 @@ const GAP_TEXT = {
 };
 export const gapText = (code: string): string => textOf(GAP_TEXT, code);
 
-const PERIOD_KIND_TEXT = {
-  stated: 'The question names a period.',
-  recency: 'The question asks for the latest data, with no date.',
-  none: 'The question names no period.',
-};
-export const periodKindText = (kind: string | null): string => (kind === null ? 'The question could not be read.' : textOf(PERIOD_KIND_TEXT, kind));
-
 const ROLE_TEXT = {
   group_by: 'Used to group results',
   filter: 'Used to filter',
