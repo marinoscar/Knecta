@@ -1,6 +1,7 @@
 /**
  * QU.2 (#1053) against a real PostgreSQL: `saveAnswerUsage`, and what happens
- * to a record when its chat, user or ontology goes.
+ * to a record when its chat, user or ontology goes. Also the keys of the
+ * suggestion dismissals (#1057).
  *
  * Opt-in: runs only when ANSWER_USAGE_IT_DATABASE names a database with all
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -155,5 +156,23 @@ describeIfDb('Answer usage on PostgreSQL (integration, #1053)', () => {
     const [row] = await records(ontologyId);
     expect(row.userId).toBeNull();
     expect(row.elements.length).toBeGreaterThan(0);
+  });
+
+  it('keeps one dismissal per ontology and key, without its user when deleted, and none without its ontology', async () => {
+    const a = await seed();
+    const b = await seed();
+    const patternKey = 'a'.repeat(64);
+    const dismissals = db.dataAgentQuerySuggestionDismissal;
+    await dismissals.create({ data: { ontologyId: a.ontologyId, patternKey, dismissedById: a.userId } });
+    await expect(dismissals.create({ data: { ontologyId: a.ontologyId, patternKey } })).rejects.toMatchObject({ code: 'P2002' });
+    await dismissals.create({ data: { ontologyId: b.ontologyId, patternKey, dismissedById: b.userId } });
+
+    await db.dataChat.delete({ where: { id: a.chatId } });
+    await db.user.delete({ where: { id: a.userId } });
+    await expect(dismissals.findMany({ where: { ontologyId: a.ontologyId } })).resolves.toMatchObject([{ patternKey, dismissedById: null }]);
+
+    await db.ontology.delete({ where: { id: a.ontologyId } });
+    await expect(dismissals.count({ where: { ontologyId: a.ontologyId } })).resolves.toBe(0);
+    await expect(dismissals.count({ where: { ontologyId: b.ontologyId } })).resolves.toBe(1);
   });
 });

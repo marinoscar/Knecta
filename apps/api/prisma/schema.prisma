@@ -90,6 +90,7 @@ model User {
   startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
   aiUsageEvents               AiUsageEvent[]                @relation("UserAiUsageEvents")
   startedUsageRebuilds        DataAgentUsageRebuild[]       @relation("UserUsageRebuilds")
+  dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
 
   @@map("users")
 }
@@ -960,6 +961,7 @@ model Ontology {
   answerReviews        DataAgentAnswerReview[]       @relation("OntologyAnswerReviews")
   answerUsage          DataAgentAnswerUsage[]        @relation("OntologyAnswerUsage")
   usageRebuilds        DataAgentUsageRebuild[]       @relation("OntologyUsageRebuilds")
+  querySuggestionDismissals DataAgentQuerySuggestionDismissal[] @relation("OntologyQuerySuggestionDismissals")
   doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")
@@ -1728,6 +1730,23 @@ model DataAgentUsageRebuild {
   @@index([ontologyId, startedAt(sort: Desc)])
   @@index([finishedAt])
   @@map("data_agent_usage_rebuilds")
+}
+
+// A suggested verified query that a person dismissed (#1057). One row per
+// ontology and pattern key: ids, the key and a time only. Not deleted by age.
+model DataAgentQuerySuggestionDismissal {
+  id            String   @id @default(uuid()) @db.Uuid
+  ontologyId    String   @map("ontology_id") @db.Uuid
+  patternKey    String   @map("pattern_key")
+  dismissedById String?  @map("dismissed_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  ontology    Ontology @relation("OntologyQuerySuggestionDismissals", fields: [ontologyId], references: [id], onDelete: Cascade)
+  dismissedBy User?    @relation("UserQuerySuggestionDismissals", fields: [dismissedById], references: [id], onDelete: SetNull)
+
+  @@unique([ontologyId, patternKey])
+  @@index([dismissedById])
+  @@map("data_agent_query_suggestion_dismissals")
 }
 
 model LlmTrace {
