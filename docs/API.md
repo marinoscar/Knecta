@@ -3788,7 +3788,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 #### Answers on an ontology (ANS.2)
 
-`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent.
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent. `.../answers/usage/*` says what is asked and what the answers used: see [Question usage](#question-usage-qu5). `.../answers/suggestions` lists the questions worth saving as verified queries: see [Suggested verified queries](#suggested-verified-queries-qu6).
 
 #### Business layer (BO.4)
 
@@ -4652,6 +4652,152 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 | `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
 | `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
 | `cannotAnswer` | `{ topic, kind, questions, people }` for answers with outcome `cannot_answer`. `kind: concept`: a missing concept name (matched without case; names over 80 characters are dropped), one row per name. Else `kind: reason`: `no_join_path`, `no_datasets`, `join_check_failed`, another known code, or `other`, never the stored sentence. `people` is the number of distinct chat owners |
+
+#### Question usage (QU.5)
+What people ask on an ontology and what the answers used, from the usage record kept for each answer (tag **Answers**; design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md)). A web session or a personal access token works. Benchmark trial chats are never recorded. No model call, no cost in money. No MCP tool, share view or public route reaches these routes.
+
+| Route | Per user per minute | Audit |
+|---|---|---|
+| `GET /ontologies/:id/answers/usage/summary?from=&to=` | 30 | not audited |
+| `GET /ontologies/:id/answers/usage/patterns?from=&to=&status=&sort=&page=&pageSize=` | 30 | `data_agent.question_groups_listed` |
+| `GET /ontologies/:id/answers/usage/elements?kind=&used=&from=&to=&page=&pageSize=` | 30 | not audited |
+| `GET /ontologies/:id/answers/usage/export?format=&from=&to=` | 10 | `data_agent.usage_exported` |
+
+All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off), 400 (a value is not valid), 429 `TOO_MANY_REQUESTS` with `Retry-After` (each route has its own count; in memory, per API process), then 404 (unknown ontology).
+
+**Period.** `from` is inclusive and `to` exclusive, on the time of the answer, both ISO 8601 with a time zone. A `to` that is not after `from` is 400. Without `to` it ends now; without `from` it starts 30 days before its end. The [history window](#history-window) does not cut it.
+
+**Summary.** Counts, no rate:
+
+| Field | Content |
+|---|---|
+| `period` | the period that was counted |
+| `answers`, `dataAnswers` | all records; those with outcome `answer` that ran at least one statement |
+| `patterns` | `complete`, `partial`, `none` (records with outcome `answer`) and `distinct`, the number of groups |
+| `repeated` | `patterns` that occur at least twice, and their `answers` |
+| `gaps` | `{ code, answers }`: why an answer has no complete pattern, most first ([codes](specs/QUESTION-USAGE.md#gap-codes)) |
+| `nearVerified` | data answers by their closest verified query: `matched`, `high` (score of at least 0.9), `medium` (at least `dataAgent.verifiedQueries.threshold`), `low`, `none` |
+| `byTier` | `{ tier, answers, tokensTotal, answersWithTokens, llmCalls, medianDurationMs }`, all records; `tier` is null when none was recorded |
+| `periodKinds` | `{ kind, answers }`, all records; `kind` is null when the question could not be read |
+
+**Patterns.** One item per group of answers that computed the same, whatever the wording, the dates or the filter values. `status` is `complete` or `partial`; `sort` is `answers` (default), `people` or `tokens` (the total of the group), descending. 50 per page, at most 100.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "patternKey": "5f0c...",
+        "pattern": {
+          "v": 1,
+          "metrics": ["revenue"],
+          "adaptedMetrics": [],
+          "groupBy": ["customers.region"],
+          "filters": [{ "field": "orders.status", "op": "=" }],
+          "time": { "field": "orders.order_date", "grain": "month" },
+          "datasets": ["customers", "order_items", "orders"]
+        },
+        "patternStatus": "complete",
+        "gaps": [],
+        "label": "revenue by customers.region, per month, filtered by orders.status",
+        "answers": 12,
+        "people": 4,
+        "helpful": 3,
+        "notRight": 0,
+        "verified": 0,
+        "tokensPerAnswer": 18400,
+        "medianDurationMs": 21500,
+        "sqlFingerprints": 2,
+        "firstAskedAt": "2026-12-01T09:12:00.000Z",
+        "lastAskedAt": "2026-12-20T16:40:00.000Z",
+        "example": { "messageId": "b1f0c7e2-...", "question": "Monthly revenue by region for shipped orders" }
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "totalPages": 1
+  }
+}
+```
+
+- `helpful` and `notRight` count answers: any `down` wins. Answers of a deleted chat count as not rated. `people` leaves out deleted users.
+- `tokensPerAnswer` (mean) and `medianDurationMs` are over the answers that recorded them, else null.
+- `example` is the latest answer of the group that still exists and is inside the history window, or kept by a review; null when there is none. Its `question` is null when the chat has no user message before it.
+
+**Elements.** `kind` is required: `dataset`, `field`, `metric`, `concept` or `relationship`.
+
+- `used=true` (default): `{ name, role?, answers, people, lastUsedAt }`, one per name and role, most answers first. A field is `dataset.field`.
+- `used=false`: `{ name }` of the elements of the current model that no answer of the period used, in any role. For fields, the first 2,000 by name; `truncated` is then true and `total` counts the cut list.
+- `modelTotal` and `usedInModel`: the elements of that kind in the current model, and how many an answer of the period used. Both are null, and `used=false` has no items, when the model cannot be read.
+
+**Export.** `format` is `csv` (default; UTF-8 with a byte order mark, CRLF, text never read as a formula) or `jsonl`. An attachment with `Cache-Control: no-store`, one row per answer, newest first, at most 50,000: when more match, `X-Usage-Truncated` is `true`. The columns are those of the [usage record](specs/QUESTION-USAGE.md#the-usage-record) except `id`, in snake case. `pattern` is JSON text; gap codes are joined with `;` in CSV and a list in JSON lines. No question, SQL, value, name of a person or email.
+
+**Audit.** `data_agent.question_groups_listed`: `ontologyId`, `filters` (`from`, `to`, `status`; null when not used), `sort`, `page`, `pageSize`, `count`, `total`. `data_agent.usage_exported`: `ontologyId`, `format`, `filters` (`from`, `to`), `count`, `truncated`. Never a question, a label or a pattern. A failed audit write does not fail the request.
+
+#### Suggested verified queries (QU.6)
+Questions worth saving as verified queries, from the same usage records (tag **Answers**; design and rules: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md#suggestions)). No model ranks them, and no route here creates or changes a verified query: a person opens the answer and saves it with `POST /ontologies/:id/verified-queries`, after which the suggestion is gone. No MCP tool, share view or public route reaches these routes.
+
+| Route | Permissions | Per user per minute | Audit |
+|---|---|---|---|
+| `GET /ontologies/:id/answers/suggestions?from=&to=&page=&pageSize=` | `data_agent:diagnostics` | 30 | `data_agent.query_suggestions_listed` |
+| `GET /ontologies/:id/answers/suggestions/dismissed?page=&pageSize=` | `data_agent:diagnostics` | 30 | not audited |
+| `PUT /ontologies/:id/answers/suggestions/:patternKey/dismissal` | `data_agent:diagnostics` and `ontologies:write` | 30 | `data_agent.query_suggestion_dismissed` |
+| `DELETE /ontologies/:id/answers/suggestions/:patternKey/dismissal` | `data_agent:diagnostics` and `ontologies:write` | 30 | `data_agent.query_suggestion_restored` |
+
+The order of checks and the period are those of [Question usage](#question-usage-qu5), except that without `from` the period starts 90 days before its end.
+
+**List.** 20 per page, at most 50. Most helpful answers first, then most people, most answers, and the latest.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "patternKey": "5f0c...",
+        "label": "revenue by customers.region, per month, filtered by orders.status",
+        "pattern": {
+          "v": 1,
+          "metrics": ["revenue"],
+          "adaptedMetrics": [],
+          "groupBy": ["customers.region"],
+          "filters": [{ "field": "orders.status", "op": "=" }],
+          "time": { "field": "orders.order_date", "grain": "month" },
+          "datasets": ["customers", "order_items", "orders"]
+        },
+        "answers": 12,
+        "people": 4,
+        "helpful": 3,
+        "notRight": 0,
+        "sqlAgreement": { "dominant": 11, "total": 12 },
+        "lastAskedAt": "2026-12-20T16:40:00.000Z",
+        "answer": { "messageId": "b1f0c7e2-...", "question": "Monthly revenue by region for shipped orders" },
+        "reasons": ["asked_often", "rated_helpful", "several_people"]
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+- `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
+- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query apart from its literals.
+- `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
+
+**Dismissed.** `{ patternKey, label, dismissedBy, dismissedAt }`, latest first, 20 per page, at most 50. `label` is null when no usage record has the key any more. `dismissedBy` is a display name, never an email, or null.
+
+**Dismiss and restore.** 204 with no body, for everyone who uses the ontology. Both also answer 204 when there is nothing to change; a repeated dismissal keeps who dismissed it first and when.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `BAD_REQUEST` | `patternKey` is not 64 hex characters (lower case) |
+| 404 | `SUGGESTION_NOT_FOUND` | `PUT` only: no usage record of the ontology has the key |
+| 409 | `ONTOLOGY_DELETING` | The ontology is being deleted |
+
+**Audit.** The list: `ontologyId`, `filters` (`from`, `to`), `page`, `pageSize`, `count`, `total`. Dismiss and restore: `ontologyId` and `patternKey`, and only when something changed. Never a question, a label or a pattern. A failed audit write does not fail the request.
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.

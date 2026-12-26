@@ -7,11 +7,13 @@ import { join, relative } from 'path';
  *   ontology deletes them;
  * - neither the agent nor MCP or OAuth code reaches the folder: an answer does
  *   not know that it is recorded;
- * - the folder calls no model and never touches a verified query.
+ * - the folder calls no model and never touches a verified query;
+ * - only the suggestions service writes a dismissal (QU.6, #1057).
  */
 const SRC = join(__dirname, '..', '..', 'src');
 const FOLDER = 'data-agent/usage/';
 const STORE = `${FOLDER}answer-usage.store.ts`;
+const SUGGESTIONS = `${FOLDER}answer-suggestions.service.ts`;
 const DELETION = 'ontologies/deletion/deletion-rows.ts';
 
 interface Source {
@@ -38,14 +40,18 @@ const importsOf = (f: Source) => [...f.text.matchAll(IMPORT)].map((m) => m[1]);
 
 const writes = (f: Source) => /dataAgentAnswerUsage(Element)?\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|upsert)\s*\(/.test(f.text);
 const deletes = (f: Source) => /dataAgentAnswerUsage(Element)?\s*\.\s*(delete|deleteMany)\s*\(/.test(f.text);
+/** The deletion of an ontology only deletes them (ontology-deletion.spec.ts). */
+const writesDismissal = (f: Source) =>
+  /dataAgentQuerySuggestionDismissal\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\s*\(/.test(f.text);
 /** SQL that writes a table of usage. */
-const writesRaw = (f: Source) => /\b(insert\s+into|update|merge\s+into)\s+"?data_agent_answer_usage/i.test(f.text);
+const writesRaw = (f: Source) => /\b(insert\s+into|update|merge\s+into|delete\s+from)\s+"?data_agent_(answer_usage|query_suggestion_dismissals)/i.test(f.text);
 /** An import of the folder, or a name of it. */
 const reachesUsage = (f: Source) =>
-  importsOf(f).some((from) => /(^|\/)usage\/|(^|\/)(answer-usage|derive-usage|usage-model-facts|usage\.types)/.test(from)) ||
-  /\b(AnswerUsageRecorder|UsageModelFactsReader|saveAnswerUsage|deriveAnswerUsage|dataAgentAnswerUsage\w*)\b/.test(f.text);
+  importsOf(f).some((from) => /(^|\/)usage\/|(^|\/)(answer-usage|answer-suggestions|derive-usage|usage-model-facts|usage\.types)/.test(from)) ||
+  /\b(AnswerUsageRecorder|UsageModelFactsReader|AnswerUsageService|AnswerSuggestionsService|UsageGroupsReader|rankSuggestions|saveAnswerUsage|deriveAnswerUsage|dataAgentAnswerUsage\w*|dataAgentQuerySuggestionDismissal)\b/.test(f.text);
+/** The shared rate limiter lives in the OAuth folder and is no OAuth code. */
 const callsModel = (f: Source) =>
-  importsOf(f).some((from) => /(^|\/)(llm|embedding|ai-usage|mcp|oauth)(\/|$)|langchain|openai|anthropic/i.test(from)) ||
+  importsOf(f).some((from) => !from.endsWith('/oauth/rate-limiter') && /(^|\/)(llm|embedding|ai-usage|mcp|oauth)(\/|$)|langchain|openai|anthropic/i.test(from)) ||
   /\b(LlmService|EmbeddingService|EmbeddingProvider|getChatModel)\b/.test(f.text);
 const touchesVerifiedQueries = (f: Source) =>
   importsOf(f).some((from) => /verified-queries\.(service|controller)/.test(from)) || /\b(VerifiedQueriesService|VerifiedQueriesController|dataAgentVerifiedQuery)\b/.test(f.text);
@@ -60,6 +66,10 @@ describe('answer usage (architecture)', () => {
 
   it('only the store and the deletion of an ontology delete one', () => {
     expect(paths(files.filter(deletes)).filter((p) => p !== DELETION)).toEqual([STORE]);
+  });
+
+  it('only the suggestions service, and the deletion of an ontology, write a dismissal', () => {
+    expect(paths(files.filter(writesDismissal))).toEqual([SUGGESTIONS, DELETION].sort());
   });
 
   it('no MCP, OAuth or agent code reaches it', () => {
@@ -90,9 +100,14 @@ describe('answer usage (architecture)', () => {
     expect(writes(file('await tx.dataAgentAnswerUsageElement\n  .createMany({})'))).toBe(true);
     expect(writes(file('await prisma.dataAgentAnswerUsage.findMany({})'))).toBe(false);
     expect(writesRaw(file('`INSERT INTO data_agent_answer_usage_elements (id) VALUES (1)`'))).toBe(true);
+    expect(writesDismissal(file('await tx.dataAgentQuerySuggestionDismissal.upsert({})'))).toBe(true);
+    expect(writesDismissal(file('await tx.dataAgentQuerySuggestionDismissal.count({})'))).toBe(false);
+    expect(reachesUsage(file('constructor(private readonly s: AnswerSuggestionsService) {}'))).toBe(true);
     expect(reachesUsage(file("import { deriveX } from '../usage/derive-usage';"))).toBe(true);
     expect(reachesUsage(file("import { x } from '../utils/token-usage';"))).toBe(false);
     expect(callsModel(file("import { LlmModule } from '../../llm/llm.module';"))).toBe(true);
+    expect(callsModel(file("import { OAuthService } from '../../oauth/oauth.service';"))).toBe(true);
+    expect(callsModel(file("import { InMemoryRateLimiter } from '../../oauth/rate-limiter';"))).toBe(false);
     expect(touchesVerifiedQueries(file("import { x } from '../../ontologies/verified-queries/verified-queries.service';"))).toBe(true);
   });
 });

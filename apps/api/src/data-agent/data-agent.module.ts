@@ -29,7 +29,13 @@ import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard
 import { AnswersService } from './answers/answers.service';
 import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
+import { AnswerSuggestionsController } from './usage/answer-suggestions.controller';
+import { AnswerSuggestionsService } from './usage/answer-suggestions.service';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
+import { AnswerUsageController } from './usage/answer-usage.controller';
+import { AnswerUsageService } from './usage/answer-usage.service';
+import { UsageEnabledGuard } from './usage/usage-enabled.guard';
+import { UsageGroupsReader } from './usage/usage-groups.reader';
 import { UsageModelFactsReader } from './usage/usage-model-facts';
 import {
   AnswerFeedbackController,
@@ -57,8 +63,10 @@ import {
     AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
-    // Before AnswersController: `answers/export` is not a message id
+    // Before AnswersController: `answers/export`, `answers/usage` and `answers/suggestions` are not message ids
     AnswersExportController,
+    AnswerUsageController,
+    AnswerSuggestionsController,
     AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
@@ -70,6 +78,8 @@ import {
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
+  // AnswerUsageService, UsageGroupsReader (QU.5, #1056): the figures and question groups of the Questions tab; not exported
+  // AnswerSuggestionsService (QU.6, #1057): suggested verified queries and their dismissals; it never writes a verified query; not exported
   providers: [
     DataAgentService,
     LiveAnswersService,
@@ -87,6 +97,10 @@ import {
     AnswersService,
     AnswerUsageRecorder,
     UsageModelFactsReader,
+    UsageEnabledGuard,
+    AnswerUsageService,
+    UsageGroupsReader,
+    AnswerSuggestionsService,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
