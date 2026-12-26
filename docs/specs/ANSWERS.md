@@ -320,7 +320,7 @@ One row per answer, newest first. Columns, in order:
 ## Known limits
 
 - **The review queue has no history window.** The Review tab can list an old rated answer that then opens as "This answer is older than the history".
-- **A query of a Deep research answer cannot be saved** from the answer page.
+- **A query of a Deep research answer cannot be saved** from the answer page or the Review tab.
 - **Downloads hold at most 10,000 answers**, the newest ones; the diagnostics files of the list hold at most 500.
 - **Insights counts at most 50,000 answers** of the period, the newest ones, and says when it was cut.
 - **Large downloads are slow:** building the largest Excel file blocks the API process for about 1 second, and 10,000 answers in one single chat take about 25 seconds to build.
