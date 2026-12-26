@@ -38,8 +38,8 @@ import {
 
 export interface AnswerReviewDialogProps {
   ontologyId: string;
-  /** The queue item; the form starts from its `review`. Mount the dialog per item (`key`). */
-  item: AnswerFeedbackQueueItem;
+  /** The answer, a queue item or the answer page's; the form starts from its `review`. Mount the dialog per item (`key`). */
+  item: Pick<AnswerFeedbackQueueItem, 'messageId' | 'question' | 'sql' | 'review' | 'tracesPurged'>;
   onSaved: (review: AnswerReview) => void;
   onRemoved: () => void;
   onClose: () => void;

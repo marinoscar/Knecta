@@ -14,6 +14,7 @@
  */
 
 import type { AnswerReviewView } from './answer-review.types';
+import type { CanSaveVerified } from '../answers/answers.types';
 
 export const ANSWER_FEEDBACK_RATINGS = ['up', 'down'] as const;
 export type AnswerFeedbackRating = (typeof ANSWER_FEEDBACK_RATINGS)[number];
@@ -79,7 +80,10 @@ export interface AnswerFeedbackQueueItem {
   reviewRequested: boolean;
   reviewStatus: AnswerFeedbackReviewStatus;
   question: string | null;
+  /** The last query that ran, to show it. */
   sql: string | null;
+  /** Whether "Save as verified query" may be offered, and the SQL to save (#1017). */
+  canSaveVerified: CanSaveVerified;
   evidenceSummary: AnswerEvidenceSummary | null;
   outcome: AnswerOutcome;
   user: { id: string; displayName: string | null } | null;

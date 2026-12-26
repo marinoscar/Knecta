@@ -27,6 +27,34 @@ import { World } from './world';
 
 const describeIf = process.env.LONG_RUNNING_IT_DATABASE ? describe : describe.skip;
 
+/**
+ * Waits until the case itself reads `running`. A call at the gate can be a late
+ * one of another case, and a connection cut before the API has taken the request
+ * starts nothing.
+ */
+async function running(api: ApiProcess, row: LongProcess, fx: any, world: World): Promise<void> {
+  let last = 'nothing';
+  await api
+    .until(
+      `${row.name} to run`,
+      async () => {
+        // A copy: `read` keeps the id it finds, which before the start can be that of older work
+        const probe = { ...fx };
+        const state = await row
+          .read(api, probe, world)
+          .catch((error: Error): State => ({ state: 'other', detail: error.message }));
+        last = `${state.state}: ${state.detail}`;
+        if (state.state !== 'running') return false;
+        Object.assign(fx, probe);
+        return true;
+      },
+      60_000
+    )
+    .catch((error: Error) => {
+      throw new Error(`The work never ran. ${error.message}. Last read ${last}`);
+    });
+}
+
 /** Starts the work, waits until it is in its middle, and cuts every connection to it. */
 async function startAndDrop(
   api: ApiProcess,
@@ -39,6 +67,7 @@ async function startAndDrop(
   const cuts = [cut];
   try {
     await api.reached(row.gate);
+    await running(api, row, fx, world);
     if (row.watch) {
       const stream = api.send(await row.watch(api, fx, world));
       cuts.push(stream);

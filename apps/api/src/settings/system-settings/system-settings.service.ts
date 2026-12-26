@@ -319,6 +319,8 @@ export class SystemSettingsService {
         llm: { ...current.dataAgent.llm, ...(dto.dataAgent.llm ?? {}) },
         // Diagnostics downloads (DIAG.3, #517)
         diagnostics: { ...current.dataAgent.diagnostics, ...(dto.dataAgent.diagnostics ?? {}) },
+        // Rating an answer (ANS.4, #975)
+        feedback: { ...current.dataAgent.feedback, ...(dto.dataAgent.feedback ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

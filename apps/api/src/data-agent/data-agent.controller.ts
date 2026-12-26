@@ -57,10 +57,10 @@ export class DataAgentController {
     summary: 'Get which Data Agent features are on',
     description:
       'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
-      '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled) ' +
-      'and the diagnostics downloads (dataAgent.diagnostics.enabled).',
+      '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled), ' +
+      'the diagnostics downloads (dataAgent.diagnostics.enabled) and rating an answer (dataAgent.feedback.enabled).',
   })
-  @ApiData(DataAgentFeaturesSchema, { description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled } }' })
+  @ApiData(DataAgentFeaturesSchema, { description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled }, feedback: { enabled } }' })
   async getFeatures() {
     return this.dataAgentService.getFeatures();
   }

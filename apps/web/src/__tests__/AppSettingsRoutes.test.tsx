@@ -40,8 +40,8 @@ vi.mock('../contexts/NotificationContext', async (importOriginal) => {
 function stub(name: string) {
   return {
     default: function Stub() {
-      const { pathname } = useLocation();
-      return <div data-testid="page">{`${name} ${pathname}`}</div>;
+      const { pathname, search } = useLocation();
+      return <div data-testid="page" data-search={search}>{`${name} ${pathname}`}</div>;
     },
   };
 }
@@ -63,12 +63,15 @@ vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
+vi.mock('../pages/admin/AnswersPage', () => stub('answers'));
+vi.mock('../pages/admin/AnswerPage', () => stub('answer'));
+vi.mock('../components/answers/AnswerDetail', () => ({ AnswerDetail: (p: { ontologyId: string; messageId: string; back: { to: string } }) => <div data-testid="page">{`detail ${p.ontologyId} ${p.messageId} ${p.back.to}`}</div> }));
 
 import App from '../App';
 
 const fullAdmin: MockUser = {
   ...mockAdminUser,
-  permissions: [...mockAdminUser.permissions, 'allowlist:read', 'llm_providers:read', 'oauth_clients:read'],
+  permissions: [...mockAdminUser.permissions, 'allowlist:read', 'llm_providers:read', 'oauth_clients:read', 'data_agent:diagnostics'],
 };
 
 async function visit(route: string, user: MockUser) {
@@ -126,6 +129,8 @@ describe('settings routes', () => {
     ['/admin/settings/llm-providers', 'llm-providers'],
     ['/admin/settings/agents', 'agents'],
     ['/admin/settings/ai-clients', 'ai-clients'],
+    ['/admin/settings/answers', 'answers'],
+    ['/admin/settings/answers/o1/m1', 'answer'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/web-search', 'web-search'],
     ['/admin/settings/api-reference', 'api-reference'],
@@ -137,6 +142,29 @@ describe('settings routes', () => {
   it('redirects the old /admin/users to the users page', async () => {
     await visit('/admin/users', fullAdmin);
     expect(await screen.findByTestId('page')).toHaveTextContent('users /admin/settings/users');
+  });
+
+  it('redirects the old diagnostics address to Answers, with its filters (#976)', async () => {
+    await visit('/admin/settings/diagnostics?ontology=o1&outcome=error&page=2', fullAdmin);
+    const page = await screen.findByTestId('page');
+    expect(page).toHaveTextContent('answers /admin/settings/answers');
+    expect(page).toHaveAttribute('data-search', '?ontology=o1&outcome=error&page=2');
+  });
+
+  it('guards the answer page in Administration with data_agent:diagnostics (#977)', async () => {
+    await visit('/admin/settings/answers/o1/m1', { ...mockUser, permissions: ['ontologies:read', 'ontologies:write'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('home /');
+  });
+
+  it('routes the answer page of an ontology for who may manage it, and refuses others (#977)', async () => {
+    await visit('/ontologies/o1/answers/m1', { ...mockUser, permissions: ['ontologies:read', 'ontologies:write'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('detail o1 m1 /ontologies/o1?section=review');
+  });
+
+  it('refuses the answer page of an ontology without ontologies:write (#977)', async () => {
+    await visit('/ontologies/o1/answers/m1', { ...mockUser, permissions: ['ontologies:read', 'data_agent:read'] });
+    expect(await screen.findByText('You need permission to manage this ontology.')).toBeInTheDocument();
+    expect(screen.queryByTestId('page')).not.toBeInTheDocument();
   });
 
   it('redirects the old /admin/settings/feature-flags to the web search page', async () => {

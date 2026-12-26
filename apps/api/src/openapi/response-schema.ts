@@ -221,8 +221,8 @@ export function ApiRawJson(schema: ZodTypeAny, options: Described): MethodDecora
   return respondWith(options, describeResponse(schema));
 }
 
-/** A download: one entry per content type, with a schema for JSON and none for text. */
-export function ApiDownload(types: Record<string, ZodTypeAny | null>, options: Described & Pick<ApiResponseOptions, 'headers'>): MethodDecorator {
+/** A download: one entry per content type, with a schema for JSON, null for text and `'binary'` for any other file. */
+export function ApiDownload(types: Record<string, ZodTypeAny | 'binary' | null>, options: Described & Pick<ApiResponseOptions, 'headers'>): MethodDecorator {
   return ApiResponse({
     status: options.status ?? 200,
     description: options.description,
@@ -230,7 +230,7 @@ export function ApiDownload(types: Record<string, ZodTypeAny | null>, options: D
     content: Object.fromEntries(
       Object.entries(types).map(([type, schema]) => [
         type,
-        { schema: schema ? describeResponse(schema) : { type: 'string' } },
+        { schema: schema === 'binary' ? { type: 'string', format: 'binary' } : schema ? describeResponse(schema) : { type: 'string' } },
       ]),
     ),
   });

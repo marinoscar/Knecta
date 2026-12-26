@@ -113,13 +113,21 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
   });
 
   describe('getFeatures', () => {
-    it('reports the web search, suggestions and diagnostics switches, and no research switch (#540)', async () => {
+    it('reports the web search, suggestions, diagnostics and feedback switches, and no research switch (#540)', async () => {
       settings.getSettings.mockResolvedValue({ dataAgent: { research: { enabled: false } }, features: { webSearchEnabled: true } });
       await expect(service.getFeatures()).resolves.toEqual({
         webSearch: { enabled: true },
         suggestions: { enabled: true },
         diagnostics: { enabled: true },
+        feedback: { enabled: true },
       });
+    });
+
+    it('reports feedback off when the setting is off, on when the settings cannot be read (ANS.4, #975)', async () => {
+      settings.getSettings.mockResolvedValueOnce({ dataAgent: { feedback: { enabled: false } } });
+      expect((await service.getFeatures()).feedback).toEqual({ enabled: false });
+      settings.getSettings.mockRejectedValueOnce(new Error('down'));
+      expect((await service.getFeatures()).feedback).toEqual({ enabled: true });
     });
 
     it('reports diagnostics off when the setting is off (DIAG.3, #517)', async () => {

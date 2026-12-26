@@ -16,9 +16,9 @@ import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
-import TroubleshootOutlinedIcon from '@mui/icons-material/TroubleshootOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
+import QuestionAnswerOutlinedIcon from '@mui/icons-material/QuestionAnswerOutlined';
 import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
@@ -138,11 +138,11 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         permission: 'benchmarks:read',
       },
       {
-        title: 'Diagnostics',
-        description: 'Find and export what the Data Agent did for each answer.',
-        Icon: TroubleshootOutlinedIcon,
-        path: '/admin/settings/diagnostics',
-        // `data_agent:diagnostics` is what GET /api/ontologies/:id/diagnostics and its downloads enforce.
+        title: 'Answers',
+        description: 'See what people asked, check the answers and save the good ones as verified queries.',
+        Icon: QuestionAnswerOutlinedIcon,
+        path: '/admin/settings/answers',
+        // `data_agent:diagnostics` is what GET /api/ontologies/:id/answers and its downloads enforce.
         permission: 'data_agent:diagnostics',
       },
     ],

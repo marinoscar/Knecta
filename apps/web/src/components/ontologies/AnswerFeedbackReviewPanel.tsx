@@ -15,14 +15,17 @@ import {
 } from '@mui/material';
 import {
   FactCheckOutlined as RecordIcon,
+  OpenInNew as OpenIcon,
   RateReviewOutlined as ReviewIcon,
   ThumbDownOutlined as ThumbDownIcon,
   ThumbUpOutlined as ThumbUpIcon,
   Verified as VerifiedIcon,
 } from '@mui/icons-material';
+import { Link as RouterLink } from 'react-router-dom';
 import { createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
 import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus, AnswerReview } from '../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../ui';
+import { ontologyAnswerPath } from '../answers/paths';
 import { FEEDBACK_REASONS } from '../data-agent/AnswerFeedback';
 import { AnswerReviewDialog } from './AnswerReviewDialog';
 import { AnswerReviewSummary } from './AnswerReviewSummary';
@@ -185,7 +188,14 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
   };
 
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
-    await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null, ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}) });
+    await createVerifiedQuery(ontologyId, {
+      question: values.question,
+      sql: values.sql,
+      notes: values.notes || null,
+      // The link by which the answer counts as verified (#1017).
+      sourceMessageId: verifyFrom?.messageId ?? null,
+      ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
+    });
     setVerifyFrom(null);
     onNotify?.('Verified query saved', 'success');
     onVerifiedQuerySaved?.();
@@ -195,10 +205,13 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
     const busy = busyId === item.id;
     return (
       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <Button component={RouterLink} to={ontologyAnswerPath(ontologyId, item.messageId)} size="small" startIcon={<OpenIcon />} sx={{ minHeight: { xs: 44, sm: 32 } }}>
+          Open the answer
+        </Button>
         <Button size="small" startIcon={<RecordIcon />} disabled={busy} aria-busy={openingId === item.id || undefined} onClick={() => void openRecord(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
           {item.review ? 'Edit review' : 'Record the correct answer'}
         </Button>
-        {item.sql && (
+        {item.canSaveVerified.allowed && (
           <Button size="small" startIcon={<VerifiedIcon />} disabled={busy} onClick={() => setVerifyFrom(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
             Save as verified query
           </Button>
@@ -374,7 +387,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
       <VerifiedQueryDialog
         open={verifyFrom !== null}
         title="Save as verified query"
-        initial={{ question: verifyFrom?.question ?? '', sql: verifyFrom?.sql ?? '', notes: '' }}
+        initial={{ question: verifyFrom?.question ?? '', sql: verifyFrom?.canSaveVerified.sql ?? '', notes: '' }}
         onSubmit={handleSaveVerified}
         onClose={() => setVerifyFrom(null)}
         semanticModelId={semanticModelId}

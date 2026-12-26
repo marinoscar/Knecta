@@ -13,6 +13,7 @@ const item = {
   chatId: 'c-1',
   question: 'Overdue work orders by region',
   sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region',
+  canSaveVerified: { allowed: true, reason: null, sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region' },
   evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: null, grain: null, verification: 'passed', findings: [] },
   user: { id: 'u-2', displayName: 'María López' },
   rating: 'down',
@@ -47,11 +48,38 @@ describe('AnswerFeedbackReviewPanel', () => {
     expect(seen[0].searchParams.get('rating')).toBeNull();
   });
 
-  it('offers no "Save as verified query" for an answer without SQL', async () => {
-    useQueue([{ ...item, sql: null }]);
+  it('opens the answer on the page of the ontology, never in Administration (#977)', async () => {
+    useQueue([item]);
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    const links = await screen.findAllByRole('link', { name: 'Open the answer' });
+    for (const link of links) expect(link).toHaveAttribute('href', '/ontologies/ont-1/answers/m-1');
+  });
+
+  // #1017: a Deep research report has SQL too, but only that of one sub-question
+  it.each([
+    ['no_sql', null],
+    ['no_sql', item.sql],
+    ['verification_failed', item.sql],
+    ['cross_connection', item.sql],
+    ['not_finished', item.sql],
+  ] as const)('offers no "Save as verified query" when the API says %s (SQL: %s)', async (reason, sql) => {
+    useQueue([{ ...item, sql, canSaveVerified: { allowed: false, reason, sql: null } }]);
     render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
     await screen.findAllByText('Overdue work orders by region');
     expect(screen.queryByRole('button', { name: /save as verified query/i })).not.toBeInTheDocument();
+    // The rest of the item stays
+    expect(screen.getAllByRole('link', { name: 'Open the answer' }).length).toBeGreaterThan(0);
+    if (sql) expect(screen.getAllByText(sql).length).toBeGreaterThan(0);
+  });
+
+  it('starts the verified query from the SQL that may be saved, not from the displayed one (#1017)', async () => {
+    useQueue([{ ...item, canSaveVerified: { allowed: true, reason: null, sql: 'SELECT region FROM assets' } }]);
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    expect(screen.getAllByText(item.sql!).length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    expect(within(await screen.findByRole('dialog')).getByLabelText(/^sql/i)).toHaveValue('SELECT region FROM assets');
   });
 
   it('shows an empty state', async () => {
@@ -109,7 +137,38 @@ describe('AnswerFeedbackReviewPanel', () => {
         question: 'Overdue work orders by region',
         sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region',
         notes: null,
+        sourceMessageId: 'm-1',
       }),
     );
+  });
+
+  it('links the verified query to the answer it was opened from, also with an edited SQL (#1017)', async () => {
+    useQueue([item, { ...item, id: 'fb-2', messageId: 'm-2', question: 'Assets by region' }]);
+    const created: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post('*/api/ontologies/:id/verified-queries', async ({ request }) => {
+        created.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ data: { id: `vq-${created.length}` } }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Assets by region');
+    const save = async (index: number, sql?: string) => {
+      await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[index]);
+      const dialog = await screen.findByRole('dialog');
+      if (sql) {
+        await user.clear(within(dialog).getByLabelText(/^sql/i));
+        await user.type(within(dialog).getByLabelText(/^sql/i), sql);
+      }
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    await save(1, 'SELECT region FROM assets');
+    await save(0);
+    expect(created.map((c) => [c.question, c.sql, c.sourceMessageId])).toEqual([
+      ['Assets by region', 'SELECT region FROM assets', 'm-2'],
+      [item.question, item.sql, 'm-1'],
+    ]);
   });
 });

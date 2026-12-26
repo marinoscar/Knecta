@@ -15,7 +15,7 @@ export const ADMIN_DIAGNOSTICS_PAGE_SIZE = 50;
 export const ADMIN_DIAGNOSTICS_MAX_PAGE_SIZE = 100;
 
 /** An empty query value (`?outcome=`) is the same as none. */
-const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional());
+export const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional());
 
 const instant = z
   .string()
@@ -29,7 +29,7 @@ const level = z.enum(DIAGNOSTIC_BUNDLE_LEVELS).default('shareable');
  * value is an enumerated code, an id or a time: there is no free-text filter,
  * so the filters can be written to the audit log as they are.
  */
-const filters = {
+export const diagnosticsFilterFields = {
   /** Answers created at or after this time. */
   from: optional(instant),
   /** Answers created before this time. */
@@ -43,7 +43,7 @@ const filters = {
   userId: optional(z.string().uuid()),
 };
 
-const ordered = (v: { from?: Date; to?: Date }, ctx: z.RefinementCtx) => {
+export const orderedPeriod = (v: { from?: Date; to?: Date }, ctx: z.RefinementCtx) => {
   if (v.from && v.to && v.from.getTime() >= v.to.getTime()) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: '"to" must be after "from"' });
   }
@@ -52,20 +52,20 @@ const ordered = (v: { from?: Date; to?: Date }, ctx: z.RefinementCtx) => {
 /** Query of `GET /ontologies/:id/diagnostics`. */
 export const adminDiagnosticsListQuerySchema = z
   .object({
-    ...filters,
+    ...diagnosticsFilterFields,
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(ADMIN_DIAGNOSTICS_MAX_PAGE_SIZE).default(ADMIN_DIAGNOSTICS_PAGE_SIZE),
   })
-  .superRefine(ordered);
+  .superRefine(orderedPeriod);
 
 /** Query of `GET /ontologies/:id/diagnostics/export`. */
 export const adminDiagnosticsExportQuerySchema = z
   .object({
-    ...filters,
+    ...diagnosticsFilterFields,
     format: z.enum(ADMIN_DIAGNOSTICS_EXPORT_FORMATS).default('jsonl'),
     level,
   })
-  .superRefine(ordered);
+  .superRefine(orderedPeriod);
 
 /** Query of `GET /ontologies/:id/diagnostics/:messageId`. */
 export const adminMessageDiagnosticsQuerySchema = z.object({

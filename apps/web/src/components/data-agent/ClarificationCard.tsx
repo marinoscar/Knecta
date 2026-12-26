@@ -25,6 +25,8 @@ interface ClarificationCardProps {
   onAnswer: (response: string) => void;
   onProceedWithAssumptions: () => void;
   disabled?: boolean;
+  /** Shows what was asked, with nothing to answer (ANS.6, #977). */
+  readOnly?: boolean;
 }
 
 export function ClarificationCard({
@@ -32,6 +34,7 @@ export function ClarificationCard({
   onAnswer,
   onProceedWithAssumptions,
   disabled = false,
+  readOnly = false,
 }: ClarificationCardProps) {
   const [answerText, setAnswerText] = useState('');
 
@@ -78,7 +81,11 @@ export function ClarificationCard({
           </Typography>
           {q.options && q.options.length > 0 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, mt: 1, ml: 2.5 }}>
-              {q.options.map((o) => (
+              {q.options.map((o) => readOnly ? (
+                <Typography key={o.label} variant="body2" data-testid="clarification-option">
+                  {o.label}: {o.interpretation}
+                </Typography>
+              ) : (
                 <Button
                   key={o.label}
                   size="small"
@@ -96,45 +103,49 @@ export function ClarificationCard({
         </Box>
       ))}
 
-      <Divider sx={{ my: 1.5 }} />
+      {!readOnly && (
+        <>
+          <Divider sx={{ my: 1.5 }} />
 
-      <TextField
-        fullWidth
-        multiline
-        maxRows={3}
-        size="small"
-        value={answerText}
-        onChange={(e) => setAnswerText(e.target.value)}
-        placeholder="Type your clarification..."
-        disabled={disabled}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            handleAnswer();
-          }
-        }}
-        sx={{ mb: 1.5 }}
-      />
+          <TextField
+            fullWidth
+            multiline
+            maxRows={3}
+            size="small"
+            value={answerText}
+            onChange={(e) => setAnswerText(e.target.value)}
+            placeholder="Type your clarification..."
+            disabled={disabled}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleAnswer();
+              }
+            }}
+            sx={{ mb: 1.5 }}
+          />
 
-      <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
-        <Button
-          size="small"
-          startIcon={<ProceedIcon />}
-          onClick={onProceedWithAssumptions}
-          disabled={disabled}
-        >
-          Proceed with assumptions
-        </Button>
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<SendIcon />}
-          onClick={handleAnswer}
-          disabled={!answerText.trim() || disabled}
-        >
-          Answer
-        </Button>
-      </Box>
+          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+            <Button
+              size="small"
+              startIcon={<ProceedIcon />}
+              onClick={onProceedWithAssumptions}
+              disabled={disabled}
+            >
+              Proceed with assumptions
+            </Button>
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<SendIcon />}
+              onClick={handleAnswer}
+              disabled={!answerText.trim() || disabled}
+            >
+              Answer
+            </Button>
+          </Box>
+        </>
+      )}
     </Paper>
   );
 }
