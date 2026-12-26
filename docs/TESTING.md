@@ -1521,6 +1521,17 @@ ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
   npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
 ```
 
+## Change History Tests (epic #1146)
+
+The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. `test/model-history.pg.integration.spec.ts` starts the application on it, calls every route that writes a semantic model, and the writers no route reaches (generation, regeneration, benchmark suite, maintenance): one version for each raise of `modelVersion`, each rebuilt and compared with what is stored; also the baseline, a write outside the helper, refused writes and a merge that is tried again. Both run only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/architecture/change-history.spec.ts` lists every writer of a model and fails for one that records nothing. Mock-based specs take the history tables from `test/helpers/change-history-tables.ts`. CI runs the PostgreSQL specs in part 1 of the "Semantic Model and Ontology Integration" job.
+
+```bash
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
+CHANGE_HISTORY_IT_DATABASE=change_history POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js -w 1 '(change|model)-history\.pg'
+```
+
 ## Test Configuration
 
 ### Backend Configuration

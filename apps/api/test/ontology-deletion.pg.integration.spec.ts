@@ -36,6 +36,7 @@ import { OntologiesService } from '../src/ontologies/ontologies.service';
 import { ValueIndexService } from '../src/ontologies/value-index/value-index.service';
 import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verified-queries.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { seedChangeHistory } from './helpers/change-history-rows';
 
 jest.mock('../src/data-agent/agent/graph', () => ({ buildDataAgentGraph: jest.fn() }));
 
@@ -311,7 +312,9 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     });
     await db.ontologyDoctorSchedule.create({ data: { ontologyId: id } as any });
     await db.ontologyBuild.create({ data: { ontologyId: id, kind: 'create', status: 'completed', steps: [], startedAt: new Date() } as any });
-    return { id, chatIds, messageIds: messages.map((m) => m.id) };
+    // Two batches of items and of full copies (#1163)
+    const versionIds = await seedChangeHistory(db, { ontologyId: id }, { versions: 51, items: 1001, text: SECRET });
+    return { id, chatIds, messageIds: messages.map((m) => m.id), versionIds };
   }
 
   const reviewCauses = async () => (await import('@prisma/client')).$Enums.AnswerReviewCause;
@@ -333,12 +336,14 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     return out;
   }
 
-  async function expectNothingLeft(seeded: { id: string; chatIds: string[]; messageIds: string[] }) {
+  async function expectNothingLeft(seeded: { id: string; chatIds: string[]; messageIds: string[]; versionIds: string[] }) {
     expect(await db.ontology.count({ where: { id: seeded.id } })).toBe(0);
     expect(await rows(seeded.id)).toEqual({});
     expect(await db.dataChatMessage.count({ where: { id: { in: seeded.messageIds } } })).toBe(0);
     expect(await db.llmTrace.count({ where: { messageId: { in: seeded.messageIds } } })).toBe(0);
     expect(await db.dataChatShare.count({ where: { chatId: { in: seeded.chatIds } } })).toBe(0);
+    expect(await db.changeItem.count({ where: { versionId: { in: seeded.versionIds } } })).toBe(0);
+    expect(await db.changeSnapshot.count({ where: { versionId: { in: seeded.versionIds } } })).toBe(0);
     expect(await nodes(seeded.id)).toBe(0);
   }
 
@@ -833,6 +838,6 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     else expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'chat_deleted' });
     expect(events.map((e) => e.type)).not.toContain('message_complete');
     await pause(100);
-    await expectNothingLeft({ id: target.id, chatIds: target.chatIds, messageIds: [...target.messageIds, messageId] });
+    await expectNothingLeft({ ...target, messageIds: [...target.messageIds, messageId] });
   });
 });

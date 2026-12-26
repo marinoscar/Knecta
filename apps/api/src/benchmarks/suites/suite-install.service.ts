@@ -25,9 +25,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash, randomBytes } from 'crypto';
 import { Prisma, type BenchmarkSuiteInstall } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordModelCreated, withModelHistory } from '../../change-history/model-history';
 import { JobRunner } from '../../common/jobs/job-runner';
 import type { JobProgressView } from '../../common/jobs/job-steps';
 import { ago, NO_HEARTBEAT_STALE_MS } from '../../common/jobs/job-timing';
@@ -42,9 +44,9 @@ import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
 import { addModelSources, clearModelSources, modelSourcesOf, newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
-import { lockModelUnlessDeleting } from '../../semantic-models/deletion/model-deletion-guard';
 import { SemanticModelDeletionService } from '../../semantic-models/deletion/semantic-model-deletion.service';
 import { BULK_TRANSACTION_OPTIONS } from '../../semantic-models/elements/element-batch';
+import { announceModelChange } from '../../semantic-models/semantic-model-events';
 import { assertNoLiveRun, assertSemanticModelNotInUse } from '../../semantic-models/semantic-model-removal';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
@@ -155,6 +157,7 @@ export class SuiteInstallService {
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
     @Optional() runner?: JobRunner,
     @Optional() modelDeletions?: SemanticModelDeletionService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {
     this.jobs = new SuiteJobs(prisma, runner ?? new JobRunner(), {
       name: 'benchmark_suite',
@@ -478,7 +481,7 @@ export class SuiteInstallService {
     // 3. Gold semantic model (status ready)
     await job.stepStarted('create_model');
     const benchmarkUser = await this.ensureBenchmarkUser();
-    const semanticModelId = await this.ensureGoldModel(suite, rowId, connections, benchmarkUser);
+    const semanticModelId = await this.ensureGoldModel(suite, rowId, connections, benchmarkUser, userId);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { semanticModelId } });
     await this.proveCrossingRelationships(suite, semanticModelId, userId);
     await job.stepEnded('create_model', 'done');
@@ -548,13 +551,13 @@ export class SuiteInstallService {
     // Stored as a conforming Ossie document (SMQ.4); the hash and the
     // factory comparison do not see the normalization.
     const checked = this.checkGold(manifest.key, gold);
-    await this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, semanticModelId);
+    await this.prisma.$transaction(async (tx) => withModelHistory(tx, semanticModelId, { action: 'suite_reinstalled', actorUserId: userId }, async () => {
       const previous = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
       await tx.semanticModel.update({
         where: { id: semanticModelId },
         data: {
           model: checked.document as any,
+          modelVersion: { increment: 1 },
           status: 'ready',
           description: gold.semantic_model[0].description,
           ...stats,
@@ -563,7 +566,8 @@ export class SuiteInstallService {
       });
       // SMQ.5: element rows follow the stored document
       await syncElements(tx, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
-    }, BULK_TRANSACTION_OPTIONS);
+    }), BULK_TRANSACTION_OPTIONS);
+    announceModelChange(this.events, semanticModelId, userId);
     await this.proveCrossingRelationships(suite, semanticModelId, userId);
     await job.stepEnded('create_model', 'done');
 
@@ -813,6 +817,7 @@ export class SuiteInstallService {
     rowId: string,
     connections: SuiteConnection[],
     benchmarkUserId: string,
+    userId: string,
   ): Promise<string> {
     const [{ connectionId, databaseName }] = connections;
     // #649: the gold model names the keys of its connections
@@ -835,9 +840,8 @@ export class SuiteInstallService {
     if (row?.semanticModelId) {
       const existing = await this.prisma.semanticModel.findUnique({ where: { id: row.semanticModelId }, select: { id: true, model: true } });
       if (existing) {
-        await this.prisma.$transaction(async (tx) => {
-          await lockModelUnlessDeleting(tx, existing.id);
-          await tx.semanticModel.update({ where: { id: existing.id }, data });
+        await this.prisma.$transaction(async (tx) => withModelHistory(tx, existing.id, { action: 'suite_reinstalled', actorUserId: userId }, async () => {
+          await tx.semanticModel.update({ where: { id: existing.id }, data: { ...data, modelVersion: { increment: 1 } } });
           if (keyed.length > 0) {
             await clearModelSources(tx, existing.id);
             await addModelSources(tx, existing.id, keyed);
@@ -845,14 +849,18 @@ export class SuiteInstallService {
             await setFirstSource(tx, existing.id, { connectionId, databaseName });
           }
           await syncElements(tx, existing.id, existing.model, checked.document, { origin: 'imported' });
-        }, BULK_TRANSACTION_OPTIONS);
+        }), BULK_TRANSACTION_OPTIONS);
+        announceModelChange(this.events, existing.id, userId);
         return existing.id;
       }
     }
     const sources = keyed.length > 0 ? modelSourcesOf(keyed) : await newModelSources(this.prisma, [{ connectionId, databaseName }]);
-    const created = await this.prisma.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId } });
-    await syncElements(this.prisma, created.id, null, checked.document, { origin: 'imported' });
-    return created.id;
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId } });
+      await syncElements(tx, created.id, null, checked.document, { origin: 'imported' });
+      await recordModelCreated(tx, created.id, { action: 'created', actorUserId: userId });
+      return created.id;
+    }, BULK_TRANSACTION_OPTIONS);
   }
 
   private async ensureOntology(suite: LoadedSuite, rowId: string, semanticModelId: string, userId: string): Promise<string> {

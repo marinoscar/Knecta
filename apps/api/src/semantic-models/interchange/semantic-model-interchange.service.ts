@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { announceModelChange } from '../semantic-model-events';
@@ -66,6 +67,8 @@ export interface ImportRequest {
   dryRun?: boolean;
   /** A database or source key of the document to a source key of the model. */
   sourceMap?: Record<string, string>;
+  /** The file the document came from: on the version of an applied import, never logged or audited. */
+  fileName?: string;
 }
 
 /** The datasets that one table listing answers for. */
@@ -268,8 +271,8 @@ export class SemanticModelInterchangeService {
     if (delta.documentChanged) {
       const stats = computeModelStats(next as any);
       const newVersion = existing.modelVersion + 1;
-      const elements = await runBulkTransaction(this.prisma, async (tx) => {
-        await lockModelUnlessDeleting(tx, id);
+      const meta = { action: 'imported', actorUserId: userId, fileName: request.fileName } as const;
+      const elements = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, meta, async () => {
         const bumped = await tx.semanticModel.updateMany({
           where: { id, modelVersion: existing.modelVersion },
           data: {
@@ -283,10 +286,6 @@ export class SemanticModelInterchangeService {
           },
         });
         if (bumped.count === 0) throw this.stale();
-        // A model with no rows yet first gets rows for what it held before the import
-        if (existing.model && (await tx.semanticModelElement.count({ where: { semanticModelId: id } })) === 0) {
-          await syncElements(tx, id, null, existing.model, { origin: 'imported' });
-        }
         const sync = await syncElements(tx, id, existing.model, next, { origin: 'imported' });
         // Added and changed elements are new to review: origin imported, needs review, not checked
         let reset = 0;
@@ -314,7 +313,7 @@ export class SemanticModelInterchangeService {
           }
         }
         return { ...sync.counts, reset };
-      });
+      }));
       announceModelChange(this.events, id, userId);
       result.modelVersion = newVersion;
       result.elements = {

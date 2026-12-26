@@ -2717,7 +2717,8 @@ Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a 
   "format": "yaml | json (optional)",
   "dryRun": false,
   "sourceMap": { "<database or source_key>": { "connectionId": "<uuid>", "database": "<name> | null" } },
-  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" }
+  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" },
+  "fileName": "sales.yaml"
 }
 ```
 
@@ -2726,6 +2727,7 @@ Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a 
 - `sourceMap` (at most 100 entries, 20 connections): where each database or `source_key` of the document is. Letter case is ignored; the same name twice is 400. A name the document does not use is ignored. A dataset is looked up by its `source_key` (a query dataset by its `source_keys`), else by the database its `source` names. Nothing is guessed. A table dataset with a `source_key` and a database goes by whichever of the two is mapped, the key first.
 - `defaultSource`: for datasets that name neither. Without it they go to the only source, when every name is mapped and they all point to one.
 - `database: null` keeps the databases the document names.
+- `fileName` (optional, at most 200 characters): the name of the file the document came from. It is kept with the version in the change history, never logged or audited. A dry run ignores it.
 
 Checks, in this order. A failure stops at its step:
 
@@ -2771,7 +2773,7 @@ The model is created in one transaction with status `ready` and its element rows
 Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) into a semantic model (SMQ.15, #768). **Permission:** `semantic_models:write`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 ```json
-{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" } }
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" }, "fileName": "sales.yaml" }
 ```
 
 - `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
@@ -2779,6 +2781,7 @@ Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) int
 - The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
 - A 0.3 document is checked against the pinned 0.3 schema and read into the 0.1.1 shape first; only 0.1.1 is stored. `lossy: [{ pointer, code, element: { kind, key } | null, detail? }]` lists what is left out ([codes, blocking problems and round trip](specs/SEMANTIC-MODELS.md#ossie-03-import)); it is empty for 0.1.1. Pointers go into the document as given, except those with `document: "result"` in a merge.
 - `sourceMap` (optional, at most 100 entries): which source of the model a database or `source_key` of the document is, where they differ. Each dataset is resolved by its `source_key`, else by the database in its `source`, through the map first; with one source, a database the stored document already names is that source's. A dataset in no source of the model (or in more than one) is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, also on a dry run. `source_key` is rewritten to the model's key; the text of `source` does not change. See [Dataset source](specs/SEMANTIC-MODELS.md#dataset-source-639).
+- `fileName` (optional, at most 200 characters): as in a [new model from a file](#post-semantic-modelsimport).
 - A dataset whose `source` is a query is checked, never run: the [read-only rules](specs/SEMANTIC-MODELS.md#query-as-a-dataset-source-668), a `primary_key`, and a catalog listing of the tables it reads. Each failure is a problem that blocks the import, on a dry run too: `QUERY_NOT_READ_ONLY` (with `rule`), `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED` (switched off; a query dataset the model already holds, unchanged, is still taken), `SOURCE_REQUIRED` or `SOURCE_NOT_DISCOVERABLE`, inside `IMPORT_INVALID`. A query over several connections is checked the same way, each table on its own source. In `sources`, entries of a query dataset have `sourceKind: "query"` and `source` is a table it reads, never the query; `unchecked` can say `query_not_read`. A `source` that is neither a table nor a query and has a space outside quotes is refused with `QUERY_NOT_READ_ONLY`, unless the model already stores that text.
 - `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
 - Every dataset `source` is looked up on the connection of its source, sources in parallel, with one catalog listing per database and schema (at most 20 for each source). `sources.unchecked[].reason` is `unparsed_source`, `source_unknown`, `listing_failed` or `limit`. A missing table is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
@@ -2884,7 +2887,7 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 
 Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved (`MODEL_INVALID` from an element write carries `details.problems`, `{ pointer, message, code: "structural" }` with pointers into the document, and `details.fatalIssues` with the same issues as text). Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13). A changed metric formula likewise sets `not_checked` (evidence `{ formulaEdited: true }`, #563).
 
-Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` has no such cap: **Accept all** in the web app sends a filter. A bulk write has 60 s (and 10 s to start). Past that the answer is 503 `{ code: "BULK_TIMEOUT", message }` and nothing is changed. A bulk reject is the slowest action, because each rejected element in the model is written on its own.
+Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` has no such cap: **Accept all** in the web app sends a filter. A bulk write has 60 s (and 10 s to start). Past that the answer is 503 `{ code: "BULK_TIMEOUT", message }` and nothing is changed; `.../recheck`, `.../remap` and `PUT .../domains` have the same limit and answer. A bulk reject is the slowest action, because each rejected element in the model is written on its own.
 
 #### Bulk synonym suggestions (a background job)
 
@@ -3106,7 +3109,7 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 
 `origin` is `schema`, `ai` or `user`; `status` is `suggested`, `accepted` or `edited`. A dataset's `description` is its first sentence.
 
-`PUT /semantic-models/:id/domains` takes the whole wanted state and `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale):
+`PUT /semantic-models/:id/domains` takes the whole wanted state and `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale; 503 `BULK_TIMEOUT` when the write takes too long, 504 `REQUEST_TIMED_OUT` after 50 seconds; nothing is changed on either):
 
 ```json
 {

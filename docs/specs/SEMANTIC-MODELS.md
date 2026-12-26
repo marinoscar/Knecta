@@ -923,7 +923,7 @@ A route of a semantic model that reaches a data source or a model inside its req
 - One statement of a query test, a check, a metric recheck or drift has at most 45 s, so it normally ends first, with its own reason (`timeout`, `inconclusive`).
 - One model call of a suggestion or a draft has `semanticModel.llm.callTimeoutSeconds` (120), but never longer than the request.
 - A write that has started is finished and answered as usual (`commitWithinBudget`).
-- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
+- `PATCH .../elements/:elementId`, `POST .../elements/bulk`, `POST .../elements/:elementId/proposal`, `POST .../elements/:elementId/recheck`, `POST .../elements/:elementId/remap`, `PUT .../domains`, `PUT .../context` and `POST .../runs` (with `saveContext`) also answer 503 `BULK_TIMEOUT` when the write itself takes too long ([Review](#review)). Nothing is changed then, and `POST .../runs` creates no run, as after a 504.
 - Generation runs work in the background and have no such budget.
 
 All endpoints require authentication. Base path: `/api/semantic-models`
@@ -1043,7 +1043,7 @@ A model is deleted in the background (`semantic-models/deletion/`, #826). The re
 | Step | Deletes |
 |---|---|
 | `take_out_of_use` | Nothing: the model becomes `deleting` (done by the request) |
-| `delete_review` | Element review state (`semantic_model_elements`) |
+| `delete_review` | Element review state (`semantic_model_elements`), then the change history: `change_items`, `change_snapshots`, `change_versions` and `change_blobs` |
 | `delete_runs` | The traces of its runs, the runs, and the traces of suggestions and drafts |
 | `delete_model` | Context parts, then the model row, with its sources, its synonym suggestion jobs and the deletion record |
 
@@ -2594,6 +2594,16 @@ Stored models are Ossie 0.1.1 documents (the schema is vendored; see [Ossie sche
 
 ---
 
+## Change history (#1164)
+
+Every write of a model's document, element rows or generation context stores one version of its [change history](CHANGE-HISTORY.md), in the same transaction: who, what and the number `modelVersion` has after it. Nothing shows it yet.
+
+- A writer runs its statements inside `withModelHistory`; a new model is recorded by `recordModelCreated` (`apps/api/src/change-history/model-history.ts`). `apps/api/test/architecture/change-history.spec.ts` lists every writer and fails for one that skips them.
+- A model from before change history gets a `baseline` at its current version on its first write. A write that is refused, fails or changes nothing stores no version, nor does a `PATCH` of only `name` or `description`.
+- A change must raise `modelVersion`: the helper throws otherwise. `PATCH` without `If-Match` therefore counts from the version it finds under the model's lock, a benchmark suite's gold model gets a new version when it is put back, and so does a document that the Ossie backfill changes.
+- Both imports take an optional `fileName` (at most 200 characters), which the web sends when the document came from a file. The version keeps it; no log or audit row does.
+- **Cost**, measured on 5,000 fields: [Limits](CHANGE-HISTORY.md#limits).
+
 ## Element review state (SMQ.5)
 
 Every dataset, field, relationship and metric of a model has a review row in `semantic_model_elements`, outside the Ossie document, so an exported model stays a clean Ossie file. The document in `semantic_models.model` remains the source of truth for content; the rows hold who proposed an element, whether a person accepted it and what checks found. Code: `apps/api/src/semantic-models/elements/` (`element-document.ts` pure document edits, `reconcile-elements.ts` the planner, `element-sync.ts` the database side, `generation-elements.ts` rows at generation, `semantic-model-elements.service.ts` and `.controller.ts`), DTOs in `dto/elements.dto.ts`.
@@ -2637,7 +2647,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 #### Large models
 
 - **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
-- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `.../recheck`, `.../remap`, `PUT .../domains`, `PATCH /semantic-models/:id` with a `model`, and import. In a route with a [time budget](#time-budget-of-a-request-828) the transaction gets less when the request already took long: it ends at most 62 s after the request started, so that its answer still passes the proxy.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 

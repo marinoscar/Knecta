@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { changeHistoryTables } from '../../../../test/helpers/change-history-tables';
 
 /**
  * In-memory stand-in for the Prisma calls of the SMQ.5 element service:
@@ -214,6 +215,7 @@ export function createFakePrisma() {
     semanticModelRun: table(runs, () => ({})),
     semanticModelSuggestionJob: table(suggestionJobs, () => ({ startedAt: new Date(), finishedAt: null, cancelRequestedAt: null })),
     auditEvent: table(audits, () => ({})),
+    ...changeHistoryTables(),
     /** The one raw query of these services: the lock of a model, which reads its status (#826). */
     $queryRaw: async (_sql: unknown, id: string) => models.filter((m) => m.id === id).map((m) => ({ status: m.status ?? 'ready' })),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {

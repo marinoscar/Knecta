@@ -1,20 +1,22 @@
 import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { checkMetric } from '../agent/metrics/metric-checks';
 import { announceModelChange } from '../semantic-model-events';
+import { runBulkTransaction } from './element-batch';
 import { ElementProposal, extractElements, replaceElementFragment, splitChildKey } from './element-document';
 import { metricSource } from './metric-source';
 import { fragmentAfterMetricCheck, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
 import { recheckedElement } from './recheck-response';
 import { requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
-import { commitWithinBudget, statementTimeoutSeconds } from '../../common/request-budget';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { statementTimeoutSeconds } from '../../common/request-budget';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
 
@@ -98,8 +100,7 @@ export class MetricRecheckService {
     const nextProposal = nextFragment && !row.inModel && proposal ? { ...proposal, fragment: nextFragment } : null;
 
     // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
-    await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, semanticModelId);
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'metric_checked', actorUserId: userId }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },

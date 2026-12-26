@@ -102,7 +102,7 @@ describe('a change reaches the Doctor as an event only (architecture)', () => {
 
 /**
  * #614: a change that is not announced gets no check-up until the next
- * scheduled one. So every file under semantic-models/ that raises
+ * scheduled one. So every file that raises
  * `modelVersion` also announces the change.
  */
 const RAISES: readonly RegExp[] = [
@@ -116,6 +116,9 @@ const RAISES: readonly RegExp[] = [
 const ANNOUNCES = /(?<!function )\bannounceModelChange\(/g;
 /** Announced by a callback, which `agent/agent.service.ts` passes (checked below). */
 const ANNOUNCED_ELSEWHERE: readonly string[] = ['semantic-models/regeneration/persist-regeneration.ts'];
+/** A maintenance command: a process of its own, in which nothing listens; it moves values without changing what the model says. */
+const NOT_ANNOUNCED: readonly string[] = ['semantic-models/utils/backfill-extensions.ts'];
+const SILENT = [...ANNOUNCED_ELSEWHERE, ...NOT_ANNOUNCED];
 
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|(?<![:'"`])\/\/.*$/gm, '');
 
@@ -133,14 +136,16 @@ function writers(list: SourceFile[]) {
 const silent = (list: SourceFile[]) => writers(list).filter((f) => f.announces === 0).map((f) => f.path);
 
 describe('a change of a semantic model is announced (architecture)', () => {
-  it('every file that raises modelVersion announces it, with one documented exception', () => {
-    expect(silent(files)).toEqual(ANNOUNCED_ELSEWHERE);
+  it('every file that raises modelVersion announces it, with two documented exceptions', () => {
+    expect(silent(files)).toEqual(SILENT);
   });
 
   it('pins the writes and announcements of each file, so that a new writer in a file that announces is looked at', () => {
     // A new row or number: check that the new write is announced after its commit, then update it
     const table = Object.fromEntries(writers(files).map((f) => [f.path.replace('semantic-models/', ''), [f.raises, f.announces]]));
     expect(table).toEqual({
+      // The gold model restored, and installed again over an existing one (#1164)
+      'benchmarks/suites/suite-install.service.ts': [2, 2],
       'context/generation-context.service.ts': [1, 1],
       'domains/semantic-model-domains.service.ts': [1, 1],
       'elements/field-remap.service.ts': [1, 1],
@@ -151,6 +156,7 @@ describe('a change of a semantic model is announced (architecture)', () => {
       'interchange/semantic-model-interchange.service.ts': [1, 1],
       'regeneration/persist-regeneration.ts': [1, 0],
       'semantic-models.service.ts': [2, 1],
+      'utils/backfill-extensions.ts': [1, 0],
     });
   });
 
@@ -168,6 +174,6 @@ describe('a change of a semantic model is announced (architecture)', () => {
     ['a sum in the data', 'data: { modelVersion: row.modelVersion + 1 }'],
   ])('finds a writer that forgot to announce: %s (self-test)', (_name, text) => {
     const planted = { path: 'semantic-models/new/x.service.ts', text: `// announceModelChange(a)\n${text}` };
-    expect(silent([...files, planted])).toEqual([...ANNOUNCED_ELSEWHERE, planted.path].sort());
+    expect(silent([...files, planted])).toEqual([...SILENT, planted.path].sort());
   });
 });

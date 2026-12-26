@@ -3,6 +3,7 @@
  * the saved context or an override, and the wizard path that stores the run's
  * instructions as the context of the model it creates. In-memory Prisma.
  */
+import { createdModelReads } from '../../../../test/helpers/change-history-tables';
 import { HttpException, Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { shopModel } from '../../elements/__tests__/fixtures';
@@ -294,10 +295,13 @@ describe('regeneration runs read the generation context', () => {
 
 describe('the wizard stores the run instructions as the model context', () => {
   function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null) {
+    const create = jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data }));
+    const history = createdModelReads(create);
     const tx = {
+      ...history.tables,
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ status: 'executing' }), update: jest.fn() },
-      semanticModel: { create: jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data })) },
-      semanticModelContextPart: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      semanticModel: { create, ...history.reads },
+      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 1 }) },
       semanticModelElement: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },
     };
     const prisma = {

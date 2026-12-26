@@ -21,6 +21,7 @@
 import { Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AgentStateType } from '../agent/state';
+import { withModelHistory } from '../../change-history/model-history';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { TableProfile } from '../agent/profile/table-profile';
 import { buildRunReport, capList, mergeRunReport, MAX_REPORT_LIST, SemanticModelRunReport } from '../agent/report/run-report';
@@ -42,7 +43,7 @@ import { RunSource, keyRejectedDatasets, severalSources, sourceOfPair, withSourc
 import { ModelSource, addModelSources, readModelSources } from '../sources/source-rows';
 import { MergeResult, mergeCounts, mergeRegeneration, queryColumnsKey } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
-import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { isSemanticModelDeleting } from '../deletion/model-deletion-guard';
 
 const logger = new Logger('PersistRegeneration');
 
@@ -178,13 +179,9 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
 
     for (let attempt = 1; ; attempt++) {
       try {
-        const out = await prisma.$transaction(async (tx) => {
-          await lockModelUnlessDeleting(tx, modelId);
+        const out = await prisma.$transaction(async (tx) => withModelHistory(tx, modelId, { action: 'regenerated', actorUserId: state.userId || null, runId }, async () => {
           const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
           if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
-          if ((await tx.semanticModelElement.count({ where: { semanticModelId: modelId } })) === 0) {
-            await syncElements(tx, modelId, null, model.model, { origin: 'imported' });
-          }
           const rows = await tx.semanticModelElement.findMany({
             where: { semanticModelId: modelId },
             select: { id: true, kind: true, key: true, origin: true, reviewStatus: true, editedByUser: true, inModel: true, evidence: true },
@@ -327,7 +324,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
             });
           }
           return { merge, modelVersion, outOfDate: outOfDate.length };
-        }, BULK_TRANSACTION_OPTIONS);
+        }), BULK_TRANSACTION_OPTIONS);
         logger.log(
           `Run ${runId} merged into model ${modelId} (version ${out.modelVersion}): ${JSON.stringify(mergeCounts(out.merge))}, ${out.outOfDate} ontologies out of date`,
         );

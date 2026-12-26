@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
+import { withModelHistory } from '../../change-history/model-history';
 import { lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { BULK_TRANSACTION_OPTIONS } from '../elements/element-batch';
 
 /** The Prisma surface the backfill needs (a PrismaService or a test double). */
 export type BackfillPrisma = Pick<PrismaClient, 'semanticModel' | '$transaction'>;
@@ -20,8 +22,9 @@ export interface BackfillResult {
  * One-off backfill for SMQ.4 (#312): normalize every stored semantic model
  * (root `version`, Knecta values from `ai_context` into the Knecta extension)
  * and record its Ossie schema result. Content is unchanged in meaning, so
- * `modelVersion` is not raised and `hashSemanticModel` is unchanged (ontologies
- * built from these models are not reported out of date). Idempotent.
+ * `hashSemanticModel` is unchanged (ontologies built from these models are not
+ * reported out of date). A model whose document changes gets a new version,
+ * with its history (#1164); the others keep theirs. Idempotent.
  * Reports ids and counts only.
  */
 export async function backfillSemanticModelExtensions(
@@ -42,13 +45,18 @@ export async function backfillSemanticModelExtensions(
       if (changed) result.normalized.push(row.id);
       if (!checked.schema.valid) result.invalid.push({ id: row.id, problems: checked.schema.problems.length });
       if (!options.dryRun) {
-        await prisma.$transaction(async (tx) => {
-          await lockModelUnlessDeleting(tx, row.id);
-          await tx.semanticModel.update({
-            where: { id: row.id },
-            data: { ...(changed ? { model: checked.document as Prisma.InputJsonValue } : {}), ...ossieSpecColumns(checked) },
+        const spec = ossieSpecColumns(checked);
+        if (changed) {
+          const model = checked.document as Prisma.InputJsonValue;
+          await prisma.$transaction(async (tx) => withModelHistory(tx, row.id, { action: 'maintenance', actorUserId: null }, async () => {
+            await tx.semanticModel.update({ where: { id: row.id }, data: { model, modelVersion: { increment: 1 }, ...spec } });
+          }), BULK_TRANSACTION_OPTIONS);
+        } else {
+          await prisma.$transaction(async (tx) => {
+            await lockModelUnlessDeleting(tx, row.id);
+            await tx.semanticModel.update({ where: { id: row.id }, data: spec });
           });
-        });
+        }
       }
     } catch (err) {
       result.failed.push({ id: row.id, reason: err instanceof Error ? err.message : String(err) });

@@ -176,6 +176,8 @@ const BACKGROUND_WRITERS = [
   'semantic-models/agent/nodes/persist-model.ts',
   'semantic-models/deletion/semantic-model-deletion.store.ts',
   'semantic-models/regeneration/persist-regeneration.ts',
+  // A maintenance command: no request waits for it
+  'semantic-models/utils/backfill-extensions.ts',
 ];
 
 /** Routes from which a long transaction is reached, on top of `NO_BUDGET`, with the reason why they have no budget. */

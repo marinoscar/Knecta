@@ -191,6 +191,7 @@ describe('Real responses match the API reference', () => {
 
       db.$transaction.mockImplementation((write: any) => write(db));
       db.semanticModel.create.mockResolvedValue({ id: OTHER, name: 'Ventas', modelVersion: 1 });
+      db.semanticModel.findUnique.mockResolvedValue({ model: body.document, modelVersion: 1 });
       db.semanticModelElement.findMany.mockResolvedValue([]);
       expect((await matches('post', path, 201, { body })).data.semanticModel.id).toBe(OTHER);
 

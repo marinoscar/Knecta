@@ -55,6 +55,10 @@ describe('Semantic model domains (Integration, SMQ.19)', () => {
     for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'update', 'updateMany']) {
       (context.prismaMock.semanticModel[op] as jest.Mock).mockImplementation((args: any) => store.semanticModel[op](args));
     }
+    // The change history reads the element rows (#1164)
+    for (const op of ['findMany', 'count', 'createMany']) {
+      (context.prismaMock.semanticModelElement[op] as jest.Mock).mockImplementation((args: any) => store.semanticModelElement[op](args));
+    }
   });
 
   async function readOnlyContributor() {
