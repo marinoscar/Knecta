@@ -4,6 +4,7 @@
 // the hub never shows a card whose page would deny the viewer.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
+import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
@@ -23,6 +24,8 @@ import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
 export const ADMIN_HUB_PATH = '/admin/settings';
+/** Tokens by person; a person's page is `/users/:userId` under it. */
+export const AI_USAGE_PATH = '/admin/settings/ai-usage';
 export const ADMIN_HUB_TITLE = 'Administration';
 export const ADMIN_HUB_SUBTITLE = 'Users, access, AI providers and platform settings.';
 
@@ -142,6 +145,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         path: '/admin/settings/diagnostics',
         // `data_agent:diagnostics` is what GET /api/ontologies/:id/diagnostics and its downloads enforce.
         permission: 'data_agent:diagnostics',
+      },
+      {
+        title: 'AI usage',
+        description: 'Tokens by person, feature, model and token type',
+        Icon: BarChartOutlinedIcon,
+        path: AI_USAGE_PATH,
+        // `ai_usage:read` is what GET /api/ai-usage/summary, /users and /export enforce.
+        permission: 'ai_usage:read',
       },
       {
         title: 'Token budgets',

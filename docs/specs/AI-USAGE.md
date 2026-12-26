@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994, [Retention](#retention)), in the web the Token budgets page, the cap on Users (#995) and AI usage with its Export menu and the page of one person (#996), and the CLI (#999). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -56,6 +56,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 - **Tokens per day:** stacked bars, one colour per token type, with "Tokens per day as a table" under it.
 - **By feature** and **By model:** one bar per row, largest first. Benchmarks is marked "not counted toward caps".
 - **By person:** calls, the five token types, the total, and today's use against the person's cap ("No limit" without one). A chip says "Near cap" or "Cap reached". A name opens that person's page.
+- Calls of a deleted account, or that nobody started, are one row, "No person". The last row is everyone.
 - An empty period shows "No AI usage in this period".
 
 ### The Export menu
@@ -65,6 +66,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 - **Contents:** Daily totals per person; Daily totals with feature and model; Every model call.
 - **Download as:** CSV or JSON.
 - The file follows the filters. It holds token counts only: no prompt, no answer, no question.
+- A file of every call holds at most the newest 100,000; the page then says how many there were.
 - Every export is written to the audit log. At most 20 exports per person per minute.
 - When the period is longer than the usage kept, the page says from which day the file starts.
 
@@ -75,6 +77,7 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 ![AI usage of one person: today against the cap, tokens per day with the cap line, by feature and by model](../ux/mocks/ai-usage/03-ai-usage-person-dark.png)
 
 - Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model.
+- The same Export menu, for this person only.
 - **Set daily cap** opens the same dialog as the Users page (needs `users:write`).
 
 ### Administration → Users: the daily cap
@@ -121,7 +124,8 @@ A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. 
 | Chat and Home, at the cap | The answer under way finishes. The question box is switched off, with the time the count starts again |
 | Work in the background | The job stops at its next model call, with the reason `TOKEN_BUDGET_EXCEEDED`. It keeps what that kind of job already keeps when it stops. The person starts it again with the job's own retry action. It does not continue by itself |
 | Starting a new job at the cap | Refused before it starts |
-| CLI, API | HTTP 429 with the code `TOKEN_BUDGET_EXCEEDED` |
+| CLI | Two lines: the figures, and when the count starts again. Exit code 1 ([Command line](#command-line)) |
+| API | HTTP 429 with the code `TOKEN_BUDGET_EXCEEDED` |
 | AI clients (MCP) | The tool answers with the error `budget_exceeded` and the time the count starts again |
 
 A person without a cap sees none of this.
@@ -348,11 +352,22 @@ The three settings are read and saved through the existing system settings route
 
 | Command | Does |
 |---|---|
-| `app ai-usage me` | The caller's use today, cap and last 30 days |
-| `app ai-usage summary [--from --to --user --feature --model]` | The administrator's totals |
-| `app ai-usage export [--detail --format --out] [filters]` | Saves the export file |
+| `app ai-usage me [--from --to --json]` | The caller's use today, cap, when the count starts again, totals by token type and top five features (`GET /api/ai-usage/me`) |
+| `app ai-usage summary [--from --to --user --feature --model --json]` | The administrator's totals by token type, feature and model, and the first 25 people with today's use and cap (`GET /api/ai-usage/summary` and `/users`). With `--user`, that person's budget in place of the people |
+| `app ai-usage export [--detail --format --out --force] [filters]` | Saves the export file, prints its path and number of rows, and says when it was cut |
 
-Any command that calls a model prints the refusal as a sentence, with the time the count starts again.
+- `--user` takes an id, or a whole email address, which is looked up with `GET /api/users?search=` (`users:read`). No match, or several, is an error; a near match is never taken.
+- The CLI checks days, codes and, when both days are given, the length of the period before it asks the API. A new feature code is also added to `FEATURES` in `tools/app/src/commands/ai-usage.ts`; a CLI test compares the two lists.
+- Without `ai_usage:read`, `summary` and `export` print the API's 403 sentence. With an email in `--user`, the lookup comes first, so the sentence can name `users:read`.
+
+A command that the API refuses with `TOKEN_BUDGET_EXCEEDED` prints, in place of the code:
+
+```
+Daily AI budget reached (2,000,000 of 2,000,000 tokens).
+You can try again at 12:00 AM UTC, in 2 h 14 min.
+```
+
+This is done once, in the CLI's API client (`tools/app/src/lib/api-client.ts`, text in `token-budget.ts`), so it covers every command, a download or a stream included. Today no command starts work that a cap refuses: the CLI has no command to ask a question or to start a generation, and benchmarks are never refused. Another 429 prints as before. Options and examples: `tools/app/README.md`, "AI usage".
 
 ## Retention
 
