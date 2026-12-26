@@ -7,7 +7,7 @@
  *
  * The steps build on each other and run in file order.
  *
- * Opt-in (CI: `ontology-doctor-e2e`):
+ * Opt-in (CI: `model-integration`):
  *   SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... npx jest --config ./test/jest.config.js 'ai-usage\.pg'
  */
 import { FakeOpenAi, FakeCall } from './helpers/fake-openai';
