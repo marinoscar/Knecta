@@ -87,7 +87,7 @@ const detail = (elements: unknown[], over: Record<string, unknown> = {}) => ({
   ...edited,
   previousVersion: 47,
   restorableWhole: false,
-  elements,
+  items: elements,
   ...over,
 });
 
@@ -299,8 +299,8 @@ describe('app history', () => {
       routes[`${MODEL_PATH}/48`] = many(450);
       await run('show', '48', '--model', MODEL, '--json');
       const printed = JSON.parse(stdout());
-      expect(printed.elements.map((e: { key: string }) => e.key)).toEqual(Array.from({ length: 450 }, (_, i) => `m${i}`));
-      expect(printed.elements[0]).toEqual(element({ key: 'm0' }));
+      expect(printed.items.map((e: { key: string }) => e.key)).toEqual(Array.from({ length: 450 }, (_, i) => `m${i}`));
+      expect(printed.items[0]).toEqual(element({ key: 'm0' }));
       expect(printed).toMatchObject({ version: 48, previousVersion: 47, restorableWhole: false });
       expect(requests).toHaveLength(3);
       expect(errs).toEqual([]);
@@ -319,7 +319,7 @@ describe('app history', () => {
 
       logs = [];
       await run('show', '48', '--model', MODEL, '--json');
-      expect(JSON.parse(stdout()).elements).toHaveLength(MAX_ELEMENTS);
+      expect(JSON.parse(stdout()).items).toHaveLength(MAX_ELEMENTS);
       expect(errs.join('\n')).toContain('This version has more');
     });
   });

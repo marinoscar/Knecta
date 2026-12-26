@@ -78,7 +78,7 @@ interface HistoryElement {
 
 interface HistoryVersionDetail extends HistoryVersion {
   previousVersion: number | null;
-  elements: HistoryElement[];
+  items: HistoryElement[];
 }
 
 // ─── Options ─────────────────────────────────────────────────────────────────
@@ -295,15 +295,15 @@ export async function listVersions(options: SubjectOptions & { limit?: number; j
 /** One version with all its elements, up to {@link MAX_ELEMENTS}; `more` when it has others. */
 async function readVersion(subject: Subject, version: number): Promise<{ detail: HistoryVersionDetail; more: boolean }> {
   let detail: HistoryVersionDetail | undefined;
-  const elements: HistoryElement[] = [];
+  const items: HistoryElement[] = [];
   // The page after the limit is read only to know whether anything was left out.
   for (let page = 1; ; page += 1) {
     const params = { page: String(page), pageSize: String(ELEMENT_PAGE) };
     const answer = await getData<HistoryVersionDetail>(subject, `/${version}`, params, `Failed to read version ${version}`);
     detail ??= answer;
-    if (elements.length >= MAX_ELEMENTS) return { detail: { ...detail, elements }, more: answer.elements.length > 0 };
-    elements.push(...answer.elements);
-    if (answer.elements.length < ELEMENT_PAGE) return { detail: { ...detail, elements }, more: false };
+    if (items.length >= MAX_ELEMENTS) return { detail: { ...detail, items }, more: answer.items.length > 0 };
+    items.push(...answer.items);
+    if (answer.items.length < ELEMENT_PAGE) return { detail: { ...detail, items }, more: false };
   }
 }
 
@@ -349,10 +349,10 @@ export async function showVersion(version: number, options: SubjectOptions & { j
     output.dim('This version touched too many elements to record one by one. They are worked out from its full copies.');
   }
 
-  printElements('Changed', detail.elements.filter((e) => !e.affectedOnly));
-  printElements('Affected, not changed', detail.elements.filter((e) => e.affectedOnly));
+  printElements('Changed', detail.items.filter((e) => !e.affectedOnly));
+  printElements('Affected, not changed', detail.items.filter((e) => e.affectedOnly));
   output.blank();
-  if (detail.elements.length === 0) output.dim('No elements are recorded for this version.');
+  if (detail.items.length === 0) output.dim('No elements are recorded for this version.');
   else output.dim('Add --json for each element before and after.');
   if (more) output.warn(cut);
 }
