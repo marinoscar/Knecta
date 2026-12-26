@@ -16,6 +16,7 @@ import { candidateEnds, type CandidateSource, type RelationshipCandidate } from 
 import { TableKeys, datasetTable, isQueryDataset, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
+import { nullAsDefault } from '../../../common/schemas/null-as-default';
 
 export type RelationshipOrigin = 'declared' | 'inferred' | 'model_suggested';
 
@@ -43,28 +44,30 @@ export interface ProposedRelationship {
   junction?: boolean;
 }
 
+const ProposedPairSchema = z.object({
+  from: z.string(),
+  from_columns: z.array(z.string()),
+  to: z.string(),
+  to_columns: z.array(z.string()),
+});
+
+/** A property that is null or missing is left out; with neither there is no context (null), so the model gets the default one. */
+const ModelAiContextSchema = z
+  .object({
+    instructions: z.string().nullish(),
+    synonyms: z.array(z.string()).nullish(),
+  })
+  .transform(({ instructions, synonyms }): { instructions?: string; synonyms?: string[] } | null =>
+    instructions == null && synonyms == null
+      ? null
+      : { ...(instructions != null ? { instructions } : {}), ...(synonyms != null ? { synonyms } : {}) },
+  );
+
 /** Model metrics and the model `ai_context` stay on this call until a later issue moves them. */
 export const RelationshipSelectionSchema = z.object({
-  selected_candidate_ids: z.array(z.string()).optional().default([]),
-  proposed_relationships: z
-    .array(
-      z.object({
-        from: z.string(),
-        from_columns: z.array(z.string()),
-        to: z.string(),
-        to_columns: z.array(z.string()),
-      }),
-    )
-    .optional()
-    .default([]),
-  model_ai_context: z
-    .object({
-      instructions: z.string().optional(),
-      synonyms: z.array(z.string()).optional(),
-    })
-    .nullable()
-    .optional()
-    .default(null),
+  selected_candidate_ids: nullAsDefault(z.array(z.string()), (): string[] => []),
+  proposed_relationships: nullAsDefault(z.array(ProposedPairSchema), (): z.infer<typeof ProposedPairSchema>[] => []),
+  model_ai_context: nullAsDefault(ModelAiContextSchema, () => null),
 });
 
 export type RelationshipSelection = z.infer<typeof RelationshipSelectionSchema>;

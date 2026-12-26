@@ -55,7 +55,7 @@ const CUT_MESSAGE = `The reply was cut at ${PROVIDER_CHECK_MAX_OUTPUT_TOKENS} ou
 
 const TEST_ENDED = `the whole test may take ${PROVIDER_TEST_TIMEOUT_MS / 1000} seconds`;
 
-const structuredReplySchema = z.object({ ok: z.boolean() });
+export const structuredReplySchema = z.object({ ok: z.boolean() });
 
 const echoTool = new DynamicStructuredTool({
   name: 'echo',

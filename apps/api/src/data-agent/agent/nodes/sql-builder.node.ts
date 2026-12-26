@@ -25,7 +25,7 @@ import {
 } from '../utils/question-requirements';
 import { queryDatasetFields } from '../utils/dataset-queries';
 
-const QuerySpecSchema = z.object({
+export const QuerySpecSchema = z.object({
   queries: z.array(z.object({
     stepId: z.number().describe('The step ID from the plan'),
     description: z.string().describe('What this query does'),

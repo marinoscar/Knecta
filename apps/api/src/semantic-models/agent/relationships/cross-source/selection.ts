@@ -7,23 +7,31 @@
  * says differs is taken out and reported with that reason.
  */
 import { z } from 'zod';
+import { nullAsDefault } from '../../../../common/schemas/null-as-default';
 import { CrossSourceCandidate, RelationshipEnds, SourceDataset, endsKey } from './candidates';
 
-const PairSchema = z.object({
-  from: z.string(),
-  from_columns: z.array(z.string()).optional().default([]),
-  to: z.string(),
-  to_columns: z.array(z.string()).optional().default([]),
-});
+/**
+ * A new schema per list, never one shared object: the OpenAI client moves a
+ * repeated schema into definitions, where a field that may be missing becomes
+ * `not: {}` and a reference to itself.
+ */
+const pairSchema = () =>
+  z.object({
+    from: z.string(),
+    from_columns: nullAsDefault(z.array(z.string()), (): string[] => []),
+    to: z.string(),
+    to_columns: nullAsDefault(z.array(z.string()), (): string[] => []),
+  });
+
+type Pair = z.infer<ReturnType<typeof pairSchema>>;
 
 export const CrossSourceSelectionSchema = z.object({
-  context_links: z.array(PairSchema).optional().default([]),
-  context_exclusions: z.array(PairSchema).optional().default([]),
-  proposed_relationships: z.array(PairSchema).optional().default([]),
+  context_links: nullAsDefault(z.array(pairSchema()), (): Pair[] => []),
+  context_exclusions: nullAsDefault(z.array(pairSchema()), (): Pair[] => []),
+  proposed_relationships: nullAsDefault(z.array(pairSchema()), (): Pair[] => []),
 });
 
 export type CrossSourceSelection = z.infer<typeof CrossSourceSelectionSchema>;
-type Pair = z.infer<typeof PairSchema>;
 
 export const EXCLUDED_BY_CONTEXT = 'excluded_by_context';
 
