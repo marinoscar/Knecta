@@ -84,7 +84,7 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ![Users: setting one person's daily token cap (sample data)](../ux/screenshots/web-admin-users-token-cap-desktop-dark.png)
 
-- A new column **Daily token cap**: the number, or "No limit".
+- A new column **Daily token cap**: the person's own number, the default cap marked "(default)", or "No limit" when there is neither.
 - A new row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
 - The dialog says how much the person used today and when the count starts again.
 - Invitations (rows that are not users yet) have no cap action.

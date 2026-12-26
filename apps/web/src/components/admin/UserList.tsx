@@ -122,6 +122,7 @@ export function UserList() {
   const [passwordFor, setPasswordFor] = useState<UserListItem | null>(null);
   const [capFor, setCapFor] = useState<UserListItem | null>(null);
   const [minLength, setMinLength] = useState(PASSWORD_POLICY_DEFAULTS.minLength);
+  const [defaultCap, setDefaultCap] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const reload = useCallback(
@@ -133,14 +134,18 @@ export function UserList() {
     void reload().then(() => setLoaded(true));
   }, [reload]);
 
-  // The policy's minimum length, for the live checklist, when the viewer may read system settings.
+  // The policy's minimum length, for the live checklist, and the default daily cap, when the viewer may read system settings.
   const canReadSettings = hasPermission('system_settings:read');
   useEffect(() => {
     if (!canReadSettings) return;
     let live = true;
     api
       .get<SystemSettings>('/system-settings')
-      .then((s) => live && s?.auth?.password?.minLength && setMinLength(s.auth.password.minLength))
+      .then((s) => {
+        if (!live) return;
+        if (s?.auth?.password?.minLength) setMinLength(s.auth.password.minLength);
+        setDefaultCap(s?.aiUsage?.defaultDailyTokenCap ?? null);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -257,7 +262,11 @@ export function UserList() {
   };
 
   /** An invitation is not a person yet, so it has no cap to show. */
-  const capText = (user: UserListItem) => (isInvitation(user) ? '—' : user.dailyTokenCap == null ? 'No limit' : formatTokensFull(user.dailyTokenCap));
+  const capText = (user: UserListItem) => {
+    if (isInvitation(user)) return '—';
+    if (user.dailyTokenCap != null) return formatTokensFull(user.dailyTokenCap);
+    return defaultCap === null ? 'No limit' : `${formatTokensFull(defaultCap)} (default)`;
+  };
 
   const nameCell = (user: UserListItem) => (
     <Box sx={{ minWidth: 0 }}>

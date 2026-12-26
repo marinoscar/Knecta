@@ -247,6 +247,15 @@ describe('UserList', () => {
       expect(within(row('lucas.herrera@example.com')).queryByText('No limit')).not.toBeInTheDocument();
     });
 
+    it('shows the default cap for a person without a cap of their own', async () => {
+      vi.mocked(api.get).mockResolvedValue({ aiUsage: { defaultDailyTokenCap: 500_000 } });
+      mockUsers([{ ...maria, dailyTokenCap: 1_000_000 }, { ...daniel, dailyTokenCap: null }, lucas]);
+      renderList();
+      await waitFor(() => expect(within(row('daniel.rojas@example.com')).getByText('500,000 (default)')).toBeInTheDocument());
+      expect(within(row('maria.lopez@example.com')).getByText('1,000,000')).toBeInTheDocument();
+      expect(within(row('lucas.herrera@example.com')).queryByText(/default/)).not.toBeInTheDocument();
+    });
+
     it('is a line of the card on a phone', async () => {
       const restore = mockViewportWidth(390);
       try {
