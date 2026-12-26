@@ -710,7 +710,7 @@ export class SemanticModelsService {
    * case. Not a database constraint: renames and existing duplicates stay.
    * The name of a model that is being deleted is free.
    */
-  private async assertNameFree(name: string): Promise<void> {
+  async assertNameFree(name: string): Promise<void> {
     // Compared here, not with an insensitive match: that is an ILIKE, which has
     // wildcards and, in a database with the C locale, does not match Ñ with ñ.
     const key = (value: string) => value.trim().toLowerCase();

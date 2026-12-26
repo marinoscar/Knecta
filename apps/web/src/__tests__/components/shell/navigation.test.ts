@@ -103,7 +103,7 @@ describe('resolveDrillDown', () => {
   it('titles a card page and goes up to its hub', () => {
     expect(resolveDrillDown(surfaces, '/settings/profile')).toEqual({ title: 'Profile', upPath: '/settings' });
     expect(resolveDrillDown(surfaces, '/admin/settings/users')).toEqual({ title: 'Users', upPath: '/admin/settings' });
-    expect(resolveDrillDown(surfaces, '/admin/settings/advanced')).toEqual({ title: 'Advanced (JSON)', upPath: '/admin/settings' });
+    expect(resolveDrillDown(surfaces, '/admin/settings/web-search')).toEqual({ title: 'Web search', upPath: '/admin/settings' });
   });
 
   it('titles a hub and goes up to home', () => {

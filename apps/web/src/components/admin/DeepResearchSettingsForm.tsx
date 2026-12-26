@@ -2,6 +2,7 @@
 // settings, the limits that bound each run. The mode itself is always offered in
 // the chat (#540). Ranges and defaults follow `researchSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
+// The investigation loop (`tools`) is the default (#970); a stored `pipeline` shows the switch off.
 import { Alert, Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import type { ResearchInvestigationSettings, ResearchSettings } from '../../types';
@@ -15,7 +16,7 @@ export const RESEARCH_DEFAULTS: ResearchSettings = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
-  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
+  investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 type LimitKey = Exclude<keyof ResearchSettings, 'investigation'>;
@@ -132,7 +133,7 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
       </Typography>
       <Alert severity="info" sx={{ mb: 2 }}>
         A Deep research answer takes minutes rather than seconds and spends several times the tokens of a Standard
-        answer. It has not yet been measured by a benchmark.
+        answer. It has been tried on a set of field questions, but not yet measured by a benchmark.
       </Alert>
 
       <Typography variant="subtitle2" component="h3" sx={{ mt: 3 }}>
@@ -171,7 +172,7 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
             inputProps={{ 'aria-describedby': 'research-investigation-help' }}
           />
         }
-        label="Let the agent search again and probe (experimental)"
+        label="Let the agent search again and probe"
         sx={{ minHeight: 44 }}
       />
       <FormHelperText id="research-investigation-help" sx={{ mx: 0, mb: 2 }}>

@@ -14,6 +14,7 @@ import { OsiSpecService } from './agent/osi';
 import { SemanticModelElementsController } from './elements/semantic-model-elements.controller';
 import { SemanticModelElementsService } from './elements/semantic-model-elements.service';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+import { ModelFromFileService } from './interchange/model-from-file.service';
 import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 import { MetricRecheckService } from './elements/metric-recheck.service';
@@ -79,6 +80,7 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     OsiSpecService,
     SemanticModelElementsService,
     SemanticModelInterchangeService,
+    ModelFromFileService,
     RelationshipRecheckService,
     MetricRecheckService,
     ElementAuthoringService,

@@ -528,6 +528,7 @@ jobs:
           'semantic-model-authoring-tables\.pg'
           'semantic-model-sources.*\.pg'
           'semantic-model-context\.pg'
+          'investigation-default-migration\.pg'
           'catalog-listing\.pg'
         working-directory: apps/api
         env:

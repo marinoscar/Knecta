@@ -4,17 +4,16 @@
 // the hub never shows a card whose page would deny the viewer.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
-import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
-import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
+import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
@@ -111,6 +110,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         permission: 'system_settings:read',
       },
       {
+        title: 'Web search',
+        description: 'Let the Data Agent search the web for outside context.',
+        Icon: PublicOutlinedIcon,
+        path: '/admin/settings/web-search',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
+        permission: 'system_settings:read',
+      },
+      {
         title: 'AI clients (MCP)',
         description: 'Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients.',
         Icon: ExtensionOutlinedIcon,
@@ -148,25 +155,11 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         permission: 'system_settings:read',
       },
       {
-        title: 'Feature flags',
-        description: 'Switch features on or off for everyone.',
-        Icon: FlagOutlinedIcon,
-        path: '/admin/settings/feature-flags',
-        permission: 'system_settings:read',
-      },
-      {
         title: 'API reference',
         description: 'Show or hide the documentation of the API.',
         Icon: ApiOutlinedIcon,
         path: '/admin/settings/api-reference',
         // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
-        permission: 'system_settings:read',
-      },
-      {
-        title: 'Advanced (JSON)',
-        description: 'Edit the raw system settings object.',
-        Icon: CodeOutlinedIcon,
-        path: '/admin/settings/advanced',
         permission: 'system_settings:read',
       },
       {
