@@ -1536,7 +1536,9 @@ The library that turns a semantic model into a state, compares two states and re
 
 `test/change-history-pins.pg.integration.spec.ts` (#1170) pins, renames and unpins a version of both layers, with the locks of the writers, and builds ontologies: the model version that is stored and marked, also when the model is edited during the build or a build is retried. It needs `CHANGE_HISTORY_PINS_IT_DATABASE`.
 
-The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`.
+`test/business-restore.pg.integration.spec.ts` (#1169) restores a deleted, a renamed and a seeded concept, single elements and the whole layer, on PostgreSQL and Neo4j; after each restore the rows, the history and the graph must agree. It runs with `CHANGE_HISTORY_IT_DATABASE` and needs Neo4j (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`, and those that restore a business layer, with every refusal, in `test/business-restore.integration.spec.ts`.
 
 The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
 
@@ -1544,8 +1546,8 @@ The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
-  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?)\.pg'
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|business-restore)\.pg'
 ```
 
 ## Test Configuration
