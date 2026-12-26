@@ -18,8 +18,8 @@ const FILE_ERROR_MESSAGE: Record<ImportFileErrorCode, string> = {
 
 /** A file that could not be read, with a code to keep. */
 export class ImportFileReadError extends Error {
-  constructor(readonly code: ImportFileErrorCode) {
-    super(FILE_ERROR_MESSAGE[code]);
+  constructor(readonly code: ImportFileErrorCode, message = FILE_ERROR_MESSAGE[code]) {
+    super(message);
   }
 }
 
@@ -62,6 +62,30 @@ async function withinLimit<T>(signal: AbortSignal | undefined, look: (signal: Ab
   }
 }
 
+/** How long the reader of a run may work on its file, so that a very slow one does not hold up the imports behind it (#948). */
+const RUN_READ_LIMIT_MS = 30 * 60_000;
+const RUN_TOO_SLOW_MESSAGE =
+  `Reading this file took more than ${RUN_READ_LIMIT_MS / 60_000} minutes, so the import was stopped. Split it into smaller files and import each one.`;
+
+/**
+ * Adds up the time `reader` takes to answer, and kills it with
+ * `file_read_too_slow` when that is over `limitMs`. The time between two
+ * questions does not count: the API is writing the rows it got.
+ */
+function limitedAnswers(reader: ReaderProcess, limitMs: number) {
+  let left = limitMs;
+  return async <T>(answer: Promise<T>): Promise<T> => {
+    const askedAt = performance.now();
+    const timer = setTimeout(() => reader.kill(new ImportFileReadError('file_read_too_slow', RUN_TOO_SLOW_MESSAGE)), Math.max(0, left));
+    try {
+      return await answer;
+    } finally {
+      clearTimeout(timer);
+      left -= performance.now() - askedAt;
+    }
+  };
+}
+
 /** Compiled it is JavaScript; under jest and ts-node this file is TypeScript, and so is the worker. */
 const EXTENSION = extname(__filename);
 const WORKER_FILE = join(__dirname, `import-file.worker${EXTENSION}`);
@@ -77,12 +101,15 @@ const WORKER_ENVIRONMENT = ['TZ', 'LD_LIBRARY_PATH'];
  *
  * One reader for runs and one for previews at a time: others wait, so that
  * several large files do not add up, and a long import does not hold up an
- * upload. An upload and a preview take 40 seconds at most.
+ * upload. An upload and a preview take 40 seconds at most, their turn included;
+ * the reader of a run works 30 minutes at most, not counting its turn.
  */
 @Injectable()
 export class ImportFileReader {
   private readonly previews = createConcurrencyLimiter(1);
   private readonly runs = createConcurrencyLimiter(1);
+  /** Not a setting: only a test changes it. */
+  runReadLimitMs = RUN_READ_LIMIT_MS;
 
   /** The structure of the file at `path`. */
   preview(path: string, fileType: 'csv' | 'excel', signal?: AbortSignal): Promise<CsvParseResult | ExcelParseResult> {
@@ -108,7 +135,7 @@ export class ImportFileReader {
 
   /**
    * Reads all tables of an import, and keeps them for `use`. The process ends
-   * with it, or at once when `signal` is aborted.
+   * with it, or at once when `signal` is aborted or the reader worked too long.
    */
   read<T>(
     file: () => Promise<string>,
@@ -120,13 +147,14 @@ export class ImportFileReader {
       options.signal.throwIfAborted();
       const path = await file();
       return withReader(options.signal, async (reader) => {
-        const tables = await reader.ask({ type: 'load', path, source }, options.onSheet);
+        const limited = limitedAnswers(reader, this.runReadLimitMs);
+        const tables = await limited(reader.ask({ type: 'load', path, source }, options.onSheet));
         return use({
           tables,
           // The next batch is asked for once the one before is written, so none pile up on the channel
           async *rows(table) {
             for (let from = 0; from < tables[table].rowCount; from += PARQUET_BATCH_SIZE) {
-              yield await reader.ask({ type: 'rows', table, from, count: PARQUET_BATCH_SIZE });
+              yield await limited(reader.ask({ type: 'rows', table, from, count: PARQUET_BATCH_SIZE }));
             }
           },
         });
