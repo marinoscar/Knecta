@@ -330,8 +330,10 @@ Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run re
 | `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 11) |
 | `renameSuggestion.enabled` | `true` | `renameCandidates` on `column_removed` |
 | `schedule.enabled` | `true` | Off: no scheduled check-up starts; check-ups after a change still do |
-| `schedule.quickTimeUtc` | `06:00` | Time of the daily quick check-up (UTC) |
-| `schedule.fullWeekday`, `schedule.fullTimeUtc` | `0` (Sunday), `02:00` | Time of the weekly full examination (UTC) |
+| `schedule.quickTime`, `schedule.quickTimeZone` | `06:00`, `UTC` | Clock time of the daily quick check-up and its zone |
+| `schedule.fullWeekday`, `schedule.fullTime`, `schedule.fullTimeZone` | `0` (Sunday), `02:00`, `UTC` | Weekday, clock time and zone of the weekly full examination |
+
+`schedule.quickTimeUtc` and `fullTimeUtc` are deprecated for one release (computed, and stored on save for a rollback). After a rollback the old code reads `fullWeekday` as a UTC weekday, so a full examination whose zone puts it on another UTC day runs one day off. Writes, zones and the server-written change keys: [SETTINGS.md](SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
 
 The scheduler reads the block again before every start.
 
@@ -427,7 +429,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 `doctor-schedule.task.ts` looks every 15 minutes (`*/15 * * * *`) for check-ups that are due; the rules are in `doctor-schedule.ts` (pure).
 
 - **Switches.** One row per ontology in `ontology_doctor_schedules`; a missing row means quick on, full off, on change on, email off. The times are system settings, the same for every ontology.
-- **Slot.** A tier's slot is the latest time of its schedule that has passed: the daily time for `quick`, the weekly day and time for `full`. A check-up missed while the API was down is therefore caught up at the next tick. Turning a switch on after the slot has passed also starts one at the next tick.
+- **Slot.** A tier's slot is the latest time of its schedule that has passed: the daily time for `quick`, the weekly day and time for `full`, each a clock time in its own zone, one slot per calendar day or matching weekday of that zone ([TIME-ZONES.md](TIME-ZONES.md#schedules)). A clock time that a clock change skips runs later by the length of the gap; one that occurs twice runs once, at the first. A check-up missed while the API was down is therefore caught up at the next tick. Turning a switch on after the slot has passed also starts one at the next tick.
 - **Due.** The ontology is `ready`, the switch is on, and no run of that tier created since the slot is live or completed, whoever started it.
 - **After a failure** the slot gets one more scheduled run, at a later tick. When that one fails too, the ontology waits for its next slot. A scheduled run that a person cancels is not started again in its slot. Failed manual and triggered runs do not count.
 - **Not scheduled:** the ontologies of a benchmark suite, built-in or generated.
@@ -514,6 +516,8 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `GET /doctor/runs/:runId/export?format=json\|md` | `ontologies:read` |
 | `PUT /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
 | `DELETE /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
+
+Two further routes are not under an ontology: `GET /api/ontology-doctor/schedule` (the schedule of all ontologies) and `GET /api/ontology-doctor/schedule/preview` (the next run of a schedule not yet saved), both `system_settings:read` ([API.md](../API.md#get-ontology-doctorschedule)).
 
 In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
 
