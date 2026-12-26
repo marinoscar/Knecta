@@ -41,6 +41,7 @@ export const MODEL: UsageModelFacts = {
   ),
   timeFields: new Set(['orders.order_date', 'orders.ship_date']),
   pairedRelationships: new Set(['order_customer', 'order_bill_to']),
+  metricDatasets: new Map([['revenue', ['order_items']]]),
 };
 
 export const FROM =

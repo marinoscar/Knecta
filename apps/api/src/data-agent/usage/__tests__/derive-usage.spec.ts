@@ -88,11 +88,44 @@ describe('deriveAnswerUsage (QU.2)', () => {
       expect(usage.patternStatus).toBe('complete');
     });
 
-    it('says when the time step cannot be read', () => {
-      const usage = answer(grouped('EXTRACT(YEAR FROM o.order_date) AS y', '1'));
+    it.each([
+      ['year', 'EXTRACT(YEAR FROM o.order_date)'],
+      ['year', "date_part('year', o.order_date)"],
+      ['year', 'YEAR(o.order_date)', 'mysql', 'snowflake', 'databricks', 'sqlserver'],
+      ['day', 'o.order_date::date'],
+      ['day', 'CAST(o.order_date AS date)', 'postgresql', 'sqlserver'],
+      ['day', 'DATE(o.order_date)', 'postgresql', 'mysql'],
+      ['day', 'TO_DATE(o.order_date)', 'snowflake'],
+      ['month', "date_trunc('month', o.order_date)::date"],
+      ['month', "TO_CHAR(o.order_date, 'YYYY-MM')", 'postgresql', 'snowflake'],
+      ['month', "DATE_FORMAT(o.order_date, '%Y-%m')", 'mysql'],
+      ['month', "DATE_FORMAT(o.order_date, 'yyyy-MM')", 'databricks'],
+      ['month', "FORMAT(o.order_date, 'yyyy-MM')", 'sqlserver'],
+      ['month', 'EXTRACT(YEAR FROM o.order_date), EXTRACT(MONTH FROM o.order_date)'],
+      ['month', 'YEAR(o.order_date), MONTH(o.order_date)', 'mysql', 'snowflake', 'sqlserver'],
+    ])('reads the time step %s in %s', (grain, key, ...dialects) => {
+      for (const databaseType of dialects.length > 0 ? dialects : ['postgresql']) {
+        const usage = answer(grouped(key, key), { databaseType });
+        expect(usage).toMatchObject({ patternGaps: [], pattern: { time: { field: 'orders.order_date', grain }, groupBy: [] } });
+        expect(usage.patternKey).toBe(answer(grouped(`date_trunc('${grain}', o.order_date) AS t`, '1')).patternKey);
+      }
+    });
+
+    it.each([
+      ['EXTRACT(MONTH FROM o.order_date)'],
+      ['EXTRACT(DOW FROM o.order_date)'],
+      ["TO_CHAR(o.order_date, 'MM')"],
+      ["TO_CHAR(o.order_date, 'YYYY-MI')"],
+      ["FORMAT(o.order_date, 'yyyy-mm')", 'sqlserver'],
+      ["DATE_FORMAT(o.order_date, '%Y-%M')", 'mysql'],
+      ['CAST(o.order_date AS time)'],
+      ["date_trunc('day', o.order_date AT TIME ZONE 'UTC')"],
+      ["date_trunc('month', o.order_date + INTERVAL '3 months')"],
+    ])('says when the time step cannot be read: %s', (key, databaseType = 'postgresql') => {
+      const usage = answer(grouped(key, key), { databaseType });
+      expect(usage.patternStatus).toBe('partial');
       expect(usage.pattern?.time).toEqual({ field: 'orders.order_date', grain: null });
       expect(usage.patternGaps).toContain('grain_untyped');
-      expect(usage.patternStatus).toBe('partial');
     });
 
     it('keeps a condition on another date field, and only leaves the period out', () => {
@@ -231,11 +264,150 @@ describe('deriveAnswerUsage (QU.2)', () => {
         expect(new Set(keys).size).toBe(3);
       });
 
-      it('leaves a metric the evidence found and the words do not to the evidence', () => {
-        // Another literal in the formula: the evidence calls it as defined
-        const small = [{ name: 'small', expression: 'SUM(CASE WHEN order_items.quantity < 5 THEN order_items.amount END)' }];
-        const usage = answer(`SELECT c.region, SUM(CASE WHEN oi.quantity < 9 THEN oi.amount END) AS small ${FROM} GROUP BY 1`, { metrics: small });
-        expect(usage).toMatchObject({ patternStatus: 'partial', pattern: { metrics: ['small'] }, patternGaps: ['extra_calculation'] });
+      it.each([
+        ['with a zero guard around its denominator', 'SUM(oi.amount) / NULLIF(COUNT(DISTINCT oi.order_id), 0)', true],
+        ['with another guard', 'SUM(oi.amount) / NULLIF(COUNT(DISTINCT oi.order_id), 1)', false],
+        ['with another denominator', 'SUM(oi.amount) / NULLIF(COUNT(oi.order_id), 0)', false],
+      ])('takes an average %s for the metric: %s', (_case, value, isMetric) => {
+        const usage = values(`${value} AS average_order_value`);
+        expect(usage.patternKey === values(`${AOV} AS average_order_value`).patternKey).toBe(isMetric);
+        expect(names(usage.elements, 'metric')).toContain(`average_order_value:${isMetric ? 'verbatim' : 'adapted'}`);
+      });
+    });
+
+    describe('metrics that differ only in a literal', () => {
+      const [SHIPPED, RETURNED, BIG, SMALL] = ["orders.status = 'shipped'", "orders.status = 'returned'", 'order_items.quantity > 100', 'order_items.quantity > 10'].map(
+        (condition) => `SUM(CASE WHEN ${condition} THEN order_items.amount END)`,
+      );
+      const metrics = Object.entries({ shipped: SHIPPED, returned: RETURNED, big: BIG, small: SMALL }).map(([name, expression]) => ({ name, expression }));
+      const sqlOf = (value: string) => `SELECT c.region, ${value} AS x ${FROM} GROUP BY 1`;
+      const filtered = (status: string) => `SUM(oi.amount) FILTER (WHERE o.status = '${status}')`;
+      const inSql = (expression: string) => expression.replace(/orders\./g, 'o.').replace(/order_items\./g, 'oi.');
+
+      it.each([
+        ['a CASE', inSql(SHIPPED), inSql(RETURNED), 'shipped', 'returned'],
+        ['a FILTER', filtered('shipped'), filtered('returned'), 'shipped', 'returned'],
+        ['a threshold', inSql(BIG), inSql(SMALL), 'big', 'small'],
+      ])('are told apart in %s', (_case, first, second, a, b) => {
+        const [one, other] = [first, second].map((value) => answer(sqlOf(value), { metrics }));
+        expect(one).toMatchObject({ patternStatus: 'complete', pattern: { metrics: [a] } });
+        expect(other).toMatchObject({ patternStatus: 'complete', pattern: { metrics: [b] } });
+        expect(names(one.elements, 'metric')).toEqual([`${a}:verbatim`]);
+        // A verified query for one does not cover the other
+        expect(other.sqlFingerprint).not.toBe(one.sqlFingerprint);
+      });
+
+      it('are not used with a literal of no metric; under its name one is changed', () => {
+        const usage = answer(sqlOf(filtered('lost')), { metrics });
+        expect(usage).toMatchObject({ patternStatus: 'partial', patternGaps: ['no_model_metric'], pattern: { metrics: [] } });
+        expect(names(usage.elements, 'metric')).toEqual([]);
+        const named = answer(sqlOf(filtered('lost')).replace('AS x', 'AS shipped'), { metrics });
+        expect(names(named.elements, 'metric')).toEqual(['shipped:adapted']);
+        expect(answer(sqlOf(`${filtered('shipped')} AS s, ${filtered('lost')}`), { metrics }).patternGaps).toContain('extra_calculation');
+      });
+    });
+
+    describe('a column calculated under its own name', () => {
+      const through = (amount: string) => answer(`WITH x AS (SELECT oi.order_id, ${amount} AS amount FROM public.order_items oi) SELECT c.region, SUM(x.amount) AS total ${FROM.replace('public.order_items oi', 'x').replace('oi.', 'x.')} GROUP BY 1`);
+
+      it.each([
+        'CAST(oi.quantity AS numeric)', 'COALESCE(oi.amount, 0)', 'ROUND(oi.amount)', '1', 'oi.amount::int', 'oi.amount > 5', "oi.amount || '0'",
+      ])('is not the column of the metric: %s', (amount) => {
+        const usage = through(amount);
+        expect(usage.patternStatus).toBe('partial');
+        expect(usage.pattern?.metrics).toEqual([]);
+        expect(names(usage.elements, 'metric')).toEqual([]);
+      });
+
+      it('is found through another subquery and without a qualifier, and a bare column still is the column', () => {
+        const nested = (amount: string) => answer(`SELECT SUM(amount) AS total FROM (SELECT * FROM (SELECT ${amount} AS amount FROM public.order_items) a) b`);
+        expect(nested('ROUND(amount)').patternStatus).toBe('partial');
+        expect(nested('amount')).toMatchObject({ patternStatus: 'complete', pattern: { metrics: ['revenue'] } });
+        expect(through('oi.amount')).toMatchObject({ patternStatus: 'complete', pattern: { metrics: ['revenue'] } });
+      });
+
+      it('does not mind a total that is named like its column', () => {
+        const usage = answer('WITH t AS (SELECT order_id, SUM(amount) AS amount FROM public.order_items GROUP BY order_id) SELECT order_id, amount FROM t');
+        expect(usage).toMatchObject({ patternStatus: 'complete', pattern: { metrics: ['revenue'] } });
+      });
+    });
+
+    describe('what is done with the metric', () => {
+      it.each([
+        ['SUM(oi.amount) > 100'], ['SUM(oi.amount) <> 0'], ['SUM(oi.amount) BETWEEN 1 AND 5'], ['SUM(oi.amount) IN (1, 2)'], ['SUM(oi.amount) IS NOT NULL'],
+        ['CAST(SUM(oi.amount) AS boolean)'], ['-SUM(oi.amount)'],
+        ['SUM(oi.amount) DIV 1000', 'mysql'], ['SUM(oi.amount) MOD 4', 'mysql'], ['SUM(oi.amount) & 4', 'mysql'],
+      ])('counts %s as a calculation', (value, databaseType = 'postgresql') => {
+        const usage = answer(grouped('c.region', 'c.region').replace(REVENUE, `${value} AS revenue`), { databaseType });
+        expect(usage).toMatchObject({ patternStatus: 'partial', patternGaps: ['extra_calculation'], pattern: { metrics: ['revenue'] } });
+      });
+
+      it('counts a comparison outside the subquery with the metric too', () => {
+        expect(answer(`WITH t AS (${PLAIN}) SELECT region, revenue > 100 AS big FROM t`).patternGaps).toEqual(['extra_calculation']);
+      });
+    });
+
+    describe('what is done with the rows', () => {
+      const ITEMS = 'FROM public.order_items oi';
+      const total = (from: string, where = '') => `SELECT ${REVENUE} ${from}${where}`;
+      const LEFT = `${ITEMS} LEFT JOIN public.orders o ON oi.order_id = o.id`;
+
+      it.each<[string, string, string?]>([
+        ['a condition in the ON of a LEFT JOIN', total(`${LEFT} AND o.status = 'shipped'`)],
+        ['a RIGHT JOIN', total(LEFT.replace('LEFT', 'RIGHT'))],
+        ['a FULL JOIN', total(LEFT.replace('LEFT', 'FULL'))],
+        ['random()', total(ITEMS, ' WHERE random() < 0.1')],
+        ['random() in a join', total(`${LEFT.replace('LEFT JOIN', 'JOIN')} AND random() < 0.1`)],
+        ['a condition that is never true', total(ITEMS, ' WHERE 1 = 0')],
+        ['a condition on today', total(ITEMS, ' WHERE EXTRACT(dow FROM CURRENT_DATE) = 1')],
+        ['IS TRUE', total(ITEMS, ' WHERE oi.quantity IS TRUE')],
+        ['a cast to a truth value', total(ITEMS, ' WHERE CAST(oi.quantity AS boolean) = true')],
+        ['LIKE on a date', total(LEFT, " WHERE CAST(o.order_date AS text) LIKE '%-12-%'")],
+        ['a time zone', total(LEFT, " WHERE o.order_date AT TIME ZONE 'UTC' >= '2024-01-01'")],
+        ['an array element', total(LEFT, " WHERE o.status[1] = 'x'")],
+        ['a field of a struct', total(LEFT, " WHERE o.status.code = 'x'"), 'databricks'],
+        ['PIVOT', `SELECT * FROM (${grouped('c.region', '1')}) PIVOT (SUM(revenue) FOR region IN ('a', 'b'))`, 'snowflake'],
+        ['a table as of a date', total("FROM public.order_items FOR SYSTEM_TIME AS OF '2020-01-01' oi"), 'sqlserver'],
+      ])('says that %s is not in the pattern', (_case, sql, databaseType = 'postgresql') => {
+        const usage = answer(sql, { databaseType });
+        expect(usage.patternStatus).toBe('partial');
+        expect(usage.patternGaps).toContain('sql_not_parsed');
+      });
+
+      it.each<[string, string, string, string?]>([
+        ['1 = 1', total(ITEMS, ' WHERE 1 = 1'), total(ITEMS)],
+        ['TRUE', total(ITEMS, ' WHERE TRUE'), total(ITEMS)],
+        ['a LEFT JOIN with its condition', total(LEFT), total(LEFT.replace('LEFT ', ''))],
+        ['a filter in the ON of an INNER JOIN', total(`${LEFT.replace('LEFT ', '')} AND o.status = 'x'`), total(LEFT, " WHERE o.status = 'y'")],
+        ['NOLOCK', total(`${ITEMS} WITH (NOLOCK)`), total(ITEMS), 'sqlserver'],
+        ['a collation', grouped('c.region COLLATE "C"', '1'), PLAIN],
+        ['the two spellings of not equal', grouped('c.region', '1', " WHERE o.status <> 'a'"), grouped('c.region', '1', " WHERE o.status != 'b'")],
+      ])('still reads %s', (_case, sql, same, databaseType = 'postgresql') => {
+        const usage = answer(sql, { databaseType });
+        expect(usage.patternStatus).toBe('complete');
+        expect(usage.patternKey).toBe(answer(same).patternKey);
+      });
+    });
+
+    describe('partial patterns that differ in a literal of the calculation', () => {
+      const key = (value: string, where = '') => {
+        const usage = answer(`SELECT c.region, ${REVENUE}, ${value} AS x ${FROM}${where} GROUP BY 1`);
+        expect(usage.patternStatus).toBe('partial');
+        return usage.patternKey;
+      };
+
+      it.each([
+        ['a row step', 'LAG(SUM(oi.amount), 1) OVER (ORDER BY c.region)', 'LAG(SUM(oi.amount), 12) OVER (ORDER BY c.region)'],
+        ['a number of parts', 'NTILE(4) OVER (ORDER BY c.region)', 'NTILE(10) OVER (ORDER BY c.region)'],
+        ['an interval', "MIN(o.order_date) + INTERVAL '3 months'", "MIN(o.order_date) + INTERVAL '6 months'"],
+        ['a JSON key', "MIN(o.status)->>'a'", "MIN(o.status)->>'b'"],
+        ['a CASE', "SUM(CASE WHEN o.status = 'a' THEN 1 END)", "SUM(CASE WHEN o.status = 'b' THEN 1 END)"],
+      ])('have different keys: %s', (_case, a, b) => {
+        expect(key(a)).not.toBe(key(b));
+      });
+
+      it('have one key when only the value of a condition differs', () => {
+        expect(key('COUNT(*)', " WHERE o.status = 'a'")).toBe(key('COUNT(*)', " WHERE o.status = 'b'"));
       });
     });
 
@@ -283,8 +455,8 @@ describe('deriveAnswerUsage (QU.2)', () => {
 
       it('is partial when one alias stands for both datasets', () => {
         const sql =
-          'WITH a AS (SELECT x.order_id, x.amount FROM public.order_items x), b AS (SELECT x.id, x.amount FROM public.orders x) ' +
-          'SELECT SUM(x.amount) AS revenue FROM a x JOIN b ON x.order_id = b.id';
+          'WITH a AS (SELECT x.order_id, SUM(x.amount) AS items FROM public.order_items x GROUP BY 1), b AS (SELECT x.id, SUM(x.amount) AS billed FROM public.orders x GROUP BY 1) ' +
+          'SELECT a.items, b.billed FROM a JOIN b ON a.order_id = b.id';
         const usage = derive(answerMetadata(sql), { model: AMOUNTS });
         expect(usage.patternStatus).toBe('partial');
         expect(usage.patternGaps).toContain('unmapped_column');

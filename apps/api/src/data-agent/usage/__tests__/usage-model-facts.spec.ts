@@ -43,6 +43,13 @@ describe('usageModelFacts', () => {
     expect([...usageModelFacts(model, [])!.pairedRelationships].sort()).toEqual(['last_order', 'order_customer']);
   });
 
+  it('lists the datasets each metric names', () => {
+    const metric = (name: string, expression: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+    const model = doc([orders, { name: 'customers' }]);
+    Object.assign(model.semantic_model[0], { metrics: [metric('paid', "SUM(CASE WHEN customers.vip THEN orders.total END)"), metric('rows', 'COUNT(*)')] });
+    expect([...usageModelFacts(model, [])!.metricDatasets].map(([name, d]) => [name, [...d].sort()])).toEqual([['paid', ['customers', 'orders']], ['rows', []]]);
+  });
+
   it('has no common database type over several kinds, and keys each source', () => {
     const facts = usageModelFacts(
       doc([{ name: 'orders', source: 'shop.public.orders' }, { name: 'tickets', source: 'help.dbo.tickets' }]),
@@ -115,10 +122,10 @@ describe('UsageModelFactsReader', () => {
     expect(loads()).toBe(before + 1);
   });
 
-  it('names no relationship when the model cannot be read', async () => {
+  it('has empty label facts when the model cannot be read', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     prisma.ontology.findUnique.mockRejectedValueOnce(new Error('SECRET'));
-    expect((await reader.pairedRelationships('o1')).size).toBe(0);
+    expect(await reader.labelFacts('o1')).toEqual({ pairedRelationships: new Set(), metricDatasets: new Map() });
     expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET');
     warn.mockRestore();
   });
