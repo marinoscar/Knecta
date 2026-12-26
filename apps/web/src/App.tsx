@@ -64,6 +64,7 @@ const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePa
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
 const DiagnosticsPage = lazy(() => import('./pages/admin/DiagnosticsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
+const SampleDataPage = lazy(() => import('./pages/admin/SampleDataPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
 const NewDataImportPage = lazy(() => import('./pages/NewDataImportPage'));
@@ -161,6 +162,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
                   <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
+                  <Route path="/admin/settings/sample-data" element={<SampleDataPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}

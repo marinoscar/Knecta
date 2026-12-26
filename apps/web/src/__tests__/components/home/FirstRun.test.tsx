@@ -130,6 +130,19 @@ describe('FirstRun, steps', () => {
     expect(screen.getByText(/Starts when step 2 ends\./)).toBeInTheDocument();
   });
 
+  it('offers the sample data on the first step only, to a person who may change system settings', () => {
+    const name = 'Or try it with sample data';
+    const admin: MockUser = { ...builder, permissions: [...builder.permissions, 'system_settings:write'] };
+    const first = renderFirstRun(SETUPS.connect, { user: admin });
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', '/admin/settings/sample-data');
+    first.unmount();
+    const second = renderFirstRun(SETUPS.model, { user: admin });
+    expect(screen.queryByRole('link', { name })).toBeNull();
+    second.unmount();
+    renderFirstRun(SETUPS.connect);
+    expect(screen.queryByRole('link', { name })).toBeNull();
+  });
+
   it('states each step in words, never by colour alone', () => {
     renderFirstRun(SETUPS.model);
 
