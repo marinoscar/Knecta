@@ -54,7 +54,7 @@ export interface ElementCheckResult {
   check: CandidateCheck | null;
 }
 
-interface CheckTarget {
+export interface CheckTarget {
   id: string;
   modelVersion: number;
   sources: readonly RunSource[];
@@ -169,6 +169,23 @@ export class ElementCheckService {
         `${check?.reasonCode ? ` ${check.reasonCode}` : ''} (${Date.now() - started} ms)`,
     );
     return { valid: result.valid, problems: result.problems, documentProblems: result.documentProblems, warnings, check };
+  }
+
+  /**
+   * CH.6 (#1167): the check of one element of a document that is about to be
+   * stored, for a restore. Read-only; it stores and audits nothing, and the
+   * restore counts its own requests.
+   */
+  async checkPlanned(
+    target: CheckTarget,
+    document: Obj,
+    element: Pick<DocElement, 'kind' | 'key'>,
+    origin: string,
+  ): Promise<{ check: CandidateCheck; warnings: CandidateWarning[] }> {
+    const planned = extractElements(document).find((e) => e.kind === element.kind && e.key === element.key)!;
+    const warnings: CandidateWarning[] = [];
+    const check = await this.run(target, document, planned, { kind: planned.kind, fragment: planned.fragment }, origin, warnings);
+    return { check, warnings };
   }
 
   /** The engine a replaced dataset or field is on: its formulas are rewritten in that dialect. */

@@ -141,8 +141,11 @@ export async function lineagesFor(
   subject: HistorySubject,
   previous: HistoryState | null,
   entries: readonly LineageEntry[],
+  /** The lineages of elements that a restore brings back, by `lineageKey`: before what the kind and key say. */
+  returning: ReadonlyMap<string, string> = new Map(),
 ): Promise<LineageOf> {
-  return createLineageOf({ previous, entries, removed: await removedLineages(db, subject, previous, entries) });
+  const removed = await removedLineages(db, subject, previous, entries);
+  return createLineageOf({ previous, entries, removed: new Map([...removed, ...returning]) });
 }
 
 async function removedLineages(
