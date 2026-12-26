@@ -47,7 +47,7 @@ const BusinessHistoryPanel = lazy(() => import('../components/ontologies/busines
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'history' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'history', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction, useDisplayTimeZone } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -87,6 +87,8 @@ function RunningMark() {
 // padding) as a flex column, and the graph takes whatever the header leaves,
 // with a floor, so its height follows the viewport and the header, not a guess.
 export default function OntologyDetailPage() {
+  // The deletion or run lines below hold times in the display zone
+  useDisplayTimeZone();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const theme = useTheme();

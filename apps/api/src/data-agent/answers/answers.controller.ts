@@ -139,6 +139,7 @@ export class AnswersController {
     description:
       'Figures of the finished answers created from `from` (inclusive) to `to` (exclusive): totals, outcomes, ratings per week, reasons, ' +
       'by dataset, by AI model, and what could not be answered. Counts only, no rate; what was not recorded is left out of medians and averages. ' +
+      'ISO weeks start on Monday in `timeZone` (an IANA name, default UTC); it changes no other figure and not the period. ' +
       `Without \`to\` the period ends now, without \`from\` it starts ${INSIGHTS_DEFAULT_DAYS} days before its end. ` +
       '`allTime=true` counts every answer the history shows: the period starts at the oldest answer counted, and is empty without answers. It can be used with `to`, not with `from`. ' +
       `At most the newest ${INSIGHTS_MAX_ANSWERS} answers are read (\`truncated\`). Benchmark trial chats are excluded. ` +
@@ -150,8 +151,9 @@ export class AnswersController {
   @ApiQuery({ name: 'from', required: false, type: String, format: 'date-time' })
   @ApiQuery({ name: 'to', required: false, type: String, format: 'date-time' })
   @ApiQuery({ name: 'allTime', required: false, enum: ['true', 'false'], description: 'Every answer the history shows, up to `to`; not with from' })
+  @ApiQuery({ name: 'timeZone', required: false, type: String, description: 'IANA time zone ISO weeks are cut in; default UTC' })
   @ApiData(AnswersInsightsSchema, { description: 'The figures' })
-  @ApiResponse({ status: 400, description: 'A time or allTime is not valid, or allTime is used with from' })
+  @ApiResponse({ status: 400, description: 'A time, allTime or timeZone is not valid, or allTime is used with from' })
   @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or Answers is switched off' })
   @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })

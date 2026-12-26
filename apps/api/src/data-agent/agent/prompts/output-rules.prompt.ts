@@ -27,23 +27,35 @@ export const SQL_OUTPUT_RULE =
 export const NO_PERIOD_RULE = 'When the question names no period, do not add one: use all the data, and say that no period was applied.';
 
 /**
- * What "today" is and how a relative period is counted (#855), stated once
- * for every prompt that reads a date from the question. `today` is the UTC
- * date of the run (`utcDay`), never read inside a prompt builder. It changes
- * once a day, so it stands after the fixed instructions of a prompt.
+ * Whose day `today` is (#1160; `docs/specs/TIME-ZONES.md`, "The Data Agent's
+ * today"): the UTC day, or the day in the asker's zone, which may or may not be
+ * the UTC day. A prompt never holds the zone's name.
  */
-export function todayLine(today: string): string {
+export type TodayKind = 'utc' | 'local' | 'local_differs';
+
+const LITERAL_DATES_RULE =
+  'Write the dates of a relative period as literal dates counted from today; do not use CURRENT_DATE or NOW(), ' +
+  "because the database's date is not the user's.";
+
+/**
+ * What "today" is and how a relative period is counted (#855), stated once
+ * for every prompt that reads a date from the question. `today` is the day of
+ * the run (`utils/asker-today.ts`), never read inside a prompt builder. It
+ * changes once a day, so it stands after the fixed instructions of a prompt.
+ */
+export function todayLine(today: string, kind: TodayKind = 'utc'): string {
   return (
-    `Today is ${today} (UTC). A relative period (last month, last quarter, this year, last 12 months) is counted from today. ` +
+    `Today is ${today} (${kind === 'utc' ? 'UTC' : "the user's local date"}). A relative period (last month, last quarter, this year, last 12 months) is counted from today. ` +
     'A month or quarter named without a year is the most recent one that has ended, counted from today. ' +
     'Never move a period to match the data. ' +
-    NO_PERIOD_RULE
+    NO_PERIOD_RULE +
+    (kind === 'local_differs' ? ` ${LITERAL_DATES_RULE}` : '')
   );
 }
 
 /** `todayLine` as a prompt section of its own; empty without a date. */
-export function todaySection(today: string | undefined): string {
-  return today ? `\n## Today\n\n${todayLine(today)}\n` : '';
+export function todaySection(today: string | undefined, kind?: TodayKind): string {
+  return today ? `\n## Today\n\n${todayLine(today, kind)}\n` : '';
 }
 
 /** The UTC date of an instant, `2026-12-25`. */

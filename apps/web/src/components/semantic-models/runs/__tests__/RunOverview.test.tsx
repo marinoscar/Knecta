@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import { useFixedZone } from '../../../../__tests__/utils/zone';
 import type { CheckedRelationship } from '../../../../services/semanticModelRunProgress';
 import type { RunWithReport } from '../../../../services/semanticModelRuns';
 import { contextText } from '../RunOverview';
@@ -62,10 +63,17 @@ describe('a run over several connections', () => {
     expect(rows.map((r) => r.textContent)).toEqual(['Sales warehouse2 tables', 'CRM lake1 table']);
   });
 
-  it('never shows the text of the context, and names nobody when the API does not', () => {
-    show(live({ ...CROSS_STEP, startedBy: null }));
-    expect(document.body.textContent).not.toMatch(/xxxx|yyyy/);
-    expect(screen.getByText(/^Started at /)).toBeInTheDocument();
+  describe('with a chosen time zone', () => {
+    useFixedZone();
+
+    it('never shows the text of the context, and names nobody when the API does not', () => {
+      show(live({ ...CROSS_STEP, startedBy: null }));
+      expect(document.body.textContent).not.toMatch(/xxxx|yyyy/);
+      // 09:14 UTC on Dec 21 in the zone, not today, so the day is written too
+      const time = screen.getByText('Dec 21, 2026, 03:14');
+      expect(time).toHaveAttribute('datetime', '2026-12-21T09:14:00.000Z');
+      expect(time.closest('p')).toHaveTextContent(/^Started at Dec 21, 2026, 03:14/);
+    });
   });
 
   it('keeps the two relationship steps apart, each with its count in words', () => {

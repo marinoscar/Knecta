@@ -731,6 +731,11 @@ export interface DataAgentMessageMetadata {
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
+  /**
+   * The day relative periods were counted from, and whether the asker's profile
+   * zone gave it (#1160). Never the zone's name.
+   */
+  today?: { day: string; source: 'profile' | 'utc' };
   llmCallCount?: number;
   discovery?: DiscoveryResult;
   /** Structured summary of this data turn, read by the next question's context (DA2.16) */

@@ -20,6 +20,7 @@ import { api } from '../../services/api';
 import { errorFromResponse, fetchWithSession, readBody } from '../../services/http';
 import { RunTableName } from './queryEntries';
 import { addActivity, isEndEvent, type ActivitySection, type StreamEvent, type TableLine } from './runs/activityLog';
+import { formatTime, useDisplayTimeZone } from '../../ui';
 
 export interface AgentLogProps {
   /** One run for the life of the component: give it `key={runId}`. */
@@ -40,6 +41,7 @@ function StateIcon({ working, open }: { working: boolean; open: boolean }) {
 
 export function AgentLog({ runId, live, onStreamEnded }: AgentLogProps) {
   const [sections, setSections] = useState<ActivitySection[]>([]);
+  const timeZone = useDisplayTimeZone();
   const [streaming, setStreaming] = useState(false);
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -83,7 +85,7 @@ export function AgentLog({ runId, live, onStreamEnded }: AgentLogProps) {
               continue;
             }
             over = over || isEndEvent(event);
-            setSections((s) => addActivity(s, event, new Date().toLocaleTimeString()));
+            setSections((s) => addActivity(s, event, new Date().toISOString()));
           }
         }
       } catch {
@@ -125,7 +127,7 @@ export function AgentLog({ runId, live, onStreamEnded }: AgentLogProps) {
                     {section.label}
                   </Typography>
                   <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-                    {section.startTime}
+                    {formatTime(section.startTime, { timeZone, seconds: true })}
                   </Typography>
                 </Box>
               )}
