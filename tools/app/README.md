@@ -541,6 +541,15 @@ $ app auth login
 | `FORCE_COLOR` | Keep colour when piped (`0` leaves it off) | unset |
 | `COLORTERM` | `truecolor` or `24bit` for 24-bit brand colours | unset |
 
+### Times
+
+Times print in the time zone of your profile (`GET /api/auth/me`), else the machine's zone, with the zone named: `2026-12-26 09:14 America/Mexico_City`. A table names the zone once, in the column header.
+
+- The global flag `--utc` prints them in UTC: `2026-12-26 15:14 UTC`.
+- `--json` output and report and export files are unchanged: they are as the API sends them, in UTC.
+- `app sync status` uses the machine's zone without asking the server; so does `app auth status` once the token has expired.
+- The daily AI budget still starts again at 12:00 AM UTC, and is printed so. `--from` and `--to` still mean UTC days.
+
 ### Output and colour
 
 The CLI uses Knecta's Petrol & Copper brand (the web UI's dark-scheme

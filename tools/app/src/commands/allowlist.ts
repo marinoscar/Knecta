@@ -3,6 +3,7 @@ import inquirer from 'inquirer';
 import { apiRequest } from '../lib/api-client.js';
 import { validateEmail, sanitizeEmail } from '../lib/validators.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, timeZoneLabel } from '../utils/time.js';
 
 interface AllowlistEntry {
   id: string;
@@ -60,8 +61,10 @@ async function listAllowlist(options: {
   output.header('Allowlist');
   output.blank();
 
-  const widths = [30, 10, 25, 20];
-  output.tableHeader(['EMAIL', 'STATUS', 'NOTES', 'ADDED'], widths);
+  const time = await cliTimeOptions();
+  const added = `ADDED (${timeZoneLabel(time)})`;
+  const widths = [30, 10, 25, Math.max(20, added.length)];
+  output.tableHeader(['EMAIL', 'STATUS', 'NOTES', added], widths);
 
   for (const entry of result.data.items) {
     output.tableRow(
@@ -69,7 +72,7 @@ async function listAllowlist(options: {
         entry.email,
         entry.status,
         entry.notes || '-',
-        new Date(entry.addedAt).toLocaleDateString(),
+        formatCliTime(entry.addedAt, { ...time, label: false }),
       ],
       widths
     );

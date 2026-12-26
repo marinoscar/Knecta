@@ -10,6 +10,7 @@ import type {
   DownloadUrlResponse,
   StorageObjectStatus,
 } from '../lib/storage-types.js';
+import { cliTimeOptions, formatCliTime, timeZoneLabel } from '../utils/time.js';
 
 interface ErrorResponse {
   message?: string;
@@ -46,13 +47,6 @@ function formatSize(bytes: string | number): string {
 }
 
 /**
- * Format date for display
- */
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleString();
-}
-
-/**
  * List storage objects
  */
 async function listObjects(options: ListOptions): Promise<void> {
@@ -86,8 +80,10 @@ async function listObjects(options: ListOptions): Promise<void> {
     return;
   }
 
-  const widths = [36, 30, 10, 12, 20];
-  output.tableHeader(['ID', 'NAME', 'SIZE', 'STATUS', 'CREATED'], widths);
+  const time = await cliTimeOptions();
+  const created = `CREATED (${timeZoneLabel(time)})`;
+  const widths = [36, 30, 10, 12, Math.max(20, created.length)];
+  output.tableHeader(['ID', 'NAME', 'SIZE', 'STATUS', created], widths);
 
   for (const obj of result.data.items) {
     output.tableRow(
@@ -96,7 +92,7 @@ async function listObjects(options: ListOptions): Promise<void> {
         obj.name.length > 28 ? obj.name.substring(0, 25) + '...' : obj.name,
         formatSize(obj.size),
         obj.status,
-        formatDate(obj.createdAt),
+        formatCliTime(obj.createdAt, { ...time, label: false }),
       ],
       widths
     );
@@ -129,6 +125,7 @@ async function getObject(id: string, options: GetOptions): Promise<void> {
   }
 
   const obj = result.data;
+  const time = await cliTimeOptions();
   output.header('Object Details');
   output.blank();
   output.keyValue('ID', obj.id);
@@ -136,8 +133,8 @@ async function getObject(id: string, options: GetOptions): Promise<void> {
   output.keyValue('Size', formatSize(obj.size));
   output.keyValue('MIME Type', obj.mimeType);
   output.keyValue('Status', obj.status);
-  output.keyValue('Created', formatDate(obj.createdAt));
-  output.keyValue('Updated', formatDate(obj.updatedAt));
+  output.keyValue('Created', formatCliTime(obj.createdAt, time));
+  output.keyValue('Updated', formatCliTime(obj.updatedAt, time));
 
   if (obj.metadata && Object.keys(obj.metadata).length > 0) {
     output.blank();
