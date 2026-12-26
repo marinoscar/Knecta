@@ -37,7 +37,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Close as CloseIcon, Edit as EditIcon, Undo as ResetIcon } from '@mui/icons-material';
-import { useBreakpoint } from '../../../ui';
+import { useBreakpoint, useDisplayTimeZone } from '../../../ui';
 import {
   contextAuthorLines,
   contextErrorMessage,
@@ -97,6 +97,8 @@ export function GenerationContextDialog({
   onSaved,
   onReload,
 }: GenerationContextDialogProps) {
+  // The author lines hold a date in the display zone
+  useDisplayTimeZone();
   const { isPhone } = useBreakpoint();
   const [ctx, setCtx] = useState<GenerationContext | null>(null);
   const [loading, setLoading] = useState(false);

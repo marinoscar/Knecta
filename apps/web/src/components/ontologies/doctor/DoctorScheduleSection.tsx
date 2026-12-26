@@ -11,12 +11,12 @@ import { useDoctorSchedule } from '../../../hooks/useDoctorSchedule';
 import type { DoctorSchedule, DoctorScheduleSwitches } from '../../../services/ontologyDoctor';
 import { CardSkeleton, ErrorBanner } from '../../../ui';
 import { dailyText, utcClock, weeklyText } from './doctorScheduleTime';
-import { formatWhen } from './doctorTime';
+import { formatDayTime, useDisplayTimeZone } from '../../../ui';
 
 const NOT_PLANNED =
   'No next time: scheduled check-ups are switched off in Administration, the ontology is not ready, or it belongs to a benchmark.';
 
-const nextText = (iso: string) => `Next: ${formatWhen(iso)} (${utcClock(iso)}).`;
+const nextText = (iso: string) => `Next: ${formatDayTime(iso)} (${utcClock(iso)}).`;
 
 interface Row {
   key: keyof DoctorScheduleSwitches;
@@ -74,6 +74,8 @@ export interface DoctorScheduleSectionProps {
 }
 
 export function DoctorScheduleSection({ ontologyId, doctorEnabled, hasPermission, onSaved, onNotify }: DoctorScheduleSectionProps) {
+  // The "Next" lines are strings in the display zone
+  useDisplayTimeZone();
   const { schedule, loading, error, saving, reload, change } = useDoctorSchedule(ontologyId);
   const id = useId();
   const canWrite = hasPermission('ontologies:write');

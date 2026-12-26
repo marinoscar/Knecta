@@ -14,14 +14,6 @@ export const OUTCOME_CHIP: Record<string, { status: string; label: string }> = {
   abandoned: { status: 'failed', label: 'Never started' },
 };
 
-/** "21 December, 09:14". */
-export function runTitleDate(iso: string): string {
-  const d = new Date(iso);
-  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
-  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  return `${day}, ${time}`;
-}
-
 /** "4 min 12 s", "38 s", "1 h 3 min". */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

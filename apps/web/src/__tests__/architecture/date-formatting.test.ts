@@ -38,28 +38,8 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  */
 const PENDING: string[] = [
   'components/answers/useAnswersAddress.ts',
-  'components/ontologies/AnswerFeedbackReviewPanel.tsx',
-  'components/ontologies/AnswerReviewSummary.tsx',
-  'components/ontologies/ValueIndexStatus.tsx',
-  'components/ontologies/VerifiedQueriesPanel.tsx',
-  'components/ontologies/deletion/deletionText.ts',
   'components/ontologies/doctor/doctorScheduleTime.ts',
-  'components/ontologies/doctor/doctorTime.ts',
-  'components/ontologies/graph/graphPng.ts',
-  'components/ontologies/graph/useGraphPng.tsx',
-  'components/semantic-models/AgentLog.tsx',
-  'components/semantic-models/authoring/RelationshipCheckView.tsx',
-  'components/semantic-models/authoring/dataset/DatasetCheckView.tsx',
-  'components/semantic-models/regeneration/SchemaDriftDialog.tsx',
-  'components/semantic-models/runs/RunStatusLine.tsx',
-  'components/semantic-models/runs/runReport.ts',
-  'pages/ConnectionsPage.tsx',
-  'pages/DataImportsPage.tsx',
-  'pages/OntologiesPage.tsx',
-  'pages/SemanticModelDetailPage.tsx',
-  'pages/SemanticModelsPage.tsx',
   'services/diagnostics.ts',
-  'services/semanticModelSuggestions.ts',
   'utils/formatRelativeTime.ts',
 ];
 
