@@ -36,7 +36,7 @@ on:
         default: ''
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '24'
 
 jobs:
   benchmark:
@@ -118,11 +118,11 @@ jobs:
 
       - name: Checkout
         if: steps.key.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
         if: steps.key.outputs.ready == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -166,7 +166,7 @@ jobs:
 
       - name: Upload report
         if: always() && steps.key.outputs.ready == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: data-agent-benchmark-report
           path: |

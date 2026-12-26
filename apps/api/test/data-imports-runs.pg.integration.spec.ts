@@ -587,6 +587,29 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect(tables.map((table) => table.rowCount)).toEqual([1, 0]);
   });
 
+  it('says how many values a chosen type could not hold, per column, without a value (#1134)', async () => {
+    const created = await uploadSheets({ Ventas: XLSX.utils.aoa_to_sheet([['id', 'monto'], [1, 2], [2, 2.75], [3, 'N/A']]) });
+    const columns = [
+      { sourceName: 'id', outputName: 'id', outputType: 'BIGINT', include: true },
+      { sourceName: 'monto', outputName: 'monto', outputType: 'BIGINT', include: true },
+    ];
+    await prisma.dataImport.update({ where: { id: created.id }, data: { config: { sheets: [{ sheetName: 'Ventas', hasHeader: true, columns }] } } });
+
+    const runId = await newRun(created.id);
+    await ended(runId);
+
+    const { data } = (await call('GET', `/data-imports/runs/${runId}`)).body;
+    expect(data).toMatchObject({ status: 'completed', progress: { status: 'completed', unfitValues: 2 } });
+    expect(JSON.stringify(data.progress)).not.toContain('monto');
+    const shown = (await call('GET', `/data-imports/${created.id}`)).body.data;
+    expect(shown.outputTables[0].columns).toEqual([
+      { name: 'id', type: 'BIGINT' },
+      { name: 'monto', type: 'BIGINT', unfitValues: 2 },
+    ]);
+    const [table] = await storedTables(created.id);
+    expect(await parquetRows(table.s3Key, 'monto::VARCHAR AS monto')).toEqual([{ monto: '2' }, { monto: null }, { monto: null }]);
+  });
+
   it('counts a chosen range without data as a sheet left out', async () => {
     const created = await uploadSheets({ Ventas: XLSX.utils.aoa_to_sheet([['id'], [1]]), Costos: XLSX.utils.aoa_to_sheet([['id'], [2]]) });
     const sheets = [

@@ -18,5 +18,8 @@
   "overrides": {
     "@nestjs/common": "^11.1.12",
     "@nestjs/core": "^11.1.12"
+  },
+  "engines": {
+    "node": ">=24.0.0"
   }
 }

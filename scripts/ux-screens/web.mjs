@@ -3957,6 +3957,15 @@ const SHOTS = [
   { name: 'data-import-cancelled', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.cancelled, { status: 'pending' }, 'The import was cancelled') },
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Time zone of the profile (#1153): none saved with a search typed, and a saved one.
+  {
+    name: 'settings-profile', path: '/settings/profile', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Mexico_City',
+    action: async (p) => { await p.getByRole('combobox', { name: 'Search a city or a zone' }).fill('mex'); await p.waitForTimeout(400); },
+  },
+  {
+    name: 'settings-profile-saved', path: '/settings/profile', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Mexico_City',
+    respond: (method, path) => (method === 'GET' && /\/user-settings$/.test(path) ? { ...userSettings, timeZone: 'America/Bogota' } : undefined),
+  },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
