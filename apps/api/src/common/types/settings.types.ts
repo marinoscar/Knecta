@@ -3,6 +3,7 @@ import type {
   ApiDocsSettings,
   AuthSettings,
   BenchmarksSettings,
+  ChangeHistorySettings,
   DataAgentSettings,
   McpSettings,
   OntologyDoctorSettings,
@@ -86,6 +87,7 @@ export interface SystemSettingsValue {
   ontologyDoctor?: OntologyDoctorSettings;
   apiDocs?: ApiDocsSettings;
   aiUsage?: AiUsageSettings;
+  changeHistory?: ChangeHistorySettings;
 }
 
 /**

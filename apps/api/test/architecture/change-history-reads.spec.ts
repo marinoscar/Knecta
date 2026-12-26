@@ -49,6 +49,31 @@ describe('Reading change history (architecture)', () => {
     ]);
   });
 
+  it('only the controllers of the two layers name a version, and the name goes into no log and no audit row (CH.9, #1170)', () => {
+    expect(naming(/\bHistoryPinsService\b/).sort()).toEqual([
+      'change-history/history-pins.service.ts',
+      'ontologies/business/history/business-history.controller.ts',
+      'ontologies/ontologies.module.ts',
+      'semantic-models/history/semantic-model-history.controller.ts',
+      'semantic-models/semantic-models.module.ts',
+    ]);
+    const { text } = files.find((f) => f.path === 'change-history/history-pins.service.ts')!;
+    expect(text).not.toMatch(/\bLogger\b|console\./);
+    expect(text.match(/\bmeta: \{[^}]*\}/g)).toEqual(['meta: { version }']);
+  });
+
+  it('only retention deletes versions, and only its daily task starts it (CH.10, #1171)', () => {
+    expect(naming(/\bdeleteVersions\b/).sort()).toEqual(['change-history/change-store.ts', 'change-history/retention/change-history-retention.service.ts']);
+    expect(naming(/\bChangeHistoryRetentionService\b/).sort()).toEqual([
+      'change-history/change-history.module.ts',
+      'change-history/retention/change-history-retention.service.ts',
+      'change-history/retention/change-history-retention.task.ts',
+    ]);
+    const { text } = files.find((f) => f.path === 'change-history/retention/change-history-retention.service.ts')!;
+    expect(text).not.toMatch(/error\.(message|stack)/);
+    expect(text.match(/\bmeta: \{[^}]*\}/g)).toEqual(['meta: { retentionDays, cutoff, versions, semanticModels, ontologies }']);
+  });
+
   it('writes no audit row, and logs in one place, without a message of an error', () => {
     const reads = files.filter((f) => READS.includes(f.path));
     expect(reads.filter((f) => /auditEvent|AuditService|audit_events/.test(f.text)).map((f) => f.path)).toEqual([]);

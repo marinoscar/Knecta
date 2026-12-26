@@ -257,8 +257,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
 | `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
+| `changeHistory` | How long change history is kept, and how often a full copy is stored | [Change history](#change-history-changehistory-1171) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs` and `aiUsage` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -740,6 +741,26 @@ A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/reten
 
 See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
 
+### Change history (`changeHistory`, #1171)
+
+The optional `changeHistory` block of system settings (`changeHistorySettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) is for the [change history](CHANGE-HISTORY.md) of semantic models and business ontologies.
+
+| Key | Default | Type and range | Effect |
+|-----|---------|----------------|--------|
+| `retentionDays` | `365` | `0`, or 30 to 3650 | Days a version is kept. `0` keeps everything |
+| `fullCopyEvery` | `25` | whole number, 5 to 200 | A full copy is stored every this many versions. Fewer versions between copies: quicker to read, more storage |
+
+- A daily job (05:40, in the API process's time zone) deletes older versions. It never deletes the current version, a pinned one, one that an ontology was built from, or the one before an import or a restore. See [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md#retention).
+- A changed `retentionDays` applies from the next run. Raising it does not bring deleted versions back.
+- When the settings cannot be read, or the stored `retentionDays` is not valid, nothing is deleted and a warning is logged.
+- A changed `fullCopyEvery` applies to new versions within a minute. When it cannot be read, the last value stays: a write never fails for it. Versions stored before stay readable.
+- PATCH merges the block: a patch of one key keeps the other. A PUT that leaves `changeHistory` out returns it to the defaults.
+- A stored block that is invalid falls back to the defaults as a whole, but for the daily job, which reads `retentionDays` as stored.
+
+```json
+{ "changeHistory": { "retentionDays": 730 } }
+```
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
@@ -989,7 +1010,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs` and `aiUsage` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 

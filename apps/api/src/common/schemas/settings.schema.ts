@@ -1037,6 +1037,44 @@ export function resolveAiUsageSettings(raw: unknown): AiUsageSettings {
   return parsed.success ? parsed.data : aiUsageSettingsSchema.parse({});
 }
 
+/** `changeHistory.retentionDays` (#1171): days a version of change history is kept. */
+export const HISTORY_RETENTION_DAYS_DEFAULT = 365;
+export const HISTORY_RETENTION_DAYS_MIN = 30;
+export const HISTORY_RETENTION_DAYS_MAX = 3650;
+
+export const historyRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(HISTORY_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= HISTORY_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${HISTORY_RETENTION_DAYS_MIN}-${HISTORY_RETENTION_DAYS_MAX}`,
+  });
+
+/** `changeHistory.fullCopyEvery` (#1171): a full copy every this many versions. */
+export const HISTORY_FULL_COPY_EVERY_DEFAULT = 25;
+
+/**
+ * Change history (#1171, `docs/specs/CHANGE-HISTORY.md`, "Settings"). Optional
+ * block with defaults so settings rows written before it existed still parse.
+ */
+export const changeHistorySettingsSchema = z.object({
+  /** Days a version is kept; 0 keeps everything. */
+  retentionDays: historyRetentionDaysSchema.default(HISTORY_RETENTION_DAYS_DEFAULT),
+  fullCopyEvery: z.number().int().min(5).max(200).default(HISTORY_FULL_COPY_EVERY_DEFAULT),
+});
+
+export type ChangeHistorySettings = z.infer<typeof changeHistorySettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const changeHistorySettingsPatchSchema = changeHistorySettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `changeHistory` block to full settings. */
+export function resolveChangeHistorySettings(raw: unknown): ChangeHistorySettings {
+  const parsed = changeHistorySettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : changeHistorySettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -1062,6 +1100,7 @@ export const systemSettingsSchema = z.object({
   ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
+  changeHistory: changeHistorySettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

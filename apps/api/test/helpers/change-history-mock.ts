@@ -7,7 +7,7 @@ const matchesNumber = (value: number, want: any): boolean =>
   want === undefined ||
   (typeof want === 'number'
     ? value === want
-    : (want.lt === undefined || value < want.lt) && (want.lte === undefined || value <= want.lte) && (want.gt === undefined || value > want.gt));
+    : (want.lt === undefined || value < want.lt) && (want.gte === undefined || value >= want.gte) && (want.lte === undefined || value <= want.lte) && (want.gt === undefined || value > want.gt));
 
 const selected = (row: any, select?: object) => (select ? Object.fromEntries(Object.keys(select).map((column) => [column, row[column]])) : row);
 
@@ -32,12 +32,22 @@ export function historyTables(db: any, subject: HistorySubject) {
     const found = versions
       .flatMap((v) => v.items.map((i: any) => ({ ...i, version: v })))
       .filter((i) => ['versionId', 'lineageId', 'elementId', 'kind', 'key'].every((c) => where[c] === undefined || where[c] === i[c]))
+      .filter((i) => matchesNumber(i.version.version, where.version?.version))
       .filter((i) => (where.NOT ? !affected(i) : where.fields ? affected(i) : true));
     if (orderBy?.version?.version === 'desc') found.reverse();
     return found.slice(skip, take === undefined ? undefined : skip + take).map((row) => selected(row, select));
   };
 
   db.changeVersion.findFirst.mockImplementation(async (args: any) => find(args)[0] ?? null);
+  db.changeVersion.findFirstOrThrow.mockImplementation(async (args: any) => find(args)[0] ?? Promise.reject(new Error('no such version')));
+  db.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => {
+    const found = versions.filter((v) => matchesNumber(v.version, where.version) && (!where.pinnedAt || v.pinnedAt));
+    for (const row of found) {
+      Object.assign(row, data);
+      if ('pinnedByUserId' in data) row.pinnedByUser = data.pinnedByUserId && { id: data.pinnedByUserId, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
+    }
+    return { count: found.length };
+  });
   db.changeVersion.findMany.mockImplementation(async (args: any) => find(args));
   db.changeVersion.count.mockImplementation(async () => versions.length);
   db.changeVersion.create.mockImplementation(async ({ data }: any) => {

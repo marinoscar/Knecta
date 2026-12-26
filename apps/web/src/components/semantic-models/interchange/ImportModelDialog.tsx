@@ -186,7 +186,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
     setRefused([]);
     setStale(false);
     try {
-      const result = await importSemanticModel(modelId, { document: text, format, mode, dryRun, ...(Object.keys(sourceMap).length > 0 ? { sourceMap } : {}) }, dryRun ? undefined : modelVersion);
+      const result = await importSemanticModel(modelId, { document: text, format, mode, dryRun, ...document.fileNameForRequest, ...(Object.keys(sourceMap).length > 0 ? { sourceMap } : {}) }, dryRun ? undefined : modelVersion);
       if (dryRun) {
         setPreview(result);
       } else {

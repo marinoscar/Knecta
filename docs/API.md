@@ -2720,7 +2720,8 @@ Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a 
   "format": "yaml | json (optional)",
   "dryRun": false,
   "sourceMap": { "<database or source_key>": { "connectionId": "<uuid>", "database": "<name> | null" } },
-  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" }
+  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" },
+  "fileName": "sales.yaml"
 }
 ```
 
@@ -2729,6 +2730,7 @@ Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a 
 - `sourceMap` (at most 100 entries, 20 connections): where each database or `source_key` of the document is. Letter case is ignored; the same name twice is 400. A name the document does not use is ignored. A dataset is looked up by its `source_key` (a query dataset by its `source_keys`), else by the database its `source` names. Nothing is guessed. A table dataset with a `source_key` and a database goes by whichever of the two is mapped, the key first.
 - `defaultSource`: for datasets that name neither. Without it they go to the only source, when every name is mapped and they all point to one.
 - `database: null` keeps the databases the document names.
+- `fileName` (optional, at most 200 characters): the name of the file the document came from. It is kept with the version in the change history, never logged or audited. A dry run ignores it.
 
 Checks, in this order. A failure stops at its step:
 
@@ -2774,7 +2776,7 @@ The model is created in one transaction with status `ready` and its element rows
 Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) into a semantic model (SMQ.15, #768). **Permission:** `semantic_models:write`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 ```json
-{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" } }
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false, "sourceMap": { "<database or source_key>": "<source key of the model>" }, "fileName": "sales.yaml" }
 ```
 
 - `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
@@ -2782,6 +2784,7 @@ Import an Ossie 0.1.1 or 0.3.0.dev0 document (its root `version` says which) int
 - The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
 - A 0.3 document is checked against the pinned 0.3 schema and read into the 0.1.1 shape first; only 0.1.1 is stored. `lossy: [{ pointer, code, element: { kind, key } | null, detail? }]` lists what is left out ([codes, blocking problems and round trip](specs/SEMANTIC-MODELS.md#ossie-03-import)); it is empty for 0.1.1. Pointers go into the document as given, except those with `document: "result"` in a merge.
 - `sourceMap` (optional, at most 100 entries): which source of the model a database or `source_key` of the document is, where they differ. Each dataset is resolved by its `source_key`, else by the database in its `source`, through the map first; with one source, a database the stored document already names is that source's. A dataset in no source of the model (or in more than one) is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, also on a dry run. `source_key` is rewritten to the model's key; the text of `source` does not change. See [Dataset source](specs/SEMANTIC-MODELS.md#dataset-source-639).
+- `fileName` (optional, at most 200 characters): as in a [new model from a file](#post-semantic-modelsimport).
 - A dataset whose `source` is a query is checked, never run: the [read-only rules](specs/SEMANTIC-MODELS.md#query-as-a-dataset-source-668), a `primary_key`, and a catalog listing of the tables it reads. Each failure is a problem that blocks the import, on a dry run too: `QUERY_NOT_READ_ONLY` (with `rule`), `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED` (switched off; a query dataset the model already holds, unchanged, is still taken), `SOURCE_REQUIRED` or `SOURCE_NOT_DISCOVERABLE`, inside `IMPORT_INVALID`. A query over several connections is checked the same way, each table on its own source. In `sources`, entries of a query dataset have `sourceKind: "query"` and `source` is a table it reads, never the query; `unchecked` can say `query_not_read`. A `source` that is neither a table nor a query and has a space outside quotes is refused with `QUERY_NOT_READ_ONLY`, unless the model already stores that text.
 - `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
 - Every dataset `source` is looked up on the connection of its source, sources in parallel, with one catalog listing per database and schema (at most 20 for each source). `sources.unchecked[].reason` is `unparsed_source`, `source_unknown`, `listing_failed` or `limit`. A missing table is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
@@ -2887,7 +2890,7 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 
 Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved (`MODEL_INVALID` from an element write carries `details.problems`, `{ pointer, message, code: "structural" }` with pointers into the document, and `details.fatalIssues` with the same issues as text). Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13). A changed metric formula likewise sets `not_checked` (evidence `{ formulaEdited: true }`, #563).
 
-Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` has no such cap: **Accept all** in the web app sends a filter. A bulk write has 60 s (and 10 s to start). Past that the answer is 503 `{ code: "BULK_TIMEOUT", message }` and nothing is changed. A bulk reject is the slowest action, because each rejected element in the model is written on its own.
+Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` has no such cap: **Accept all** in the web app sends a filter. A bulk write has 60 s (and 10 s to start). Past that the answer is 503 `{ code: "BULK_TIMEOUT", message }` and nothing is changed; `.../recheck`, `.../remap` and `PUT .../domains` have the same limit and answer. A bulk reject is the slowest action, because each rejected element in the model is written on its own.
 
 #### Bulk synonym suggestions (a background job)
 
@@ -3109,7 +3112,7 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 
 `origin` is `schema`, `ai` or `user`; `status` is `suggested`, `accepted` or `edited`. A dataset's `description` is its first sentence.
 
-`PUT /semantic-models/:id/domains` takes the whole wanted state and `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale):
+`PUT /semantic-models/:id/domains` takes the whole wanted state and `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale; 503 `BULK_TIMEOUT` when the write takes too long, 504 `REQUEST_TIMED_OUT` after 50 seconds; nothing is changed on either):
 
 ```json
 {
@@ -3159,10 +3162,10 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 What changed in a semantic model or in the business layer of an ontology, who did it and when. Design and field meanings: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#api). `H` is one of:
 
-- `/semantic-models/:id/history` (`semantic_models:read`)
-- `/ontologies/:id/business/history` (`ontologies:read`)
+- `/semantic-models/:id/history` (`semantic_models:read`; to pin, `semantic_models:write`)
+- `/ontologies/:id/business/history` (`ontologies:read`; to pin, `ontologies:write`)
 
-Both have the same routes and answers. A personal access token is accepted. Nothing is audited, and no element text is logged.
+Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text or name of a version is logged. One element of a semantic model can also be [restored](#restoring-one-element), and so can [a whole model](#restoring-a-whole-model), and [the business layer](#restores-of-the-business-layer-ch8) or one element of it.
 
 | Route | Answer |
 |---|---|
@@ -3171,8 +3174,13 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 | `GET H/:version` | One version with the elements it changed |
 | `GET H/compare?from=&to=` | The elements that differ between two versions |
 | `GET H/elements/:lineageId` | One element through time |
+| `PUT H/:version/pin` | Names a version, so that it is never deleted by age |
+| `DELETE H/:version/pin` | Takes the name away |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | [Restore](#restores-of-the-business-layer-ch8) of one element |
+| `POST /ontologies/:id/business/history/:version/restore` | [Restore](#restores-of-the-business-layer-ch8) of the whole layer |
+| `GET /change-history/stats` | How much is stored, of all of them (`system_settings:read`) |
 
 **`GET H`** takes `page` (1), `pageSize` (25, at most 100), `userId`, `type` (`edit`, `review`, `import`, `generation`, `check`, `restore`, `pinned`), `from` and `to` (ISO 8601 with a time zone, `to` exclusive) and `q` (1-200 characters, part of the name of a changed element; request logs show `q=[redacted]`):
 
@@ -3195,7 +3203,7 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3211,7 +3219,128 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 
 `usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
 
-Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+**`PUT H/:version/pin`** takes `{ "name": "Before the audit" }`: 1 to 120 characters after trimming, without control characters. It replaces an earlier name, also that of another person, and stores a full copy of the version when it has none:
+
+```json
+{ "data": { "version": 48, "pin": { "name": "Before the audit", "by": { "id": "8d0c...", "displayName": "Javier Castillo" }, "at": "2026-12-26T15:20:00.000Z" } } }
+```
+
+**`DELETE H/:version/pin`** answers 204, also for a version without a name. The version stays until it is deleted by age. Both wait for a write of the model or layer that is going on. Audited `semantic_model.version_pinned` and `semantic_model.version_unpinned`, or `ontology.business_version_pinned` and `ontology.business_version_unpinned`, with the version and never the name; an unpin that changes nothing is not audited. Errors of the two: 422 `PIN_NAME_INVALID`; 409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING`; 503 `BULK_TIMEOUT`, nothing changed.
+
+**`GET /change-history/stats`** has counts only. `bytes` is the size of the history tables with their indexes:
+
+```json
+{ "data": { "versions": 1284, "semanticModels": 6, "ontologies": 4, "bytes": 48234496, "pinnedVersions": 9 } }
+```
+
+Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
+
+##### Restoring one element
+
+`POST /semantic-models/:id/history/:version/elements/:lineageId/restore` (`semantic_models:write`) brings one element back as it was **after** version `:version`: a dataset, field, relationship or metric. With the lineage of the model, the domains or a context part, it brings back the model's own properties, all domains or the whole context. The restore is one new version; the older ones stay.
+
+- **Body:** `{ "dryRun": false, "reason": "..." }`, both optional; `reason` has at most 500 characters and is kept with the version, never logged or audited.
+- **`If-Match`:** the current model version. Required to restore (428 when absent); optional on a dry run. A stale one is 409 `MODEL_VERSION_STALE` in both.
+- **Limits:** 30 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`). Restoring another query of a dataset that is in the model also counts toward the 20 query tests per minute (429 `RATE_LIMITED`).
+- **Check:** before the write, the element is checked on the data source, read-only, and the outcome is stored in the same version. A relationship or metric that fails comes back with review status `needs_review`. A check that cannot run is `inconclusive`, with a warning.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "changes": [
+      {
+        "kind": "metric", "lineageId": "uuid", "parentLineageId": null, "key": "net_revenue", "previousKey": null,
+        "change": "changed", "fields": ["expression"],
+        "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} }
+      }
+    ],
+    "changesTotal": 1,
+    "impact": {
+      "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "uuid", "id": "uuid", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "uuid", "name": "Net revenue", "effect": "mapping_affected" }],
+      "ontologiesOutOfDate": [{ "id": "uuid", "name": "Sales", "builtFromVersion": 43 }],
+      "warnings": []
+    }
+  }
+}
+```
+
+`changes` has the restored element first, then the fields and metrics that come back with a dataset, or the other parts of the context; at most 200, and `changesTotal` counts all. `change` is `added` (`before` is null), `removed` (`after` is null) or `changed`; only a `changed` one has `fields`. Other elements that change with it are in `impact.dependents`, not in `changes`. A refused dry run still shows what it had worked out.
+
+`check.type` is `relationship_proof`, `metric_dry_run`, `dataset_query` or `catalog`; `check` is null when nothing is checked. `dependents[].effect` is `rewritten`, `check_reset` or `needs_edit`. `warnings[].code` is `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE` or a warning of the check. Verified queries and concepts are listed, never changed.
+
+A restore answers 200 `{ version, element, impact }`. `element` is the element row with its `fragment` and its `lineageId`, `kind` and `key`; it is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
+| `RESTORE_REFERENCE_MISSING` | 409 | The older formula or join names a field that is not in the model (`details.missing`) |
+| `RESTORE_COLUMN_MISSING` | 409 | The data source no longer has the table or column (`details.missing`) |
+| `RESTORE_NAME_TAKEN` | 409 | Another element has the older name, table or query (`details.kind`, `details.key`) |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element was not in the model at that version: reject it instead |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is as it was |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of the dataset |
+| `RESTORE_INVALID` | 422 | The model would not be valid (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | A dataset from a query while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The older query no longer passes the rules or no longer runs |
+
+404 for an unknown model, `HISTORY_VERSION_NOT_FOUND` or `HISTORY_ELEMENT_NOT_FOUND`, and 409 `HISTORY_UNREADABLE`, on a dry run too. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, elementIds, kind, checkStatus }`.
+
+##### Restoring a whole model
+
+`POST /semantic-models/:id/history/:version/restore` (`semantic_models:write`) makes a semantic model what it was **after** version `:version`: its document, its domains and its element rows, with their review state, those of rejected elements too. It undoes, for example, an import in replace mode, a bulk review or a regeneration. The generation context, the name, the description and the sources stay as they are now. The restore is one new version, so it can be undone too.
+
+- **Body:** `{ dryRun?, reason? }`, and **`If-Match`**, both as in [the restore of one element](#restoring-one-element).
+- **Limits:** 10 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`).
+- **Nothing is sent to the data source.** The content comes back with the check results it had, and `impact.warnings` says so (`CHECK_NOT_RUN`). The [Ontology Doctor](#ontology-doctor) or a recheck checks it again.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "undone": [{ "version": 48, "action": "imported", "type": "import" }],
+    "undoneTotal": 1,
+    "counts": { "metric": { "removed": 1, "changedBack": 0, "addedBack": 2 } },
+    "impact": {
+      "check": null,
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "…", "id": "…", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "…", "name": "Order", "effect": "not_connected" }],
+      "ontologiesOutOfDate": [{ "id": "…", "name": "Sales", "builtFromVersion": 48 }],
+      "warnings": [{ "code": "CHECK_NOT_RUN", "message": "…", "details": { "fromVersion": 47 } }]
+    }
+  }
+}
+```
+
+`undone` has the versions that the restore undoes, newest first, at most 50, with every field that the list of versions gives (shortened here); `undoneTotal` counts all. `counts` has only the kinds that change. `verifiedQueries` are the active ones that read a dataset or field that goes away or reads something else; `concepts` those whose mapping loses its data (warning `MAPPING_TARGET_MISSING`). Both are listed, never changed. `ontologiesOutOfDate` are the ontologies to rebuild after the restore.
+
+A restore answers 200 `{ version, counts, impact }`, the same counts and impact. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RUN_IN_PROGRESS` | 409 | A generation run of the model is live (`details.runId`) |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | The model is as it was |
+| `HISTORY_UNREADABLE` | 409 | That version cannot be read back exactly |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of a dataset; one refusal per dataset |
+| `RESTORE_INVALID` | 422 | That version is not valid by the rules of today (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | It has a dataset from a query that is not in the model now, while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED` | 422 | Such a query no longer passes the rules (`details.problems`). `QUERY_TABLE_NOT_FOUND` is a table outside the sources of the model; whether a table still exists is not looked up |
+
+These are errors on a dry run too: 404 for an unknown model or `HISTORY_VERSION_NOT_FOUND`, 409 `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, and 429. A write that takes too long is 503 `BULK_TIMEOUT` and changes nothing. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, counts }`.
 
 #### Generation context size
 
@@ -3229,7 +3358,7 @@ Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create
 
 `status` is `creating`, `ready`, `failed` or `deleting` (`GET /ontologies?status=` takes each).
 
-Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). Every ontology object also carries `sourceModelVersion`: the version of the semantic model that the graph was last built from, read when the build started, so an edit during the build does not change it; `null` when it was never built, or before versions were recorded. `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
 
 #### The `deletion` object (#744)
 
@@ -3956,6 +4085,34 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 #### Business layer change history
 
 `GET /ontologies/:id/business/history` and the routes under it: see [Change history](#change-history-ch5).
+
+#### Restores of the business layer (CH.8)
+
+A restore writes a new version; history is never rewritten. Rules: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element).
+
+| Route | Body | Limit |
+|---|---|---|
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | `{ dryRun?, reason?, includeReferences? }` | 30 per user per minute |
+| `POST /ontologies/:id/business/history/:version/restore` | `{ dryRun?, reason? }` | 10 per user per minute |
+
+Both need `ontologies:write` and count dry runs too. `If-Match` is the layer version: 428 when absent, 409 when stale. A dry run may leave it out. `reason` has at most 500 characters and is kept with the version, never logged or audited.
+
+The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept and were removed within the 10 versions before its deletion.
+
+The answers have the shape of a [restore of a model element](#restoring-one-element).
+
+**Dry run (200):** `{ canRestore, refusals: [{ code, message, details? }], fromVersion, nextVersion, impact }` with, for one element, `changes` (every element that would change, at most 200) and `changesTotal`; for the layer, `undone` (the versions it undoes, at most 50), `undoneTotal` and `counts: { <kind>: { removed, changedBack, addedBack } }`. It writes nothing.
+
+**Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
+
+`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
+
+**Errors:**
+- 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
+- 409 Conflict - A stale layer version (`details.reason: "stale"`), or one of `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE`, `RESTORE_REFERENCE_MISSING` (`details.missing`), `RESTORE_NAME_TAKEN` (`details.name`), `HISTORY_UNREADABLE`, `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`. A dry run answers these codes in `refusals`
+- 422 Unprocessable Entity - `RESTORE_INVALID` (`details.problems`; in `refusals` of a dry run)
+- 428 Precondition Required - No `If-Match`
+- 429 Too Many Requests - `details.retryAfterSeconds`
 
 #### Business layer domains (SMQ.20)
 
@@ -6360,7 +6517,13 @@ The common codes; routes with their own codes list them in their sections.
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `HISTORY_VERSION_NOT_FOUND` | 404 | The change history does not have this version: never recorded, or removed by retention |
 | `HISTORY_ELEMENT_NOT_FOUND` | 404 | The change history does not have this element |
-| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown |
+| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown or restored |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element did not exist at that version |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is already as it was at that version |
+| `RESTORE_REFERENCE_MISSING` | 409 | The old element names something that does not exist now; `details.missing` has the names |
+| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name |
+| `RESTORE_INVALID` | 422 | The result of the restore would not be valid; see `details.problems` |
+| `PIN_NAME_INVALID` | 422 | The name of a version is not 1 to 120 characters, or has a control character |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
@@ -6417,7 +6580,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

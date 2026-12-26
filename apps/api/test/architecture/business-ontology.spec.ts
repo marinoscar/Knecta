@@ -56,6 +56,9 @@ const WRITE_METHODS = [
   'assignDomain',
   'renameDomain',
   'removeDomain',
+  // CH.8 (#1169): restores of change history
+  'restoreElement',
+  'restoreLayer',
   ...SEED_METHODS,
 ];
 const CONTROLLER_METHODS = WRITE_METHODS.filter((m) => !SEED_METHODS.includes(m));
@@ -158,8 +161,8 @@ describe('business layer: only a user action writes it (architecture)', () => {
     expect(findOffenders(planted)).toEqual(['data-agent/agent/nodes/sneaky.node.ts', 'mcp/mcp-tools.service.ts']);
   });
 
-  it('no MCP tool writes concepts: no tool name starts with create_, update_ or delete_ (BO.14)', () => {
-    const WRITE_PREFIX = /^(create|update|delete)_/;
+  it('no MCP tool writes concepts: no tool name starts with create_, update_, delete_ or restore_ (BO.14, CH.8)', () => {
+    const WRITE_PREFIX = /^(create|update|delete|restore)_/;
     const registered = files
       .filter((f) => f.path.startsWith('mcp/'))
       .flatMap((f) => [...f.text.matchAll(/(?:\breg|registerTool)\(\s*['"]([a-z_]+)['"]/g)].map((m) => m[1]));

@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { readFieldDependents } from '../../ontologies/field-dependents';
@@ -29,7 +30,7 @@ import { syncElements } from './element-sync';
 import { fieldsOnColumn, planFieldRemap } from './field-remap';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** A dependent element of the model. `elementId` is null when it has no review row yet. */
 export interface RemapElementRef {
@@ -173,8 +174,7 @@ export class FieldRemapService {
     if (!body.dryRun) {
       const version = requireModelVersion(expectedVersion);
       modelVersion = version + 1;
-      await runBulkTransaction(this.prisma, async (tx) => {
-        await lockModelUnlessDeleting(tx, semanticModelId);
+      await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'field_remapped', actorUserId: user.id }, async () => {
         const bumped = await tx.semanticModel.updateMany({
           where: { id: semanticModelId, modelVersion: version },
           data: {
@@ -214,7 +214,7 @@ export class FieldRemapService {
             } as Prisma.InputJsonValue,
           },
         });
-      });
+      }));
       announceModelChange(this.events, semanticModelId, user.id);
       this.logger.log(
         `Model ${semanticModelId}: field ${element.key} now reads column ${column.name} (${found.relationships.length} relationships, ` +

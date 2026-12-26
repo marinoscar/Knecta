@@ -16,6 +16,7 @@ import {
   compareVersions,
   contextTexts,
   hasHistory,
+  historyStart,
   HistoryElementNotFoundError,
   listAuthors,
   listVersions,
@@ -26,10 +27,8 @@ import {
 import { HistoryUnreadableError, HistoryVersionNotFoundError } from './change-store';
 import { HistoryStateError, type ChangeItemData, type ElementSide, type HistorySubject } from './change-types';
 import type { HistoryCompareQuery, HistoryElementsQuery, HistoryListQuery } from './history-query';
+import { historyRetentionDays } from './history-settings';
 import { elementViewOf, NOT_KNOWN, versionViewOf, type HistoryElementView, type UsedBy } from './history-view';
-
-/** Days a version is kept. The setting comes with CH.10 (#1171). */
-export const HISTORY_RETENTION_DAYS = 365;
 
 /** What a route is about, as it is now. */
 export interface OpenedSubject {
@@ -62,21 +61,27 @@ export abstract class HistoryReadService {
   protected async open(id: string): Promise<OpenedSubject> {
     const opened = await this.find(id);
     if (opened.deleting || opened.currentVersion === 0 || (await hasHistory(this.prisma, opened.subject))) return opened;
-    await runBulkTransaction(this.prisma, (tx) => this.ensureHistory(tx, id));
+    await runBulkTransaction(this.prisma, (tx) => this.ensureHistory(tx, id)).catch((error: unknown) => {
+      throw codeOf(error) === 'BULK_TIMEOUT' ? firstVersionTimeout() : error;
+    });
     return this.find(id);
   }
 
   async list(id: string, userId: string, query: HistoryListQuery) {
     this.limit('list', userId);
     const { subject, currentVersion } = await this.open(id);
-    const { rows, total, startsAt } = await listVersions(this.prisma, subject, query);
+    const [{ rows, total }, start, retentionDays] = await Promise.all([
+      listVersions(this.prisma, subject, query),
+      historyStart(this.prisma, subject),
+      historyRetentionDays(this.prisma),
+    ]);
     return {
       items: rows.map((row) => versionViewOf(row, currentVersion)),
       total,
       ...pages(total, query),
       currentVersion,
-      historyStartsAt: startsAt,
-      retentionDays: HISTORY_RETENTION_DAYS,
+      historyStartsAt: start?.createdAt ?? null,
+      retentionDays,
     };
   }
 
@@ -156,6 +161,15 @@ export abstract class HistoryReadService {
   }
 }
 
+const codeOf = (error: unknown) => (error instanceof HttpException ? (error.getResponse() as { code?: string }).code : undefined);
+
+/** The text of a write that ran out of time does not fit someone who only reads. */
+const firstVersionTimeout = () =>
+  new HttpException(
+    { code: 'BULK_TIMEOUT', message: 'The first version of this history took too long to record, so nothing was recorded. Try again in a minute.' },
+    HttpStatus.SERVICE_UNAVAILABLE,
+  );
+
 const pages = (total: number, { page, pageSize }: HistoryElementsQuery) => ({ page, pageSize, totalPages: totalPagesOf(total, pageSize) });
 
 export const elementNotFound = () => new NotFoundException({ code: 'HISTORY_ELEMENT_NOT_FOUND', message: 'This element is not in the history' });
@@ -176,7 +190,7 @@ export async function answered<T>(reading: Promise<T>): Promise<T> {
     if (error instanceof HistoryUnreadableError || error instanceof HistoryStateError) {
       throw new ConflictException({
         code: 'HISTORY_UNREADABLE',
-        message: 'This part of the history cannot be read back exactly, so it is not shown',
+        message: 'This part of the history cannot be read back exactly',
         details: { reason: error.reason, ...(error instanceof HistoryUnreadableError ? { version: error.version } : {}) },
       });
     }

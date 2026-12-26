@@ -30,6 +30,7 @@ import { DeletionPreviewService } from './deletion/deletion-preview.service';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { OntologyDeletionStore } from './deletion/ontology-deletion.store';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
+import { HistoryPinsService } from '../change-history/history-pins.service';
 import { BusinessHistoryController } from './business/history/business-history.controller';
 import { BusinessHistoryService } from './business/history/business-history.service';
 
@@ -63,6 +64,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     BusinessSlicesService,
     BusinessSearchService,
     BusinessHistoryService,
+    HistoryPinsService,
     DomainSuggestionService,
     OntologyBuildService,
     DeletionPreviewService,

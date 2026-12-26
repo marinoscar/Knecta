@@ -215,6 +215,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         databaseName: 'db',
         status: 'ready',
         model: document(),
+        // The number of its last recorded version (seedChangeHistory below)
+        modelVersion: size.versions,
         sources: { create: { connectionId, databaseName: 'db', key: 'shop', position: 0 } },
       },
     });
@@ -651,8 +653,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     return [
       { name: 'PATCH of the name', run: () => p.models.update(id, { name: `renamed-${randomUUID()}` } as any, userId) },
       { name: 'PATCH of the document', run: () => p.models.update(id, { model: changed() } as any, userId) },
-      { name: 'a bulk accept', run: () => p.elements.bulk(id, { action: 'accept' } as any, 1, userId) },
-      { name: 'an import', run: () => p.interchange.importDocument(id, { document: changed(), mode: 'replace' } as any, 1, userId) },
+      { name: 'a bulk accept', run: () => p.elements.bulk(id, { action: 'accept' } as any, SMALL.versions, userId) },
+      { name: 'an import', run: () => p.interchange.importDocument(id, { document: changed(), mode: 'replace' } as any, SMALL.versions, userId) },
       {
         name: 'a suggestion trace',
         run: () =>
