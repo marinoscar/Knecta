@@ -828,11 +828,22 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           }
           const ids = brief.subQuestions.map((s) => s.id);
           const id = nextSubQuestionId([...ids, ...findings.keys()]);
+          // A replacement cannot wait for what will wait for it: neither would ever run
+          const waiting = new Set(substitution ? [substitution.substitutesFor] : []);
+          for (let grew = waiting.size > 0; grew; ) {
+            grew = false;
+            for (const s of pending()) {
+              if (!waiting.has(s.id) && s.dependsOn.some((d) => waiting.has(d))) {
+                waiting.add(s.id);
+                grew = true;
+              }
+            }
+          }
           const sq: ResearchSubQuestion = {
             id,
             text: a.text,
             purpose: a.purpose,
-            dependsOn: a.dependsOn.filter((d) => ids.includes(d) && !dropped.some((x) => x.subQuestionId === d) && d !== substitution?.substitutesFor),
+            dependsOn: a.dependsOn.filter((d) => ids.includes(d) && !dropped.some((x) => x.subQuestionId === d) && !waiting.has(d)),
             concepts,
           };
           if (substitution) {
