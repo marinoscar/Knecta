@@ -110,6 +110,7 @@ describe('treatmentSteps: per code', () => {
     'relationship_proof_inconclusive',
     'metric_dry_run_failed',
     'metric_dry_run_inconclusive',
+    'metric_null_for_groups',
     'verified_query_dry_run_failed',
     'verified_query_dry_run_inconclusive',
     'query_key_not_unique',
@@ -150,6 +151,24 @@ describe('treatmentSteps: a stored check without a result', () => {
     expect(first('metric_check_inconclusive', 'dry_run_error')).toMatchObject({ title: 'Check the metric net again', body: 'Check it again on its screen, or correct its formula.' });
     expect(first('metric_check_inconclusive', 'dry_run_not_built').body).toMatch(/gives the same result until its formula/);
     expect(first('metric_check_inconclusive', 'dry_run_disabled').body).toMatch(/switches the dry run on\. A full examination tests it either way/);
+  });
+});
+
+describe('treatmentSteps: a metric that is empty for some groups (#883)', () => {
+  const f = finding({
+    code: 'metric_null_for_groups',
+    severity: 'info',
+    subject: { kind: 'metric', key: 'orders::net' },
+    evidence: { dimension: 'orders.region', groups: 12, emptyGroups: 3 },
+    treatment: { action: 'edit_metric', params: { metric: 'orders::net' }, alternatives: [] },
+  });
+
+  it('is a decision, not a fault: a formula to change only when 0 is right', () => {
+    const [first, ...rest] = treatmentSteps(f);
+    expect(first.title).toBe('Decide what the metric net shows for an empty group');
+    expect(first.body).toBe(`${treatmentText(f.treatment, f)} The next steps are only for a changed formula.`);
+    expect(first.option).toEqual({ action: 'edit_metric', params: { metric: 'orders::net' } });
+    expect(rest.map((s) => s.title)).toEqual(['Rebuild the ontology', 'Run a full examination to confirm']);
   });
 });
 

@@ -133,6 +133,7 @@ export const LAYER_OF: Record<DoctorFindingCode, DoctorLayer> = {
   relationship_proof_inconclusive: 'semantic_model',
   metric_dry_run_failed: 'semantic_model',
   metric_dry_run_inconclusive: 'semantic_model',
+  metric_null_for_groups: 'semantic_model',
   verified_query_dry_run_failed: 'verified_queries',
   verified_query_dry_run_inconclusive: 'verified_queries',
   query_table_removed: 'warehouse',

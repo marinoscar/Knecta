@@ -91,6 +91,10 @@ function actionText(o: TreatmentOption, f: DoctorFinding, connectionName?: strin
     case 'edit_metric': {
       const key = paramText(o, 'metric') ?? (f.subject.kind === 'metric' ? f.subject.key : null);
       if (f.code === 'metric_check_inconclusive') return { title: key ? `Check the metric ${metricName(key)} again` : 'Check the metric again', body: storedMetricBody(f) };
+      // Whether 0 is right there is for a person to say, so it may well end here (#883)
+      if (f.code === 'metric_null_for_groups') {
+        return { title: `Decide what ${key ? `the metric ${metricName(key)}` : 'the metric'} shows for an empty group`, body: `${treatmentText(o, f)} The next steps are only for a changed formula.` };
+      }
       return { title: key ? `Correct the metric ${metricName(key)}` : 'Correct the metric', body: 'Change its formula, then check it again on the same screen.' };
     }
     case 'edit_query':

@@ -74,6 +74,7 @@ export const DOCTOR_FINDING_CODES = [
   'relationship_proof_inconclusive',
   'metric_dry_run_failed',
   'metric_dry_run_inconclusive',
+  'metric_null_for_groups',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
   'query_key_not_unique',

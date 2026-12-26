@@ -12,6 +12,7 @@ const FULL: DoctorFindingCode[] = [
   'relationship_proof_inconclusive',
   'metric_dry_run_failed',
   'metric_dry_run_inconclusive',
+  'metric_null_for_groups',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
   'query_key_not_unique',
@@ -73,6 +74,16 @@ describe('treatmentTarget', () => {
     expect(treatmentTarget({ action, params: c.params }, f, ctx({ hasPermission: () => false }))).toEqual(
       c.needs ? { button: null, missing: c.needs } : { button: c.expected, missing: null },
     );
+  });
+
+  it('opens the metric that is empty for some groups in its editor, and is confirmed by a full examination (#883)', () => {
+    const f = finding({ code: 'metric_null_for_groups', severity: 'info', layer: 'semantic_model', subject: { kind: 'metric', key: 'orders::net' } });
+    const option = { action: 'edit_metric' as const, params: { metric: 'orders::net' } };
+    expect(treatmentTarget(option, f, ctx())).toEqual({
+      button: { kind: 'link', label: 'Edit net', to: '/semantic-models/sm-1/metrics?element=orders%3A%3Anet' },
+      missing: null,
+    });
+    expect(treatmentTarget(option, f, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: 'edit semantic models' });
   });
 
   it('never prints undefined when the params and evidence are missing', () => {
