@@ -1,0 +1,663 @@
+# Change history
+
+**Status:** Planned, **not built**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+
+The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
+
+## What it is for
+
+A semantic model and a business ontology are the core of Knecta: the Data Agent answers from them. Change history lets a person:
+
+- **See who** changed a model or a business ontology, and when.
+- **See what** changed, element by element, before and after.
+- **Restore** one element, or the whole model or business ontology, to an earlier version.
+- **Name** (pin) a version so that it is kept for good.
+- **Choose** how long history is kept.
+
+History is never rewritten. A restore adds a new version.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| Subject | One semantic model, or the business layer of one ontology. Each has its own history |
+| Version | One recorded write of a subject. Its number is the model's `modelVersion`, or the business layer's `version` |
+| Change set | The elements a version touched, each with its state before and after (rows of `change_items`) |
+| Full copy | The whole state of a subject at one version, compressed (a row of `change_snapshots`) |
+| Checkpoint | A version that has a full copy |
+| Baseline | The first recorded version of a subject that existed before history: a full copy, no person |
+| Element | A dataset, field, relationship, metric, the model root, the domains or a context part; in the business layer a concept, relationship, mapping or the root record |
+| Lineage | The id that follows one element through renames, and through removal and return |
+| Pin | A name a person gives to a version. A pinned version is never deleted by age |
+| Restore | A new write that brings an element or a subject back to the state it had at an earlier version |
+
+## What is versioned
+
+| Versioned | Where it is stored today | Restorable |
+|---|---|---|
+| The Ossie document of a semantic model (datasets, fields, relationships, metrics, the root keys, custom extensions) | `semantic_models.model` | Yes |
+| The review state of its elements (origin, review status, check status, reason code, edited mark, the kept fragment of a rejected element, a waiting regenerated version) | `semantic_model_elements` | Yes |
+| Its business domains and dataset assignments | inside the document (Knecta extension) | Yes |
+| Its generation context (ordered parts) | `semantic_model_context_parts` | Yes, on its own (see below) |
+| The business layer of an ontology: root record, concepts, their relationships and mappings, domain assignments | `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings` | Yes |
+
+**Not versioned:**
+
+- The Neo4j graph. It is a projection that is rebuilt.
+- The value index, chats, answers, verified queries, check-up runs, settings.
+- The model's row columns outside the document: `name`, `description`, `status`, counts, `spec_*`.
+- The sources of a model (`semantic_model_sources`). Sources are only added by writes, so a restore never has to remove one.
+- The status and settings of an ontology (availability switch, build progress).
+
+**The generation context is in scope.** It is text a person wrote that every AI step on the model reads first. A change raises the model version today, and a replace can lose a long text that exists nowhere else. It has no length limit, so its text is stored once per content (see `change_blobs`). A whole-model restore leaves the context as it is. The context is restored from its own history entry. The context is still never logged or audited.
+
+## Findings
+
+What the code does today. Line numbers are those of `main` when this was written; paths are under `apps/api/src/` unless they start otherwise.
+
+| # | Finding | Evidence | Consequence |
+|---|---|---|---|
+| F1 | `announceModelChange` is the only shared signal of a model change. It runs after commit, carries only the model id and the user, and never fails | `semantic-models/semantic-model-events.ts:26` | It cannot record history: no before state, not in the transaction |
+| F2 | Document writes are spread over many transactions, each with its own version bump | `semantic-models/semantic-models.service.ts:277`, `elements/semantic-model-elements.service.ts:1065` (`storeDocument`), `elements/element-authoring.service.ts:230,317`, `elements/field-remap.service.ts:178`, `elements/metric-recheck.service.ts:103`, `elements/relationship-recheck.service.ts:112`, `interchange/semantic-model-interchange.service.ts:271`, `regeneration/persist-regeneration.ts:213`, `context/generation-context.service.ts:130`, `domains/semantic-model-domains.service.ts:275` | One helper must wrap all of them |
+| F3 | Three writes create a model | `agent/nodes/persist-model.ts:80`, `interchange/model-from-file.service.ts:167`, `benchmarks/suites/suite-install.service.ts:853` | Each records version 1 with a full copy |
+| F4 | Two writes change the stored document **without** raising `modelVersion` | `benchmarks/suites/suite-install.service.ts:554` and `:840`, `semantic-models/utils/backfill-extensions.ts:47` | They must raise it and record, or history is wrong |
+| F5 | The suite install creates a model and its element rows outside one transaction | `benchmarks/suites/suite-install.service.ts:853` | Put both in one transaction |
+| F6 | `PATCH` without `If-Match` sets `modelVersion` to the value it read plus one, read before the lock | `semantic-models/semantic-models.service.ts:343` | Two writes can take the same number. Use `{ increment: 1 }` and read the version after the lock |
+| F7 | Some writes raise the version but change no element content (a recheck with the same outcome, `delete_rejected`) | `elements/metric-recheck.service.ts:103`, `elements/semantic-model-elements.service.ts:821` | A version may have zero changed elements. It is still recorded, so numbers have no holes |
+| F8 | Element rows are created lazily for older models | `elements/semantic-model-elements.service.ts:234` (`ensureRows`) | The baseline must run `ensureRows` first |
+| F9 | Element rows keep their id through a rename, and lose it when removed and added again | `elements/element-sync.ts:37` | History needs its own lineage id |
+| F10 | A rejected element is out of the document; its fragment is kept in `proposal` on its row | `prisma/schema.prisma` (`SemanticModelElement`), `elements/element-document.ts` | The state of an element is fragment plus row |
+| F11 | Element content is compared with a stable JSON and Knecta values in one shape | `elements/element-document.ts:116` (`extractElements`) | The history diff reuses it |
+| F12 | Domains live in the document but are no element's content and not in the model hash | `domains/semantic-model-domains.service.ts:275` | Domains are an item of their own |
+| F13 | All business-layer writes go through one private method and one transaction, which already holds the layer as it was | `ontologies/business/business-ontology.service.ts:822` (`write`), `:907` (`apply`) | One place to record the business layer |
+| F14 | A changed concept keeps its id; its relationships and mapping are deleted and inserted again with new ids | `ontologies/business/business-ontology.service.ts:907` | Lineage of a relationship is by concept lineage and name |
+| F15 | Domain assign, rename, remove and fill all bump the layer version | `ontologies/business/business-ontology.service.ts:690` and `writeDomains` | Covered by F13 |
+| F16 | "Ontology out of date" is a hash comparison | `semantic-models/utils/semantic-model-hash.ts:83` (`isOutOfDate`), `ontologies/ontologies.service.ts:611` | A restore needs nothing extra. The version number a build used is not stored today and must be |
+| F17 | Verified queries are validated again only by an ontology rebuild and by their own endpoint | `ontologies/ontologies.service.ts:771` | A restore never changes a verified query itself |
+| F18 | Nothing records which verified queries use a metric. Dependencies go through columns and fields | `ontologies/field-dependents.ts:28`, `ontologies/doctor/dependency-index.ts` | Impact is "reads a field the metric reads" |
+| F19 | The import routes receive the document text, not a file name | `semantic-models/dto/import-model.dto.ts` | Add an optional `fileName` so history can say which file |
+| F20 | Deletions remove rows in batches from fixed lists | `semantic-models/deletion/model-deletion-rows.ts:19`, `ontologies/deletion/deletion-rows.ts:42` | Add the history tables to both |
+| F21 | The web tabs of a model are route segments; those of an ontology are `?section=` values | `apps/web/src/pages/SemanticModelDetailPage.tsx:91`, `apps/web/src/pages/OntologyDetailPage.tsx:46` | `history` is added to both lists |
+
+### Open risks
+
+- **A write path added later that skips the helper.** Guarded by an architecture test and by gap detection (`untrackedBefore`, see [Recording](#how-a-version-is-recorded)).
+- **Very large models.** A model of thousands of fields is several MB of JSON. Recording reads it twice per write. The scale check measures this ([Limits](#limits)).
+- **Renames that change many keys.** A dataset rename changes every field key. History follows row ids (lineage), never keys.
+- **A warehouse that does not answer during a restore.** The restore goes on with the check `inconclusive`. It never reports a pass.
+
+## Data model
+
+Four new tables and one new column. Names follow the existing schema style.
+
+```prisma
+/// One recorded write of a semantic model or of an ontology's business layer.
+model ChangeVersion {
+  id                  String   @id @default(uuid()) @db.Uuid
+  semanticModelId     String?  @map("semantic_model_id") @db.Uuid
+  ontologyId          String?  @map("ontology_id") @db.Uuid
+  version             Int
+  action              String   @db.VarChar(40)
+  actorUserId         String?  @map("actor_user_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz
+  /// Counts per kind and at most 3 element keys; never a description or an expression
+  summary             Json     @default("{}")
+  itemCount           Int      @default(0) @map("item_count")
+  /// sha256 of the stable JSON of the whole state after this version
+  stateHash           String   @map("state_hash") @db.VarChar(80)
+  /// Order of each list whose members or order changed (names only)
+  listOrder           Json?    @map("list_order")
+  restoredFromVersion Int?     @map("restored_from_version")
+  reason              String?  @db.VarChar(500)
+  fileName            String?  @map("file_name") @db.VarChar(200)
+  runId               String?  @map("run_id") @db.Uuid
+  /// The state before this write was not the state the previous version recorded
+  untrackedBefore     Boolean  @default(false) @map("untracked_before")
+  /// Too many elements to list them: the two full copies hold the change
+  detailOmitted       Boolean  @default(false) @map("detail_omitted")
+  beforeImport        Boolean  @default(false) @map("before_import")
+  beforeRestore       Boolean  @default(false) @map("before_restore")
+  builtOntology       Boolean  @default(false) @map("built_ontology")
+  pinName             String?  @map("pin_name") @db.VarChar(120)
+  pinnedByUserId      String?  @map("pinned_by_user_id") @db.Uuid
+  pinnedAt            DateTime? @map("pinned_at") @db.Timestamptz
+  /// Hashes of the change_blobs that items and the full copy of this version name
+  blobHashes          String[] @default([]) @map("blob_hashes")
+
+  @@unique([semanticModelId, version])
+  @@unique([ontologyId, version])
+  @@index([semanticModelId, createdAt(sort: Desc)])
+  @@index([ontologyId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+  @@index([createdAt])
+  @@map("change_versions")
+}
+
+/// One element touched by a version.
+model ChangeItem {
+  id              String  @id @default(uuid()) @db.Uuid
+  versionId       String  @map("version_id") @db.Uuid
+  kind            String  @db.VarChar(30)
+  lineageId       String  @map("lineage_id") @db.Uuid
+  parentLineageId String? @map("parent_lineage_id") @db.Uuid
+  /// Row id of the element at that time; not a foreign key
+  elementId       String? @map("element_id") @db.Uuid
+  key             String  @db.VarChar(500)
+  previousKey     String? @map("previous_key") @db.VarChar(500)
+  change          String  @db.VarChar(10) // added | removed | changed
+  fields          String[] @default([])   // names of the changed fields
+  before          Json?
+  after           Json?
+
+  @@index([versionId, kind])
+  @@index([lineageId])
+  @@index([key])
+  @@map("change_items")
+}
+
+model ChangeSnapshot {
+  versionId String @id @map("version_id") @db.Uuid
+  data      Bytes  // gzip of the state JSON
+  rawBytes  Int    @map("raw_bytes")
+  @@map("change_snapshots")
+}
+
+/// Generation context texts, stored once per content.
+model ChangeBlob {
+  id              String @id @default(uuid()) @db.Uuid
+  semanticModelId String @map("semantic_model_id") @db.Uuid
+  sha256          String @db.VarChar(64)
+  text            String @db.Text
+  @@unique([semanticModelId, sha256])
+  @@map("change_blobs")
+}
+```
+
+Also: `ontologies.source_model_version Int?` (the model version the graph was last built from, set beside `sourceModelHash`; null for builds made before history).
+
+Rules of the migration:
+
+- A hand-written check constraint: exactly one of `semantic_model_id` and `ontology_id` is set (as `llm_traces` does).
+- Cascade: `change_versions` from the model and from the ontology; items and snapshots from their version; blobs from the model.
+- `actor_user_id` and `pinned_by_user_id` are set null when the user is deleted.
+- Migrations only add. No data is moved.
+
+### State shapes
+
+```ts
+type ModelItemKind = 'dataset' | 'field' | 'relationship' | 'metric' | 'model' | 'domains' | 'context';
+type BusinessItemKind = 'root' | 'concept' | 'concept_relationship' | 'mapping';
+
+interface ElementSide {
+  /** The element's own Ossie object. A dataset without its fields and metrics. Null when out of the document. */
+  fragment: Record<string, unknown> | null;
+  /** The semantic_model_elements row; null for model, domains and context. */
+  row: {
+    origin: string; reviewStatus: string; checkStatus: string; reasonCode: string | null;
+    inModel: boolean; editedByUser: boolean; proposal: unknown | null;
+    evidence: Record<string, unknown>; decidedByUserId: string | null; decidedAt: string | null;
+  } | null;
+}
+```
+
+- `model` is the document with `datasets`, `relationships`, `metrics` and the domains taken out: it holds every other key, so nothing of the document is lost.
+- `domains` is `{ domains: [{ name, description?, status? }], assignments: [{ dataset, domain }] }`.
+- `context` is one item per part: `{ kind, title, blob }`, where `blob` is the sha256 of the text.
+- A business `concept` is the concept document without `relationships`, plus `origin` and `reviewStatus`.
+
+## How a version is recorded
+
+One helper per layer, inside the transaction of the write. A version is stored only if the write commits.
+
+### Semantic models
+
+`apps/api/src/change-history/model-history.ts`:
+
+```ts
+export async function withModelHistory<T>(
+  tx: Prisma.TransactionClient,
+  semanticModelId: string,
+  meta: ChangeMeta,           // { action, actorUserId, runId?, fileName?, restoredFromVersion?, reason? }
+  write: () => Promise<T>,    // the existing statements of the caller
+): Promise<T>;
+
+export async function recordModelCreated(tx, semanticModelId, meta): Promise<void>;
+```
+
+Steps of `withModelHistory`:
+
+1. `lockModelUnlessDeleting(tx, id)`: writers of one model are serialised.
+2. Read the state before: document, version, element rows, context parts.
+3. If the model has no version yet: create missing element rows (as `ensureRows`), then store a `baseline` version at the current number, with a full copy and no person.
+4. Else, if the hash of the state before differs from the previous version's `state_hash`: mark the new version `untrackedBefore` and give it a full copy.
+5. Run `write()`.
+6. Read the state after. If the version did not change and the state did, throw (a programming error). If neither changed, record nothing.
+7. Compute the change set, the list order and the summary. Apply the change set to the state before and compare hashes; if they differ, store a full copy.
+8. Insert the version, its items, and a full copy when a rule below asks for one.
+
+**A full copy is stored** when: the version number is a multiple of `changeHistory.fullCopyEvery`; the action is `created`, `baseline`, `imported`, `restored` or `regenerated`; `untrackedBefore`; the step 7 check failed; or the change set has more than 5,000 items. Before an `imported` or `restored` version the **previous** version also gets a full copy and `beforeImport` or `beforeRestore`. A pin and an ontology build give their version a full copy.
+
+**Why this place.** Every write already takes the model lock and bumps the version inside one transaction (F2). A database trigger was considered and rejected: it knows neither the person nor the action.
+
+### Proof that no path is missed
+
+`apps/api/test/architecture/change-history.spec.ts` checks on the source:
+
+- Only the files of an explicit list call `semanticModel.create|update|updateMany|upsert` or `semanticModelElement.create*|update*|delete*|upsert`. The list names each file and why it is there (row-only writes: deletion, `validate`, `ensureRows`, maintenance of `status`).
+- Every file of that list that writes `model`, `modelVersion` or an element row imports `model-history` and calls `withModelHistory` or `recordModelCreated`.
+- Only `change-history/` writes `change_*` tables, besides the two deletion row lists.
+
+An integration test calls every writing route once and asserts exactly one new version per version bump, and that the rebuilt state equals the stored state.
+
+### Business layer
+
+`BusinessOntologyService.write` records after `apply`, in the same transaction (F13). The state before is the layer it already loaded. The state after is read only for the concepts named by the layer diff (added, changed, removed, renamed), so a large layer is not read twice. A dry run records nothing. `WriteOptions` gains `history: { action, fileName?, restoredFromVersion?, reason? }`. The version number is the new layer version. A layer with no record yet starts at version 1 with a normal version; a layer that exists without history gets a `baseline` first.
+
+### Action codes
+
+| Code | Written by | Person |
+|---|---|---|
+| `baseline` | First touch of an existing subject | none |
+| `created` | Generation run, new model from a file, suite install | the starter |
+| `element_added` | `POST elements`, `elements/from-query` | caller |
+| `element_edited` | `PUT elements/:elementId` | caller |
+| `element_reviewed` | `PATCH elements/:elementId` | caller |
+| `bulk_reviewed` | `elements/bulk` accept, reject | caller |
+| `rejected_deleted` | `elements/bulk` `delete_rejected` | caller |
+| `synonyms_added` | `elements/bulk` `add_synonyms` | caller |
+| `proposal_applied`, `proposal_dismissed` | `elements/:elementId/proposal` | caller |
+| `model_edited` | `PATCH /semantic-models/:id` with `model` | caller |
+| `imported` | `POST :id/import`, business `import` | caller |
+| `domains_changed` | `PUT :id/domains` | caller |
+| `context_updated` | `PUT :id/context`, a run with `saveContext` | caller |
+| `field_remapped` | `elements/:elementId/remap` | caller |
+| `relationship_checked`, `metric_checked` | `elements/:elementId/recheck` | caller |
+| `regenerated` | The merge of a regeneration run | the run's starter |
+| `maintenance` | `fix-time-flags`, the extension backfill | none |
+| `suite_reinstalled` | Benchmark suite install or restore of an existing model | the starter |
+| `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes | caller |
+| `mapping_edited` | `PUT concepts/:name/mapping` | caller |
+| `seeded` | The business seed (creation, build, `POST seed`) | the starter |
+| `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
+| `restored` | Restore routes, both layers | caller |
+
+A write of only the model's `name` or `description` is not a version.
+
+## How a version is rebuilt
+
+1. Take the nearest full copy at or below version N.
+2. Apply the change sets after it up to N, in order: remove, add and replace items by lineage, then apply `listOrder`.
+3. Compare the hash with `state_hash` of N. If it differs, answer `409 HISTORY_UNREADABLE` and restore nothing. Never guess.
+
+With `fullCopyEvery` = 25 a rebuild applies at most 24 change sets.
+
+## Diff rules
+
+- Change detection for a fragment is the stable JSON of `extractElements` (keys sorted, Knecta values in one shape), so key order is not a change.
+- A row change counts for `origin`, `reviewStatus`, `checkStatus`, `reasonCode`, `inModel`, `editedByUser` and `proposal`. `evidence`, `decidedByUserId` and `decidedAt` are stored but alone are not a change.
+- `fields` of an item names what differs: `expression`, `description`, `synonyms`, `name`, `source`, `primary_key`, `unique_keys`, `from_columns`, `to_columns`, `relationship_note`, `dimension`, `other`, `review_status`, `check_status`, `content`.
+- A **rename** is one item with `previousKey`, never a removal and an addition. A renamed dataset gives one dataset item and one item per field whose key changed.
+- An item whose only changed fields are `check_status` (and its reason) is shown as **affected, not changed**.
+- Position alone is not a change of an element.
+- Multi-line values (formula, description, query) are compared by line in the web.
+
+## API
+
+All routes are under `/api`, need authentication, answer in the standard envelope and document themselves in the API reference. A new tag `CHANGE_HISTORY` (group "Semantic models") and `BUSINESS_HISTORY` (group "Ontologies"). Read routes accept a personal access token; so do pin and restore, as the other writes of a model do. Times are ISO 8601 UTC. `{id}` uses the shared `ParseUUIDPipe`; `{version}` is a positive integer (400 otherwise).
+
+Model routes need `semantic_models:read` to read and `semantic_models:write` to pin or restore. Business routes need `ontologies:read` and `ontologies:write`. A model that does not exist is 404. A `deleting` subject is read-only (409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING` on writes).
+
+Below, `H` is `/semantic-models/{id}/history` for a model and `/ontologies/{id}/business/history` for a business layer. Both have the same routes and shapes.
+
+### `GET H`
+
+Query: `page` (1), `pageSize` (25, at most 100), `userId`, `type` = `edit|review|import|generation|check|restore|pinned`, `from`, `to` (instants, `to` exclusive), `q` (1-200, part of an element key; never logged, the request log shows `q=[redacted]`).
+
+Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `currentVersion`, `historyStartsAt`, `retentionDays`. An item:
+
+```json
+{
+  "version": 48, "action": "element_edited", "createdAt": "2026-12-26T15:14:00Z",
+  "actor": { "id": "…", "displayName": "Javier Castillo" },
+  "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 1 } },
+  "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"] }],
+  "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null,
+  "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
+}
+```
+
+`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. Errors: 404, 400. 120 per user per minute. Not audited.
+
+`type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
+
+### `GET H/authors`
+
+`{ items: [{ id, displayName }] }`: the people who made at least one version.
+
+### `GET H/{version}`
+
+The item above plus `previousVersion`, `elements: [{ lineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after }]` (query `page`, `pageSize` 50, at most 200; changed before affected), `usedBy` per element `{ verifiedQueries, concepts, metrics }` (counts; `null` when not known), and `restorableWhole`. 404 `HISTORY_VERSION_NOT_FOUND`. With `detailOmitted`, `elements` is computed from the two full copies.
+
+### `GET H/compare?from=&to=&page=&pageSize=`
+
+Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answer: `{ from, to, counts, elements: [...] (same shape, paged), }`. 60 per user per minute. 409 `HISTORY_UNREADABLE`.
+
+### `GET H/elements/{lineageId}`
+
+One element through time: `{ lineageId, kind, key, currentVersion, exists, entries: [{ version, action, createdAt, actor, key, previousKey, change, fields, after }] }`, newest first, paged. 404 `HISTORY_ELEMENT_NOT_FOUND`.
+
+`GET /semantic-models/{id}/elements/{elementId}/history` and `GET /ontologies/{id}/business/concepts/{name}/history` answer the same, for the element panel and the concept drawer.
+
+### `POST H/{version}/elements/{lineageId}/restore`
+
+Body `{ dryRun?: boolean, reason?: string (0-500), includeReferences?: boolean }`. The source state is the state **after** version `{version}`. Headers: `If-Match` (model version, or layer version): required to apply (428 absent, 409 stale), optional on a dry run but 409 when stale. `@RequestBudget()`. 30 per user per minute, dry runs included (429).
+
+Dry run, 200, writes nothing:
+
+```json
+{
+  "canRestore": true, "refusals": [], "fromVersion": 47, "nextVersion": 49,
+  "changes": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"], "before": {}, "after": {} }],
+  "impact": {
+    "check": { "type": "metric_dry_run", "status": "passed" },
+    "dependents": [{ "kind": "metric", "key": "revenue_by_store", "effect": "check_reset" }],
+    "verifiedQueries": [{ "ontologyId": "…", "id": "…", "question": "Net revenue by month" }],
+    "concepts": [{ "ontologyId": "…", "name": "Net revenue", "effect": "mapping_affected" }],
+    "ontologiesOutOfDate": [{ "id": "…", "name": "Sales", "builtFromVersion": 43 }],
+    "warnings": []
+  }
+}
+```
+
+Apply: 200 `{ version, element, impact }`. Errors: [Restore of one element](#restore-of-one-element). Audit `semantic_model.restored` or `ontology.business_restored`.
+
+### `POST H/{version}/restore`
+
+Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user per minute, a count of its own). Dry run: `{ canRestore, refusals, fromVersion, nextVersion, undone: [history items after {version}, at most 50], undoneTotal, counts: { <kind>: { removed, changedBack, addedBack } }, impact }` where `impact` has `concepts` (with `effect: "not_connected"`), `verifiedQueries`, `ontologiesOutOfDate`, `warnings`. Apply: 200 `{ version, counts, impact }`.
+
+### `PUT H/{version}/pin` and `DELETE H/{version}/pin`
+
+`PUT` body `{ name }` (1-120, trimmed). 200 `{ version, pin: { name, by, at } }`; replaces an earlier name. `DELETE` is 204, also when not pinned. 404 `HISTORY_VERSION_NOT_FOUND`, 422 `PIN_NAME_INVALID`, 409 `HISTORY_UNREADABLE` (the full copy cannot be built). Audit `…version_pinned` / `…version_unpinned` with ids and the version, never the name.
+
+### `GET /change-history/stats`
+
+`system_settings:read`. `{ versions, semanticModels, ontologies, bytes, pinnedVersions }`. `bytes` is the size of the four tables with their indexes.
+
+## Restore of one element
+
+A restore brings back the element **as it was after the chosen version**: its fragment and its review state. It goes through the existing element write path, so it gets the same rules: references are rewritten on a rename, dependent checks go back to `not_checked`, and the whole document is validated.
+
+### Semantic model
+
+| Now | At the chosen version | What happens |
+|---|---|---|
+| In the model, different | In the model | The element is replaced |
+| Rejected | In the model | The element is inserted again |
+| Removed | In the model | The element is added again, with its old lineage |
+| Rejected | Rejected | The kept fragment and state are replaced |
+| In the model | Rejected, or not there | 409 `RESTORE_ELEMENT_ABSENT`. The person rejects it instead |
+| Same | Same | 409 `RESTORE_NOTHING_TO_CHANGE` |
+
+A dataset restores its own properties. Its current fields stay. A removed dataset comes back with the fields it had at that version; relationships and metrics are restored one by one.
+
+**The check runs before the write and is stored in the same version** (as `elements/from-query` does): a relationship is proven, a metric is dry-run, a field is checked against its column, a query dataset against its query. All read-only.
+
+| Result of the check | Effect |
+|---|---|
+| Passed | The old review status is restored |
+| Failed (metric or relationship) | Restored with review status `needs_review`, never `accepted`; the preview says so |
+| Failed: the table or column is gone | 409 `RESTORE_COLUMN_MISSING`. Nothing is written |
+| Could not run | Check `inconclusive`, old review status kept, warning shown. Never shown as passed |
+
+| Refusal | Status | When |
+|---|---|---|
+| `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
+| `RESTORE_REFERENCE_MISSING` | 409 | A field or dataset the old expression or join names is not in the model (`details.missing`) |
+| `RESTORE_COLUMN_MISSING` | 409 | The warehouse no longer has the table or column |
+| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name, or uses the old table or query |
+| `RESTORE_SOURCE_MISSING` | 422 | The dataset names a source the model does not have |
+| `RESTORE_INVALID` | 422 | The resulting document is not valid (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | A query dataset while the switch is off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules |
+| `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE` | 409 | See above |
+| `HISTORY_UNREADABLE` | 409 | The version cannot be rebuilt |
+| `MODEL_VERSION_STALE` / 428 | 409 / 428 | As other element writes |
+
+A **context** restore replaces the whole context with the list of parts of that version. The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
+
+### Business layer
+
+| Now | At the chosen version | What happens |
+|---|---|---|
+| Concept exists, different | Exists | The concept is replaced (and renamed back if needed, references rewritten) |
+| Deleted | Exists | The concept is added again with its mapping and its own relationships, under its old lineage |
+| Exists | Not there | 409 `RESTORE_ELEMENT_ABSENT`. The person deletes it instead |
+| Same | Same | 409 `RESTORE_NOTHING_TO_CHANGE` |
+
+A concept restore covers the concept, its relationships and its mapping. A single relationship or mapping can be restored the same way.
+
+`includeReferences` (default true): relationships of **other** concepts that named the restored concept and were removed within the 10 versions before the deletion come back too. One that cannot come back is listed as a warning and skipped.
+
+| Refusal | Status | When |
+|---|---|---|
+| `RESTORE_REFERENCE_MISSING` | 409 | `extends`, a role or a rule names a concept that does not exist |
+| `RESTORE_NAME_TAKEN` | 409 | Another concept now has the old name |
+| `RESTORE_INVALID` | 422 | The validator finds an error (`details.problems`) |
+| `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE`, `HISTORY_UNREADABLE` | 409 | As above |
+| Layer version stale / absent | 409 / 428 | As other business writes |
+
+A mapping that names a dataset or field that is gone is **not** refused: the business layer already accepts it with a warning, and its status reads "Not connected". The preview says so. Origin and review status of the concept are those of the chosen version.
+
+## Restore of a whole subject
+
+Used to undo a bulk review, an import in replace mode or a regeneration.
+
+| Question | Semantic model | Business layer |
+|---|---|---|
+| What comes back | Document, domains and every element row as after the version | Root record, concepts, relationships, mappings |
+| What stays | Generation context, name, description, sources | Ontology name, switches, graph |
+| Warehouse | No statement: the content is what was checked, so recorded check results come back | None |
+| Verified queries | Listed; not changed | Not affected |
+| Concept mappings that lose a field | Listed; not changed | n/a |
+| Blocked by | `RESTORE_INVALID`, `RESTORE_SOURCE_MISSING`, query rules, `QUERY_DATASETS_DISABLED`, `RUN_IN_PROGRESS` (a regeneration run of the model is live), `SEMANTIC_MODEL_DELETING`, `HISTORY_UNREADABLE`, stale version | `RESTORE_INVALID`, `ONTOLOGY_DELETING`, `ONTOLOGY_BUILDING`, `HISTORY_UNREADABLE`, stale version |
+| Never blocked by | Broken mappings or verified queries (warnings) | Mappings over missing fields (warnings) |
+
+The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched by lineage, then by kind and key.
+
+## After a restore
+
+- A new version with `action: restored`, `restoredFromVersion` and the reason.
+- The previous version is marked `beforeRestore` and gets a full copy.
+- A model: `announceModelChange` fires, so the Ontology Doctor's trigger works as for any change.
+- An ontology built on the model shows **out of date** through `source_model_hash`. Nothing is rebuilt by itself. The Data Agent keeps the built graph until a person rebuilds.
+- Verified queries: a restore changes none. A rebuild validates them again (existing behaviour). The web offers **Validate now** to a person with `ontologies:write`, which calls the existing `POST …/verified-queries/{queryId}/validate` for each listed query; one that fails is disabled, never deleted.
+- A business layer: the Neo4j projection is refreshed, as after any business write.
+
+## Pinning
+
+A person with write permission names a version. Pinning stores a full copy if the version has none. A pinned version is never deleted by age. Unpinning keeps the version until the next retention run.
+
+## Retention
+
+A daily job at `40 5 * * *` UTC (copy the pattern of `ai-usage/retention/`). It deletes versions older than `changeHistory.retentionDays`, counting whole UTC days. 0 keeps everything.
+
+**Never deleted by age:** the current version; pinned versions; versions with `builtOntology`; versions with `beforeImport` or `beforeRestore`; the newest baseline or full copy that a kept version needs (see below).
+
+For each subject, in one transaction with the subject's lock:
+
+1. List the versions to delete.
+2. For each kept version whose chain to a full copy goes through a deleted one: rebuild its state and store it as its full copy. If that fails (`HISTORY_UNREADABLE`), delete nothing for this subject and log an error code.
+3. Delete the versions (items and snapshots cascade).
+4. Delete blobs that no remaining version names.
+
+A run handles at most 200 subjects and 50,000 versions; the rest waits for the next day. It writes one audit event `change_history.retention_purged` with counts, the period and the cut-off. A retained version keeps its own change set, so its "before and after" stays readable. The version list shows the gap ("Older versions were removed by retention").
+
+## Settings
+
+Block `changeHistory` of system settings, edited at Administration → Change history.
+
+| Key | Default | Allowed | Meaning |
+|---|---|---|---|
+| `changeHistory.retentionDays` | 365 | 0, or 30-3650 | Days a version is kept. 0 keeps everything |
+| `changeHistory.fullCopyEvery` | 25 | 5-200 | A full copy every this many versions |
+
+Recording cannot be switched off.
+
+## Permissions
+
+No new permission.
+
+| Who | Can |
+|---|---|
+| `semantic_models:read` / `ontologies:read` | Read history, compare, preview nothing that writes |
+| `semantic_models:write` / `ontologies:write` | Preview and restore, pin and unpin |
+| `system_settings:read` / `write` | See the Change history card and its numbers / change retention |
+
+A dry run needs the write permission, because it can read the warehouse. No MCP tool, no Data Agent code and no job restores.
+
+## Audit, security and privacy
+
+- History holds descriptions, expressions, query text and context. These are exactly what audit rows and logs must not hold. So history lives in its own tables, is read only through the history routes, and is **never** copied into a log, an audit row, an SSE event, a trace, an error message or an export of another feature.
+- Audit events hold ids, version numbers, codes and counts: `semantic_model.restored`, `semantic_model.version_pinned`, `semantic_model.version_unpinned`, `ontology.business_restored`, `ontology.business_version_pinned`, `ontology.business_version_unpinned`, `change_history.retention_purged`. A person's reason and a pin name are never audited.
+- History holds no warehouse value beyond what the document already holds (sample values in descriptions or extensions). It is deleted with its model or ontology.
+- Deleting a model or an ontology deletes its history: the history tables join the deletion row lists (F20), items first, in the existing steps.
+- Deleting a user sets the actor to null. The web shows "Deleted user".
+
+## Backfill
+
+No migration script. The first read or write of an existing model or layer stores its **baseline**: a full copy at the current version number, with no person, dated at that moment. History cannot be read or restored before it, and the web says "History starts here". The first ontology build after release fills `source_model_version`.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Items listed per version | 5,000; above it `detailOmitted` and two full copies |
+| Elements per page of a version or comparison | 200 |
+| Extra time of a recorded write on a model of 500 datasets and 5,000 fields | at most 1.5 s at the median |
+| Rebuild of a version of that model | at most 2 s |
+| `GET H` with 10,000 versions | at most 500 ms |
+| Stored size | change sets plus compressed full copies; shown on the admin card |
+
+`scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss.
+
+## The screens
+
+Times are shown in the person's profile time zone (epic #1145, [`TIME-ZONES.md`](TIME-ZONES.md)) and stored in UTC. Pointing at a time shows both.
+
+### 1. The History tab of a semantic model
+
+Route `/semantic-models/{id}/history`, a tab after Metrics.
+
+![Mock of the History tab of a semantic model with filters and a list of versions with what changed, who, when and how many elements](../ux/mocks/change-history/01-history-tab-dark.png)
+
+*The version list: filters for person, kind of change, period and element; chips "Current", "Before import", "Pinned" and "Ontology built"; "Compare two versions"; the time zone line.*
+
+### 2. One version
+
+Route `/semantic-models/{id}/history/{version}`.
+
+![Mock of one version showing the changed metric with its formula and description before and after, the elements affected but not changed, and the restore and pin actions](../ux/mocks/change-history/02-version-changes-dark.png)
+
+*What changed and what was only affected, side by side before and after, with "Restore this metric", "Restore the whole model to an earlier version", "Pin this version" and "Used by".*
+
+### 3. The history of one element
+
+Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the element panel.
+
+![Mock of the timeline of one metric over four versions, each with compare and restore actions, beside a comparison with the current formula](../ux/mocks/change-history/03-element-history-dark.png)
+
+*One element through time, each entry with "Compare with current" and "Restore this one".*
+
+### 4. Preview of a restore
+
+![Mock of the restore preview of a metric listing what will change and what else it touches, with a reason field and a button to restore as version 49](../ux/mocks/change-history/04-restore-element-preview-dark.png)
+
+*The dry run: the change, the checks, the verified queries and ontologies it touches, an optional reason. Nothing is written yet.*
+
+### 5. After the restore
+
+![Mock of the version list after a restore with a success notice, a warning that the ontology is out of date and the new version on top](../ux/mocks/change-history/05-after-restore-dark.png)
+
+*The restore is version 49. "Undo" restores the element from the version before. The warning offers "Rebuild ontology".*
+
+### 6. Restore of the whole model
+
+![Mock of the whole-model restore preview listing the versions that will be undone, counts removed, changed back and added back, and the mappings, query and ontology affected](../ux/mocks/change-history/06-restore-whole-model-dark.png)
+
+*The dry run of a whole restore: undone versions, counts per kind, what else it touches.*
+
+### 7. The business ontology
+
+`/ontologies/{id}?section=history`.
+
+![Mock of the History tab of an ontology with a list of layer versions and a panel showing a deleted concept with its definition, mapping and relationships and a restore button](../ux/mocks/change-history/07-business-ontology-history-dark.png)
+
+*The same history for the business layer: a deleted concept and "Restore this concept".*
+
+### 8. Administration → Change history
+
+`/admin/settings/change-history`, `system_settings:read`.
+
+![Mock of the Change history settings with retention days, full copy interval, what is always kept, what is stored today and who can do what](../ux/mocks/change-history/08-history-settings-dark.png)
+
+*Retention, full copy interval, what is always kept and what is stored.*
+
+### Phone
+
+Below `sm`: the version list is cards (`ResponsiveList`); filters open in a sheet; before and after are stacked, before first; the deleted-concept panel and the element list are full-screen sheets; restore dialogs are full screen; touch targets are 44 px. All screens are added to `scripts/ux-screens/web.mjs`.
+
+### Differences from the mocks
+
+- The model page has more tabs than the mocks show ("Run report"). `History` goes after `Metrics`.
+- The ontology page has the tabs Graph, Glossary, Verified queries, Review and Doctor. `History` is added before Doctor; the tab names in mock 07 are not those of the product.
+- "Verified queries that use this metric" means: verified queries that read a field the metric reads (F18). A restore does not validate them by itself; the web offers it.
+- "A business concept maps to this metric" means a concept mapping over a field the metric reads.
+- In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so it was removed in an earlier version; `includeReferences` brings it back.
+
+## Command line
+
+Read-only, after `app auth login`:
+
+```bash
+app history list --model <id>                # or --ontology <id>; --limit 25, --json
+app history show <version> --model <id>      # changed and affected elements; --json
+```
+
+Times are printed in UTC and marked so. Restore and pin from the command line are out of scope.
+
+## Observability
+
+Logs: subject id, version, action code, counts, duration, error code. Never a key list longer than 3, never text. Spans `history.record`, `history.rebuild`, `history.restore` with ids and counts. No new metric system.
+
+## Test plan
+
+| Level | What |
+|---|---|
+| Unit | Diff and rebuild (renames, reorders, rejections, domains, context); property test: random edits rebuild to the same hash; summary; refusal tables; retention selection |
+| Integration | One version per write route; baseline; untracked gap; every restore refusal; dry runs write nothing; retention keeps the protected versions and every kept one rebuilds; deletion removes all history; no history text in audit rows or logs |
+| Architecture | `change-history.spec.ts`: writers call the helper; only `change-history/` writes the tables; restore services imported only by their controllers and module; nothing under `mcp/`, `data-agent/`, `oauth/` or a job imports them; no MCP tool name contains `restore` |
+| OpenAPI | `test/openapi`, real responses of the new routes |
+| Web | Vitest of the list, diff view, dialogs, settings |
+| Scale | `scripts/change-history-scale-check.mjs` |
+| End to end | Edit, see, restore, rebuild ontology, in a headful browser |
+
+## Rollout
+
+1. Tables and pure library. 2. Recording, both layers (history starts to be written; nothing visible). 3. Read API. 4. Restore APIs and pins. 5. Retention and settings. 6. Web. 7. CLI, end-to-end proof, screenshots, rules.
+
+Retention ships before the screens, so history never grows without a limit in a released version.
+
+## Out of scope
+
+- Versioning of verified queries, value index, chats, settings, sources or the graph.
+- Branches, drafts, approvals or merge of two versions.
+- Undo of a model or ontology deletion.
+- Restore of several chosen elements in one write.
+- Export of history. Notifications of changes.
+- Restore from the command line or from an AI client.
+
+## To update when it is built
+
+- `AGENTS.md`: "API Endpoints" (Semantic Models, Ontologies, System), "Database Tables", a new "Change history rules" section, system settings keys, deletion rules (history tables), "Key Commands" (`app history`, scale check).
+- `docs/API.md`, `docs/specs/SETTINGS.md`, `docs/specs/SEMANTIC-MODELS.md`, `docs/specs/ONTOLOGY.md` (business layer, delete), `docs/ARCHITECTURE.md` (tables, daily job), `docs/SECURITY-ARCHITECTURE.md` (history text), `docs/UX-DESIGN-SYSTEM.md` (routes, diff view), `docs/TESTING.md` (scale check), `tools/app/README.md`, `README.md` (real screenshots).
+- This status line.
