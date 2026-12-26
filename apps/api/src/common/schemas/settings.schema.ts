@@ -813,7 +813,7 @@ export const feedbackSettingsSchema = z.object({
 export const USAGE_RETENTION_DAYS_MIN = 30;
 export const USAGE_RETENTION_DAYS_MAX = 3650;
 
-const usageRetentionDaysSchema = z
+export const usageRetentionDaysSchema = z
   .number()
   .int()
   .min(0)

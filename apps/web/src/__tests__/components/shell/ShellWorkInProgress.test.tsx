@@ -271,6 +271,13 @@ describe('the words', () => {
     expect(stepLine(generation({ status: 'queued' }))).toBe('Waiting to start');
   });
 
+  it('names a rebuild of usage, which has one step', () => {
+    const rebuild = (over: Partial<JobProgressView> = {}) => job('usage_rebuild', 'Sales', { steps: steps(1, 'running', 'read_answers'), ...over });
+    expect([runningTitle(rebuild()), stepLine(rebuild())]).toEqual(['Rebuilding usage', 'Reading the stored answers']);
+    expect(outcomeOf(rebuild({ status: 'completed' })).text).toBe('Usage rebuilt');
+    expect(outcomeOf(rebuild({ status: 'cancelled' })).text).toBe('Usage rebuild cancelled');
+  });
+
   it('gives an indexing of values no percentage before its fields are counted', () => {
     const counting = job('value_refresh', 'Sales', { steps: steps(1, 'running', 'index_fields') });
     expect(jobPercent(counting)).toBeNull();

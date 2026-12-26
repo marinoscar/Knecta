@@ -206,7 +206,7 @@ It records the metadata as stored, so a rebuild of the same message gives the sa
 
 An API process that is told to stop does not wait for records under way. Those answers are recorded by a rebuild.
 
-`AnswerUsageRecorder.recordStored(answer)` is the same for one stored message, for the rebuild: it returns whether a record was written and throws when a read or the write fails, also when the model cannot be read. The agent (`data-agent/agent/`) does not know it is recorded.
+`AnswerUsageRecorder.recordStored(answer, question, model)` is the same for one stored message, for the rebuild, which reads the questions and the model facts once per page: it returns whether a record was written and throws when the write fails. The agent (`data-agent/agent/`) does not know it is recorded.
 
 `saveAnswerUsage(tx, ids, usage)` (`usage/answer-usage.store.ts`) upserts by `message_id` and replaces the elements in one transaction. Only this file writes the two tables. It writes nothing for an ontology in status `deleting` (checked inside the transaction).
 
@@ -216,10 +216,11 @@ A background job ("Background job rules") that records the answers that already 
 
 - It reads the ontology's assistant messages in pages of 200, oldest first, in the scope of the Answers list: no benchmark chat, none `generating`. The Answers history window does not apply.
 - **An answer older than `dataAgent.usage.retentionDays` is skipped** and counted as `skipped`, so a rebuild never brings back what retention deleted.
-- It writes a record only when there is none or its `derive_version` is lower. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins, with the same content.
+- It writes a record when there is none, when its `derive_version` is lower, or when its gaps hold `time_fields_unknown` (it was made while the model could not be read) and the model can be read now. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins, with the same content.
+- One answer that cannot be recorded is counted as `skipped`, with one warning per page in the log, and the next rebuild tries it again. When every record that was due failed, the rebuild fails with the code `rebuild_failed`. When the model, a page or the settings cannot be read it fails with `internal`.
 - **Rows of answers whose chat was deleted stay** and are still counted. A rebuild cannot derive them again; they keep their older `derive_version`.
-- A cancel is honoured between pages; what was written stays. Turning the usage switch off stops a running rebuild in the same way.
-- One `running` rebuild per ontology (partial unique index). Table `data_agent_usage_rebuilds`. One step, `read_answers`, with counts `answersRead`, `recordsWritten`, `skipped`. It shows in "Work in progress" for a user with `data_agent:diagnostics`.
+- A cancel is honoured between pages; what was written stays. Turning the usage switch off, or deleting the ontology, stops a running rebuild in the same way. A rebuild whose process stopped is not resumed: it ends with the code `interrupted`, and the next one skips what is up to date.
+- One `running` rebuild per ontology (partial unique index). Table `data_agent_usage_rebuilds`. One step, `read_answers`, with counts `answersRead`, `recordsWritten`, `skipped`. It shows in "Work in progress" of the person who started it, with `data_agent:diagnostics`. Code: `usage/usage-rebuild.*.ts`.
 
 ## Routes
 
@@ -325,7 +326,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 | `GET usage/rebuild/latest`, `GET usage/rebuild/:jobId` | `{ jobId, progress }`. 404 `USAGE_REBUILD_NOT_FOUND` |
 | `POST usage/rebuild/:jobId/cancel` | 202. 409 `USAGE_REBUILD_NOT_RUNNING` |
 
-`progress` is the job progress view. A rebuild whose process ended has the code `interrupted`.
+`progress` is the job progress view with `counts: { answersRead, recordsWritten, skipped }` so far. A rebuild whose process ended has the code `interrupted`. A 409 `USAGE_REBUILD_RUNNING` has the running one in `details.jobId`.
 
 ### Suggestions
 
@@ -392,7 +393,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 
 Recording depends on the usage switch only. Turning it off keeps the stored records. `GET /api/data-agent/features` reports `usage: { enabled }`, true when both switches are on, and the web hides the tab on it.
 
-**Retention.** A daily job deletes, in batches, records whose `answered_at` is older than `retentionDays`; their elements go with them. It also deletes finished rebuild rows older than 30 days. Dismissals are not deleted by age.
+**Retention.** A daily job (05:30, `usage/usage-retention.*.ts`) deletes, in batches, records whose `answered_at` is older than `retentionDays`; their elements go with them. It also deletes finished rebuild rows older than 30 days. Dismissals are not deleted by age. It runs whether or not usage is on, deletes no record when the stored setting cannot be read or is not valid, and writes the audit event `data_agent.usage_purged` (no actor; cut-off and count) when it deleted records.
 
 **Deletion.**
 

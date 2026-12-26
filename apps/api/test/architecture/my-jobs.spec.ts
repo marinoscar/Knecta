@@ -8,6 +8,10 @@ import { join } from 'path';
 const SRC = join(__dirname, '..', '..', 'src');
 const REACHES = /['"][^'"]*\/my-jobs(\.\w+)?['"]|\bMyJobs\w*\b|\.registered\(\)|jobs\/mine/;
 
+/** A job type of the Data Agent (#1055) gives its own rows: it takes the types of the registration, nothing that reads the list. */
+const REGISTRATION = /import \{ LIVE_FIRST, type MyJobRow, type MyJobsQuery \} from '\.\.\/\.\.\/common\/jobs\/my-jobs';|: MyJobsQuery\b/g;
+const textOf = ({ path, text }: { path: string; text: string }) => (path === 'data-agent/usage/usage-rebuild.service.ts' ? text.replace(REGISTRATION, '') : text);
+
 const files = (dir: string) =>
   (readdirSync(join(SRC, dir), { recursive: true }) as string[])
     .filter((path) => path.endsWith('.ts') && !path.endsWith('.spec.ts'))
@@ -17,7 +21,7 @@ describe('Work in progress (architecture)', () => {
   it.each(['mcp', 'oauth', 'data-agent'])('nothing under %s reaches it', (dir) => {
     const found = files(dir);
     expect(found.length).toBeGreaterThan(0);
-    expect(found.filter(({ text }) => REACHES.test(text)).map(({ path }) => path)).toEqual([]);
+    expect(found.filter((file) => REACHES.test(textOf(file))).map(({ path }) => path)).toEqual([]);
   });
 
   it('only its service asks the runner for the job types', () => {

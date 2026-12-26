@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { resolveDataAgentSettings, type DataAgentSettings } from '../../common/schemas/settings.schema';
 import { errorKind } from '../../common/utils/error-kind';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -48,7 +48,7 @@ export class AnswerUsageRecorder {
     try {
       if (answer.benchmarkId || !(await this.isEnabled())) return;
       const [question, model] = await Promise.all([
-        this.questionOf(answer).catch(() => null),
+        this.questionsOf([answer]).then((found) => found.get(answer.messageId) ?? null).catch(() => null),
         this.modelFacts.factsOf(answer.ontologyId).catch(() => null),
       ]);
       await this.save(answer, question, model);
@@ -59,24 +59,32 @@ export class AnswerUsageRecorder {
 
   /**
    * Derives and stores the record of one stored answer, over an earlier one.
-   * False when the ontology is being deleted. Throws when a read or the write
-   * fails. The caller checks the switch and leaves benchmark chats out.
+   * False when the ontology is being deleted. Throws when the write fails. The
+   * caller reads the question and the model, checks the switch and leaves
+   * benchmark chats out.
    */
-  async recordStored(answer: EndedAnswer): Promise<boolean> {
-    const [question, model] = await Promise.all([this.questionOf(answer), this.modelFacts.factsOf(answer.ontologyId)]);
+  async recordStored(answer: EndedAnswer, question: string | null, model: UsageModelFacts | null): Promise<boolean> {
     return this.save(answer, question, model);
+  }
+
+  /** `dataAgent.usage`. Throws when the settings cannot be read. */
+  async settings(): Promise<DataAgentSettings['usage']> {
+    const { dataAgent } = await this.systemSettings.getSettings();
+    return resolveDataAgentSettings(dataAgent).usage;
   }
 
   /** `dataAgent.usage.enabled`. Throws when the settings cannot be read. */
   async isEnabled(): Promise<boolean> {
-    const { dataAgent } = await this.systemSettings.getSettings();
-    return resolveDataAgentSettings(dataAgent).usage.enabled;
+    return (await this.settings()).enabled;
   }
 
-  /** Read for `periodKind` only. */
-  private async questionOf({ messageId, chatId, answeredAt, metadata }: EndedAnswer): Promise<string | null> {
-    const questions = await questionsOfAnswers(this.prisma, [{ messageId, chatId, createdAt: answeredAt, isReply: isClarificationReply(metadata) }]);
-    return questions.get(messageId)?.question ?? null;
+  /** The question of each answer by message id, in one or two reads. Read for `periodKind` only. */
+  async questionsOf(answers: readonly EndedAnswer[]): Promise<Map<string, string | null>> {
+    const questions = await questionsOfAnswers(
+      this.prisma,
+      answers.map(({ messageId, chatId, answeredAt, metadata }) => ({ messageId, chatId, createdAt: answeredAt, isReply: isClarificationReply(metadata) })),
+    );
+    return new Map([...questions].map(([messageId, { question }]) => [messageId, question]));
   }
 
   private save(answer: EndedAnswer, question: string | null, model: UsageModelFacts | null): Promise<boolean> {

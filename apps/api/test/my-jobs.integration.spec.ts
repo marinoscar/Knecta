@@ -38,6 +38,7 @@ const TABLES = {
   benchmark_public_pack: 'benchmarkSuiteJob',
   benchmark_checks: 'benchmarkCheckRun',
   sample_data: 'sampleDataInstall',
+  usage_rebuild: 'dataAgentUsageRebuild',
 } as const;
 /** Three types read the table of the suite jobs, each its own kinds. */
 const READS = Object.values(TABLES).reduce<Record<string, number>>((reads, table) => ({ ...reads, [table]: (reads[table] ?? 0) + 1 }), {});
@@ -83,7 +84,7 @@ describe('GET /api/jobs/mine (#830)', () => {
     for (const [table, reads] of Object.entries(READS)) {
       expect(db[table].findMany).toHaveBeenCalledTimes(reads);
       for (const [{ where, take, select }] of db[table].findMany.mock.calls) {
-        expect(where.startedByUserId ?? where.createdByUserId ?? where.userId).toBe(user.id);
+        expect(where.startedByUserId ?? where.createdByUserId ?? where.startedById ?? where.userId).toBe(user.id);
         expect(take).toBe(20);
         expect(selectedKeys(select).filter((key) => FORBIDDEN.includes(key))).toEqual([]);
       }

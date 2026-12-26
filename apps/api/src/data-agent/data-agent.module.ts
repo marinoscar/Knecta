@@ -37,6 +37,11 @@ import { AnswerUsageService } from './usage/answer-usage.service';
 import { UsageEnabledGuard } from './usage/usage-enabled.guard';
 import { UsageGroupsReader } from './usage/usage-groups.reader';
 import { UsageModelFactsReader } from './usage/usage-model-facts';
+import { AnswerUsageJobsController } from './usage/usage-rebuild.controller';
+import { UsageRebuildService } from './usage/usage-rebuild.service';
+import { UsageRebuildWorker } from './usage/usage-rebuild.worker';
+import { UsageRetentionService } from './usage/usage-retention.service';
+import { UsageRetentionTask } from './usage/usage-retention.task';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -67,6 +72,7 @@ import {
     AnswersExportController,
     AnswerUsageController,
     AnswerSuggestionsController,
+    AnswerUsageJobsController,
     AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
@@ -80,6 +86,7 @@ import {
   // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
   // AnswerUsageService, UsageGroupsReader (QU.5, #1056): the figures and question groups of the Questions tab; not exported
   // AnswerSuggestionsService (QU.6, #1057): suggested verified queries and their dismissals; it never writes a verified query; not exported
+  // UsageRebuildService and UsageRetentionService (QU.4, #1055): usage records of stored answers, and the end of old ones
   providers: [
     DataAgentService,
     LiveAnswersService,
@@ -101,6 +108,10 @@ import {
     AnswerUsageService,
     UsageGroupsReader,
     AnswerSuggestionsService,
+    UsageRebuildWorker,
+    UsageRebuildService,
+    UsageRetentionService,
+    UsageRetentionTask,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
