@@ -1,7 +1,7 @@
 // The shared frame of the administration pages that edit the system settings
 // object (Agent configuration, Semantic models, Ontology Doctor, Value index,
-// Deep research, Web search, Interface, API reference): the card's header with
-// "Last updated by", the read-only notice, the first-load skeleton, the load
+// Deep research, Web search, Token budgets, Interface, API reference): the
+// card's header with "Last updated by", the read-only notice, the first-load skeleton, the load
 // error and the save feedback. Each page renders its settings component
 // through `children`.
 import { Paper, Typography } from '@mui/material';
