@@ -4,7 +4,7 @@
  * Ontologies that have one are never touched. Not a migration: run it once
  * after deploying BO.5.
  *
- *   node scripts/backfill-business-seed.mjs [--fill-domains | --map-unmapped] [--dry-run]       (repo root)
+ *   node scripts/backfill-business-seed.mjs [--fill-domains | --map-unmapped | --refresh-descriptions [--include-unrecorded]] [--dry-run]   (repo root)
  *   npm run business:seed-backfill -- [--dry-run]             (apps/api)
  *   node dist/cli/backfill-business-seed.js [--dry-run]       (production image)
  *
@@ -19,12 +19,31 @@
  * the mapping the seed produces for the concept of the same name. A concept
  * that has a mapping is never touched. `--dry-run` prints what would be mapped.
  *
+ * With `--refresh-descriptions` (#1139) it seeds nothing: every ready ontology
+ * that has a business model gets, on each concept that is still a seeded
+ * draft and whose description nobody changed, the current description of its
+ * dataset or field in the semantic model. Nothing else of a concept changes.
+ * A concept seeded before the seed recorded its text is skipped ("no seed
+ * record") unless `--include-unrecorded`, which refreshes those that nothing
+ * has written since they were seeded (version 1). `--dry-run` prints what
+ * would be refreshed.
+ *
  * Prints ontology ids and counts only. Exit 1 when any seed failed.
  */
 async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
   const fillDomains = process.argv.includes('--fill-domains');
   const mapUnmapped = process.argv.includes('--map-unmapped');
+  const refreshDescriptions = process.argv.includes('--refresh-descriptions');
+  const includeUnrecorded = process.argv.includes('--include-unrecorded');
+  if (includeUnrecorded && !refreshDescriptions) {
+    console.error('[backfill] --include-unrecorded is only for --refresh-descriptions');
+    return 1;
+  }
+  if ([fillDomains, mapUnmapped, refreshDescriptions].filter(Boolean).length > 1) {
+    console.error('[backfill] choose one of --fill-domains, --map-unmapped and --refresh-descriptions');
+    return 1;
+  }
 
   // Loaded late: these modules read the configuration when imported.
   const { NestFactory } = await import('@nestjs/core');
@@ -50,6 +69,18 @@ async function main(): Promise<number> {
       console.log(`[backfill] ontologies with a business model: ${result.ontologies.length + result.failed.length}${dryRun ? ' (dry run, nothing written)' : ''}`);
       for (const o of result.ontologies) {
         console.log(`[backfill] ${o.ontologyId}: ${dryRun ? 'would map' : 'mapped'} ${o.mapped}, skipped ${o.skipped}`);
+      }
+      for (const f of result.failed) console.log(`[backfill] FAILED ${f.ontologyId}: ${f.reason}`);
+      return result.failed.length > 0 ? 1 : 0;
+    }
+    if (refreshDescriptions) {
+      const result = await app.get(BusinessSeedService, { strict: false }).backfillDescriptions({ dryRun, includeUnrecorded });
+      console.log(`[backfill] ontologies with a business model: ${result.ontologies.length + result.failed.length}${dryRun ? ' (dry run, nothing written)' : ''}`);
+      for (const o of result.ontologies) {
+        console.log(
+          `[backfill] ${o.ontologyId}: ${dryRun ? 'would refresh' : 'refreshed'} ${o.refreshed}, unchanged ${o.skipped.unchanged}, ` +
+            `edited ${o.skipped.edited}, no seed record ${o.skipped.no_seed_record}, reviewed ${o.skipped.reviewed}, not seeded ${o.skipped.not_seeded}`,
+        );
       }
       for (const f of result.failed) console.log(`[backfill] FAILED ${f.ontologyId}: ${f.reason}`);
       return result.failed.length > 0 ? 1 : 0;

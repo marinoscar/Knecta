@@ -830,12 +830,16 @@ export class OntologiesService {
   /** `seed_concepts` of a rebuild or a retry: checks the stored concepts, or seeds them when there are none. */
   private checkConcepts(recorder: OntologyBuildRecorder, id: string, userId: string, report: BuildReport) {
     return async (seeder: BusinessSeedService): Promise<ConceptStepResult> => {
-      const { checked, concepts, gaps, errorCode } = await seeder.afterRebuild(id, userId, {
+      const { checked, concepts, gaps, descriptionsBehind, errorCode } = await seeder.afterRebuild(id, userId, {
         project: false,
         confirm: (tx) => recorder.proveIn(tx),
       });
       if (!checked) return { concepts, failed: errorCode ?? 'internal' };
-      report.concepts = { checked: concepts, gaps: gaps.map((g) => g.concept) };
+      report.concepts = {
+        checked: concepts,
+        gaps: gaps.map((g) => g.concept),
+        ...(descriptionsBehind !== undefined ? { descriptionsBehind } : {}),
+      };
       return { concepts };
     };
   }

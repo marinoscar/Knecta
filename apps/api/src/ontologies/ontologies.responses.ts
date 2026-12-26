@@ -25,7 +25,8 @@ export const OntologyRebuildReportSchema = component(
     concepts: z.object({
       checked: z.number(),
       gaps: z.array(z.string()),
-    }).optional().describe('Business concepts checked, and the names of those mapped to a table or field the semantic model lacks.'),
+      descriptionsBehind: z.number().optional().describe('Seeded draft concepts whose description differs from the description of their dataset or field in the semantic model; `mode: "refresh_descriptions"` of `POST /business/seed` looks at them. Absent when not counted.'),
+    }).optional().describe('Business concepts checked, the names of those mapped to a table or field the semantic model lacks, and how many seeded drafts have a description behind the semantic model. A rebuild changes no concept.'),
   }).describe('Result of a rebuild: counts, ids and concept names only, never a question, SQL or an error message. A part that did not run is absent.'),
 );
 
