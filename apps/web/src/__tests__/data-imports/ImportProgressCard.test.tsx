@@ -86,6 +86,14 @@ describe('ImportProgressCard', () => {
     expect(screen.getByRole('status')).toHaveTextContent(text);
   });
 
+  it.each([
+    [1, /1 value did not fit its column type and was left empty\. The Tables tab of the import names the columns\.$/],
+    [1200, /Took 2 min 5 s\. 1,200 values did not fit their column types and were left empty\./],
+  ])('says how many values did not fit (%s)', (unfitValues, text) => {
+    show({ status: 'completed', progress: { ...IMPORT_PROGRESS.completed, unfitValues } });
+    expect(screen.getByRole('status')).toHaveTextContent(text);
+  });
+
   it('tells sheets without data from tables that failed', () => {
     show({ status: 'completed', progress: { ...IMPORT_PROGRESS.partial, sheetsWithoutData: 1 } });
     expect(screen.getByRole('status')).toHaveTextContent(

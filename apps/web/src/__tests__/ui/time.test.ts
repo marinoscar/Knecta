@@ -15,6 +15,7 @@ import {
   formatUtc,
   formatZoneLabel,
   setPreferredTimeZone,
+  formatMonth,
 } from '../../ui';
 
 const AT = '2026-12-26T15:14:07Z';
@@ -137,5 +138,14 @@ describe('formatDayTime', () => {
     ['2027-01-02T12:00:00Z', 'Jan 2, 2027, 06:00'],
   ])('%s', (value, expected) => {
     expect(formatDayTime(value, NOW, MEXICO)).toBe(expected);
+  });
+});
+
+describe('formatMonth', () => {
+  it('names the month of a day key, with the year on request, in any zone', () => {
+    setPreferredTimeZone('Pacific/Pago_Pago');
+    expect(formatMonth('2026-11-01')).toBe('November');
+    expect(formatMonth('2025-01-31', { year: true })).toBe('January 2025');
+    expect(formatMonth('2026-02-30')).toBe('n/a');
   });
 });

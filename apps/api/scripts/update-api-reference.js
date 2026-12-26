@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Updates the vendored browser file of Scalar API Reference, the page at
- * /api/docs (#809). The npm package is not a dependency: it needs Node 22 and
- * brings about 270 packages, and only this one file is served.
+ * /api/docs (#809). The npm package is not a dependency: it brings about 270
+ * packages, and only this one file is served.
  *
  *   node scripts/update-api-reference.js 1.89.0   # download that version and replace the files
  *   node scripts/update-api-reference.js          # check the files against vendor.json
