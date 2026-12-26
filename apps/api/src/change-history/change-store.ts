@@ -141,8 +141,11 @@ export async function lineagesFor(
   subject: HistorySubject,
   previous: HistoryState | null,
   entries: readonly LineageEntry[],
+  /** The lineages of elements that a restore brings back, by `lineageKey`: before what the kind and key say. */
+  returning: ReadonlyMap<string, string> = new Map(),
 ): Promise<LineageOf> {
-  return createLineageOf({ previous, entries, removed: await removedLineages(db, subject, previous, entries) });
+  const removed = await removedLineages(db, subject, previous, entries);
+  return createLineageOf({ previous, entries, removed: new Map([...removed, ...returning]) });
 }
 
 async function removedLineages(
@@ -358,3 +361,20 @@ export async function getBlobs(db: HistoryDb, semanticModelId: string, hashes: r
   return new Map(rows.map((r) => [r.sha256, r.text]));
 }
 
+// ---------------------------------------------------------------- retention
+
+/**
+ * Deletes versions with their items and full copies, and the context texts
+ * that no version left names. The caller holds the lock of the subject and has
+ * given a full copy to each version that stood on one of these.
+ */
+export async function deleteVersions(tx: HistoryDb, subject: HistorySubject, ids: readonly string[]): Promise<void> {
+  for (const some of chunked(ids)) await tx.changeVersion.deleteMany({ where: { ...subject, id: { in: some } } });
+  if (!('semanticModelId' in subject)) return;
+  const stored = await tx.changeBlob.findMany({ where: { ...subject }, select: { id: true, sha256: true } });
+  if (stored.length === 0) return;
+  const naming = await tx.changeVersion.findMany({ where: { ...subject, blobHashes: { isEmpty: false } }, select: { blobHashes: true } });
+  const named = new Set(naming.flatMap((v) => v.blobHashes));
+  const unnamed = stored.filter((b) => !named.has(b.sha256)).map((b) => b.id);
+  for (const some of chunked(unnamed)) await tx.changeBlob.deleteMany({ where: { id: { in: some } } });
+}

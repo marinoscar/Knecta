@@ -295,6 +295,7 @@ export function createRouterNode(
       conversationContext: state.conversationContext,
       webSearchEnabled: !!webSearchTool,
       today: state.today,
+      todayKind: state.todayKind,
     }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '')
       + (requirementsCheck ? buildRequirementsSection() : '')
       + (information ? buildRouterInformationSection() : '');

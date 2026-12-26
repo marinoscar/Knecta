@@ -780,13 +780,14 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
-      # Change history (#1163, #1164, #1165, #1166, #1170): versions recorded, rebuilt, read
-      # and pinned, and the one an ontology was built from, on a real PostgreSQL. `migrate deploy` creates the database.
+      # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
+      # and pinned, the one an ontology was built from, and the graph after a restore, on a real PostgreSQL.
+      # `migrate deploy` creates the database.
       - name: Run the change history specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/change_history
@@ -927,6 +928,7 @@ jobs:
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg ai-usage-retention.pg
+          change-history-retention.pg
         working-directory: apps/api
         env:
           AUTH_E2E_IT: '1'
@@ -1014,6 +1016,50 @@ jobs:
       - name: Question usage in the browser (same stack, scripted stand-in model)
         if: matrix.part == 1
         run: xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
+
+  # Time zones in the browser (TZ.12 #1162, epic #1145): the journey through the
+  # real web UI with a browser in America/Bogota, in a headful Chromium against
+  # the real API and web app. No Neo4j, no provider key.
+  time-zones-e2e:
+    name: Time Zones in the Browser
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e/time-zones.mjs --build
 
   web:
     name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -1117,7 +1163,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, web, docker-api, docker-web]
+    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, time-zones-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

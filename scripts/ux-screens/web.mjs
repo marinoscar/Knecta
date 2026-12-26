@@ -1988,6 +1988,8 @@ const systemSettings = {
   apiDocs: { enabled: true },
   // Token budgets (#995): as the API starts, with no default cap.
   aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
+  // Change history (#1172): as the API starts.
+  changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2000,7 +2002,7 @@ const systemSettings = {
   },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
-    enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
+    enabled: true, schedule: { enabled: true, quickTime: '06:00', quickTimeZone: 'America/Mexico_City', fullWeekday: 0, fullTime: '02:00', fullTimeZone: 'Europe/Madrid' }, quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
     full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
     retention: { runsPerOntology: 200 }, renameSuggestion: { enabled: true },
   },
@@ -2024,6 +2026,39 @@ const systemSettings = {
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
 };
+// TZ.9 (#1159): the next run of a clock time in a zone, for the shots only (the API works it out in the product).
+function nextDoctorRun(time, zone, weekday) {
+  const offset = (at) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(at).map((x) => [x.type, x.value]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at.getTime() / 60000) * 60000;
+  };
+  const [h, m] = time.split(':').map(Number);
+  for (let i = 0; i <= 8; i += 1) {
+    const now = new Date();
+    const day = new Date(now.getTime() + offset(now));
+    const wall = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + i, h, m);
+    const at = new Date(wall - offset(new Date(wall)));
+    if (at > now && (weekday === undefined || new Date(wall).getUTCDay() === weekday)) return at;
+  }
+  return new Date();
+}
+function doctorPreview(time, zone, weekday) {
+  const at = nextDoctorRun(time, zone, weekday);
+  return { nextRunAt: at.toISOString(), utcTime: at.toISOString().slice(11, 16), utcWeekday: at.getUTCDay(), adjusted: 'none' };
+}
+function doctorGlobalSchedule() {
+  const quick = doctorPreview('06:00', 'America/Mexico_City');
+  const full = doctorPreview('02:00', 'Europe/Madrid', 0);
+  return {
+    enabled: true,
+    quick: { time: '06:00', timeZone: 'America/Mexico_City', source: 'set', changedBy: null, changedAt: null, nextRunAt: quick.nextRunAt, utcTime: quick.utcTime },
+    full: {
+      time: '02:00', timeZone: 'Europe/Madrid', weekday: 0, source: 'set', changedBy: { id: 'u-8', displayName: 'Lucía Fernández' },
+      changedAt: ago(60 * 24 * 23), nextRunAt: full.nextRunAt, utcTime: full.utcTime, utcWeekday: full.utcWeekday,
+    },
+  };
+}
 // MCP for hosted AI clients (epic #92): shapes follow apps/web/src/types/oauth.ts.
 const MCP_URL = 'https://knecta.example.com/api/data-agent/mcp';
 const SCOPES = [
@@ -3013,6 +3048,9 @@ function respond(method, path) {
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
+    [/^\/change-history\/stats$/, () => ({ versions: 1284, semanticModels: 6, ontologies: 4, bytes: 38 * 1024 * 1024, pinnedVersions: 17 })],
+    [/^\/ontology-doctor\/schedule$/, () => doctorGlobalSchedule()],
+    [/^\/ontology-doctor\/schedule\/preview$/, () => doctorPreview(q.get('time'), q.get('timeZone'), q.has('weekday') ? Number(q.get('weekday')) : undefined)],
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
@@ -3949,9 +3987,9 @@ const SHOTS = [
   { name: 'ontology-doctor-finding-acknowledged', path: '/ontologies/o-1?section=doctor&finding=f-2', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.acknowledged },
   { name: 'ontology-doctor-disabled', path: '/ontologies/o-1?section=doctor', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: DOCTOR.disabled },
   // OD.13 (#581, mock 03): the schedule in a time zone behind UTC; read-only for a reader; the Doctor switched off.
-  { name: 'ontology-doctor-schedule', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica', respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-schedule', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, timezoneId: 'America/Mexico_City', respond: DOCTOR.diagnosis },
   {
-    name: 'ontology-doctor-schedule-readonly', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica',
+    name: 'ontology-doctor-schedule-readonly', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, timezoneId: 'America/Mexico_City',
     respond: (m, p) => (/\/auth\/me$/.test(p) ? { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', roles: [{ name: 'viewer' }], permissions: ['ontologies:read', 'user_settings:read'], isSuperAdmin: false } : DOCTOR.disabled(m, p)),
   },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light', 'dark'], action: askStreamingQuestion },
@@ -3981,9 +4019,24 @@ const SHOTS = [
   { name: 'data-import-cancelled', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.cancelled, { status: 'pending' }, 'The import was cancelled') },
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Time zone of the profile (#1153): none saved with a search typed, and a saved one.
+  {
+    name: 'settings-profile', path: '/settings/profile', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Mexico_City',
+    action: async (p) => { await p.getByRole('combobox', { name: 'Search a city or a zone' }).fill('mex'); await p.waitForTimeout(400); },
+  },
+  {
+    name: 'settings-profile-saved', path: '/settings/profile', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Mexico_City',
+    respond: (method, path) => (method === 'GET' && /\/user-settings$/.test(path) ? { ...userSettings, timeZone: 'America/Bogota' } : undefined),
+  },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Time zones (#1162): the exact local and UTC time of a time in a list, on hover.
+  {
+    name: 'list-time-tooltip', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light', 'dark'], timezoneId: 'America/Bogota',
+    respond: (method, path) => (method === 'GET' && /\/auth\/me$/.test(path) ? { ...me, timeZone: 'America/Bogota' } : undefined),
+    action: async (p) => { await p.locator('tbody time').nth(1).hover(); await p.getByRole('tooltip').waitFor(); await p.waitForTimeout(500); },
+  },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'settings-change-password', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Change password' }).click(); await p.waitForTimeout(400); await p.getByLabel('Current password', { exact: true }).fill('old-password-1'); await p.getByLabel('New password', { exact: true }).fill('harbor-Violet-77-compass'); await p.getByLabel('Confirm new password', { exact: true }).fill('harbor-Violet-77-compass'); await p.waitForTimeout(300); } },
@@ -4009,7 +4062,10 @@ const SHOTS = [
   { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of OpenAI/ }).click(); await p.waitForTimeout(500); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
-  { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
+  {
+    name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, timezoneId: 'America/Mexico_City',
+    respond: (method, path) => (/\/auth\/me$/.test(path) ? { ...me, timeZone: 'America/Mexico_City' } : undefined),
+  },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-web-search', path: '/admin/settings/web-search', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
@@ -4048,6 +4104,9 @@ const SHOTS = [
   { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
   // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
   { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // Change history (#1172, mock 08 of docs/ux/mocks/change-history), and the question before a shorter one.
+  { name: 'admin-change-history', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, action: async (p) => { await p.mouse.move(0, 0); await p.waitForTimeout(300); } },
+  { name: 'admin-change-history-shorten', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByLabel('Keep history for (days)').fill('90'); await p.getByRole('button', { name: 'Save Changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },

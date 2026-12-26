@@ -11,6 +11,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import { useFixedZone } from '../../../../__tests__/utils/zone';
 import { aiBudget, serveBudget } from '../../../../__tests__/helpers/aiBudget';
 import { RunReportTab } from '../RunReportTab';
 import { RunReportView } from '../RunReportView';
@@ -100,11 +101,13 @@ function renderTab(user = writer, route = '/semantic-models/model-1/run-report',
 }
 
 describe('RunReportTab (SMQ.14)', () => {
+  useFixedZone();
+
   it('shows a report with warnings in the order of mock 4', async () => {
     const queries = serve([run()]);
     const { container } = renderTab();
 
-    expect(await screen.findByRole('heading', { level: 2, name: /^Run of 21 December, \d\d:\d\d$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Run of Dec 21, 2026, 03:14' })).toBeInTheDocument();
     expect(screen.getByText(/Took 4 min 12 s\. 13 tables selected\. Kept with the model/)).toBeInTheDocument();
     expect(screen.getByText('Finished with warnings')).toBeInTheDocument();
 
@@ -195,7 +198,7 @@ describe('RunReportTab (SMQ.14)', () => {
     renderTab();
     await screen.findByText('Finished with warnings');
     await user.click(screen.getByRole('combobox', { name: 'Run' }));
-    await user.click(await screen.findByRole('option', { name: /20 December.*Completed/ }));
+    await user.click(await screen.findByRole('option', { name: 'Dec 20, 2026, 02:00 · Completed' }));
     expect(await screen.findByText('Completed')).toBeInTheDocument();
     // An older run's rejected list comes from its report, not from the model's elements
     expect(screen.getByText('No check rejected an element of this run.')).toBeInTheDocument();

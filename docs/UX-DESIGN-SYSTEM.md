@@ -701,7 +701,7 @@ sx={{
 - **Button** before the avatar: outlined pill, "3 running"; below `sm` the icon and the number only, 44 px high. Its accessible name is "3 running, show work in progress". Hidden while nothing runs, also when something finished today; it stays while the panel is open, so the last job ends in front of the person.
 - **Panel:** a popover (400 px) under the button; below `sm` a full-width bottom sheet. It is a `dialog` named "Work in progress" that holds lists of links, not a `menu`: its rows have several lines and two headed lists. Tab moves through it; Escape or Close gives the focus back to the button.
 - **A running job:** what it does, the percentage, what it works on, a thin bar and the step line ("Step 2 of 6 · Describe tables and fields").
-- **Finished today:** what ended since midnight on the person's own clock, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
+- **Finished today:** what ended since the start of today in the person's time zone, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
 - **Every row is one link**, at least 44 px high, to the page that shows the job. The action is part of that link and starts nothing by itself.
 - **Reading it** (`hooks/useMyJobs.ts`): `usePolling` every 5 s while something runs or the panel is open, else every 60 s, and not in a hidden tab. It also asks when the panel opens and when a request answers 202, or 201 outside the Data Agent (`services/workStarted.ts`, called by the API client), so the button appears as soon as a page starts work.
 - **Failures are quiet.** The header never shows an error and keeps the last count. After 3 failed polls the open panel shows the connection notice (§9.9). Job types that the API could not read give one line at the foot: "Some work could not be listed right now."
@@ -779,7 +779,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
-| Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
+| Account | Profile | Your display name, picture and time zone. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
 | Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
@@ -808,6 +808,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Token budgets | Daily token caps and how long usage is kept. | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Sample data | Install Adventure Works to try Knecta, and remove it again. | `DatasetOutlined` | `/admin/settings/sample-data` | `system_settings:read` (installing and removing need the write and delete permissions of the routes) |
+| Platform | Change history | How long Knecta keeps the versions of semantic models and business ontologies. | `HistoryOutlined` | `/admin/settings/change-history` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
@@ -864,7 +865,7 @@ Frames that wrap it (all in `pages/`):
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
 | `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
-| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface, API reference, Change history | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper` (`panel={false}` for a page with cards of its own: Change history); passes `{ settings, disabled, save, saveAgentConfig }` |
 
 A card page is tiny:
 
@@ -999,6 +1000,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/token-budgets` | `TokenBudgetsPage` | `RequireSettingsCard` | The default daily token cap, the warning level and how long usage is kept (`docs/specs/AI-USAGE.md`) |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/sample-data` | `SampleDataPage` | `RequireSettingsCard` | §9.7m |
+| `/admin/settings/change-history` | `ChangeHistoryPage` | `RequireSettingsCard` | How long versions are kept, what is always kept and what is stored (§9.7p; `docs/specs/CHANGE-HISTORY.md`) |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
@@ -1659,7 +1661,7 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 
 - **Search** ("Search your chats"): asks the API 300 ms after the last key and matches chat names.
 - **Chips** (`aria-pressed`): "All", one per ontology (6, the rest under "More"), and a "Deep research" chip that keeps the chats whose last answer is Deep research. Below `md` the chips scroll sideways in their own row.
-- **Day groups** by last update: Today, Yesterday, Earlier this month, then one per month.
+- **Day groups** by last update, as calendar days of the person's time zone: Today, Yesterday, Earlier this month, then one per month.
 - **Rows:** title, ontology, mode, outcome and time; a table from `md` up, link cards below (`ResponsiveList`).
 - **Load more:** 30 chats a page; the button appends the next page.
 - **States:** list skeleton on first load; `ErrorBanner` with Retry (rows already shown stay); "No chat matches" with "Clear filters"; "No chats yet" with "Ask your first question".
@@ -1705,7 +1707,7 @@ Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question
 
 | Block, top to bottom | What it shows | Data |
 |---|---|---|
-| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the local hour |
+| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the hour in their time zone |
 | Composer | `AskComposer` `hero` (§9.6a), focused on load. The chosen ontology is remembered in this browser; else `defaultOntologyId`, else the first offered | `ontologies` (only ready ones that are available in the Data Agent) |
 | Mode hint | One line about the selected mode, only when the mode control is shown | Built into the composer |
 | Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |
@@ -2060,6 +2062,17 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 
 ![A person's own AI usage near the daily cap: today, the last 30 days, tokens per day and where the tokens went, dark](ux/screenshots/web-settings-ai-usage-desktop-dark.png)
 *A person's own AI usage (sample data).*
+
+### 9.7p Change history (admin card page)
+
+`/admin/settings/change-history` (`pages/admin/ChangeHistoryPage.tsx`, `components/admin/ChangeHistoryForm.tsx`; settings in `docs/specs/SETTINGS.md`, design in `docs/specs/CHANGE-HISTORY.md`). Five cards in one column:
+
+- **Retention:** two `WholeNumberField`s and **Save Changes**. At 0 the text under the field says that everything is kept. A shorter history is confirmed first (`useConfirm`, destructive): older versions are deleted at the next daily run and this cannot be undone. A longer one is saved at once.
+- **Always kept, whatever the age:** what retention never deletes.
+- **Stored today:** five `StatTile`s from `GET /api/change-history/stats` (two per row on a phone). When they cannot be read, a warning with **Try again** takes their place, and the settings still work.
+- **Dates and times** and **Who can do what:** one short text each.
+
+![The Change history page with the retention fields, what is always kept and what is stored, dark](ux/screenshots/web-admin-change-history-desktop-dark.png)
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2653,7 +2666,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-acknowledged` | `/ontologies/o-1?section=doctor` (the Acknowledged group, open) | desktop, phone | light, dark |
 | `ontology-doctor-acknowledge` | `/ontologies/o-1?section=doctor&finding=f-1` (the dialog to acknowledge a finding) | desktop, phone | light, dark |
 | `ontology-doctor-finding-acknowledged` | `/ontologies/o-1?section=doctor&finding=f-2` (a finding that is acknowledged) | desktop, phone | dark |
-| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
+| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Mexico City time) | desktop, phone | light, dark |
 | `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
@@ -2690,7 +2703,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
-| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
+| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Mexico City time) | desktop, phone | light, dark |
 | `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no&savable=yes` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
@@ -2708,6 +2721,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-ai-usage-export` | `/admin/settings/ai-usage` (Export menu open) | desktop, phone | dark |
 | `admin-ai-usage-person` | `/admin/settings/ai-usage/users/u-6` (full page, cap reached) | desktop, phone | light, dark |
 | `admin-token-budgets` | `/admin/settings/token-budgets` (full page) | desktop, phone | light, dark |
+| `admin-change-history` | `/admin/settings/change-history` (tall) | desktop, phone | dark |
+| `admin-change-history-shorten` | `/admin/settings/change-history` (90 days, then the confirmation) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
 | `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |
@@ -3032,7 +3047,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,AiUsageSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,ChangeHistoryPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

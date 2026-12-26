@@ -16,6 +16,7 @@ import {
   compareVersions,
   contextTexts,
   hasHistory,
+  historyStart,
   HistoryElementNotFoundError,
   listAuthors,
   listVersions,
@@ -26,10 +27,8 @@ import {
 import { HistoryUnreadableError, HistoryVersionNotFoundError } from './change-store';
 import { HistoryStateError, type ChangeItemData, type ElementSide, type HistorySubject } from './change-types';
 import type { HistoryCompareQuery, HistoryElementsQuery, HistoryListQuery } from './history-query';
+import { historyRetentionDays } from './history-settings';
 import { elementViewOf, NOT_KNOWN, versionViewOf, type HistoryElementView, type UsedBy } from './history-view';
-
-/** Days a version is kept. The setting comes with CH.10 (#1171). */
-export const HISTORY_RETENTION_DAYS = 365;
 
 /** What a route is about, as it is now. */
 export interface OpenedSubject {
@@ -71,14 +70,18 @@ export abstract class HistoryReadService {
   async list(id: string, userId: string, query: HistoryListQuery) {
     this.limit('list', userId);
     const { subject, currentVersion } = await this.open(id);
-    const { rows, total, startsAt } = await listVersions(this.prisma, subject, query);
+    const [{ rows, total }, start, retentionDays] = await Promise.all([
+      listVersions(this.prisma, subject, query),
+      historyStart(this.prisma, subject),
+      historyRetentionDays(this.prisma),
+    ]);
     return {
       items: rows.map((row) => versionViewOf(row, currentVersion)),
       total,
       ...pages(total, query),
       currentVersion,
-      historyStartsAt: startsAt,
-      retentionDays: HISTORY_RETENTION_DAYS,
+      historyStartsAt: start?.createdAt ?? null,
+      retentionDays,
     };
   }
 

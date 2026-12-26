@@ -24,6 +24,7 @@ import {
 import type { GraphPngPainter, GraphPngRequest, PaintInfo } from '../../../components/ontologies/graph/graphPng';
 import { swatchWidth } from '../../../components/ontologies/graph/graphPaint';
 import type { GraphLegendItem } from '../../../components/ontologies/graph/GraphCanvas';
+import { setPreferredTimeZone } from '../../../ui/timeZone';
 import { saveFile } from '../../../components/ontologies/business/downloads';
 import { FakeCy, cyInstances, drawPng, pngControl, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
 import { installCanvasStubs, textsOf } from '../../helpers/canvasStubs';
@@ -143,6 +144,15 @@ describe('solveFrame', () => {
 });
 
 describe('pngFileName', () => {
+  it('takes the day of the display zone, not of the machine', () => {
+    setPreferredTimeZone('Pacific/Auckland');
+    try {
+      expect(pngFileName('Ops', 'physical', '4k', new Date('2026-12-26T18:00:00Z'))).toBe('Ops_physical_2026-12-27_4k.png');
+    } finally {
+      setPreferredTimeZone(null);
+    }
+  });
+
   it('is <ontology>_<view>_<local date>_<size>.png', () => {
     expect(pngFileName('Asset maintenance', 'business', '8k', new Date(2026, 0, 5, 23, 59))).toBe('Asset_maintenance_business_2026-01-05_8k.png');
     expect(pngFileName('Ops', 'overview', '4k', new Date(2026, 11, 22))).toBe('Ops_overview_2026-12-22_4k.png');

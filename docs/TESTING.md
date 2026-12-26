@@ -621,6 +621,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
+| Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -628,7 +629,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
-- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the seven `*` jobs. The epic's pull request to `main` runs them.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the eight `*` jobs. The epic's pull request to `main` runs them.
 - Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
 - Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
@@ -1536,15 +1537,54 @@ The library that turns a semantic model into a state, compares two states and re
 
 `test/change-history-pins.pg.integration.spec.ts` (#1170) pins, renames and unpins a version of both layers, with the locks of the writers, and builds ontologies: the model version that is stored and marked, also when the model is edited during the build or a build is retried. It needs `CHANGE_HISTORY_PINS_IT_DATABASE`.
 
-The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`.
+`test/business-restore.pg.integration.spec.ts` (#1169) restores a deleted, a renamed and a seeded concept, single elements and the whole layer, on PostgreSQL and Neo4j; after each restore the rows, the history and the graph must agree. It runs with `CHANGE_HISTORY_IT_DATABASE` and needs Neo4j (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`, and those that restore a business layer, with every refusal, in `test/business-restore.integration.spec.ts`.
+
+The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
+
+The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
+
+`test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
+```
+
+The other specs on PostgreSQL:
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
-  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history)\.pg'
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
 ```
+
+### In the browser: time zones (TZ.12 #1162, epic #1145)
+
+One headful test follows the time zone journey through the real web UI, with a browser in `America/Bogota`. The stack is throwaway: a migrated and seeded database, the built API (password sign-in, no provider) and the built web app with `/api` proxied. Three invented answers are written straight into the database, so no model and no warehouse is called. It needs no Neo4j (`scripts/e2e/stub-neo4j.cjs` answers the API's start-up check) and no provider key.
+
+```bash
+xvfb-run -a node scripts/e2e/time-zones.mjs            # builds what is missing, then runs
+xvfb-run -a node scripts/e2e/time-zones.mjs --build    # rebuild the API and the web app first
+```
+
+The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
+
+1. The Profile notice names the browser's zone.
+2. `Europe/Madrid` is chosen and saved, and a list shows Madrid times without a reload.
+3. The tooltip of a time shows the local and the UTC time.
+4. "Last 7 days" sends Madrid's midnight as a UTC instant.
+5. An administrator sets a schedule in `America/Mexico_City` and sees the UTC time and the next run.
+6. After signing in again, the zone is kept.
+
+**Needs:** PostgreSQL that can create databases (`E2E_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`; default `127.0.0.1:5432`, `postgres`/`postgres`) and the Playwright runner with Chromium (one time: `cd tests/e2e && npm install && npx playwright install chromium`). The script creates and drops `knecta_e2e_time_zones` (`E2E_DB_NAME`). Ports: API 3102, web 4332 (`E2E_API_PORT`, `E2E_WEB_PORT`). When a run fails, the API log is kept and its path is printed.
+
+**Files:** `scripts/e2e/time-zones.mjs` (stack and run), `tests/e2e/playwright.time-zones.config.ts`, `tests/e2e/specs/time-zones.spec.ts`.
+
+**CI:** the `time-zones-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
 
 ## Test Configuration
 

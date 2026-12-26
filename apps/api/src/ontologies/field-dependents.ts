@@ -107,21 +107,12 @@ export const UNKNOWN_USES: Readonly<ElementUses> = { verifiedQueries: null, conc
 
 type Starts = (index: DependencyIndex) => ReturnType<DependencyIndex['impactOfDataset']>[];
 
-/**
- * What of the current model and its ontologies uses each of the elements
- * (`kind` and `key` as in `semantic_model_elements`). Of a dataset or a field:
- * what reads it, directly or through a computed field. Of a metric: the
- * concepts and the verified queries over the fields it reads, since neither
- * names a metric. `UNKNOWN_USES` for any other kind and for an element that
- * the model does not have.
- */
-export async function readElementUses(
-  db: Client,
-  target: { semanticModelId: string; model: unknown; sources: readonly ModelSource[] },
-  wanted: readonly { kind: string; key: string }[],
-): Promise<ElementUses[]> {
-  if (!wanted.some((w) => w.kind === 'dataset' || w.kind === 'field' || w.kind === 'metric')) return wanted.map(() => UNKNOWN_USES);
-  const { model, sources } = target;
+type UsesTarget = { semanticModelId: string; model: unknown; sources: readonly ModelSource[] };
+
+const usesCanBeTold = (w: { kind: string }): boolean => w.kind === 'dataset' || w.kind === 'field' || w.kind === 'metric';
+
+/** The model and each of its ontologies as dependency indexes, with the active verified queries that could not be read. */
+async function readUses(db: Client, { semanticModelId, model, sources }: UsesTarget) {
   const elements = new Map(extractElements(model).map((e) => [`${e.kind}:${e.key}`, e]));
   const indexOf = (ontology: OntologyUses) =>
     buildDependencyIndex({
@@ -138,14 +129,28 @@ export async function readElementUses(
     });
   // The model part is the same in every ontology, and is wanted without one too
   const own = indexOf({ concepts: [], verifiedQueries: [] });
-  const ontologies = (await readOntologies(db, target.semanticModelId))
+  const ontologies = (await readOntologies(db, semanticModelId))
     .filter((o) => o.concepts.length > 0 || o.verifiedQueries.length > 0)
     .map((ontology) => {
       const index = indexOf(ontology);
       const active = ontology.verifiedQueries.filter((q) => q.status === 'active');
       const unread = new Set(index.unresolved.filter((u) => u.kind === 'verified_query').map((u) => u.key));
-      return { index, active, unread: active.filter((q) => unread.has(q.id)) };
+      return { id: ontology.id, concepts: ontology.concepts, index, active, unread: active.filter((q) => unread.has(q.id)) };
     });
+  return { elements, own, ontologies };
+}
+
+/**
+ * What of the current model and its ontologies uses each of the elements
+ * (`kind` and `key` as in `semantic_model_elements`). Of a dataset or a field:
+ * what reads it, directly or through a computed field. Of a metric: the
+ * concepts and the verified queries over the fields it reads, since neither
+ * names a metric. `UNKNOWN_USES` for any other kind and for an element that
+ * the model does not have.
+ */
+export async function readElementUses(db: Client, target: UsesTarget, wanted: readonly { kind: string; key: string }[]): Promise<ElementUses[]> {
+  if (!wanted.some(usesCanBeTold)) return wanted.map(() => UNKNOWN_USES);
+  const { elements, own, ontologies } = await readUses(db, target);
   const unreadFormulas = own.unresolved.flatMap((u) => {
     const e = u.kind === 'verified_query' ? undefined : elements.get(`${u.kind === 'metric' ? 'metric' : 'field'}:${u.key}`);
     return e ? [{ key: e.key, text: expressionText(e.fragment) }] : [];
@@ -169,6 +174,73 @@ export async function readElementUses(
     const metrics = new Set(starts(own).flatMap((a) => a.metrics.map((m) => m.key)));
     const unread = unreadFormulas.some((f) => f.key !== key && !metrics.has(f.key) && names.some((n) => mentions(f.text, n)));
     return { verifiedQueries: queries, concepts, metrics: unread ? null : metrics.size };
+  });
+}
+
+/** What names an element or reads what it reads, over every ontology on the model. */
+export interface ElementUsers {
+  /** Active ones only. */
+  verifiedQueries: { ontologyId: string; id: string; question: string }[];
+  concepts: { ontologyId: string; name: string }[];
+}
+
+/**
+ * CH.6 (#1167): which verified queries and concepts use an element of `model`,
+ * by the rules of `readElementUses`. A query that cannot be read and mentions
+ * the element is listed too: it may use it. Empty for a kind that has none.
+ */
+export async function readElementUsers(db: Client, target: UsesTarget, wanted: { kind: string; key: string }): Promise<ElementUsers> {
+  const out: ElementUsers = { verifiedQueries: [], concepts: [] };
+  if (!usesCanBeTold(wanted)) return out;
+  const uses = await readUses(db, target);
+  for (const { ontology, affects, queries } of usersIn(uses, [wanted])) {
+    for (const name of new Set(affects.flatMap((a) => a.concepts.map((c) => c.key)))) out.concepts.push({ ontologyId: ontology.id, name });
+    out.verifiedQueries.push(...queries);
+  }
+  return out;
+}
+
+/**
+ * CH.7 (#1168): what stops working, or may, when `model` becomes `after`. The
+ * verified queries that use one of the `touched` datasets and fields of
+ * `model`, by the same rules; and the concepts whose mapping names a dataset
+ * or a field that `model` has and `after` does not.
+ */
+export async function readUsersOfChange(
+  db: Client,
+  target: UsesTarget,
+  { after, touched }: { after: unknown; touched: readonly { kind: 'dataset' | 'field'; key: string }[] },
+): Promise<ElementUsers> {
+  const out: ElementUsers = { verifiedQueries: [], concepts: [] };
+  const uses = await readUses(db, target);
+  if (uses.ontologies.length === 0) return out;
+  const [now, then] = [mappableNames(target.model), mappableNames(after)];
+  const lost = (name: string) => now.has(name) && !then.has(name);
+  for (const { ontology, queries } of usersIn(uses, touched)) {
+    out.verifiedQueries.push(...queries);
+    for (const { concept, fields } of conceptMappingsOf(ontology)) {
+      if (fields.some((f) => lost(`${f.dataset}.${f.field}`.toLowerCase()) || lost(f.dataset.toLowerCase()))) out.concepts.push({ ontologyId: ontology.id, name: concept });
+    }
+  }
+  return out;
+}
+
+/** The names of the datasets and fields that a concept mapping can use, without letter case. */
+const mappableNames = (model: unknown): Set<string> =>
+  new Set(extractElements(model).flatMap((e) => (e.kind === 'dataset' || e.kind === 'field' ? [e.key.toLowerCase()] : [])));
+
+/** Per ontology: what the elements affect there, and the active verified queries that use one of them. */
+function usersIn({ elements, own, ontologies }: Awaited<ReturnType<typeof readUses>>, wanted: readonly { kind: string; key: string }[]) {
+  const uses = wanted.flatMap(({ kind, key }) => {
+    const element = elements.get(`${kind}:${key}`);
+    return (element && startsOf(element, own)) ?? [];
+  });
+  return ontologies.map((ontology) => {
+    const affects = uses.flatMap((u) => u.starts(ontology.index));
+    const reading = new Set(affects.flatMap((a) => a.verifiedQueries.map((q) => q.key)));
+    for (const q of ontology.unread) if (uses.some((u) => u.names.some((n) => mentions(q.sql, n)))) reading.add(q.id);
+    const queries = ontology.active.flatMap(({ id, question }) => (reading.has(id) ? [{ ontologyId: ontology.id, id, question }] : []));
+    return { ontology, affects, queries };
   });
 }
 

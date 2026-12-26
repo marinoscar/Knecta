@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scheduleSlot, utcClock, type ClockSchedule } from '../time/schedule-slot';
 import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
@@ -895,8 +896,15 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
  * Optional block with defaults so settings rows written before it existed
  * still parse.
  * - `enabled`: the Doctor as a whole.
- * - `schedule`: when the scheduled check-ups run, in UTC: the quick one daily,
- *   the full one on `fullWeekday` (0 = Sunday).
+ * - `schedule`: when the scheduled check-ups run (TZ.8, #1158;
+ *   `docs/specs/TIME-ZONES.md`, "Schedules"): the quick one daily at
+ *   `quickTime` in `quickTimeZone`, the full one on `fullWeekday` (0 = Sunday,
+ *   a weekday in `fullTimeZone`) at `fullTime`. `*ChangedByUserId` and
+ *   `*ChangedAt` are written by the server only. `quickTimeUtc` and
+ *   `fullTimeUtc` are deprecated (kept for one release): the UTC clock of the
+ *   next slot, computed on read and stored on save for a rollback. The old code
+ *   reads `fullWeekday` as a UTC weekday, so after a rollback a full
+ *   examination whose zone puts it on another UTC day runs one day off.
  * - `quick.maxQueryDatasets`: most query datasets a check-up runs with zero
  *   rows (#675); the rest is reported as not checked.
  * - `quick` / `full`: time limit of a run; a full run also caps the
@@ -905,18 +913,67 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
  * - `retention.runsPerOntology`: check-ups kept per ontology.
  * - `renameSuggestion.enabled`: suggest a rename for a missing column.
  */
-const utcTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time is HH:mm (UTC)');
+const scheduleTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time is HH:mm');
+const scheduleWeekdaySchema = z.number().int().min(0).max(6);
+
+const DOCTOR_SCHEDULE_TIERS = ['quick', 'full'] as const;
+type DoctorScheduleTier = (typeof DOCTOR_SCHEDULE_TIERS)[number];
+
+/** A block stored before the schedules had a zone: `quickTimeUtc` is `quickTime` in UTC. */
+function readLegacyScheduleTimes(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
+  const schedule = { ...(raw as Record<string, unknown>) };
+  for (const tier of DOCTOR_SCHEDULE_TIERS) {
+    if (schedule[`${tier}Time`] === undefined && schedule[`${tier}TimeUtc`] !== undefined) {
+      schedule[`${tier}Time`] = schedule[`${tier}TimeUtc`];
+      schedule[`${tier}TimeZone`] = 'UTC';
+    }
+  }
+  return schedule;
+}
+
+/** The stored `ontologyDoctor.schedule`. */
+const doctorScheduleSchema = z.object({
+  enabled: z.boolean().default(true),
+  quickTime: scheduleTimeSchema.default('06:00'),
+  quickTimeZone: timeZoneSchema.default('UTC'),
+  fullWeekday: scheduleWeekdaySchema.default(0),
+  fullTime: scheduleTimeSchema.default('02:00'),
+  fullTimeZone: timeZoneSchema.default('UTC'),
+  quickChangedByUserId: z.string().optional(),
+  quickChangedAt: z.string().optional(),
+  fullChangedByUserId: z.string().optional(),
+  fullChangedAt: z.string().optional(),
+  /** Deprecated. */
+  quickTimeUtc: scheduleTimeSchema.optional(),
+  /** Deprecated. */
+  fullTimeUtc: scheduleTimeSchema.optional(),
+});
+
+/**
+ * What a client may send as `ontologyDoctor.schedule`: no defaults, so that a
+ * write of a deprecated key can be told apart, and without the server-written
+ * keys (they are stripped).
+ */
+export const doctorScheduleInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  quickTime: scheduleTimeSchema.optional(),
+  quickTimeZone: timeZoneSchema.optional(),
+  fullWeekday: scheduleWeekdaySchema.optional(),
+  fullTime: scheduleTimeSchema.optional(),
+  fullTimeZone: timeZoneSchema.optional(),
+  /** Deprecated: ignored when `quickTime` or `quickTimeZone` is sent. */
+  quickTimeUtc: scheduleTimeSchema.optional(),
+  /** Deprecated: ignored when `fullTime` or `fullTimeZone` is sent. */
+  fullTimeUtc: scheduleTimeSchema.optional(),
+});
+
+export type DoctorScheduleSettings = z.infer<typeof doctorScheduleSchema>;
+export type DoctorScheduleInput = z.infer<typeof doctorScheduleInputSchema>;
 
 export const ontologyDoctorSettingsSchema = z.object({
   enabled: z.boolean().default(true),
-  schedule: z
-    .object({
-      enabled: z.boolean().default(true),
-      quickTimeUtc: utcTimeSchema.default('06:00'),
-      fullWeekday: z.number().int().min(0).max(6).default(0),
-      fullTimeUtc: utcTimeSchema.default('02:00'),
-    })
-    .default({}),
+  schedule: z.preprocess(readLegacyScheduleTimes, doctorScheduleSchema).default({}),
   quick: z
     .object({
       timeoutSeconds: z.number().int().min(30).max(900).default(120),
@@ -947,9 +1004,14 @@ export type OntologyDoctorSettings = z.infer<typeof ontologyDoctorSettingsSchema
 export const DEFAULT_ONTOLOGY_DOCTOR_SETTINGS: OntologyDoctorSettings = ontologyDoctorSettingsSchema.parse({});
 
 /** Partial form of the block: each sub-block and each of its keys optional, ranges still enforced. */
+/** The block as a client sends it whole (PUT). */
+export const ontologyDoctorSettingsInputSchema = ontologyDoctorSettingsSchema.extend({
+  schedule: doctorScheduleInputSchema.default({}),
+});
+
 export const ontologyDoctorSettingsPatchSchema = z.object({
   enabled: z.boolean().optional(),
-  schedule: ontologyDoctorSettingsSchema.shape.schedule.removeDefault().partial().optional(),
+  schedule: doctorScheduleInputSchema.optional(),
   quick: ontologyDoctorSettingsSchema.shape.quick.removeDefault().partial().optional(),
   full: ontologyDoctorSettingsSchema.shape.full.removeDefault().partial().optional(),
   retention: ontologyDoctorSettingsSchema.shape.retention.removeDefault().partial().optional(),
@@ -964,18 +1026,94 @@ export function resolveOntologyDoctorSettings(raw: unknown): OntologyDoctorSetti
   return parsed.success ? parsed.data : ontologyDoctorSettingsSchema.parse({});
 }
 
+/** The clock schedule of one kind of check-up. */
+export function doctorClockSchedule(schedule: DoctorScheduleSettings, tier: DoctorScheduleTier): ClockSchedule {
+  return tier === 'quick'
+    ? { time: schedule.quickTime, timeZone: schedule.quickTimeZone }
+    : { time: schedule.fullTime, timeZone: schedule.fullTimeZone, weekday: schedule.fullWeekday };
+}
+
+/** The schedule with the deprecated `quickTimeUtc` and `fullTimeUtc`: the UTC clock of the next slots. */
+export function withDoctorUtcTimes(schedule: DoctorScheduleSettings, now: Date): DoctorScheduleSettings & { quickTimeUtc: string; fullTimeUtc: string } {
+  const utc = (tier: DoctorScheduleTier) => utcClock(scheduleSlot(doctorClockSchedule(schedule, tier), now).next);
+  return { ...schedule, quickTimeUtc: utc('quick'), fullTimeUtc: utc('full') };
+}
+
+/** Whether nobody has set this schedule: no recorded change and the default time, weekday and zone. */
+export function isDefaultDoctorSchedule(schedule: DoctorScheduleSettings, tier: DoctorScheduleTier): boolean {
+  const current = doctorClockSchedule(schedule, tier);
+  const fallback = doctorClockSchedule(doctorScheduleSchema.parse({}), tier);
+  return (
+    schedule[`${tier}ChangedAt`] === undefined &&
+    current.time === fallback.time &&
+    current.timeZone === fallback.timeZone &&
+    current.weekday === fallback.weekday
+  );
+}
+
+export interface DoctorScheduleWriter {
+  userId: string | null;
+  /** The writer's profile zone, or null when none is saved. */
+  timeZone: string | null;
+  now: Date;
+}
+
+/**
+ * The schedule a write leads to. `replace` starts from the default times,
+ * `patch` from the current ones. A schedule that is set keeps its zone unless
+ * the write names one; a change of the time or weekday of a default schedule
+ * that names none gives it the writer's zone, else UTC. `*ChangedAt` and
+ * `*ChangedByUserId` change only with that schedule's time, weekday or zone.
+ */
+export function writeDoctorSchedule(
+  current: DoctorScheduleSettings,
+  input: DoctorScheduleInput,
+  writer: DoctorScheduleWriter,
+  mode: 'replace' | 'patch',
+): DoctorScheduleSettings {
+  const base = mode === 'replace' ? doctorScheduleSchema.parse({}) : current;
+  const next: DoctorScheduleSettings = {
+    ...current,
+    enabled: input.enabled ?? base.enabled,
+    fullWeekday: input.fullWeekday ?? base.fullWeekday,
+  };
+  for (const tier of DOCTOR_SCHEDULE_TIERS) {
+    let time = input[`${tier}Time`];
+    let zone = input[`${tier}TimeZone`];
+    const legacy = input[`${tier}TimeUtc`];
+    if (time === undefined && zone === undefined && legacy !== undefined) {
+      time = legacy;
+      zone = 'UTC';
+    }
+    next[`${tier}Time`] = time ?? base[`${tier}Time`];
+    const timeChanged =
+      next[`${tier}Time`] !== current[`${tier}Time`] || (tier === 'full' && next.fullWeekday !== current.fullWeekday);
+    next[`${tier}TimeZone`] =
+      zone ?? (timeChanged && isDefaultDoctorSchedule(current, tier) ? (writer.timeZone ?? 'UTC') : current[`${tier}TimeZone`]);
+    if (timeChanged || next[`${tier}TimeZone`] !== current[`${tier}TimeZone`]) {
+      next[`${tier}ChangedAt`] = writer.now.toISOString();
+      if (writer.userId) next[`${tier}ChangedByUserId`] = writer.userId;
+      else delete next[`${tier}ChangedByUserId`];
+    }
+  }
+  return withDoctorUtcTimes(next, writer.now);
+}
+
 /** Merge an `ontologyDoctor` patch over the current block, one sub-block at a time. */
 export function mergeOntologyDoctorSettings(
   current: OntologyDoctorSettings,
   patch?: OntologyDoctorSettingsPatch | null,
+  writer: DoctorScheduleWriter = { userId: null, timeZone: null, now: new Date() },
 ): OntologyDoctorSettings {
   const merged = { ...current } as Record<string, unknown>;
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (value === undefined) continue;
     merged[key] =
-      typeof value === 'object'
-        ? { ...(current as unknown as Record<string, object>)[key], ...value }
-        : value;
+      key === 'schedule'
+        ? writeDoctorSchedule(current.schedule, value as DoctorScheduleInput, writer, 'patch')
+        : typeof value === 'object'
+          ? { ...(current as unknown as Record<string, object>)[key], ...value }
+          : value;
   }
   return merged as OntologyDoctorSettings;
 }
@@ -1037,6 +1175,44 @@ export function resolveAiUsageSettings(raw: unknown): AiUsageSettings {
   return parsed.success ? parsed.data : aiUsageSettingsSchema.parse({});
 }
 
+/** `changeHistory.retentionDays` (#1171): days a version of change history is kept. */
+export const HISTORY_RETENTION_DAYS_DEFAULT = 365;
+export const HISTORY_RETENTION_DAYS_MIN = 30;
+export const HISTORY_RETENTION_DAYS_MAX = 3650;
+
+export const historyRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(HISTORY_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= HISTORY_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${HISTORY_RETENTION_DAYS_MIN}-${HISTORY_RETENTION_DAYS_MAX}`,
+  });
+
+/** `changeHistory.fullCopyEvery` (#1171): a full copy every this many versions. */
+export const HISTORY_FULL_COPY_EVERY_DEFAULT = 25;
+
+/**
+ * Change history (#1171, `docs/specs/CHANGE-HISTORY.md`, "Settings"). Optional
+ * block with defaults so settings rows written before it existed still parse.
+ */
+export const changeHistorySettingsSchema = z.object({
+  /** Days a version is kept; 0 keeps everything. */
+  retentionDays: historyRetentionDaysSchema.default(HISTORY_RETENTION_DAYS_DEFAULT),
+  fullCopyEvery: z.number().int().min(5).max(200).default(HISTORY_FULL_COPY_EVERY_DEFAULT),
+});
+
+export type ChangeHistorySettings = z.infer<typeof changeHistorySettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const changeHistorySettingsPatchSchema = changeHistorySettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `changeHistory` block to full settings. */
+export function resolveChangeHistorySettings(raw: unknown): ChangeHistorySettings {
+  const parsed = changeHistorySettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : changeHistorySettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -1062,6 +1238,7 @@ export const systemSettingsSchema = z.object({
   ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
+  changeHistory: changeHistorySettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

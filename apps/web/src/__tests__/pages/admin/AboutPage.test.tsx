@@ -30,6 +30,7 @@ vi.mock('../../../config/buildInfo', async (importOriginal) => {
 });
 
 import AboutPage, { MISMATCH_MESSAGE, formatUptime, sameCommit } from '../../../pages/admin/AboutPage';
+import { useFixedZone } from '../../utils/zone';
 
 const API_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 const OTHER_SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -232,5 +233,18 @@ describe('About helpers', () => {
   it('matches a short sha to the full one it starts', () => {
     expect(sameCommit(API_SHA.slice(0, 7), API_SHA)).toBe(true);
     expect(sameCommit(API_SHA, OTHER_SHA)).toBe(false);
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows the build and start times', async () => {
+    setWeb(API_SHA);
+    serveAbout(aboutBody());
+    renderPage();
+    const process = await screen.findByRole('region', { name: 'API process' });
+    expect(within(process).getByText('Dec 12, 2026, 05:00')).toBeInTheDocument();
+    expect(within(card('This deployment')).getByText('Dec 12, 2026, 04:00')).toBeInTheDocument();
   });
 });

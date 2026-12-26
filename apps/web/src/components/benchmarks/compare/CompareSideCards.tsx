@@ -5,9 +5,10 @@ import { Alert, Box, Link, Paper, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 
 import type { BenchmarkCompareArm, BenchmarkCompareSide, BenchmarkSemanticsState } from '../../../types/benchmarks';
-import { formatDay, suiteName, type SuiteTitle } from '../format';
+import { suiteName, type SuiteTitle } from '../format';
 import { benchmarkPath } from '../paths';
 import { SemanticsChip } from '../suite/SuiteBenchmarksList';
+import { DateTime, toValidDate } from '../../../ui';
 
 const MODE = { ontology: 'Ontology', schema_only: 'Schema only' } as const;
 
@@ -22,8 +23,8 @@ function SideCard({ heading, side, arms, suites }: { heading: string; side: Benc
     `Suite ${suiteName(suites, side.suiteKey, side.suiteVersion)}`,
     arms.length > 0 ? armsText(arms) : null,
     side.commit ? `commit ${side.commit.slice(0, 7)}` : 'commit not recorded',
-    formatDay(side.startedAt ?? side.completedAt),
   ].filter(Boolean);
+  const ranAt = side.startedAt ?? side.completedAt;
   return (
     <Paper variant="outlined" component="section" aria-label={heading} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }}>
       <Typography variant="overline" color="text.secondary" component="h2">
@@ -34,6 +35,12 @@ function SideCard({ heading, side, arms, suites }: { heading: string; side: Benc
       </Link>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
         {facts.join(' · ')}
+        {toValidDate(ranAt) && (
+          <>
+            {' · '}
+            <DateTime value={ranAt} format="date" />
+          </>
+        )}
       </Typography>
       <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
         <Typography variant="body2" color="text.secondary">

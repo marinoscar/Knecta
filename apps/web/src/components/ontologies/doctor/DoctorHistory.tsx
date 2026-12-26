@@ -9,8 +9,8 @@ import { History as HistoryIcon } from '@mui/icons-material';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDoctorRuns } from '../../../hooks/useDoctorRuns';
 import type { DoctorOverview, DoctorRunSummary, DoctorSeverity } from '../../../services/ontologyDoctor';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, isLive, type Column } from '../../../ui';
-import { formatDuration, formatRowTime } from './doctorTime';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, isLive, type Column, RelativeTime, TimeZoneNote, formatRelative, useDisplayTimeZone } from '../../../ui';
+import { formatDuration } from './doctorTime';
 import { num, plural, runFailureReason, runStarterText } from './findingText';
 import { doctorPath } from './treatmentLinks';
 
@@ -40,7 +40,9 @@ function Result({ run }: { run: DoctorRunSummary }) {
   return <StatusChip status={run.status === 'completed' ? (run.verdict ?? 'inconclusive') : run.status} />;
 }
 
-const whenText = (run: DoctorRunSummary) => formatRowTime(run.finishedAt ?? run.startedAt ?? run.createdAt);
+const whenOf = (run: DoctorRunSummary) => run.finishedAt ?? run.startedAt ?? run.createdAt;
+/** Inside a link: the exact time is on the page it opens. */
+const when = (run: DoctorRunSummary) => <RelativeTime value={whenOf(run)} interactive={false} />;
 
 function RunCard({ run, to }: { run: DoctorRunSummary; to: string }) {
   const reason = run.status === 'failed' ? runFailureReason(run.errorCode) : null;
@@ -49,7 +51,7 @@ function RunCard({ run, to }: { run: DoctorRunSummary; to: string }) {
       <CardActionArea component={RouterLink} to={to} sx={{ p: 2, minHeight: 44 }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
           <Typography variant="subtitle1" component="span" sx={{ fontWeight: 600 }}>
-            {whenText(run)}
+            {when(run)}
           </Typography>
           <Result run={run} />
         </Box>
@@ -80,6 +82,7 @@ export interface DoctorHistoryProps {
 
 export function DoctorHistory({ ontologyId, overview }: DoctorHistoryProps) {
   const navigate = useNavigate();
+  const timeZone = useDisplayTimeZone();
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
   const latestId = overview?.latest?.id ?? null;
@@ -100,7 +103,7 @@ export function DoctorHistory({ ontologyId, overview }: DoctorHistoryProps) {
       header: 'When',
       render: (r) => (
         <Link component={RouterLink} to={target(r)} sx={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
-          {whenText(r)}
+          {when(r)}
         </Link>
       ),
     },
@@ -121,6 +124,9 @@ export function DoctorHistory({ ontologyId, overview }: DoctorHistoryProps) {
   const pages = data?.totalPages ?? 0;
   return (
     <Box component="section" aria-labelledby="doctor-history">
+      <Box sx={{ mb: 2 }}>
+        <TimeZoneNote />
+      </Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', columnGap: 2, mb: 1.5 }}>
         <Typography id="doctor-history" variant="h6" component="h2">
           Check-ups
@@ -153,7 +159,7 @@ export function DoctorHistory({ ontologyId, overview }: DoctorHistoryProps) {
             items={data.items}
             columns={columns}
             getKey={(r) => r.id}
-            getLabel={whenText}
+            getLabel={(r) => formatRelative(whenOf(r), undefined, { timeZone })}
             renderCard={(r) => <RunCard run={r} to={target(r)} />}
             onRowClick={(r) => navigate(target(r))}
             footer={

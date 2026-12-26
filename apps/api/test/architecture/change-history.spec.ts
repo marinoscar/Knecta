@@ -52,6 +52,8 @@ const RECORDED: Record<string, { outside?: string[] }> = {
     // `ensureRows`: the rows of a model older than them, made on the first read. A model with history has its rows: its baseline makes them
     outside: ['createFirstRows('],
   },
+  'semantic-models/history/element-restore.service.ts': {},
+  'semantic-models/history/model-restore.service.ts': {},
   'semantic-models/interchange/model-from-file.service.ts': {},
   'semantic-models/interchange/semantic-model-interchange.service.ts': {
     // `validate` of the stored model: the result of the check (`spec_*`), which is not in a version

@@ -54,18 +54,80 @@ export async function listVersions(
   db: HistoryReadDb,
   subject: HistorySubject,
   query: HistoryListQuery,
-): Promise<{ rows: VersionRow[]; total: number; startsAt: Date | null }> {
+): Promise<{ rows: VersionRow[]; total: number }> {
   const where = whereOf(subject, query);
-  const [rows, total, oldest] = await Promise.all([
+  const [rows, total] = await Promise.all([
     db.changeVersion.findMany({ where, orderBy: { version: 'desc' }, skip: skipOf(query), take: query.pageSize, select: VERSION_SELECT }),
     db.changeVersion.count({ where }),
-    db.changeVersion.findFirst({ where: { ...subject }, orderBy: { version: 'asc' }, select: { createdAt: true } }),
   ]);
-  return { rows, total, startsAt: oldest?.createdAt ?? null };
+  return { rows, total };
+}
+
+const START_SELECT = { version: true, action: true, createdAt: true, actorUser: VERSION_SELECT.actorUser } satisfies Prisma.ChangeVersionSelect;
+type StartRow = Prisma.ChangeVersionGetPayload<{ select: typeof START_SELECT }>;
+
+const ownerOf = (subject: HistorySubject) =>
+  'semanticModelId' in subject
+    ? { column: Prisma.sql`semantic_model_id`, id: Prisma.sql`${subject.semanticModelId}::uuid` }
+    : { column: Prisma.sql`ontology_id`, id: Prisma.sql`${subject.ontologyId}::uuid` };
+
+/**
+ * Where the history starts: the oldest version after which no number is
+ * missing. Retention also keeps single versions behind it (a pinned one), and
+ * nothing tells what happened between them. Null without history.
+ */
+export async function historyStart(db: HistoryReadDb, subject: HistorySubject): Promise<StartRow | null> {
+  const [oldest, newest, count] = await Promise.all([
+    db.changeVersion.findFirst({ where: { ...subject }, orderBy: { version: 'asc' }, select: START_SELECT }),
+    db.changeVersion.findFirst({ where: { ...subject }, orderBy: { version: 'desc' }, select: { version: true } }),
+    db.changeVersion.count({ where: { ...subject } }),
+  ]);
+  if (!oldest || !newest || newest.version - oldest.version + 1 === count) return oldest;
+  const { column, id } = ownerOf(subject);
+  const [start] = await db.$queryRaw<{ version: number | null }[]>`
+    SELECT max(v.version) AS version
+    FROM change_versions v
+    WHERE v.${column} = ${id}
+      AND NOT EXISTS (SELECT 1 FROM change_versions p WHERE p.${column} = ${id} AND p.version = v.version - 1)`;
+  return db.changeVersion.findFirst({ where: { ...subject, version: start?.version ?? oldest.version }, select: START_SELECT });
+}
+
+export interface HistoryStats {
+  versions: number;
+  semanticModels: number;
+  ontologies: number;
+  bytes: number;
+  pinnedVersions: number;
+}
+
+/** What all history takes: `bytes` is the size of the four tables with their indexes. */
+export async function readHistoryStats(db: Pick<PrismaClient, '$queryRaw'>): Promise<HistoryStats> {
+  const [stats] = await db.$queryRaw<HistoryStats[]>`
+    SELECT count(*)::float8 AS versions,
+      count(DISTINCT semantic_model_id)::float8 AS "semanticModels",
+      count(DISTINCT ontology_id)::float8 AS ontologies,
+      count(pinned_at)::float8 AS "pinnedVersions",
+      (SELECT sum(pg_total_relation_size(name::regclass)) FROM unnest(ARRAY['change_versions', 'change_items', 'change_snapshots', 'change_blobs']) AS t(name))::float8 AS bytes
+    FROM change_versions`;
+  return stats;
 }
 
 export const hasHistory = async (db: HistoryDb, subject: HistorySubject): Promise<boolean> =>
   (await db.changeVersion.findFirst({ where: { ...subject }, select: { id: true } })) !== null;
+
+/** Whether a version lists this element. One that is in the first version only is in no list. */
+export const hasElement = async (db: HistoryDb, subject: HistorySubject, lineageId: string): Promise<boolean> =>
+  (await db.changeItem.findFirst({ where: { lineageId, version: { ...subject } }, select: { id: true } })) !== null;
+
+/** What a restore of the whole subject undoes: the versions after one, newest first, and how many there are (CH.8). */
+export async function versionsAfter(db: HistoryDb, subject: HistorySubject, version: number, take: number): Promise<{ rows: VersionRow[]; total: number }> {
+  const where = { ...subject, version: { gt: version } };
+  const [rows, total] = await Promise.all([
+    db.changeVersion.findMany({ where, orderBy: { version: 'desc' }, take, select: VERSION_SELECT }),
+    db.changeVersion.count({ where }),
+  ]);
+  return { rows, total };
+}
 
 /** Everyone who made a version, by name. */
 export async function listAuthors(db: HistoryReadDb, subject: HistorySubject): Promise<HistoryPerson[]> {
@@ -135,10 +197,10 @@ async function listedItems(db: HistoryReadDb, row: VersionRow, query: Page): Pro
 /** The elements of a version that touched too many to list: the version before it compared with it. */
 async function omittedItems(db: HistoryReadDb, subject: HistorySubject, row: VersionRow, previous: number | null): Promise<ChangeItemData[]> {
   const first = previous === null && (row.version === 1 || row.action === 'created');
-  if (previous === null && !first) throw new HistoryUnreadableError(row.version, 'no_full_copy');
+  // Another version than the one just before it (that one is gone) would be another comparison
+  if (previous === null ? !first : previous !== row.version - 1) throw new HistoryUnreadableError(row.version, 'no_full_copy');
   const before = previous === null ? emptyState() : await loadState(db, subject, previous);
   const { items } = diffStates(before, await loadState(db, subject, row.version));
-  // The version just before it is gone, and this is another comparison
   if (!row.untrackedBefore && items.length !== row.itemCount) throw new HistoryUnreadableError(row.version, 'no_full_copy');
   return items;
 }
@@ -169,20 +231,26 @@ export interface Timeline extends Page {
   total: number;
 }
 
-const ENTRY_SELECT = { version: true, action: true, createdAt: true, actorUser: VERSION_SELECT.actorUser } satisfies Prisma.ChangeVersionSelect;
+/** Versions kept alone behind the start in which an element that no version lists is looked for, the newest ones. */
+const MAX_KEPT_ALONE = 20;
 
 /**
- * The versions that changed an element, newest first. An element that was
- * there when history starts has one entry more, the last: how it was then.
+ * The versions that changed an element, newest first. One that was there when
+ * the history starts has an entry more at that version: how it was then. What
+ * versions kept alone behind the start changed comes after it.
  */
 export async function readTimeline(db: HistoryReadDb, subject: HistorySubject, lineageId: string, query: Page): Promise<Timeline> {
-  const where = { lineageId, version: { ...subject } };
+  const start = await historyStart(db, subject);
+  if (!start) throw new HistoryElementNotFoundError();
+  const since = { lineageId, version: { ...subject, version: { gte: start.version } } };
+  const behind = { lineageId, version: { ...subject, version: { lt: start.version } } };
   const ends = { kind: true, key: true, change: true, version: { select: { version: true } } } satisfies Prisma.ChangeItemSelect;
-  const [listed, newest, oldest, start, omitted] = await Promise.all([
-    db.changeItem.count({ where }),
-    db.changeItem.findFirst({ where, orderBy: { version: { version: 'desc' } }, select: ends }),
-    db.changeItem.findFirst({ where, orderBy: { version: { version: 'asc' } }, select: ends }),
-    db.changeVersion.findFirst({ where: { ...subject }, orderBy: { version: 'asc' }, select: ENTRY_SELECT }),
+  const [listed, listedBehind, newest, oldest, newestBehind, omitted] = await Promise.all([
+    db.changeItem.count({ where: since }),
+    db.changeItem.count({ where: behind }),
+    db.changeItem.findFirst({ where: since, orderBy: { version: { version: 'desc' } }, select: ends }),
+    db.changeItem.findFirst({ where: since, orderBy: { version: { version: 'asc' } }, select: ends }),
+    db.changeItem.findFirst({ where: behind, orderBy: { version: { version: 'desc' } }, select: ends }),
     db.changeVersion.findMany({
       where: { ...subject, detailOmitted: true },
       orderBy: { version: 'desc' },
@@ -190,7 +258,6 @@ export async function readTimeline(db: HistoryReadDb, subject: HistorySubject, l
       select: { version: true },
     }),
   ]);
-  if (!start) throw new HistoryElementNotFoundError();
 
   let atStart: HistoryItem | undefined;
   if (!oldest || (oldest.change !== 'added' && oldest.version.version > start.version)) {
@@ -203,41 +270,68 @@ export async function readTimeline(db: HistoryReadDb, subject: HistorySubject, l
     const last = await db.changeVersion.findFirst({ where: { ...subject }, orderBy: { version: 'desc' }, select: { version: true } });
     now = (await loadState(db, subject, last!.version)).items.get(lineageId);
   }
-  const known = now ?? newest ?? atStart;
+  const alone = now ?? newest ?? atStart ?? newestBehind ? null : await keptAlone(db, subject, start.version, lineageId);
+  const known = now ?? newest ?? atStart ?? newestBehind ?? alone?.item;
   if (!known) throw new HistoryElementNotFoundError();
 
-  const skip = skipOf(query);
-  const rows =
-    skip < listed
-      ? await db.changeItem.findMany({
-          where,
-          orderBy: { version: { version: 'desc' } },
-          skip,
-          take: query.pageSize,
-          select: { ...ITEM_SELECT, version: { select: ENTRY_SELECT } },
-        })
-      : [];
-  const items: HistoryEntryView[] = rows.map(({ version, ...row }) => {
-    const { key, previousKey, change, fields, after } = itemOfRow(row);
-    return { ...entryOf(version), key, previousKey, change, fields, after };
-  });
-  if (atStart && skip <= listed && items.length < query.pageSize) {
-    items.push({ ...entryOf(start), key: atStart.key, previousKey: null, change: 'unchanged', fields: [] as ChangedField[], after: atStart.side });
-  }
+  const items: HistoryEntryView[] = [];
+  let skip = skipOf(query);
+  const addListed = async (where: Prisma.ChangeItemWhereInput, count: number) => {
+    const take = query.pageSize - items.length;
+    if (take > 0 && skip < count) {
+      const rows = await db.changeItem.findMany({
+        where,
+        orderBy: { version: { version: 'desc' } },
+        skip,
+        take,
+        select: { ...ITEM_SELECT, version: { select: START_SELECT } },
+      });
+      for (const { version, ...row } of rows) {
+        const { key, previousKey, change, fields, after } = itemOfRow(row);
+        items.push({ ...entryOf(version), key, previousKey, change, fields, after });
+      }
+    }
+    skip = Math.max(0, skip - count);
+  };
+  const addState = (version: StartRow, item: HistoryItem) => {
+    if (skip > 0) skip -= 1;
+    else if (items.length < query.pageSize) {
+      items.push({ ...entryOf(version), key: item.key, previousKey: null, change: 'unchanged', fields: [] as ChangedField[], after: item.side });
+    }
+  };
+  await addListed(since, listed);
+  if (atStart) addState(start, atStart);
+  await addListed(behind, listedBehind);
+  if (alone) addState(alone.version, alone.item);
   return {
     lineageId,
     kind: known.kind as HistoryItemKind,
     key: known.key,
-    exists: unseen ? now !== undefined : newest ? newest.change !== 'removed' : true,
+    exists: unseen ? now !== undefined : newest ? newest.change !== 'removed' : atStart !== undefined,
     omittedVersions: omitted.map((v) => v.version),
     page: query.page,
     pageSize: query.pageSize,
     items,
-    total: listed + (atStart ? 1 : 0),
+    total: listed + (atStart ? 1 : 0) + listedBehind + (alone ? 1 : 0),
   };
 }
 
-const entryOf = ({ version, action, createdAt, actorUser }: Prisma.ChangeVersionGetPayload<{ select: typeof ENTRY_SELECT }>) => ({
+/** The newest version behind the start whose state has the element. */
+async function keptAlone(db: HistoryReadDb, subject: HistorySubject, start: number, lineageId: string): Promise<{ version: StartRow; item: HistoryItem } | null> {
+  const versions = await db.changeVersion.findMany({
+    where: { ...subject, version: { lt: start } },
+    orderBy: { version: 'desc' },
+    take: MAX_KEPT_ALONE,
+    select: START_SELECT,
+  });
+  for (const version of versions) {
+    const item = (await loadState(db, subject, version.version)).items.get(lineageId);
+    if (item) return { version, item };
+  }
+  return null;
+}
+
+const entryOf = ({ version, action, createdAt, actorUser }: StartRow) => ({
   version,
   action: action as ChangeAction,
   createdAt,
@@ -263,12 +357,12 @@ export async function newestItems(
   lineageIds: readonly string[],
 ): Promise<Map<string, NewestItem>> {
   if (lineageIds.length === 0) return new Map();
-  const of = 'semanticModelId' in subject ? Prisma.sql`v.semantic_model_id = ${subject.semanticModelId}::uuid` : Prisma.sql`v.ontology_id = ${subject.ontologyId}::uuid`;
+  const { column, id } = ownerOf(subject);
   const rows = await db.$queryRaw<(NewestItem & { lineageId: string })[]>`
     SELECT DISTINCT ON (i.lineage_id) i.lineage_id AS "lineageId", i.key, i.element_id AS "elementId", i.change
     FROM change_items i
     JOIN change_versions v ON v.id = i.version_id
-    WHERE i.lineage_id = ANY(${[...new Set(lineageIds)]}::uuid[]) AND ${of}
+    WHERE i.lineage_id = ANY(${[...new Set(lineageIds)]}::uuid[]) AND v.${column} = ${id}
     ORDER BY i.lineage_id, v.version DESC`;
   return new Map(rows.map(({ lineageId, ...row }) => [lineageId, row]));
 }

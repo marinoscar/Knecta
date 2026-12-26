@@ -21,11 +21,18 @@ import {
   resolveOntologyDoctorSettings,
   resolveApiDocsSettings,
   resolveAiUsageSettings,
+  resolveChangeHistorySettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
+  writeDoctorSchedule,
+  withDoctorUtcTimes,
+  doctorScheduleInputSchema,
   type AiUsageSettings,
+  type ChangeHistorySettings,
+  type DoctorScheduleWriter,
 } from '../../common/schemas/settings.schema';
+import { isValidTimeZone } from '../../common/time/time-zone';
 import { cancelValueRefreshes } from '../../ontologies/value-index/value-refresh';
 
 const SETTINGS_KEY = 'global';
@@ -56,6 +63,12 @@ function refusePasswordSwitchChange(requested: boolean | undefined, stored: bool
         '(PUT /api/admin/auth/password-sign-in), by the first administrator only.',
     });
   }
+}
+
+/** The resolved `ontologyDoctor` block as responses carry it, with the deprecated UTC times. */
+function presentOntologyDoctor(raw: unknown) {
+  const settings = resolveOntologyDoctorSettings(raw);
+  return { ...settings, schedule: withDoctorUtcTimes(settings.schedule, new Date()) };
 }
 
 @Injectable()
@@ -120,9 +133,10 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -155,6 +169,11 @@ export class SystemSettingsService {
     return ((await this.readStoredValue()) as any)?.aiUsage?.retentionDays;
   }
 
+  /** `changeHistory.retentionDays` as stored (#1171), unresolved for the same reason. */
+  async getStoredHistoryRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.changeHistory?.retentionDays;
+  }
+
   /**
    * Replace system settings (PUT)
    */
@@ -165,8 +184,21 @@ export class SystemSettingsService {
     const storedPasswordSwitch = resolveAuthSettings(stored?.auth).password.enabled;
     refusePasswordSwitchChange(requestedPasswordSwitch(dto), storedPasswordSwitch);
 
+    // The schedule of the Ontology Doctor: what the body says, over the
+    // defaults; zones and who changed it follow from the stored one (#1158)
+    let body: unknown = dto;
+    if (dto.ontologyDoctor) {
+      const schedule = writeDoctorSchedule(
+        resolveOntologyDoctorSettings(stored?.ontologyDoctor).schedule,
+        doctorScheduleInputSchema.parse(dto.ontologyDoctor.schedule ?? {}),
+        await this.scheduleWriter(userId),
+        'replace',
+      );
+      body = { ...dto, ontologyDoctor: { ...dto.ontologyDoctor, schedule } };
+    }
+
     // Validate against schema
-    const validated = systemSettingsSchema.parse(dto);
+    const validated = systemSettingsSchema.parse(body);
     if (validated.auth || storedPasswordSwitch) {
       const auth = validated.auth ?? resolveAuthSettings(undefined);
       validated.auth = { ...auth, password: { ...auth.password, enabled: storedPasswordSwitch } };
@@ -214,9 +246,10 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -373,7 +406,11 @@ export class SystemSettingsService {
 
     // Ontology Doctor block (OD.2): merged per sub-block
     if (dto.ontologyDoctor) {
-      merged.ontologyDoctor = mergeOntologyDoctorSettings(current.ontologyDoctor, dto.ontologyDoctor);
+      merged.ontologyDoctor = mergeOntologyDoctorSettings(
+        current.ontologyDoctor,
+        dto.ontologyDoctor,
+        dto.ontologyDoctor.schedule ? await this.scheduleWriter(userId) : undefined,
+      );
     } else if (current.ontologyDoctor) {
       merged.ontologyDoctor = current.ontologyDoctor;
     }
@@ -387,6 +424,9 @@ export class SystemSettingsService {
 
     // AI usage block (#991): shallow merge over the current (resolved) values
     merged.aiUsage = { ...current.aiUsage, ...(dto.aiUsage ?? {}) };
+
+    // Change history block (#1171): the same
+    merged.changeHistory = { ...current.changeHistory, ...(dto.changeHistory ?? {}) };
 
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
@@ -428,13 +468,21 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
+      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
     };
+  }
+
+  /** Who writes a schedule: the id and the profile time zone, if one is saved. */
+  private async scheduleWriter(userId: string): Promise<DoctorScheduleWriter> {
+    const row = await this.prisma.userSettings.findUnique({ where: { userId }, select: { value: true } });
+    const zone = (row?.value as { timeZone?: unknown } | null | undefined)?.timeZone;
+    return { userId, timeZone: typeof zone === 'string' && isValidTimeZone(zone) ? zone : null, now: new Date() };
   }
 
   /** The stored settings value, or undefined when no row exists yet. */
@@ -453,6 +501,12 @@ export class SystemSettingsService {
   async getAiUsageSettings(): Promise<AiUsageSettings> {
     const value = await this.readStoredValue();
     return resolveAiUsageSettings(value?.aiUsage);
+  }
+
+  /** The stored `changeHistory` block (#1171), with its defaults. */
+  async getChangeHistorySettings(): Promise<ChangeHistorySettings> {
+    const value = await this.readStoredValue();
+    return resolveChangeHistorySettings(value?.changeHistory);
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */

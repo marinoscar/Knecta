@@ -20,6 +20,7 @@ import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
 import { historyTables } from '../helpers/change-history-mock';
 import { prismaRow } from '../helpers/prisma-row.helper';
+import { installBusinessStore } from '../helpers/business-store.fake';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
 import { mockUsageLedger, usageRow } from '../helpers/usage-ledger.helper';
@@ -348,6 +349,7 @@ describe('Real responses match the API reference', () => {
       const next = copy(stored) as typeof stored;
       next.document.semantic_model[0].metrics.find((m: any) => m.name === 'net_revenue').description = 'Without refunds';
       next.parts[0].text = 'Gross';
+      next.document.semantic_model[0].description = 'Sales of every shop';
       next.rows.find((r) => r.key === 'orders_customers')!.checkStatus = 'passed';
       db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: next.document, modelVersion: 2 });
       db.semanticModelElement.findMany.mockResolvedValue(next.rows);
@@ -363,6 +365,50 @@ describe('Real responses match the API reference', () => {
         '/api/semantic-models/{id}/elements/{elementId}/history',
         { id: ID, elementId: metric.elementId! },
       ]);
+
+      // A restore of the model's own properties runs no check, so a dry run and a refusal need no data source
+      db.semanticModelElement.count.mockResolvedValue(next.rows.length);
+      db.semanticModel.findUniqueOrThrow.mockResolvedValue(model());
+      mockPrismaTransaction();
+      const restore = '/api/semantic-models/{id}/history/{version}/elements/{lineageId}/restore';
+      const root = { id: ID, version: '1', lineageId: itemByKey(before, 'model', 'model').lineageId };
+      const { data } = await matches('post', restore, 200, { params: root, body: { dryRun: true } });
+      // The sample holds what no model may (a dataset without fields), so it says what would change and that it is refused
+      expect(data).toMatchObject({ canRestore: false, refusals: [{ code: 'RESTORE_INVALID' }], fromVersion: 1, nextVersion: 3, changesTotal: 1, impact: { check: null } });
+      expect(data.changes).toMatchObject([{ kind: 'model', lineageId: root.lineageId, parentLineageId: null, change: 'changed', previousKey: null, fields: ['description'] }]);
+      expect((await matches('post', restore, 200, { params: { ...root, version: '2' }, body: { dryRun: true } })).data).toMatchObject({
+        canRestore: false,
+        refusals: [{ code: 'RESTORE_NOTHING_TO_CHANGE' }],
+        fromVersion: 2,
+        nextVersion: 3,
+        changes: [],
+        changesTotal: 0,
+      });
+      await matches('post', restore, 428, { params: root, body: {} });
+      await matches('post', restore, 404, { params: { ...root, version: '99' }, body: { dryRun: true } });
+      await matches('post', restore, 400, { params: root, body: { reason: 'x'.repeat(501) } });
+
+      // The whole model: the sample document is not valid on purpose, so its dry run is refused, with all the rest
+      const whole = '/api/semantic-models/{id}/history/{version}/restore';
+      db.semanticModelRun.findFirst.mockResolvedValue(null);
+      db.user.findMany.mockResolvedValue([]);
+      const params = { id: ID, version: '1' };
+      expect((await matches('post', whole, 200, { params, body: { dryRun: true } })).data).toMatchObject({
+        canRestore: false,
+        refusals: [{ code: 'RESTORE_INVALID' }],
+        nextVersion: 3,
+        undone: [{ version: 2 }],
+        counts: { metric: { changedBack: 1 }, relationship: { changedBack: 1 } },
+      });
+      await matches('post', whole, 428, { params, body: {} });
+      await matches('post', whole, 404, { params: { id: ID, version: '99' }, body: { dryRun: true } });
+      await matches('post', whole, 400, { params, body: { reason: 'x'.repeat(501) } });
+    });
+
+    it('how much is stored', async () => {
+      const stats = { versions: 1284, semanticModels: 6, ontologies: 4, bytes: 48_234_496, pinnedVersions: 9 };
+      db.$queryRaw.mockResolvedValue([stats]);
+      expect((await matches('get', '/api/change-history/stats', 200)).data).toEqual(stats);
     });
 
     it('of a business layer', async () => {
@@ -386,6 +432,33 @@ describe('Real responses match the API reference', () => {
         '/api/ontologies/{id}/business/concepts/{name}/history',
         { id: ID, name: 'Client' },
       ]);
+    });
+
+    it('restores of a business layer, dry runs and done', async () => {
+      const store = installBusinessStore(db);
+      store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });
+      const at = `/api/ontologies/${ID}/business/concepts`;
+      const send = (method: 'post' | 'put' | 'delete', path: string) => request(context.app.getHttpServer())[method](path).set(authHeader(admin.accessToken));
+      const order = { name: 'Order', type: 'EntityType' };
+      await send('post', at).send({ name: 'Client', type: 'EntityType', description: 'Who buys' }).expect(201);
+      await send('put', `${at}/Client/mapping`).send({ object_mappings: [{ expression: 'gone.id' }] }).expect(200);
+      await send('post', at).send({ ...order, relationships: [{ name: 'placed_by', roles: [{ concept: 'Client' }], verbalizes: ['{Order} is placed by {Client}'] }] }).expect(201);
+      const { id: lineageId } = store.concepts[0];
+      await send('put', `${at}/Order`).set('If-Match', '"1"').send(order).expect(200);
+      await send('delete', `${at}/Client`).expect(204);
+
+      const element = '/api/ontologies/{id}/business/history/{version}/elements/{lineageId}/restore';
+      const whole = '/api/ontologies/{id}/business/history/{version}/restore';
+      const post = async (path: string, version: string, layer: number, body: object = {}) =>
+        (await matches('post', path, 200, { params: { id: ID, version, lineageId }, body, credential: { ...authHeader(admin.accessToken), 'If-Match': `"${layer}"` } })).data;
+      const dry = await post(element, '3', 5, { dryRun: true });
+      expect([dry.canRestore, dry.changes.length, dry.changesTotal, dry.impact.dependents.length, dry.impact.warnings.length]).toEqual([true, 3, 3, 1, 1]);
+      expect(dry.changes[0]).toMatchObject({ lineageId, parentLineageId: null, change: 'added', fields: [] });
+      expect((await post(element, '3', 5)).version).toBe(6);
+      expect((await post(element, '3', 6, { dryRun: true })).refusals).toHaveLength(1);
+      expect((await post(whole, '1', 6, { dryRun: true })).undone).toHaveLength(5);
+      expect((await post(whole, '1', 6)).version).toBe(7);
+      expect((await post(whole, '1', 7, { dryRun: true })).refusals).toHaveLength(1);
     });
   });
 
@@ -659,6 +732,22 @@ describe('Real responses match the API reference', () => {
       expect(data.items.map((item: any) => item.progress?.status ?? null)).toEqual(['running', null]);
     });
 
+    it('the schedule of all ontologies, its preview, and that of one ontology', async () => {
+      const path = '/api/ontology-doctor/schedule';
+      const schedule = { fullTimeZone: 'Asia/Tokyo', fullChangedByUserId: OTHER, fullChangedAt: '2026-12-03T10:00:00.000Z' };
+      db.systemSettings.findUnique.mockResolvedValue(
+        prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, ontologyDoctor: { schedule } } }),
+      );
+      db.user.findMany.mockResolvedValue([{ id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null }]);
+      const { data } = await matches('get', path, 200);
+      expect(data.full.changedBy).toEqual({ id: OTHER, displayName: 'Lucía Herrera' });
+      expect(data.quick.changedBy).toBeNull();
+      await matches('get', `${path}/preview`, 200, { query: '?time=02:00&timeZone=Asia/Tokyo&weekday=0' });
+      await matches('get', `${path}/preview`, 400, { query: '?time=02:00&timeZone=nowhere' });
+      db.ontologyDoctorSchedule.findUnique.mockResolvedValue(null);
+      expect((await matches('get', `${base}/schedule`, 200, { params: { id: ID } })).data).toMatchObject({ fullTimeZone: 'Asia/Tokyo' });
+    });
+
     it('one run', async () => {
       db.ontologyDoctorRun.findFirst.mockResolvedValue(live());
       expect((await matches('get', `${base}/runs/{runId}`, 200, { params: { id: ID, runId: ID } })).data.progress.steps).toHaveLength(1);
@@ -845,6 +934,9 @@ describe('Real responses match the API reference', () => {
       expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
       expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
       expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
+      expect(data.timeZone).toBe('UTC');
+      const zoned = await matches('get', path, 200, { params: { id: ID }, query: '?timeZone=Asia%2FKolkata' });
+      expect(zoned.data.timeZone).toBe('Asia/Kolkata');
 
       db.$queryRaw.mockResolvedValue([]);
       const empty = (await matches('get', path, 200, { params: { id: ID } })).data;

@@ -9,6 +9,7 @@ import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
@@ -182,6 +183,15 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         Icon: DatasetOutlinedIcon,
         path: SAMPLE_DATA_PATH,
         // `system_settings:read` is what GET /api/sample-data enforces.
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Change history',
+        description: 'How long Knecta keeps the versions of semantic models and business ontologies.',
+        Icon: HistoryOutlinedIcon,
+        path: '/admin/settings/change-history',
+        // `system_settings:read` is what GET /api/system-settings and GET /api/change-history/stats
+        // enforce; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
       {

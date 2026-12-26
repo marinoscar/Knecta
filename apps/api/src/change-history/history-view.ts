@@ -160,3 +160,15 @@ export interface HistoryEntryView {
   fields: ChangedField[];
   after: ElementSide | null;
 }
+
+/** One change that a dry run of a restore shows. */
+export type RestoreChange = Omit<ChangeItemData, 'elementId'>;
+
+/** Most elements a dry run of one element shows; `changesTotal` counts all. */
+export const MAX_SHOWN_CHANGES = 200;
+
+/** The changes of a restore of one element, in both layers: its own first, then those of its parts. */
+export function shownChanges(changes: readonly RestoreChange[], lineageId: string): RestoreChange[] {
+  const rank = (c: RestoreChange) => (c.lineageId === lineageId ? 0 : c.parentLineageId === lineageId ? 1 : 2);
+  return [...changes].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_SHOWN_CHANGES);
+}

@@ -146,13 +146,16 @@ describe('a change of a semantic model is announced (architecture)', () => {
     expect(table).toEqual({
       // The gold model restored, and installed again over an existing one (#1164)
       'benchmarks/suites/suite-install.service.ts': [2, 2],
-      'context/generation-context.service.ts': [1, 1],
+      // The route and a restore, over one write
+      'context/generation-context.service.ts': [1, 2],
       'domains/semantic-model-domains.service.ts': [1, 1],
       'elements/field-remap.service.ts': [1, 1],
       'elements/metric-recheck.service.ts': [1, 1],
       'elements/relationship-recheck.service.ts': [1, 1],
       // Four writes, one of them a helper that two methods use
       'elements/semantic-model-elements.service.ts': [4, 5],
+      // #1167: a rejected element, and the properties or domains, stored by `storeDocument`
+      'history/element-restore.service.ts': [1, 2],
       'interchange/semantic-model-interchange.service.ts': [1, 1],
       'regeneration/persist-regeneration.ts': [1, 0],
       'semantic-models.service.ts': [2, 1],

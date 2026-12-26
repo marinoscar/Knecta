@@ -1273,6 +1273,8 @@ Replace all system settings. `ui` and `features` are required; the other blocks 
 
 `auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
+`ontologyDoctor.schedule` (`PUT` and `PATCH`) takes `enabled`, `quickTime`, `quickTimeZone`, `fullWeekday`, `fullTime` and `fullTimeZone`; an unknown zone or a bad time is 400. The deprecated `quickTimeUtc` and `fullTimeUtc` are read only when the new time and zone keys of that schedule are both absent (they set the time in `UTC`), else ignored. Zones and the server-written `*ChangedByUserId` and `*ChangedAt`: [SETTINGS.md](specs/SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
+
 **Request Body:**
 ```json
 {
@@ -3165,7 +3167,7 @@ What changed in a semantic model or in the business layer of an ontology, who di
 - `/semantic-models/:id/history` (`semantic_models:read`; to pin, `semantic_models:write`)
 - `/ontologies/:id/business/history` (`ontologies:read`; to pin, `ontologies:write`)
 
-Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text or name of a version is logged.
+Both have the same routes and answers. A personal access token is accepted. Reading is not audited, and no element text or name of a version is logged. One element of a semantic model can also be [restored](#restoring-one-element), and so can [a whole model](#restoring-a-whole-model), and [the business layer](#restores-of-the-business-layer-ch8) or one element of it.
 
 | Route | Answer |
 |---|---|
@@ -3178,6 +3180,9 @@ Both have the same routes and answers. A personal access token is accepted. Read
 | `DELETE H/:version/pin` | Takes the name away |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | [Restore](#restores-of-the-business-layer-ch8) of one element |
+| `POST /ontologies/:id/business/history/:version/restore` | [Restore](#restores-of-the-business-layer-ch8) of the whole layer |
+| `GET /change-history/stats` | How much is stored, of all of them (`system_settings:read`) |
 
 **`GET H`** takes `page` (1), `pageSize` (25, at most 100), `userId`, `type` (`edit`, `review`, `import`, `generation`, `check`, `restore`, `pinned`), `from` and `to` (ISO 8601 with a time zone, `to` exclusive) and `q` (1-200 characters, part of the name of a changed element; request logs show `q=[redacted]`):
 
@@ -3200,7 +3205,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3224,7 +3229,120 @@ Both have the same routes and answers. A personal access token is accepted. Read
 
 **`DELETE H/:version/pin`** answers 204, also for a version without a name. The version stays until it is deleted by age. Both wait for a write of the model or layer that is going on. Audited `semantic_model.version_pinned` and `semantic_model.version_unpinned`, or `ontology.business_version_pinned` and `ontology.business_version_unpinned`, with the version and never the name; an unpin that changes nothing is not audited. Errors of the two: 422 `PIN_NAME_INVALID`; 409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING`; 503 `BULK_TIMEOUT`, nothing changed.
 
+**`GET /change-history/stats`** has counts only. `bytes` is the size of the history tables with their indexes:
+
+```json
+{ "data": { "versions": 1284, "semanticModels": 6, "ontologies": 4, "bytes": 48234496, "pinnedVersions": 9 } }
+```
+
 Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
+
+##### Restoring one element
+
+`POST /semantic-models/:id/history/:version/elements/:lineageId/restore` (`semantic_models:write`) brings one element back as it was **after** version `:version`: a dataset, field, relationship or metric. With the lineage of the model, the domains or a context part, it brings back the model's own properties, all domains or the whole context. The restore is one new version; the older ones stay.
+
+- **Body:** `{ "dryRun": false, "reason": "..." }`, both optional; `reason` has at most 500 characters and is kept with the version, never logged or audited.
+- **`If-Match`:** the current model version. Required to restore (428 when absent); optional on a dry run. A stale one is 409 `MODEL_VERSION_STALE` in both.
+- **Limits:** 30 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`). Restoring another query of a dataset that is in the model also counts toward the 20 query tests per minute (429 `RATE_LIMITED`).
+- **Check:** before the write, the element is checked on the data source, read-only, and the outcome is stored in the same version. A relationship or metric that fails comes back with review status `needs_review`. A check that cannot run is `inconclusive`, with a warning.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "changes": [
+      {
+        "kind": "metric", "lineageId": "uuid", "parentLineageId": null, "key": "net_revenue", "previousKey": null,
+        "change": "changed", "fields": ["expression"],
+        "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} }
+      }
+    ],
+    "changesTotal": 1,
+    "impact": {
+      "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "uuid", "id": "uuid", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "uuid", "name": "Net revenue", "effect": "mapping_affected" }],
+      "ontologiesOutOfDate": [{ "id": "uuid", "name": "Sales", "builtFromVersion": 43 }],
+      "warnings": []
+    }
+  }
+}
+```
+
+`changes` has the restored element first, then the fields and metrics that come back with a dataset, or the other parts of the context; at most 200, and `changesTotal` counts all. `change` is `added` (`before` is null), `removed` (`after` is null) or `changed`; only a `changed` one has `fields`. Other elements that change with it are in `impact.dependents`, not in `changes`. A refused dry run still shows what it had worked out.
+
+`check.type` is `relationship_proof`, `metric_dry_run`, `dataset_query` or `catalog`; `check` is null when nothing is checked. `dependents[].effect` is `rewritten`, `check_reset` or `needs_edit`. `warnings[].code` is `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE` or a warning of the check. Verified queries and concepts are listed, never changed.
+
+A restore answers 200 `{ version, element, impact }`. `element` is the element row with its `fragment` and its `lineageId`, `kind` and `key`; it is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RESTORE_PARENT_MISSING` | 409 | The dataset of a field, or a dataset of a relationship, is not in the model (`details.missing`) |
+| `RESTORE_REFERENCE_MISSING` | 409 | The older formula or join names a field that is not in the model (`details.missing`) |
+| `RESTORE_COLUMN_MISSING` | 409 | The data source no longer has the table or column (`details.missing`) |
+| `RESTORE_NAME_TAKEN` | 409 | Another element has the older name, table or query (`details.kind`, `details.key`) |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element was not in the model at that version: reject it instead |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is as it was |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of the dataset |
+| `RESTORE_INVALID` | 422 | The model would not be valid (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | A dataset from a query while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The older query no longer passes the rules or no longer runs |
+
+404 for an unknown model, `HISTORY_VERSION_NOT_FOUND` or `HISTORY_ELEMENT_NOT_FOUND`, and 409 `HISTORY_UNREADABLE`, on a dry run too. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, elementIds, kind, checkStatus }`.
+
+##### Restoring a whole model
+
+`POST /semantic-models/:id/history/:version/restore` (`semantic_models:write`) makes a semantic model what it was **after** version `:version`: its document, its domains and its element rows, with their review state, those of rejected elements too. It undoes, for example, an import in replace mode, a bulk review or a regeneration. The generation context, the name, the description and the sources stay as they are now. The restore is one new version, so it can be undone too.
+
+- **Body:** `{ dryRun?, reason? }`, and **`If-Match`**, both as in [the restore of one element](#restoring-one-element).
+- **Limits:** 10 per user per minute, dry runs included (429 `TOO_MANY_REQUESTS`).
+- **Nothing is sent to the data source.** The content comes back with the check results it had, and `impact.warnings` says so (`CHECK_NOT_RUN`). The [Ontology Doctor](#ontology-doctor) or a recheck checks it again.
+
+A dry run writes nothing and is 200 also when the restore would be refused:
+
+```json
+{
+  "data": {
+    "canRestore": true,
+    "refusals": [],
+    "fromVersion": 47,
+    "nextVersion": 49,
+    "undone": [{ "version": 48, "action": "imported", "type": "import" }],
+    "undoneTotal": 1,
+    "counts": { "metric": { "removed": 1, "changedBack": 0, "addedBack": 2 } },
+    "impact": {
+      "check": null,
+      "dependents": [],
+      "verifiedQueries": [{ "ontologyId": "…", "id": "…", "question": "Net revenue by month" }],
+      "concepts": [{ "ontologyId": "…", "name": "Order", "effect": "not_connected" }],
+      "ontologiesOutOfDate": [{ "id": "…", "name": "Sales", "builtFromVersion": 48 }],
+      "warnings": [{ "code": "CHECK_NOT_RUN", "message": "…", "details": { "fromVersion": 47 } }]
+    }
+  }
+}
+```
+
+`undone` has the versions that the restore undoes, newest first, at most 50, with every field that the list of versions gives (shortened here); `undoneTotal` counts all. `counts` has only the kinds that change. `verifiedQueries` are the active ones that read a dataset or field that goes away or reads something else; `concepts` those whose mapping loses its data (warning `MAPPING_TARGET_MISSING`). Both are listed, never changed. `ontologiesOutOfDate` are the ontologies to rebuild after the restore.
+
+A restore answers 200 `{ version, counts, impact }`, the same counts and impact. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+
+| Code | Status | When |
+|---|---|---|
+| `RUN_IN_PROGRESS` | 409 | A generation run of the model is live (`details.runId`) |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | The model is as it was |
+| `HISTORY_UNREADABLE` | 409 | That version cannot be read back exactly |
+| `RESTORE_SOURCE_MISSING` | 422 | The model no longer reads the connection of a dataset; one refusal per dataset |
+| `RESTORE_INVALID` | 422 | That version is not valid by the rules of today (`details.problems`) |
+| `QUERY_DATASETS_DISABLED` | 403 | It has a dataset from a query that is not in the model now, while these are switched off |
+| `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED` | 422 | Such a query no longer passes the rules (`details.problems`). `QUERY_TABLE_NOT_FOUND` is a table outside the sources of the model; whether a table still exists is not looked up |
+
+These are errors on a dry run too: 404 for an unknown model or `HISTORY_VERSION_NOT_FOUND`, 409 `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, and 429. A write that takes too long is 503 `BULK_TIMEOUT` and changes nothing. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, counts }`.
 
 #### Generation context size
 
@@ -3970,6 +4088,34 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 
 `GET /ontologies/:id/business/history` and the routes under it: see [Change history](#change-history-ch5).
 
+#### Restores of the business layer (CH.8)
+
+A restore writes a new version; history is never rewritten. Rules: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element).
+
+| Route | Body | Limit |
+|---|---|---|
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | `{ dryRun?, reason?, includeReferences? }` | 30 per user per minute |
+| `POST /ontologies/:id/business/history/:version/restore` | `{ dryRun?, reason? }` | 10 per user per minute |
+
+Both need `ontologies:write` and count dry runs too. `If-Match` is the layer version: 428 when absent, 409 when stale. A dry run may leave it out. `reason` has at most 500 characters and is kept with the version, never logged or audited.
+
+The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept and were removed within the 10 versions before its deletion.
+
+The answers have the shape of a [restore of a model element](#restoring-one-element).
+
+**Dry run (200):** `{ canRestore, refusals: [{ code, message, details? }], fromVersion, nextVersion, impact }` with, for one element, `changes` (every element that would change, at most 200) and `changesTotal`; for the layer, `undone` (the versions it undoes, at most 50), `undoneTotal` and `counts: { <kind>: { removed, changedBack, addedBack } }`. It writes nothing.
+
+**Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
+
+`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
+
+**Errors:**
+- 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
+- 409 Conflict - A stale layer version (`details.reason: "stale"`), or one of `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE`, `RESTORE_REFERENCE_MISSING` (`details.missing`), `RESTORE_NAME_TAKEN` (`details.name`), `HISTORY_UNREADABLE`, `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`. A dry run answers these codes in `refusals`
+- 422 Unprocessable Entity - `RESTORE_INVALID` (`details.problems`; in `refusals` of a dry run)
+- 428 Precondition Required - No `If-Match`
+- 429 Too Many Requests - `details.retryAfterSeconds`
+
 #### Business layer domains (SMQ.20)
 
 A domain is the annotation `knecta:domain` on a concept. These routes list, set, rename and remove domains, and suggest them. Behaviour, name rules and audit are in [`docs/specs/ONTOLOGY.md`, Domains](specs/ONTOLOGY.md#domains-smq20). Everything is under `/ontologies/:id/business`. Responses are in the usual `data` envelope.
@@ -4184,6 +4330,37 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 
 **Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `latest` and `live` carry [`progress`](#progress-of-a-check-up). `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
 
+#### GET /ontology-doctor/schedule
+**Permission:** `system_settings:read`
+
+The schedule of all ontologies. It is changed through [`PUT`/`PATCH /system-settings`](#patch-system-settings).
+
+**Response (200):**
+```json
+{
+  "enabled": true,
+  "quick": {
+    "time": "06:00", "timeZone": "UTC", "source": "default",
+    "changedBy": null, "changedAt": null,
+    "nextRunAt": "2026-12-27T06:00:00.000Z", "utcTime": "06:00"
+  },
+  "full": {
+    "time": "02:00", "timeZone": "Europe/Madrid", "source": "set",
+    "changedBy": { "id": "uuid", "displayName": "Lucia Herrera" }, "changedAt": "2026-12-20T10:00:00.000Z",
+    "nextRunAt": "2026-12-27T01:00:00.000Z", "utcTime": "01:00",
+    "weekday": 0, "utcWeekday": 0
+  }
+}
+```
+`source` is `default` while nobody has set that schedule. `changedBy` is `null` when no change is recorded or the account is gone. `weekday` is a weekday in `timeZone`; `utcTime` and `utcWeekday` are those of `nextRunAt`. `nextRunAt` is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`). 403 without the permission.
+
+#### GET /ontology-doctor/schedule/preview
+**Permission:** `system_settings:read`
+
+When a schedule would run next. Saves nothing. Query: `time` (`HH:mm`), `timeZone` (IANA id or `UTC`), `weekday` (0-6, 0 is Sunday; absent: every day).
+
+**Response (200):** `{ "nextRunAt": "2027-03-28T01:30:00.000Z", "utcTime": "01:30", "utcWeekday": 0, "adjusted": "skipped" }`. `adjusted` is `none`, `skipped` (the clock time does not exist that day; the run is later by the length of the gap) or `repeated` (it occurs twice; the run is at the first). 400 bad time, zone or weekday; 403 without the permission.
+
 #### GET /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:read`
 
@@ -4192,11 +4369,13 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 {
   "quickEnabled": true, "fullEnabled": false, "onChangeEnabled": true, "emailEnabled": false,
   "emailAvailable": false,
-  "quickTimeUtc": "06:00", "fullWeekday": 0, "fullTimeUtc": "02:00",
+  "quickTime": "06:00", "quickTimeZone": "UTC",
+  "fullWeekday": 0, "fullTime": "02:00", "fullTimeZone": "UTC",
+  "quickTimeUtc": "06:00", "fullTimeUtc": "02:00",
   "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
 }
 ```
-The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule`: each is a clock time in its time zone, and `fullWeekday` is a weekday in `fullTimeZone` (0 is Sunday). `quickTimeUtc` and `fullTimeUtc` are deprecated (kept for one release): the UTC clock of the next slot. `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
 
 #### PUT /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.
@@ -4568,7 +4747,7 @@ What people asked on one ontology, how it was answered and rated, and which answ
 | `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
 | `GET /ontologies/:id/answers/export` | `data_agent:diagnostics` | 10, [shared](#download) | `data_agent.answers_exported` |
 | `GET /data-agent/answers/export` | `data_agent:diagnostics` | 10, the same count | `data_agent.answers_exported` |
-| `GET /ontologies/:id/answers/insights?from=&to=&allTime=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
+| `GET /ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
@@ -4718,20 +4897,22 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 
 ##### Insights
 
-`GET /ontologies/:id/answers/insights?from=&to=&allTime=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
+`GET /ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
 
 **Period.** `from` is inclusive and `to` exclusive, on the time the answer was created. Both are ISO 8601 times with a time zone; a time without a zone, or a `to` that is not after `from`, is 400. The default is the last 30 days. With only `to`, the period is the 30 days before it; with only `from`, it runs until now. A `from` in the future gives an empty period. `period` in the response is the period that was used. Only the newest 50,000 answers of the period are read; `truncated` says there were more.
 
 `allTime=true` counts every answer the [history](specs/ANSWERS.md#history-window) shows, kept ones included, as the list does without a period. The period starts at the oldest answer counted (with `truncated`, the oldest of the newest 50,000) and ends at `to`, else now; without answers it is empty (`from` equals `to`). With `from`, or with a value other than `true` and `false`, it is 400.
 
+**Time zone.** `timeZone` is optional: an IANA id such as `America/Mexico_City`, or `UTC` (the default; an empty value counts as absent). An unknown zone, or an offset such as `+02:00`, is 400. It changes only how `weekly` is grouped, not the period, which `from` and `to` give as instants, and no other figure. The response always has `timeZone`: the value sent, else `UTC`.
+
 **Counting.** `rated`, `helpful` and `notRight` count **answers**, not ratings: any `down` wins. The API returns no rates; the web divides. What was not recorded is left out of medians and means, and a token total of 0 counts as not recorded. `tokensPerAnswer` is a mean.
 
 | Field | Content |
 |---|---|
-| `period`, `truncated` | see above |
+| `period`, `timeZone`, `truncated` | see above |
 | `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified, savable as a verified query; the same count as in the [summary](#summary)), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
 | `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
-| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
+| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks, starting on Monday in `timeZone`; `weekStart` is that Monday as a calendar day of the zone (`YYYY-MM-DD`). Oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
 | `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
 | `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
 | `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
@@ -6373,7 +6554,12 @@ The common codes; routes with their own codes list them in their sections.
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `HISTORY_VERSION_NOT_FOUND` | 404 | The change history does not have this version: never recorded, or removed by retention |
 | `HISTORY_ELEMENT_NOT_FOUND` | 404 | The change history does not have this element |
-| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly |
+| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown or restored |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element did not exist at that version |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is already as it was at that version |
+| `RESTORE_REFERENCE_MISSING` | 409 | The old element names something that does not exist now; `details.missing` has the names |
+| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name |
+| `RESTORE_INVALID` | 422 | The result of the restore would not be valid; see `details.problems` |
 | `PIN_NAME_INVALID` | 422 | The name of a version is not 1 to 120 characters, or has a control character |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
@@ -6431,7 +6617,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

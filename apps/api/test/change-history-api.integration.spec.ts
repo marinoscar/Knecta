@@ -7,7 +7,7 @@ import { ensureBusinessHistory } from '../src/change-history/business-history';
 import type { HistoryState } from '../src/change-history/change-types';
 import { ensureModelHistory } from '../src/change-history/model-history';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
-import { authHeader, createMockContributorUser } from './helpers/auth-mock.helper';
+import { authHeader, createMockAdminUser, createMockContributorUser } from './helpers/auth-mock.helper';
 import { historyTables } from './helpers/change-history-mock';
 import { closeTestApp, createTestApp, type TestContext } from './helpers/test-app.helper';
 import { mockPrismaTransaction, resetPrismaMock } from './mocks/prisma.mock';
@@ -333,6 +333,25 @@ describe('Change history routes (Integration)', () => {
       expect(requestLog.length).toBeGreaterThan(0);
       expect(JSON.stringify([logged, requestLog, audited()])).not.toContain('SECRET');
     });
+  });
+
+  it('answers the days of the setting', async () => {
+    layers[0].exists(1);
+    await historyTables(db, layers[0].subject).record({ items: new Map(), order: {} }, null);
+    db.systemSettings.findUnique.mockResolvedValue({ value: { changeHistory: { retentionDays: 0 } } });
+    expect((await get(layers[0].base).expect(200)).body.data).toMatchObject({ total: 1, retentionDays: 0 });
+  });
+
+  it('tells how much is stored to someone who may read the system settings (#1171)', async () => {
+    const path = '/api/change-history/stats';
+    const stats = { versions: 1284, semanticModels: 6, ontologies: 4, bytes: 48234496, pinnedVersions: 9 };
+    await request(context.app.getHttpServer()).get(path).expect(401);
+    await get(path).expect(403);
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+    db.$queryRaw.mockResolvedValue([stats]);
+    const { accessToken } = await createMockAdminUser(context);
+    const { body } = await request(context.app.getHttpServer()).get(path).set(authHeader(accessToken)).expect(200);
+    expect(body.data).toEqual(stats);
   });
 
   it('logs and audits no text of an element, a reason, a pin or a search', async () => {

@@ -1,6 +1,6 @@
 // The shared frame of the administration pages that edit the system settings
 // object (Agent configuration, Semantic models, Ontology Doctor, Value index,
-// Deep research, Web search, Token budgets, Interface, API reference): the
+// Deep research, Web search, Token budgets, Interface, API reference, Change history): the
 // card's header with "Last updated by", the read-only notice, the first-load skeleton, the load
 // error and the save feedback. Each page renders its settings component
 // through `children`.
@@ -14,7 +14,7 @@ import { ADMIN_SECTIONS } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import type { AgentProviderConfig, SystemSettings } from '../../types';
-import { CardSkeleton, ErrorBanner, type PageWidth } from '../../ui';
+import { CardSkeleton, ErrorBanner, type PageWidth, DateTime } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 export interface SystemSettingsContext {
@@ -31,10 +31,12 @@ export interface SystemSettingsFrameProps {
   /** The card's route in `ADMIN_SECTIONS`. */
   path: string;
   width?: PageWidth;
+  /** One outlined panel around the content (the default); `false` for a page that brings its own cards. */
+  panel?: boolean;
   children: (context: SystemSettingsContext) => ReactNode;
 }
 
-export function SystemSettingsFrame({ path, width = 'wide', children }: SystemSettingsFrameProps) {
+export function SystemSettingsFrame({ path, width = 'wide', panel = true, children }: SystemSettingsFrameProps) {
   const { hasPermission } = usePermissions();
   const { settings, isLoading, error, isSaving, updateSettings } = useSystemSettings();
   const { succeed, fail, feedback } = useSaveFeedback();
@@ -58,6 +60,7 @@ export function SystemSettingsFrame({ path, width = 'wide', children }: SystemSe
     }
   };
 
+  const context: SystemSettingsContext | null = settings && { settings, disabled: !canWrite || isSaving, save, saveAgentConfig };
   const meta = (
     <>
       {!canWrite && (
@@ -67,7 +70,7 @@ export function SystemSettingsFrame({ path, width = 'wide', children }: SystemSe
       )}
       {settings?.updatedBy && (
         <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          Last updated by {settings.updatedBy.email} on {new Date(settings.updatedAt).toLocaleString()}
+          Last updated by {settings.updatedBy.email} on <DateTime value={settings.updatedAt} />
         </Typography>
       )}
     </>
@@ -80,11 +83,14 @@ export function SystemSettingsFrame({ path, width = 'wide', children }: SystemSe
       ) : (
         <>
           <ErrorBanner error={error} />
-          {settings && (
-            <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
-              {children({ settings, disabled: !canWrite || isSaving, save, saveAgentConfig })}
-            </Paper>
-          )}
+          {context &&
+            (panel ? (
+              <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
+                {children(context)}
+              </Paper>
+            ) : (
+              children(context)
+            ))}
         </>
       )}
       {feedback}

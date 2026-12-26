@@ -257,8 +257,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
 | `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
+| `changeHistory` | How long change history is kept, and how often a full copy is stored | [Change history](#change-history-changehistory-1171) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs` and `aiUsage` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -668,9 +669,13 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 |-----|---------|-------|---------|
 | `enabled` | `true` | boolean | The Doctor as a whole; off, no check-up can be started, by a person, the schedule or a change |
 | `schedule.enabled` | `true` | boolean | Scheduled check-ups; off, check-ups after a change still run |
-| `schedule.quickTimeUtc` | `"06:00"` | `HH:mm`, 00:00-23:59 (UTC) | Time of the daily quick check-up |
-| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
-| `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
+| `schedule.quickTime` | `"06:00"` | `HH:mm`, 00:00-23:59 | Time of the daily quick check-up, in `quickTimeZone` |
+| `schedule.quickTimeZone` | `"UTC"` | IANA id or `UTC` | Zone of the quick check-up |
+| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination, a weekday in `fullTimeZone` |
+| `schedule.fullTime` | `"02:00"` | `HH:mm` | Time of the full examination on that day, in `fullTimeZone` |
+| `schedule.fullTimeZone` | `"UTC"` | IANA id or `UTC` | Zone of the full examination |
+| `schedule.quickChangedByUserId`, `quickChangedAt`, `fullChangedByUserId`, `fullChangedAt` | absent | written by the server only | Who last changed the time, weekday or zone of that schedule, and when; a client's values are dropped |
+| `schedule.quickTimeUtc`, `schedule.fullTimeUtc` | computed | `HH:mm` (UTC) | Deprecated, kept for one release: the UTC clock of the next slot |
 | `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
 | `quick.maxQueryDatasets` | `50` | integer 1-500 | Most datasets from a query that one check-up runs with zero rows, and that a full examination proves keys for; the rest is reported as not checked (#675) |
 | `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
@@ -685,11 +690,14 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 - Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).
 - PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
 - The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table and changed with `PUT /api/ontologies/{id}/doctor/schedule`.
-- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today and no quick check-up has run since, one starts at that tick.
+- Time zones of a write: a set schedule keeps its zone unless the write names one. A change of the time or weekday of a default schedule that names none gives it the writer's profile zone, else `UTC`. A PUT that sends `ontologyDoctor` gives an omitted time or weekday its default, but keeps the zone unless the rule above applies.
+- A stored block with only `quickTimeUtc` or `fullTimeUtc` is read as that time in `UTC`. A write of one without the new time and zone keys of that schedule sets the time in `UTC`; with either of them in the body it is ignored.
+- A save also stores `quickTimeUtc` and `fullTimeUtc`, so a rollback runs at the right time. Limit: the old code reads `fullWeekday` as a UTC weekday, so a full examination whose zone puts it on another UTC day runs one day off until it is saved again.
+- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today in its zone and no quick check-up has run since, one starts at that tick.
 - No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
 
 ```json
-{ "ontologyDoctor": { "schedule": { "quickTimeUtc": "05:30" }, "full": { "concurrency": 4 } } }
+{ "ontologyDoctor": { "schedule": { "quickTime": "05:30", "quickTimeZone": "Europe/Madrid" }, "full": { "concurrency": 4 } } }
 ```
 
 ### API reference (`apiDocs`, #808)
@@ -739,6 +747,26 @@ A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/reten
 - One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `ai_usage.purged` (no actor; `cutoff`, `deleted`).
 
 See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
+
+### Change history (`changeHistory`, #1171)
+
+The optional `changeHistory` block of system settings (`changeHistorySettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) is for the [change history](CHANGE-HISTORY.md) of semantic models and business ontologies.
+
+| Key | Default | Type and range | Effect |
+|-----|---------|----------------|--------|
+| `retentionDays` | `365` | `0`, or 30 to 3650 | Days a version is kept. `0` keeps everything |
+| `fullCopyEvery` | `25` | whole number, 5 to 200 | A full copy is stored every this many versions. Fewer versions between copies: quicker to read, more storage |
+
+- A daily job (05:40, in the API process's time zone) deletes older versions. It never deletes the current version, a pinned one, one that an ontology was built from, or the one before an import or a restore. See [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md#retention).
+- A changed `retentionDays` applies from the next run. Raising it does not bring deleted versions back.
+- When the settings cannot be read, or the stored `retentionDays` is not valid, nothing is deleted and a warning is logged.
+- A changed `fullCopyEvery` applies to new versions within a minute. When it cannot be read, the last value stays: a write never fails for it. Versions stored before stay readable.
+- PATCH merges the block: a patch of one key keeps the other. A PUT that leaves `changeHistory` out returns it to the defaults.
+- A stored block that is invalid falls back to the defaults as a whole, but for the daily job, which reads `retentionDays` as stored.
+
+```json
+{ "changeHistory": { "retentionDays": 730 } }
+```
 
 ### Audit Trail
 
@@ -989,7 +1017,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs` and `aiUsage` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 
@@ -1147,6 +1175,21 @@ If-Match: 13
 - **Default daily cap (tokens)**, **Warn people at (% of the cap)** and **Keep usage for (days)**. An empty default cap is saved as `null`: no limit
 - A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/aiUsageLimits.ts`
 - **Save Changes** sends `PATCH { aiUsage: { defaultDailyTokenCap, warnAtPercent, retentionDays } }`
+
+---
+
+### Change History Component
+
+**Location**: `apps/web/src/components/admin/ChangeHistoryForm.tsx`
+
+**Purpose**: Set the `changeHistory` group (Administration > Platform > Change history, `/admin/settings/change-history`, `ChangeHistoryPage.tsx`; [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md))
+
+**Features**:
+- **Keep history for (days)** (0, which keeps everything, or 30 to 3,650) and **Full copy every (versions)** (5 to 200)
+- A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/changeHistoryLimits.ts`
+- **Save Changes** sends `PATCH { changeHistory: { retentionDays, fullCopyEvery } }`. A shorter history is confirmed first: older versions are deleted at the next daily run, and this cannot be undone
+- **Stored today** shows the numbers of `GET /api/change-history/stats`. When they cannot be read, the page says so and the settings still work
+- Without `system_settings:write` the fields are read-only
 
 ---
 

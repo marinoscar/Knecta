@@ -21,7 +21,7 @@ import { Delete as DeleteIcon, Add as AddIcon } from '@mui/icons-material';
 import { useAllowlist } from '../../hooks/useAllowlist';
 import { AddEmailDialog } from './AddEmailDialog';
 import type { AllowedEmailEntry } from '../../types';
-import { ErrorBanner, useConfirm } from '../../ui';
+import { ErrorBanner, useConfirm, RelativeTime } from '../../ui';
 
 export function AllowlistTable() {
   const {
@@ -91,10 +91,6 @@ export function AllowlistTable() {
     return <Chip label="Pending" color="warning" size="small" />;
   };
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleString();
-  };
-
   return (
     <Paper variant="outlined" sx={{ width: '100%', overflow: 'hidden' }}>
       <Box
@@ -160,7 +156,9 @@ export function AllowlistTable() {
                     <TableCell>
                       {entry.addedBy ? entry.addedBy.email : 'System'}
                     </TableCell>
-                    <TableCell>{formatDate(entry.addedAt)}</TableCell>
+                    <TableCell>
+                      <RelativeTime value={entry.addedAt} />
+                    </TableCell>
                     <TableCell>
                       {entry.notes ? (
                         <Typography variant="body2" sx={{ maxWidth: 200 }}>
