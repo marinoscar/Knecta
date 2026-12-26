@@ -290,7 +290,7 @@ export class AnswersService {
         current: a.messageId === messageId,
       })),
       verifiedQuery: saved && { ...saved, createdByUserName: savedBy?.get(saved.createdByUserId ?? '') ?? null },
-      canSaveVerified: canSaveVerified(message),
+      canSaveVerified: canSaveVerified(message, saved?.status === 'active'),
     };
   }
 

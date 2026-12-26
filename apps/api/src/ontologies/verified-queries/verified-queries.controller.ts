@@ -76,7 +76,11 @@ export class VerifiedQueriesController {
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse(SOURCE_REFUSED)
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'ONTOLOGY_DELETING: the ontology is being deleted. ANSWER_ALREADY_VERIFIED: an active verified query was already saved from the answer of sourceMessageId (details.verifiedQueryId); nothing is created. A disabled one does not count',
+  })
   async create(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateVerifiedQueryDto,
@@ -100,7 +104,11 @@ export class VerifiedQueriesController {
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology or verified query not found' })
   @ApiResponse(SOURCE_REFUSED)
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'ONTOLOGY_DELETING: the ontology is being deleted. ANSWER_ALREADY_VERIFIED: enabling it while another active verified query was saved from the same answer (details.verifiedQueryId); nothing is changed',
+  })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,

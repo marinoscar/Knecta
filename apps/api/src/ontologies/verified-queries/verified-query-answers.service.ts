@@ -29,6 +29,16 @@ export class VerifiedQueryAnswersService {
     return [...new Set((rows ?? []).flatMap((r) => r.sourceMessageId ?? []))];
   }
 
+  /** Which of these answers have an active verified query saved from them (ANS.16, #1062). */
+  async verifiedAmong(messageIds: string[]): Promise<Set<string>> {
+    if (messageIds.length === 0) return new Set();
+    const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
+      where: { sourceMessageId: { in: messageIds }, status: 'active' },
+      select: { sourceMessageId: true },
+    });
+    return new Set((rows ?? []).flatMap((r) => r.sourceMessageId ?? []));
+  }
+
   /** The active verified queries of an ontology, to count which datasets they read. The SQL never leaves the server. */
   async activeQueries(ontologyId: string): Promise<Array<{ sql: string; sourceMessageId: string | null }>> {
     return (
