@@ -22,6 +22,7 @@ import {
   Check as CheckIcon,
 } from '@mui/icons-material';
 import { useChatShare } from '../../hooks/useChatShare';
+import { DateTime } from '../../ui';
 
 interface ShareDialogProps {
   open: boolean;
@@ -108,9 +109,13 @@ export function ShareDialog({ open, chatId, chatName, onClose }: ShareDialogProp
                 Viewed {share.viewCount} {share.viewCount === 1 ? 'time' : 'times'}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                {share.expiresAt
-                  ? `Expires ${new Date(share.expiresAt).toLocaleDateString()}`
-                  : 'Never expires'}
+                {share.expiresAt ? (
+                  <>
+                    Expires <DateTime value={share.expiresAt} format="date" />
+                  </>
+                ) : (
+                  'Never expires'
+                )}
               </Typography>
             </Box>
             {!revokeConfirm ? (

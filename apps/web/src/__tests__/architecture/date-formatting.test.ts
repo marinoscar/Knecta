@@ -26,8 +26,8 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
     reason: 'AI usage days are UTC days: calendar arithmetic of the period sent to the API',
   },
   'components/pat/patExpiry.ts': {
-    rules: ['local Date accessor'],
-    reason: 'calendar arithmetic of the token expiry preview, not formatting',
+    rules: [],
+    reason: 'UTC calendar arithmetic of the token expiry preview (as the API computes it), not formatting',
   },
 };
 
@@ -38,18 +38,8 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
  */
 const PENDING: string[] = [
   'components/answers/useAnswersAddress.ts',
-  'components/data-agent/ChatSidebar.tsx',
-  'components/data-agent/EvidenceReceipt.tsx',
-  'components/data-agent/ShareDialog.tsx',
   'components/ontologies/doctor/doctorScheduleTime.ts',
-  'components/pat/patExpiry.ts',
-  'components/shell/workInProgressText.ts',
-  'components/user/UserProfileCard.tsx',
-  'pages/ChatsPage.tsx',
-  'pages/HomePage.tsx',
-  'pages/settings/SignInSecurityPage.tsx',
   'services/diagnostics.ts',
-  'ui/StepProgressCard.tsx',
   'utils/formatRelativeTime.ts',
 ];
 

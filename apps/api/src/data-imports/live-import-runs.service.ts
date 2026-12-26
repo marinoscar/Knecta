@@ -36,6 +36,8 @@ export interface ImportJobState extends JobState {
   rowsDone: number;
   /** Sheets that make no table: nothing is in them. */
   sheetsWithoutData: number;
+  /** Values left empty because their column's type cannot hold them. */
+  unfitValues: number;
   errorMessage: string | null;
 }
 export type ImportJob = JobRecorder<ImportJobState>;
@@ -46,13 +48,13 @@ type Listener = (event?: DataImportStreamEvent) => void;
 const END_STATUS = { completed: 'completed', partial: 'completed', failed: 'failed', stopped: 'failed', cancelled: 'cancelled' } as const;
 
 /** The columns of a run. Its status while it runs is the step it is in. */
-function toRow({ status, steps, rowsDone, sheetsWithoutData, errorCode, errorMessage, finishedAt }: ImportJobState) {
+function toRow({ status, steps, rowsDone, sheetsWithoutData, unfitValues, errorCode, errorMessage, finishedAt }: ImportJobState) {
   const live = status === 'running' || status === 'queued';
   const phase = steps.filter((step) => step.state !== 'waiting').at(-1)?.key ?? 'parsing';
   return {
     status: live ? phase : END_STATUS[status],
     currentPhase: live ? phase : null,
-    progress: asStored({ steps, rowsDone, ...(sheetsWithoutData ? { sheetsWithoutData } : {}), ...(errorCode ? { code: errorCode } : {}) }),
+    progress: asStored({ steps, rowsDone, ...(sheetsWithoutData ? { sheetsWithoutData } : {}), ...(unfitValues ? { unfitValues } : {}), ...(errorCode ? { code: errorCode } : {}) }),
     errorMessage,
     completedAt: finishedAt ?? null,
     heartbeatAt: new Date(),
@@ -79,7 +81,7 @@ export class LiveImportRunsService extends LiveRows<Where> {
    */
   creation() {
     const claimToken = randomUUID();
-    const state: ImportJobState = { status: 'running', steps: IMPORT_STEPS.initial(), rowsDone: 0, sheetsWithoutData: 0, errorMessage: null };
+    const state: ImportJobState = { status: 'running', steps: IMPORT_STEPS.initial(), rowsDone: 0, sheetsWithoutData: 0, unfitValues: 0, errorMessage: null };
     return {
       row: { ...toRow(state), claimToken, startedAt: new Date() },
       start: ({ id }: Pick<DataImportRun, 'id'>, work: (job: ImportJob, state: ImportJobState, signal: AbortSignal) => Promise<void>) => {

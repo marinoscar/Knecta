@@ -130,12 +130,12 @@ Everything else is **400**: an offset (`+02:00`), an abbreviation (`CST`), a nam
 The page at `/settings/profile` keeps the display name and picture it has today and adds, below them:
 
 - **Notice**, only when no zone is saved: "Knecta is using your browser's time zone. You have not chosen one yet. Detected: America/Mexico_City (UTC−6)." and the button **Use this time zone**, which saves the detected zone at once.
-- **Time zone** card. A field "Search a city or a zone" and a list. Each row: the zone id, its offset now and the time there now. `UTC` is last, under a divider, and always listed. Text: "Daylight saving time is applied by the zone, so a time is right in summer and in winter."
+- **Time zone** card. A field "Search a city or a zone" and a list. Each row: the zone id, its offset now and the time there now. The chosen zone is listed first, so it is in sight without scrolling. `UTC` is last, under a divider, and always listed. Text: "Daylight saving time is applied by the zone, so a time is right in summer and in winter."
   - The search ignores case, treats `_` as a space and matches the zone id. Where the browser can list the zones of a country (`Intl.Locale.prototype.getTimeZones` or `timeZones`), it also matches the English country name, so "mex" finds `America/Tijuana`. Elsewhere it matches ids only.
   - The list shows at most 50 rows and says how many more match.
 - **Preview** card: "Your time" and "UTC, as stored" for the current moment in the selected zone, and "How a list shows it": three example times in the relative format.
 - **Where it is used** (a side panel on a desktop, below on a phone): every date on screen; recent times read naturally; date filters; schedules; files and the API stay in UTC. "Changing it later only changes how times are shown. Nothing stored is rewritten."
-- **Save** stores the selected zone. The app then reads `/auth/me` again, so every time on screen follows without a reload.
+- **Save**, inside the **Time zone** card, stores the selected zone. The app then reads `/auth/me` again, so every time on screen follows without a reload.
 
 The card description becomes "Your display name, picture and time zone."
 
@@ -194,6 +194,7 @@ export const NO_DATE = 'n/a';
 export interface FormatOptions { timeZone?: string; }
 export function formatDateTime(value: DateInput, o?: FormatOptions): string;
 export function formatDate(value: DateInput, o?: FormatOptions): string;
+export function formatMonth(dayKey: string, o?: { year?: boolean }): string;   // a group heading, never converted
 export function formatDayMonth(value: DateInput, now?: DateInput, o?: FormatOptions): string;
 export function formatTime(value: DateInput, o?: FormatOptions & { seconds?: boolean }): string;
 export function formatUtc(value: DateInput): string;
@@ -211,6 +212,7 @@ Examples for the instant `2026-12-26T15:14:07Z`, zone `America/Mexico_City`, now
 |---|---|
 | `formatDateTime` | `Dec 26, 2026, 09:14` |
 | `formatDate` | `Dec 26, 2026` |
+| `formatMonth('2025-11-04', { year: true })` | `November 2025` (`November` without the year) |
 | `formatDayMonth` | `Dec 26` (`Dec 26, 2025` in another year) |
 | `formatTime` | `09:14`; with seconds `09:14:07` |
 | `formatUtc` | `Dec 26, 2026, 15:14 UTC` |

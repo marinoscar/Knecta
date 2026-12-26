@@ -24,6 +24,10 @@ export interface FormatOptions {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 
@@ -52,6 +56,15 @@ export function formatDateTime(value: DateInput, o?: FormatOptions): string {
 export function formatDate(value: DateInput, o?: FormatOptions): string {
   const at = read(value, o);
   return at ? fullDay(at.wall) : NO_DATE;
+}
+
+/** "November", or "November 2025" with the year: a heading over the days of one month. */
+export function formatMonth(dayKey: string, o?: { year?: boolean }): string {
+  const ms = typeof dayKey === 'string' ? dayKeyMs(dayKey) : Number.NaN;
+  if (Number.isNaN(ms)) return NO_DATE;
+  const wall = wallClock(new Date(ms), 'UTC');
+  const month = MONTH_NAMES[wall.month - 1];
+  return o?.year ? `${month} ${wall.year}` : month;
 }
 
 /** "Dec 26", with the year when it is not the year of `now`. */
