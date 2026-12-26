@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -403,7 +403,7 @@ Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user
 
 ### `PUT H/{version}/pin` and `DELETE H/{version}/pin`
 
-`PUT` body `{ name }` (1-120, trimmed). 200 `{ version, pin: { name, by, at } }`; replaces an earlier name. `DELETE` is 204, also when not pinned. 404 `HISTORY_VERSION_NOT_FOUND`, 422 `PIN_NAME_INVALID`, 409 `HISTORY_UNREADABLE` (the full copy cannot be built). Audit `…version_pinned` / `…version_unpinned` with ids and the version, never the name.
+`PUT` body `{ name }` (1-120 characters, trimmed, no control characters). 200 `{ version, pin: { name, by, at } }`; replaces an earlier name. `DELETE` is 204, also when not pinned. 404 `HISTORY_VERSION_NOT_FOUND`, 422 `PIN_NAME_INVALID`, 409 `HISTORY_UNREADABLE` (the full copy cannot be built). Audit `…version_pinned` / `…version_unpinned` with ids and the version, never the name; an unpin that changes nothing is not audited. Both take the lock of the writers of the subject, so they wait for a write that is going on.
 
 ### `GET /change-history/stats`
 
@@ -502,6 +502,17 @@ The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched
 ## Pinning
 
 A person with write permission names a version. Pinning stores a full copy if the version has none. A pinned version is never deleted by age. Unpinning keeps the version until the next retention run.
+
+One service does this for both layers (`change-history/history-pins.service.ts`); only the two history controllers use it.
+
+## The version an ontology was built from
+
+A build reads the document of the semantic model and its version number together, once. That number, not the current one, goes into `ontologies.source_model_version`, so an edit during the build does not move it.
+
+- When the graph is loaded, and before the ontology is `ready`, the version is marked `builtOntology` and gets a full copy (`change-history/built-version.ts`). A model without history gets its baseline first.
+- This is a transaction of its own, because the full copy of a large model takes longer than the end of a build may. When it fails, the build still ends well and a warning is logged with ids and a code.
+- A version that cannot be read back exactly is marked without a full copy. A version that retention removed during the build cannot be marked.
+- A rebuild, and a retry of a `failed` ontology, read the model again. A retry of a later step does not build the graph again, so it keeps the version and the mark. A build that fails to load the graph changes neither.
 
 ## Retention
 

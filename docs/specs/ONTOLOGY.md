@@ -477,6 +477,7 @@ model Ontology {
   errorMessage        String?          @map("error_message")
   dataAgentEnabled    Boolean          @default(true) @map("data_agent_enabled")
   sourceModelHash     String?          @map("source_model_hash") @db.VarChar(100)
+  sourceModelVersion  Int?             @map("source_model_version")
   createdByUserId     String?          @map("created_by_user_id") @db.Uuid
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
@@ -505,6 +506,7 @@ model Ontology {
 | `relationshipCount` | Integer | Yes | HAS_FIELD, RELATES_TO and USES edges (default: 0) |
 | `errorMessage` | String | No | Message of a failed `load_graph` |
 | `sourceModelHash` | String | No | SHA-256 of the semantic model the graph was last built from; null when not recorded |
+| `sourceModelVersion` | Int | No | Version of that semantic model, read with its document when the build started; null when not recorded. The build marks this version in the [change history](CHANGE-HISTORY.md#the-version-an-ontology-was-built-from) |
 | `dataAgentEnabled` | Boolean | Yes | "Available in the Data Agent" (default: true). Off keeps the ontology out of new chats, new messages and MCP; see "Availability in the Data Agent" |
 | `createdByUserId` | UUID | No | Foreign key to users.id (for audit, nullable) |
 | `createdAt` | Timestamp | Yes | Record creation time |
