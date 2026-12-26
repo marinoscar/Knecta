@@ -266,7 +266,7 @@ So `007`, a 20-digit code, `31/12/2024`, and `3/4/2024` in a column where no day
 
 An empty value is `NULL` and is not counted. The run's `progress.unfitValues` is the total; each column of `outputTables` that lost values has `unfitValues` with its count. Only counts and column names are kept, never a value. The run still ends `completed`; the run card says how many values were left empty, and the Tables tab of the import names the columns.
 
-Reading a CSV file of 100 MB (1.38 million rows, 8 columns) with type guessing took 13 s and a peak of 1.9 GB in the reader process, and its preview 8.5 s (4-core machine). A reader heap too small for a file fails it with `file_too_complex`.
+Reading a CSV file of 100 MB (1.38 million rows, 8 columns) with type guessing took 13 s and a peak of 1.9 GB in the reader process, and its preview 8.5 s (4-core, 15 GB machine, so a reader heap of 4 GB). At the production container limits the heap is much smaller: about 896 MB at 2560M and 537 MB at 1536M. There, an 8-column CSV of 30 MB loads (before type checking kept every value, it failed too) and one of 60 MB fails; an `.xlsx` up to 21 MB (200,000 rows) loads. A reader heap too small for a file fails it with `file_too_complex`.
 
 ---
 
