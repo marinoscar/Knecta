@@ -236,6 +236,18 @@ describe('runSubQuestionWithTools (#859)', () => {
     expect(r.stepResults).toEqual([]);
   });
 
+  it('carries the substitution of a statement and the nearest measure of a refusal (#1140)', async () => {
+    const substitution = { asked: 'late shipments', used: 'all shipments' };
+    const answered = await setup([[submit('SELECT COUNT(*) AS shipments FROM public.shipments', { substitution })]]).run();
+    expect(answered.substitution).toEqual(substitution);
+
+    const nearest = { what: 'late_rate', basis: 'share of late shipments' };
+    const refusal = (): Call => ({ name: 'submit', args: { cannotAnswer: { reason: 'no_matching_data', missing: ['returns'], nearest }, measures: [], assumptions: [] } });
+    const refused = await setup([[retrieve()], [refusal()]]).run();
+    expect(refused.cannotAnswer).toMatchObject({ reason: 'no_matching_data', nearest });
+    expect(refused).not.toHaveProperty('substitution');
+  });
+
   it('ends as not answerable when the tool calls are used up, and keeps the probes', async () => {
     const t = setup([[probe()], [probe()], [probe()]], { calls: 2 });
     const r = await t.run();

@@ -474,6 +474,12 @@ export interface CannotAnswerArtifact {
   sourceKeys?: string[];
   /** Elements the Ontology Doctor reports as broken, with the finding's code (reason `source_changed`, OD.17). */
   changedElements?: Array<{ kind: 'dataset' | 'field' | 'column' | 'relationship' | 'metric'; name: string; findingCode: string }>;
+  /**
+   * Deep research only (#1140): the nearest measure the investigation of a
+   * sub-question found when the one asked for does not exist. Names of model
+   * elements and units, never a data value. Standard mode never sets it.
+   */
+  nearest?: { what: string; basis: string };
 }
 
 /** A business concept named in a refusal (BO.13). */
