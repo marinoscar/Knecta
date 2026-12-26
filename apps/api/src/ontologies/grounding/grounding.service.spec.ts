@@ -1,5 +1,7 @@
 import * as yaml from 'js-yaml';
 import { GroundingService, connectedGroups, lineageDatasets, valueMatchDatasets } from './grounding.service';
+import { recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
 import type { OntologyTopology } from '../join-paths/join-path-resolver';
 import type { GroundingCatalogDataset, OntologyMetric } from '../neo-ontology.service';
@@ -114,6 +116,16 @@ describe('GroundingService', () => {
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } } }) };
     service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, undefined, emptyBusinessReader());
+  });
+
+  it('the embedding of the question belongs to the answer it is made for (#990)', async () => {
+    const { embeddings, rows } = recordingEmbeddings();
+    service = new GroundingService(neoOntology, neoVector, embeddings, resolver, settings, undefined, undefined, emptyBusinessReader());
+    const ask = () => service.buildContextPack(ONTOLOGY, 'What is the list price of each product?');
+    await startAiUsage({ userId: 'user-1', feature: 'data_agent', sourceType: 'data_chat_message', sourceId: 'message-1' }, ask);
+    expect(rows).toEqual([
+      expect.objectContaining({ kind: 'embedding', userId: 'user-1', feature: 'data_agent', sourceType: 'data_chat_message', sourceId: 'message-1', countsTowardCap: true }),
+    ]);
   });
 
   it('searches Field, Metric and Dataset nodes of the ontology only (graph v2) and fuses with lexical matches', async () => {

@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -201,7 +202,7 @@ export class VerifiedQueriesService {
     if (status === 'active' && !validation.ok) throw this.invalidQueryError(validation);
 
     const sourceKey = sourceKeyToStore(scope.model, scope.sources, dto.sql, dto.sourceKey);
-    const embedding = await this.embed(dto.question);
+    const embedding = await this.embed(ontologyId, dto.question, userId);
     const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.create({
       data: {
         ontologyId,
@@ -245,7 +246,7 @@ export class VerifiedQueriesService {
     const changed: string[] = [];
     if (dto.question !== undefined && dto.question !== existing.question) {
       data.question = dto.question;
-      data.embedding = await this.embed(dto.question);
+      data.embedding = await this.embed(ontologyId, dto.question, userId);
       changed.push('question');
     }
     if (dto.notes !== undefined && (dto.notes ?? null) !== existing.notes) {
@@ -489,9 +490,11 @@ export class VerifiedQueriesService {
     return { model: ontology.semanticModel.model, sources };
   }
 
-  private async embed(question: string): Promise<number[]> {
+  private async embed(ontologyId: string, question: string, userId: string): Promise<number[]> {
     try {
-      return await this.embeddingService.getProvider().generateEmbedding(question);
+      return await withAiUsageDefault({ userId, feature: 'verified_queries', sourceType: 'ontology', sourceId: ontologyId }, () =>
+        this.embeddingService.getProvider().generateEmbedding(question),
+      );
     } catch (error) {
       this.logger.warn(`Embedding a verified question failed: ${errorText(error)}`);
       throw new BadGatewayException('Could not embed the question; check the embedding provider and try again');

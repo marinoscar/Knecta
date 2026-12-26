@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989, [How usage is counted](#how-usage-is-counted)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), and AI usage in a person's Settings (#997). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), and AI usage in a person's Settings (#997). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -161,8 +161,15 @@ The counts are the ones the provider reports, split so that no token is counted 
 - A call that fails or is stopped writes a row only when the provider had already reported usage for it. Nothing is estimated for it.
 - Anthropic reports no reasoning count: its thinking is in the output tokens. So its calls have 0 reasoning tokens, and thinking counts as output.
 - An embedding call uses the provider's own count when the response carries one, and the same estimate otherwise.
-- Every attempt that reported usage is a row, retries included.
+- Every attempt that reported usage is a row, retries included. A failed embedding request reported none, so it has no row.
 - A row that cannot be written never fails the call: a warning with an error code is logged.
+
+#### How the embedding count is read
+
+- `EmbeddingService.getProvider` wraps the provider in a `RecordingEmbeddingProvider` (`apps/api/src/ai-usage/recording-embedding-provider.ts`). Its three ways to embed all pass `generateEmbeddingsWithUsage`, which gives the vectors and the token count, or `null` for the count when there is none. Getting a provider without a request records nothing.
+- The count is `usage.total_tokens` of the response. The LangChain client (`OpenAIEmbeddings`) gives back the vectors only, so `OpenAIEmbeddingProvider` uses a subclass that reads the response where the client receives it (`embeddingWithRetry`). The requests, the batches and the retries are those of the client.
+- `embedInBatches` sends one request per batch, so it writes one row per batch. The client itself splits a call of more than 512 texts; no caller sends that many, and such a call would be one row with the sum.
+- Only `apps/api/src/embedding/` may name the client of an embedding provider (`apps/api/test/architecture/ai-usage-embeddings.spec.ts`).
 
 ### Who a call belongs to
 
@@ -170,6 +177,11 @@ The counts are the ones the provider reports, split so that no token is counted 
 - A call made by work in the background belongs to the person who started the work.
 - A call made for an AI client (MCP) belongs to the person the client acts for.
 - A call made by a benchmark belongs to the person who started the benchmark or the suite operation.
+- Embedding calls have the context of the work that needs them:
+  - An ontology build: the person who started it, `ontology_build`, source `ontology_build` with the id of the ontology (a build has no other id).
+  - A projection of business concepts outside a build: the signed-in person of the request (`BusinessUsageInterceptor`, on every route of the business layer; the MCP tool `get_concept` for its person), `ontology_build`. Inside an answer the answer keeps it.
+  - The question of an answer (grounding) and the business search of Deep research: the answer. The search route: the signed-in person, `business_search`.
+  - The component checks of a benchmark suite, and an ontology that a benchmark job builds: `benchmarks`.
 - A call nobody started (none exists today) has no person and the feature `unattributed`. It is counted in the totals and toward no cap.
 
 The person, the feature and the source travel with the work in a context (`apps/api/src/ai-usage/ai-usage-context.ts`, an `AsyncLocalStorage`). The model itself knows none of them: one model can serve several phases.
@@ -301,13 +313,21 @@ Any command that calls a model prints the refusal as a sentence, with the time t
 
 ## Retention
 
-A job runs every night. It deletes usage rows older than `aiUsage.retentionDays` days, in batches, and writes how many it deleted to the audit log (`ai_usage.purged`). With 0 it deletes nothing. It never deletes a row of the current UTC day.
+A job runs every night (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`, #994). It deletes usage rows older than `aiUsage.retentionDays` days, in batches, and writes how many it deleted to the audit log (`ai_usage.purged`). With 0 it deletes nothing. It never deletes a row of the current UTC day.
+
+- **Cut-off:** rows with a `usage_date` before today in UTC minus `retentionDays`. With 365, a row of 366 days ago is deleted and a row of 365 days ago is kept.
+- **Today's rows** are protected twice: the shortest period is 7 days, and each delete also checks the day on the database's own clock. So a run never changes how much of today's budget a person has used.
+- **The setting is read as stored.** Nothing stored means 365. When the settings cannot be read, or the stored value is not 0 or 7 to 3650, nothing is deleted and a warning is logged.
+- **Batches:** 5,000 rows per statement, at most 200 statements per run (1,000,000 rows). The rest waits for the next night.
+- **Audit:** one `ai_usage.purged` event per run that deleted something, with no actor and meta `{ cutoff, deleted }`; `cutoff` is a UTC day, and the rows of earlier days were deleted.
+- An error is logged by class and code, and the run ends. The batches before it stay deleted and are audited.
 
 ## Audit and privacy
 
 | Event | When | Meta |
 |---|---|---|
 | `ai_usage.exported` | An export | Detail, format, filters, row count |
+| `ai_usage.purged` | A retention run that deleted something | Cut-off day, rows deleted |
 | `user:update` (existing) | A person's cap changes | The new value |
 | `system_settings:patch` (existing) | A setting changes | As today |
 | `ai_usage.purged` | The nightly job deleted rows | The cutoff day and the count |

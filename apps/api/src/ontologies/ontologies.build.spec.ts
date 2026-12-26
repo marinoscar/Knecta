@@ -5,6 +5,9 @@ import { OntologyBuildService } from './build/ontology-build.service';
 import type { ProjectionHooks } from './business/business-projection.service';
 import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
+import { startAiUsage } from '../ai-usage/ai-usage-context';
+import { embedInBatches } from '../embedding/embed-in-batches';
+import { recordingEmbeddings } from '../../test/helpers/recording-embeddings';
 import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
 import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
 import { GraphBusyTimeoutError } from './build/graph-fence';
@@ -214,6 +217,43 @@ describe('OntologiesService: the steps of a build', () => {
     expect(t.events.emit).toHaveBeenCalledTimes(1);
     expect(t.valueIndex.scheduleRefresh).toHaveBeenCalledTimes(1);
     expect(t.audit()).toEqual([expect.objectContaining({ action: 'ontology.rebuilt', meta: expect.objectContaining({ buildStatus: 'completed' }) })]);
+  });
+
+  describe('usage of the embedding calls (#990)', () => {
+    /** Both steps that embed make one real call each. */
+    const embedding = () => {
+      const t = setup();
+      const { embeddings, rows } = recordingEmbeddings();
+      const embed = () =>
+        embedInBatches({ provider: embeddings.getProvider(), items: ['a'], textOf: (x) => x, batchSize: 1, storeBatch: async () => undefined });
+      t.neo.embedGraph.mockImplementation(async () => (await embed(), embedded(1)));
+      t.projection.refresh.mockImplementation(async (_id, _names, hooks) => {
+        hooks.onProjected!();
+        await embed();
+        return { embedding: embedded(1) };
+      });
+      return { t, rows };
+    };
+    const theirs = { kind: 'embedding', userId: USER, feature: 'ontology_build', sourceType: 'ontology_build', sourceId: ID, countsTowardCap: true };
+    const failedStep = initialSteps().map((s, i): BuildStep => ({ ...s, state: i === 0 ? 'done' : i === 1 ? 'failed' : 'waiting' }));
+
+    it.each<[string, (t: Setup) => Promise<unknown>]>([
+      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER)],
+      ['a rebuild', (t) => (t.stored('ready'), t.service.rebuildInBackground(ID, USER))],
+      ['a retry', (t) => (t.stored('ready', { status: 'partial', steps: failedStep }), t.service.retryBuild(ID, USER))],
+    ])('%s belongs to the person who started it, whatever the request ran as', async (_name, start) => {
+      const { t, rows } = embedding();
+      await startAiUsage({ userId: 'someone-else', feature: 'business_search' }, () => start(t));
+      await t.idle();
+      expect(t.buildRow.status).toBe('completed');
+      expect(rows).toEqual([expect.objectContaining(theirs), expect.objectContaining(theirs)]);
+    });
+
+    it.each(['create', 'rebuild'] as const)('%s with a wait, as part of a benchmark, is benchmark work', async (kind) => {
+      const { t, rows } = embedding();
+      await startAiUsage({ userId: USER, feature: 'benchmarks', countsTowardCap: false }, () => t[kind]());
+      expect(rows.map((r) => [r.feature, r.countsTowardCap])).toEqual([['benchmarks', false], ['benchmarks', false]]);
+    });
   });
 
   const refreshFails = (error: Error, projected: boolean) => async (_id: string, _names: undefined, hooks: ProjectionHooks) => {
