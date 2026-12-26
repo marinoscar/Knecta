@@ -11,6 +11,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import { aiBudget, serveBudget } from '../../../../__tests__/helpers/aiBudget';
 import { RunReportTab } from '../RunReportTab';
 import { RunReportView } from '../RunReportView';
 import type { RunSourceInfo } from '../../../../types';
@@ -511,5 +512,37 @@ describe('a run over several connections', () => {
     expect(screen.queryByRole('region', { name: 'Connections of the run' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/across|not checked|inside each/i);
     expect(runSteps(WARNINGS_REPORT)[2].label).toBe('Find and prove relationships');
+  });
+});
+
+describe('a run that stopped at the daily AI budget (#998)', () => {
+  const show = (code = 'TOKEN_BUDGET_EXCEEDED') => {
+    const ended = stoppedRun('failed', { errorCode: code });
+    render(<RunProgressView runId={ended.id} run={ended} onStartAgain={() => {}} />);
+  };
+
+  it('says "Stopped", why, and switches the retry off with the reason', async () => {
+    serveBudget(aiBudget());
+    show();
+    const status = await screen.findByText(/^Stopped\. It stopped because you reached today's AI budget\. You can retry at 12:00 AM UTC\./);
+    expect(status).toBeInTheDocument();
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+    const again = screen.getByRole('button', { name: 'Start again' });
+    await waitFor(() => expect(again).toBeDisabled());
+    expect(again).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+  });
+
+  it('can be started again once the budget is open', async () => {
+    const served = serveBudget(aiBudget({ state: 'ok', used: 0 }));
+    show();
+    await waitFor(() => expect(served.reads).toBe(1));
+    expect(screen.getByRole('button', { name: 'Start again' })).toBeEnabled();
+  });
+
+  it('does not read the budget for a run that failed for another reason', async () => {
+    const served = serveBudget(aiBudget());
+    show('llm_error');
+    expect(await screen.findByRole('button', { name: 'Start again' })).toBeEnabled();
+    expect(served.reads).toBe(0);
   });
 });

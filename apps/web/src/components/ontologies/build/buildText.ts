@@ -3,6 +3,7 @@
 import { ONTOLOGY_DELETING, hasErrorCode } from '../../../services/errorCodes';
 import type { Ontology, OntologyBuild, OntologyBuildStep, OntologyBuildStepKey } from '../../../types';
 import { CATCHES_UP } from '../../../ui';
+import { BUDGET_STOP_STATUS, BUDGET_STOP_TEXT, isBudgetStop } from '../../ai-usage/budgetText';
 
 const STEP_TITLE: Record<OntologyBuildStepKey, string> = {
   load_graph: 'Load tables and fields',
@@ -42,6 +43,7 @@ const ERROR_SENTENCE: Record<string, string> = {
   graph_out_of_memory: 'The graph database ran out of memory: ask your administrator to give it more memory, then try again.',
   graph_unavailable: 'The graph database did not answer: check that it is running, then try again.',
   embedding_failed: 'The embedding service did not answer as expected: check its key and limits, then try again.',
+  TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_TEXT,
   timeout: 'This step took too long and was stopped: try again.',
   invalid_model: 'The semantic model has a problem: check the semantic model, then try again.',
   interrupted: 'The server restarted during the build: try again to finish it.',
@@ -142,6 +144,10 @@ export const NO_GRAPH = { title: 'No graph was built', body: 'The message above 
 
 const failedSteps = (build: OntologyBuild) => build.steps.filter((s) => s.state === 'failed');
 
+/** The build ended at the daily AI budget of the person who started it (#998). */
+export const stoppedAtBudget = (build: OntologyBuild | null | undefined): boolean =>
+  Boolean(build) && !isBuildRunning(build) && failedSteps(build as OntologyBuild).some((s) => isBudgetStop(s.errorCode));
+
 /** The number of the step the build is at, or stopped at; counted from 1. */
 export function currentStepNumber(build: OntologyBuild): number {
   const failed = build.status === 'running' ? -1 : build.steps.findIndex((s) => s.state === 'failed');
@@ -178,10 +184,12 @@ export function cardTitle(build: OntologyBuild): string {
 /** The sentence under the title of a build that failed or lost a part. */
 export function outcomeText(build: OntologyBuild): string {
   const failed = failedSteps(build);
-  if (build.status === 'failed') return `${errorText(failed[0]?.errorCode)} Your semantic model is unchanged.`;
+  const atBudget = stoppedAtBudget(build);
+  if (build.status === 'failed') return `${atBudget ? BUDGET_STOP_STATUS : errorText(failed[0]?.errorCode)} Your semantic model is unchanged.`;
   if (failed.length === 0) return GENERAL_ERROR;
   const consequences = [...new Set(failed.map((s) => STEP_CONSEQUENCE[s.key]))].join(' ');
-  return failed.some((s) => s.key === 'load_graph') ? consequences : `The graph works and you can ask questions. ${consequences}`;
+  if (failed.some((s) => s.key === 'load_graph')) return atBudget ? `${BUDGET_STOP_STATUS} ${consequences}` : consequences;
+  return atBudget ? `${BUDGET_STOP_STATUS} The graph works. ${consequences}` : `The graph works and you can ask questions. ${consequences}`;
 }
 
 /** One line for the list; null when the build has nothing to say. */

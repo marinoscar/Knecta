@@ -1036,7 +1036,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 

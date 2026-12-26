@@ -5,6 +5,7 @@ import { isRunLive } from '../../../services/semanticModelRuns';
 import type { SemanticModelRun } from '../../../types';
 import type { JobProgressStep } from '../../../types/jobProgress';
 import { CATCHES_UP, type JobStatusCompactProps } from '../../../ui';
+import { BUDGET_STOP_STATUS, BUDGET_STOP_TEXT, isBudgetStop } from '../../ai-usage/budgetText';
 import { shareText } from '../review/crossSourceProof';
 import { proofSentence } from '../review/relationshipEvidence';
 import { n, plural } from './runReport';
@@ -29,6 +30,7 @@ const CODE_SENTENCE: Record<string, string> = {
   no_tables_read: 'None of the tables could be read: check the connection and what it may read, then start again.',
   no_tables_described: 'The AI model described none of the tables: check the AI provider, then start again.',
   llm_error: 'The AI model did not answer as expected: check the AI provider, then start again.',
+  TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_TEXT,
   model_invalid: 'The generated model has a problem that Knecta could not repair: start again.',
   merge_failed: 'The new version could not be put into the model: start again.',
   model_not_found: 'The semantic model was deleted while the run worked.',
@@ -45,8 +47,10 @@ const known = <T,>(table: Record<string, T>, key: string | null | undefined): T 
 export const runErrorText = (code: string | null | undefined): string => known(CODE_SENTENCE, code) ?? CODE_SENTENCE.internal;
 
 /** What a step that failed in a run that was saved means: the model lacks it. */
-const lostStepText = (code: string | null): string =>
-  code === 'llm_error' ? 'The AI model did not answer as expected. The rest of the model is saved.' : 'This step did not finish. The rest of the model is saved.';
+const lostStepText = (code: string | null): string => {
+  if (isBudgetStop(code)) return `${BUDGET_STOP_TEXT} The rest of the model is saved.`;
+  return code === 'llm_error' ? 'The AI model did not answer as expected. The rest of the model is saved.' : 'This step did not finish. The rest of the model is saved.';
+};
 
 export const isProgressLive = ({ status }: Pick<RunProgress, 'status'>): boolean => status === 'queued' || status === 'running';
 export const isRegeneration = ({ kind }: Pick<RunProgress, 'kind'>): boolean => kind === 'regenerate';
@@ -146,7 +150,8 @@ export function cardStatus(progress: RunProgress, canStartAgain = false): string
       return progress.stepCount > 0 ? stepOfText(progress) : 'Working';
     case 'failed':
       // Without its model there is nothing that was kept
-      return progress.errorCode === 'model_not_found' ? runErrorText(progress.errorCode) : `${runErrorText(progress.errorCode)} ${keptText(progress, canStartAgain)}`;
+      if (progress.errorCode === 'model_not_found') return runErrorText(progress.errorCode);
+      return `${isBudgetStop(progress.errorCode) ? BUDGET_STOP_STATUS : runErrorText(progress.errorCode)} ${keptText(progress, canStartAgain)}`;
     case 'cancelled':
       return keptText(progress, canStartAgain);
     case 'partial':
@@ -173,6 +178,8 @@ export const stopRunBody = (progress: Pick<RunProgress, 'kind'> | null): string 
 /** The chip of a run. */
 export function runChip(progress: RunProgress): { status: string; label?: string } {
   if (isProgressLive(progress)) return { status: 'generating', label: isRegeneration(progress) ? 'Regenerating' : 'Generating' };
+  // Nothing is broken: it goes on when the budget does
+  if (progress.status === 'failed' && isBudgetStop(progress.errorCode)) return { status: 'partial', label: 'Stopped' };
   return progress.status === 'failed' || progress.status === 'stopped' ? { status: 'failed', label: 'Run stopped' } : { status: progress.status };
 }
 
@@ -188,7 +195,7 @@ export function runJobStatus({ status, progress }: RunOfStatus, name: string): J
     const line = stepCount > 0 ? [stepOfText(progress), currentStepTitle(progress)].filter(Boolean).join(' · ') : 'Waiting to start';
     return { ...props, line, percent, percentLabel: `Progress of: ${name}` };
   }
-  return chip.status === 'failed' && stepCount > 0 ? { ...props, line: `Stopped at step ${Math.max(1, progress.stepIndex)} of ${stepCount}` } : props;
+  return (progress.status === 'failed' || progress.status === 'stopped') && stepCount > 0 ? { ...props, line: `Stopped at step ${Math.max(1, progress.stepIndex)} of ${stepCount}` } : props;
 }
 
 /** The progress of a run; made from the run itself for one that an older API answered without it. */

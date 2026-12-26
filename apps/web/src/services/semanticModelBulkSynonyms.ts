@@ -12,6 +12,7 @@
  */
 import type { JobProgressView } from '../types/jobProgress';
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import { hasErrorStatus } from './errorCodes';
 
 export type SuggestionMode = 'grounded' | 'creative';
@@ -130,9 +131,9 @@ export function addSynonyms(modelId: string, items: AddSynonymsItem[], modelVers
   );
 }
 
-/** Seconds to wait after a 429, or null when the error is not one. */
+/** Seconds to wait after too many requests, or null when the error is not that. */
 export function retryAfterSeconds(err: unknown): number | null {
-  if (!(err instanceof ApiError) || err.status !== 429) return null;
+  if (!(err instanceof ApiError) || !isTooManyRequests(err)) return null;
   const n = Number((err.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds);
   return Number.isFinite(n) && n > 0 ? Math.ceil(n) : 60;
 }

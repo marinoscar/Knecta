@@ -113,7 +113,7 @@ describe('the app registries', () => {
   it('declare the per-user groups and cards', () => {
     expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
       ['Account', ['Profile', 'Appearance', 'Sign-in and security', 'Access tokens']],
-      ['AI', ['Default AI provider', 'Connected apps']],
+      ['AI', ['Default AI provider', 'AI usage', 'Connected apps']],
     ]);
     expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
   });
@@ -129,7 +129,7 @@ describe('the app registries', () => {
 
   it('show a plain viewer every user card and no admin card', () => {
     const plain = viewer(['user_settings:read', 'user_settings:write', 'llm_providers:read']);
-    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(6);
+    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(7);
     expect(visibleSettingsSections(ADMIN_SECTIONS, plain)).toEqual([]);
   });
 
@@ -145,7 +145,7 @@ describe('the app registries', () => {
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
     expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
     expect(byTitle('AI usage')).toMatchObject({ permission: 'ai_usage:read', path: '/admin/settings/ai-usage' });
-    expect(byTitle('Token budgets')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/token-budgets', description: 'Daily token caps and how long usage is kept' });
+    expect(byTitle('Token budgets')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/token-budgets', description: 'Daily token caps and how long usage is kept.' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     // GET /api/admin/auth-status and the password rules read system settings (issue #391).
@@ -168,6 +168,16 @@ describe('the app registries', () => {
     expect(viewer(['system_settings:read'])(about)).toBe(true);
     expect(viewer(['user_settings:read'], true)(about)).toBe(false);
     expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/about')).toBe('About');
+  });
+});
+
+describe('the own AI usage card (#997)', () => {
+  it('is shown to a Viewer, a Contributor and an Admin', () => {
+    const card = settingsCard(USER_SETTINGS_SECTIONS, '/settings/ai-usage');
+    expect(card).toMatchObject({ title: 'AI usage', description: 'The tokens you used and your daily limit.' });
+    expect(viewer()(card)).toBe(true);
+    expect(viewer(['data_agent:read', 'data_agent:write'])(card)).toBe(true);
+    expect(viewer(['ai_usage:read'], true)(card)).toBe(true);
   });
 });
 
@@ -227,7 +237,7 @@ describe('the AI usage card (#996)', () => {
   const card = () => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'AI usage')!;
 
   it('shows only with ai_usage:read, the admin role alone or system settings not being enough', () => {
-    expect(card().description).toBe('Tokens by person, feature, model and token type');
+    expect(card().description).toBe('Tokens by person, feature, model and token type.');
     expect(viewer(['ai_usage:read'])(card())).toBe(true);
     expect(viewer(['system_settings:read', 'users:read', 'data_agent:diagnostics'], true)(card())).toBe(false);
   });

@@ -7,6 +7,7 @@
 // BO.5 (#207) `POST /business/seed`; BO.6 (#208) status on concepts and
 // relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import { readBody } from './http';
 
 const enc = encodeURIComponent;
@@ -667,7 +668,7 @@ export function domainSuggestError(err: unknown): string {
   if (err instanceof ApiError && err.status === 409 && err.code === 'LLM_NOT_CONFIGURED') {
     return 'No AI provider is set up, so domains cannot be suggested. An administrator adds one in Administration, LLM providers.';
   }
-  if (err instanceof ApiError && err.status === 429) {
+  if (err instanceof ApiError && isTooManyRequests(err)) {
     const seconds = (err.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
     return typeof seconds === 'number' && seconds > 0
       ? `You asked for suggestions too many times. Try again in ${Math.ceil(seconds)} seconds.`

@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994, [Retention](#retention)), in the web the Token budgets page, the cap on Users (#995) and AI usage with its Export menu and the page of one person (#996), and the CLI (#999). A part not marked as built is planned.
+**Status:** Built. Epic [#984](https://github.com/marinoscar/knecta/issues/984).
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -111,8 +111,12 @@ A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. 
 
 ![Settings, AI usage: today's use against the person's cap, the last 30 days and where the tokens went](../ux/mocks/ai-usage/06-my-ai-usage-dark.png)
 
-- Without a cap the page says "No daily limit" and shows no meter.
-- A person sees only their own figures, and nobody else's.
+- **Today:** use against the cap, what is left and when the count starts again. An alert shows near the cap and at it.
+- Without a cap the page says "No daily limit" and shows no meter and no alert.
+- **Period:** the last 7, 30 or 90 days, kept in the address: the token types, tokens per day, and by feature and by model.
+- A person sees only their own figures, and nobody else's: the page asks only for `GET /api/ai-usage/me`.
+
+In the web: `AiUsageSettingsPage.tsx` (#997), from the parts in `apps/web/src/components/ai-usage/`.
 
 ### Reaching the cap
 
@@ -129,6 +133,13 @@ A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. 
 | AI clients (MCP) | The tool answers with the error `budget_exceeded` and the time the count starts again |
 
 A person without a cap sees none of this.
+
+In the web app (`useAiBudget`, `apps/web/src/hooks/useAiBudget.ts`):
+
+- The budget is read when a page with a question box opens, when an answer ends, after a refusal, and once when the count starts again. It is not polled. When it cannot be read, nothing is shown or switched off.
+- The notice is `AiBudgetNotice` (`apps/web/src/components/ai-usage/`). It is on the chat, Home and the first-run view, and links to **Settings, AI usage**. A closed warning comes back on the next UTC day.
+- At the cap the follow-up and starter questions are off too. A refused question goes back into the question box, with no error message.
+- The cards of a semantic model run, of synonym suggestions and of an ontology build say "Stopped" and why, in the warning tone. Their retry button is off, with the reason beside it, until the budget is open again.
 
 ## How usage is counted
 
