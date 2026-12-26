@@ -235,6 +235,7 @@ describe('Business seed (Integration)', () => {
       store.concepts.length = 0;
       store.relationships.length = 0;
       store.mappings.length = 0;
+      store.versions.length = 0;
       const res = await request(server())
         .post(`/api/ontologies/${created.id}/business/seed`)
         .set(authHeader(contributor.accessToken))

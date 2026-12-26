@@ -4,6 +4,7 @@
  * `loadState` checks it. Pure.
  */
 import { createHash } from 'crypto';
+import { runToEnd, runYielding, type Steps } from '../common/utils/yield-to-event-loop';
 import { stableJson } from '../semantic-models/elements/element-document';
 import type { ChangeItemData, ElementSide, HistoryItem, HistoryState, OrderChange } from './change-types';
 import { rowContent } from './diff';
@@ -49,12 +50,18 @@ export type SideCache = Map<ElementSide, string>;
  * id (a row can be written again), the evidence of a check and who decided
  * when (no change on their own; deleting a user clears that person).
  */
-export function stateHash(state: HistoryState, cache?: SideCache): string {
+export const stateHash = (state: HistoryState, cache?: SideCache): string => runToEnd(hashSteps(state, cache));
+
+/** `stateHash` in slices, so a large state does not hold the main thread. */
+export const stateHashYielding = (state: HistoryState, cache?: SideCache): Promise<string> => runYielding(hashSteps(state, cache));
+
+function* hashSteps(state: HistoryState, cache?: SideCache): Steps<string> {
   const hash = createHash('sha256').update('{"items":{');
   const lineages = [...state.items.keys()].sort();
-  lineages.forEach((lineageId, i) => {
+  for (const [i, lineageId] of lineages.entries()) {
     hash.update(`${i > 0 ? ',' : ''}${JSON.stringify(lineageId)}:${itemJson(state.items.get(lineageId)!, cache)}`);
-  });
+    yield;
+  }
   return `sha256:${hash.update(`},"order":${stableJson(state.order)}}`).digest('hex')}`;
 }
 

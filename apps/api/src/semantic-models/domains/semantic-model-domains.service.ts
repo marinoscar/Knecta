@@ -9,6 +9,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -37,7 +38,8 @@ import {
 import { suggestDomains } from './suggest-domains';
 import { normalizeGenerationContext } from '../context/generation-context';
 import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModelWithWindow, hitDomainSuggestRateLimit } from './domains-llm';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
+import { runBulkTransaction } from '../elements/element-batch';
 
 export { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS };
 
@@ -269,8 +271,7 @@ export class SemanticModelDomainsService {
     }
     const stored = checked.document;
 
-    await this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, semanticModelId);
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'domains_changed', actorUserId: userId }, async () => {
       // The version check and the write are one statement: a concurrent change makes it match no row
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
@@ -287,7 +288,7 @@ export class SemanticModelDomainsService {
           meta: { semanticModelId, modelVersion: version + 1, ...change.counts } as Prisma.InputJsonValue,
         },
       });
-    });
+    }));
     announceModelChange(this.events, semanticModelId, userId);
     this.logger.log(`Model ${semanticModelId}: domains changed (version ${version + 1}): ${JSON.stringify(change.counts)}`);
     return domainsView(stored, version + 1);

@@ -19,10 +19,10 @@ import {
   type OrderChange,
   type StateDiff,
 } from './change-types';
-import { diffStates, summaryOf } from './diff';
+import { diffStatesYielding, summaryOf } from './diff';
 import { createLineageOf, lineageKey, type LineageEntry, type LineageOf } from './lineage';
 import { blobHash, blobHashesOf, keyFits } from './model-state';
-import { applyChangeSet, rebuild, stateHash, type ChangeSet, type ChangeSetItem, type SideCache } from './rebuild';
+import { applyChangeSet, rebuild, stateHashYielding, type ChangeSet, type ChangeSetItem, type SideCache } from './rebuild';
 import { packState, unpackState, wantsFullCopy } from './snapshot';
 
 type Tables = 'changeVersion' | 'changeItem' | 'changeSnapshot' | 'changeBlob';
@@ -107,7 +107,7 @@ export async function loadState(db: HistoryDb, subject: HistorySubject, version:
   const row = await versionRow(db, subject, version);
   if (!row) throw new HistoryVersionNotFoundError(version);
   const state = await rebuildUnchecked(db, subject, version);
-  if (stateHash(state) !== row.stateHash) throw new HistoryUnreadableError(version, 'hash_differs');
+  if ((await stateHashYielding(state)) !== row.stateHash) throw new HistoryUnreadableError(version, 'hash_differs');
   return state;
 }
 
@@ -232,17 +232,17 @@ export async function insertVersion(tx: HistoryDb, subject: HistorySubject, inpu
   }
 
   const cache: SideCache = new Map();
-  const hash = stateHash(after, cache);
-  const hashBefore = before && previous ? stateHash(before, cache) : null;
+  const hash = await stateHashYielding(after, cache);
+  const hashBefore = before && previous ? await stateHashYielding(before, cache) : null;
   const untrackedBefore = previous !== null && hashBefore !== previous.stateHash;
-  const diff: StateDiff = before ? diffStates(before, after) : { items: [], order: null, summary: summaryOf([]) };
+  const diff: StateDiff = before ? await diffStatesYielding(before, after) : { items: [], order: null, summary: summaryOf([]) };
   const detailOmitted = diff.items.length > MAX_LISTED_ITEMS || diff.items.some((i) => !keyFits(i.key) || !keyFits(i.previousKey ?? ''));
   const fullCopy =
     !previous ||
     untrackedBefore ||
     detailOmitted ||
     wantsFullCopy(version, meta.action, fullCopyEvery) ||
-    stateHash(applyChangeSet(before!, diff.items, diff.order), cache) !== hash;
+    (await stateHashYielding(applyChangeSet(before!, diff.items, diff.order), cache)) !== hash;
 
   const beforeImport = meta.action === 'imported';
   const beforeRestore = meta.action === 'restored';
@@ -309,7 +309,7 @@ export async function storeFullCopy(tx: HistoryDb, subject: HistorySubject, vers
   if (!row) throw new HistoryVersionNotFoundError(version);
   if (row.snapshot) return;
   const whole = state ?? (await rebuildUnchecked(tx, subject, version));
-  if (stateHash(whole) !== row.stateHash) throw new HistoryUnreadableError(version, 'hash_differs');
+  if ((await stateHashYielding(whole)) !== row.stateHash) throw new HistoryUnreadableError(version, 'hash_differs');
   await tx.changeSnapshot.create({ data: { versionId: row.id, ...(await packState(whole)) } });
   const blobs = [...new Set([...row.blobHashes, ...blobHashesOf(whole.items.values())])].sort();
   if (blobs.length > row.blobHashes.length) await tx.changeVersion.update({ where: { id: row.id }, data: { blobHashes: blobs } });
@@ -323,6 +323,20 @@ export async function markVersion(
   marks: { beforeImport?: true; beforeRestore?: true; builtOntology?: true },
 ): Promise<void> {
   await tx.changeVersion.updateMany({ where: { ...subject, version }, data: marks });
+}
+
+/** Names a version, or with null takes its name away. False when no version changed: there is none, or it had no name. */
+export async function setPin(
+  tx: HistoryDb,
+  subject: HistorySubject,
+  version: number,
+  pin: { name: string; userId: string } | null,
+): Promise<boolean> {
+  const { count } = await tx.changeVersion.updateMany({
+    where: { ...subject, version, ...(pin ? {} : { pinnedAt: { not: null } }) },
+    data: { pinName: pin?.name ?? null, pinnedByUserId: pin?.userId ?? null, pinnedAt: pin ? new Date() : null },
+  });
+  return count > 0;
 }
 
 // ---------------------------------------------------------------- context texts

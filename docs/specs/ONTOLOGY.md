@@ -477,6 +477,7 @@ model Ontology {
   errorMessage        String?          @map("error_message")
   dataAgentEnabled    Boolean          @default(true) @map("data_agent_enabled")
   sourceModelHash     String?          @map("source_model_hash") @db.VarChar(100)
+  sourceModelVersion  Int?             @map("source_model_version")
   createdByUserId     String?          @map("created_by_user_id") @db.Uuid
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
@@ -505,6 +506,7 @@ model Ontology {
 | `relationshipCount` | Integer | Yes | HAS_FIELD, RELATES_TO and USES edges (default: 0) |
 | `errorMessage` | String | No | Message of a failed `load_graph` |
 | `sourceModelHash` | String | No | SHA-256 of the semantic model the graph was last built from; null when not recorded |
+| `sourceModelVersion` | Int | No | Version of that semantic model, read with its document when the build started; null when not recorded. The build marks this version in the [change history](CHANGE-HISTORY.md#the-version-an-ontology-was-built-from) |
 | `dataAgentEnabled` | Boolean | Yes | "Available in the Data Agent" (default: true). Off keeps the ontology out of new chats, new messages and MCP; see "Availability in the Data Agent" |
 | `createdByUserId` | UUID | No | Foreign key to users.id (for audit, nullable) |
 | `createdAt` | Timestamp | Yes | Record creation time |
@@ -1349,8 +1351,9 @@ The write path, the same for every write (and the seed):
 1. One interactive transaction loads the whole layer and the stored semantic model. The seed passes the semantic model it built the documents from, so it is not read again.
 2. The write builds the resulting ontology document and concept mappings (a rename rewrites references; a delete is refused with 409 and the references while another concept, a concept mapping or an ontology rule names the concept).
 3. `validateBusinessModel` runs on the whole result with the mapping document and the semantic model. Any error: 422 with `problems`, each with `concept` and `conceptPath` added so a one-concept editor can find the line. Warnings are returned with the success.
-4. Only what changed is written: added concepts (bulk inserts), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409.
-5. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write. The seed refreshes in a separate step (`BusinessOntologyService.refreshProjection`), after it has let go of its documents.
+4. Only what changed is written: added concepts (bulk inserts), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409. A concept that comes back under the name of a deleted one gets the row id of the deleted one again.
+5. **Every write is recorded** in the same transaction as one version of [change history](CHANGE-HISTORY.md#business-layer) (#1165): the new layer version, who, the action and what changed, also for the seed, the domain fill and an import. A write that changes nothing but still raises the version is recorded without changes; a dry run and a refused write are not. The first write of a layer from before change history also stores the layer as it was (`baseline`).
+6. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write. The seed refreshes in a separate step (`BusinessOntologyService.refreshProjection`), after it has let go of its documents.
 
 #### Large layers (#712)
 
