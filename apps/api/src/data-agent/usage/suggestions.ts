@@ -39,10 +39,12 @@ export interface RankedSuggestion {
   lastAskedAt: Date;
   reasons: SuggestionReason[];
   /**
-   * Its answers in the order in which one is chosen to be opened: the helpful
-   * ones with the dominant fingerprint, then the others, newest first. A group
-   * of which none can be saved is no suggestion (rule 2): the caller finds the
-   * first that can, because that needs the stored message.
+   * Its answers in the order in which one is chosen to be opened: those whose
+   * question does not count its period from the newest data (`countsFromToday`)
+   * before those that do (QU.13, #1095); in each part the helpful ones with the
+   * dominant fingerprint, then the others, newest first. A group of which none
+   * can be saved, or none found data, is no suggestion (rule 2): the caller
+   * finds the first that does, because that needs the stored message.
    */
   openable: GroupMember[];
 }
@@ -81,11 +83,16 @@ export function rankSuggestions(groups: ReadonlyMap<string, readonly GroupMember
       sqlAgreement: { dominant, total },
       lastAskedAt: members[0].answeredAt,
       reasons: SUGGESTION_REASONS.filter((code) => applies[code]),
-      openable: [...members.filter(isPreferred), ...members.filter((m) => !isPreferred(m))],
+      openable: [true, false].flatMap((fixed) => {
+        const part = members.filter((m) => countsFromToday(m) !== fixed);
+        return [...part.filter(isPreferred), ...part.filter((m) => !isPreferred(m))];
+      }),
     });
   }
   return found.sort(
     (a, b) =>
+      // Asked more than once before a single answer (QU.13, #1095)
+      Number(b.answers >= 2) - Number(a.answers >= 2) ||
       b.helpful - a.helpful ||
       b.people - a.people ||
       b.answers - a.answers ||
@@ -93,6 +100,16 @@ export function rankSuggestions(groups: ReadonlyMap<string, readonly GroupMember
       // Only so that pages do not overlap
       (a.patternKey < b.patternKey ? -1 : 1),
   );
+}
+
+/**
+ * The only period kind that is relative to something that moves: "latest" and
+ * "recent" are read from the newest data, so the dates in the SQL of such an
+ * answer are those of the day it was given. `stated`, `none` and an unread
+ * question (null) are not.
+ */
+function countsFromToday({ periodKind }: Pick<GroupMember, 'periodKind'>): boolean {
+  return periodKind === 'recency';
 }
 
 /** The most common fingerprint; a tie goes to the one of the latest answer. */

@@ -2,7 +2,7 @@ import { UsageGroupsReader, type GroupMember } from '../usage-groups.reader';
 
 const scope = { ontologyId: 'o', from: new Date(0), to: new Date() };
 const at = (day: number) => new Date(Date.UTC(2026, 11, day));
-const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', verifiedQueryId: null, rating: null });
+const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', verifiedQueryId: null, periodKind: null, rating: null });
 
 function setup({ rows = [], feedback = [], stored = [] }: { rows?: unknown[]; feedback?: unknown[]; stored?: string[] } = {}) {
   const prisma = {
@@ -53,6 +53,46 @@ describe('UsageGroupsReader', () => {
     const lists = new Map(['a', 'b', 'c'].map((key) => [key, [0, 1, 2].map((i) => member(`${key}${i}`))]));
     expect([...(await reader.firstSavable(lists, null))]).toEqual([['a', 'a0'], ['b', 'b2']]);
     expect(prisma.$queryRaw.mock.calls.map(([sql]: any) => sql.values.find(Array.isArray))).toEqual([['a0', 'b0', 'c0'], ['b1', 'b2', 'c1', 'c2']]);
+  });
+
+  describe('an answer that found no data (#1095)', () => {
+    const toolCalls = [{ name: 'query_database', args: { sql: 'SELECT 1' } }];
+    const stored = (id: string, facts: object) => ({ id, status: 'complete', metadata: { toolCalls }, periodOverlap: null, result: null, ...facts });
+    const reads = (prisma: ReturnType<typeof setup>['prisma']) => prisma.$queryRaw.mock.calls.map(([sql]: any) => sql.values.find(Array.isArray));
+    const answering = (prisma: ReturnType<typeof setup>['prisma'], facts: (id: string) => object) =>
+      prisma.$queryRaw.mockImplementation(async (sql: any) => sql.values.find(Array.isArray).map((id: string) => stored(id, facts(id))));
+
+    it.each([
+      ['no row', { result: { rowCount: 0 } }],
+      ['one row of nulls', { result: { rowCount: 1, rows: [[null, null]] } }],
+      ['a period without data', { periodOverlap: 'none', result: { rowCount: 3 } }],
+    ])('is passed over for the next one that can be saved: %s', async (_, empty) => {
+      const { prisma, reader } = setup();
+      answering(prisma, (id) => (id === 'a0' ? empty : { result: { rowCount: 1, rows: [[0]] } }));
+      const lists = new Map([['a', [member('a0'), member('a1')]]]);
+      expect([...(await reader.firstSavable(lists, null))]).toEqual([['a', 'a1']]);
+      expect(reads(prisma)).toEqual([['a0'], ['a1']]);
+    });
+
+    it('leaves a group with none other without an answer, reading in the same batches', async () => {
+      const { prisma, reader } = setup();
+      answering(prisma, (id) => ({ result: { rowCount: id === 'c0' ? 3 : 0 } }));
+      const lists = new Map(['a', 'b', 'c'].map((key) => [key, [0, 1, 2].map((i) => member(`${key}${i}`))]));
+      expect([...(await reader.firstSavable(lists, null))]).toEqual([['c', 'c0']]);
+      expect(reads(prisma)).toEqual([['a0', 'b0', 'c0'], ['a1', 'a2', 'b1', 'b2']]);
+    });
+
+    it('costs no more reads than an answer that cannot be saved', async () => {
+      const long = new Map([['a', Array.from({ length: 3_000 }, (_, i) => member(`a${i}`))]]);
+      const cannotSave = setup();
+      cannotSave.prisma.$queryRaw.mockImplementation(async (sql: any) => sql.values.find(Array.isArray).map((id: string) => stored(id, { metadata: null })));
+      const noData = setup();
+      answering(noData.prisma, () => ({ result: { rowCount: 0 } }));
+      expect((await cannotSave.reader.firstSavable(long, null)).size).toBe(0);
+      expect((await noData.reader.firstSavable(long, null)).size).toBe(0);
+      expect(reads(noData.prisma).map((ids: string[]) => ids.length)).toEqual(reads(cannotSave.prisma).map((ids: string[]) => ids.length));
+      expect(reads(noData.prisma).map((ids: string[]) => ids.length)).toEqual([1, 8, 64, 512, 1_000, 1_000, 415]);
+    });
   });
 
   it('skips an answer outside the history unless it is kept', async () => {

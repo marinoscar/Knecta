@@ -74,11 +74,11 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
   };
 
   /** An answer as a chat leaves it: its question, its message and its usage record. */
-  async function answered(sql: string, { daysAgo = 1, userId = ana, rating = null as 'up' | 'down' | null, savable = true } = {}) {
+  async function answered(sql: string, { daysAgo = 1, userId = ana, rating = null as 'up' | 'down' | null, savable = true, extra = {} as Record<string, unknown> } = {}) {
     const answeredAt = new Date(Date.now() - daysAgo * DAY);
     const chat = await db.dataChat.create({ data: { name: MARKER, ontologyId, ownerId: userId } });
     const toolCalls = [{ phase: 'executor', name: 'query_database', args: { sql }, result: MARKER }];
-    const metadata = { ...answerMetadata(sql, { filters: [`status = ${MARKER}`] }), ...(savable ? { toolCalls } : {}) } as any;
+    const metadata = { ...answerMetadata(sql, { filters: [`status = ${MARKER}`] }), ...(savable ? { toolCalls } : {}), ...extra } as any;
     await db.dataChatMessage.create({ data: { chatId: chat.id, role: 'user', content: `Revenue of ${MARKER}?`, createdAt: new Date(answeredAt.getTime() - 1000) } });
     const message = await db.dataChatMessage.create({ data: { chatId: chat.id, role: 'assistant', status: 'complete', content: MARKER, metadata, createdAt: answeredAt } });
     await saveAnswerUsage(db, { ontologyId, messageId: message.id, chatId: chat.id, userId, answeredAt }, derive(metadata));
@@ -186,7 +186,8 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
     await answered(BY_REGION);
     await answered(BY_REGION);
     await answered(BY_SEGMENT, { rating: 'up' });
-    expect((await list()).items.map((i) => i.pattern.groupBy.find((f: string) => f.startsWith('customers.')))).toEqual(['customers.segment', 'customers.region']);
+    // Asked twice before the single helpful answer (#1095)
+    expect((await list()).items.map((i) => i.pattern.groupBy.find((f: string) => f.startsWith('customers.')))).toEqual(['customers.region', 'customers.segment']);
     const saved = await call('POST', 'verified-queries', { payload: { question: 'Revenue by region', sql: baseSql({ year: 2020, status: 'open' }) } });
     expect(saved.status).toBe(201);
     expect((await list()).items.map((i) => i.pattern.groupBy.find((f: string) => f.startsWith('customers.')))).toEqual(['customers.segment']);
@@ -275,6 +276,36 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
     await db.dataChat.delete({ where: { id: old.chatId } });
     expect((await list(period)).total).toBe(0);
     expect(await db.dataAgentAnswerUsage.count({ where: { ontologyId } })).toBe(2);
+  });
+
+  /** The steps as the executor stores them: the last one with a result is the answer's. */
+  const steps = (...results: Array<{ rowCount: number; rows?: unknown[][] }>) => ({
+    stepResults: [...results.map((r, i) => ({ stepId: i + 1, sqlResult: { columns: ['a'], data: MARKER, ...r } })), { stepId: results.length + 1, error: 'x' }],
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a last statement with no row', steps({ rowCount: 3 }, { rowCount: 0, rows: [] })],
+    ['one row, all null', steps({ rowCount: 1, rows: [[null, null]] })],
+    ['a period of the answer without data', { periodCoverage: { overlap: 'none' }, ...steps({ rowCount: 3 }) }],
+    ['a period of the last statement without data', { stepResults: [{ stepId: 1, periodCoverage: { overlap: 'none' }, sqlResult: { rowCount: 3 } }] }],
+  ])('does not offer an answer that found no data: %s (#1095)', async (_, extra) => {
+    await answered(BY_REGION, { extra, rating: 'up', daysAgo: 1 });
+    await answered(BY_REGION, { extra, daysAgo: 2 });
+    expect(await list()).toMatchObject({ items: [], total: 0, totalPages: 0 });
+
+    // An older one that found a zero is offered
+    const { messageId } = await answered(BY_REGION, { daysAgo: 3, extra: steps({ rowCount: 0 }, { rowCount: 1, rows: [[null, 0]] }) });
+    const page = await list();
+    expect(page.items.map((i) => [i.answers, i.answer.messageId])).toEqual([[3, messageId]]);
+    expect(JSON.stringify(page.items.map((i) => ({ ...i, answer: null })))).not.toContain(MARKER);
+  });
+
+  it('offers an answer whose question does not count from the newest data first (#1095)', async () => {
+    const older = await answered(BY_REGION, { daysAgo: 2 });
+    const newer = await answered(BY_REGION, { rating: 'up' });
+    expect((await list()).items[0].answer.messageId).toBe(newer.messageId);
+    await db.dataAgentAnswerUsage.updateMany({ where: { ontologyId, messageId: newer.messageId }, data: { periodKind: 'recency' } });
+    expect((await list()).items[0].answer.messageId).toBe(older.messageId);
   });
 
   it('pages in a stable order', async () => {

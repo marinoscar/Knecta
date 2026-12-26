@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { GroupSort } from './dto/usage-query.dto';
-import type { ElementKind, PatternStatus, UsageGap } from './usage-codes';
+import type { ElementKind, PatternStatus, PeriodKind, UsageGap } from './usage-codes';
 
 /**
  * The SQL of the Questions API (QU.5, #1056), over the two usage tables only.
@@ -183,13 +183,16 @@ export interface GroupMemberRow {
   sqlFingerprint: string | null;
   /** The verified query the answer used. */
   verifiedQueryId: string | null;
+  /** What period its question names. */
+  periodKind: PeriodKind | null;
 }
 
 /** The answers of every group of the period, or of these groups, newest first. */
 export function groupMembersSql(scope: UsageScope, patternKeys?: readonly string[]): Prisma.Sql {
   return Prisma.sql`SELECT
       u.pattern_key AS "patternKey", u.message_id AS "messageId", u.user_id AS "userId",
-      u.answered_at AS "answeredAt", u.sql_fingerprint AS "sqlFingerprint", u.verified_query_id AS "verifiedQueryId"
+      u.answered_at AS "answeredAt", u.sql_fingerprint AS "sqlFingerprint", u.verified_query_id AS "verifiedQueryId",
+      u.period_kind AS "periodKind"
     FROM data_agent_answer_usage u
     WHERE ${inGroup(scope)} ${patternKeys ? Prisma.sql`AND u.pattern_key = ANY(${[...patternKeys]}::text[])` : Prisma.empty}
     ORDER BY u.answered_at DESC, u.id DESC`;
