@@ -3175,6 +3175,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 | `DELETE H/:version/pin` | Takes the name away |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
+| `GET /change-history/stats` | How much is stored, of all of them (`system_settings:read`) |
 
 **`GET H`** takes `page` (1), `pageSize` (25, at most 100), `userId`, `type` (`edit`, `review`, `import`, `generation`, `check`, `restore`, `pinned`), `from` and `to` (ISO 8601 with a time zone, `to` exclusive) and `q` (1-200 characters, part of the name of a changed element; request logs show `q=[redacted]`):
 
@@ -3197,7 +3198,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements).
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3220,6 +3221,12 @@ Both have the same routes and answers. A personal access token is accepted. Read
 ```
 
 **`DELETE H/:version/pin`** answers 204, also for a version without a name. The version stays until it is deleted by age. Both wait for a write of the model or layer that is going on. Audited `semantic_model.version_pinned` and `semantic_model.version_unpinned`, or `ontology.business_version_pinned` and `ontology.business_version_unpinned`, with the version and never the name; an unpin that changes nothing is not audited. Errors of the two: 422 `PIN_NAME_INVALID`; 409 `SEMANTIC_MODEL_DELETING` or `ONTOLOGY_DELETING`; 503 `BULK_TIMEOUT`, nothing changed.
+
+**`GET /change-history/stats`** has counts only. `bytes` is the size of the history tables with their indexes:
+
+```json
+{ "data": { "versions": 1284, "semanticModels": 6, "ontologies": 4, "bytes": 48234496, "pinnedVersions": 9 } }
+```
 
 Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own; 503 `BULK_TIMEOUT` when the first version took too long to record (nothing is recorded, a later read tries again).
 

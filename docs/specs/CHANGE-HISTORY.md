@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -356,7 +356,7 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
 }
 ```
 
-`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version (`null` without one). `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
+`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
 
 A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline; one that takes too long is 503 `BULK_TIMEOUT` and stores nothing.
 
@@ -368,12 +368,12 @@ A `deleting` subject gets no baseline: it shows the versions it has. An ontology
 
 ### `GET H/{version}`
 
-The item above plus `previousVersion` (`null` for the oldest one), `restorableWhole` (false for the current version) and the elements as a paged list: `items: [{ lineageId, parentLineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after, usedBy }]`, `total`, `page`, `pageSize` (50, at most 200), `totalPages`. Changed elements come before affected ones, then by kind and key.
+The item above plus `previousVersion` (the nearest older one that is kept; `null` for the oldest one), `restorableWhole` (false for the current version) and the elements as a paged list: `items: [{ lineageId, parentLineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after, usedBy }]`, `total`, `page`, `pageSize` (50, at most 200), `totalPages`. Changed elements come before affected ones, then by kind and key.
 
 - `before` and `after` are `{ fragment, row }`, `null` for an added or a removed element.
 - A **context part** has `text`, cut at 20,000 characters (`null` when it is not stored), `textLength` and `textTruncated`.
 - `usedBy` is `{ verifiedQueries, concepts, metrics }`: how many use the element **today**, by its present name. Active verified queries only. For a metric: what reads the fields it reads, since a query or a concept names no metric. `null` when it is not known, never 0: a relationship, a removed element, an expression or a query that cannot be read and may name it. In a business layer only a concept has a number: `concepts`, the other concepts that name it.
-- With `detailOmitted`, the elements are computed from the two full copies. 409 `HISTORY_UNREADABLE` when one cannot be read back.
+- With `detailOmitted`, the elements are computed from the two full copies. 409 `HISTORY_UNREADABLE` when one cannot be read back, or when the version just before it is not there.
 
 404 `HISTORY_VERSION_NOT_FOUND`. 120 per user per minute.
 
@@ -385,7 +385,7 @@ Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answ
 
 One element through time: `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items: [{ version, action, createdAt, actor, key, previousKey, change, fields, after }] }`, newest first, paged as the elements of a version. 404 `HISTORY_ELEMENT_NOT_FOUND`, 409 `HISTORY_UNREADABLE`. 120 per user per minute.
 
-An element that was there when history starts has one entry more, the last, with `change: "unchanged"`. `omittedVersions` names the versions with `detailOmitted` (newest 100): the element can have changed in them.
+An element that was there when history starts has one entry more at that version, with `change: "unchanged"`. Only entries of single versions kept from before it come after it. `omittedVersions` names the versions with `detailOmitted` (newest 100): the element can have changed in them.
 
 `GET /semantic-models/{id}/elements/{elementId}/history` and `GET /ontologies/{id}/business/concepts/{name}/history` answer the same, for the element panel and the concept drawer. A name or an id that is gone still finds the element that had it last.
 
@@ -422,7 +422,7 @@ Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user
 
 ### `GET /change-history/stats`
 
-`system_settings:read`. `{ versions, semanticModels, ontologies, bytes, pinnedVersions }`. `bytes` is the size of the four tables with their indexes.
+`system_settings:read`. `{ versions, semanticModels, ontologies, bytes, pinnedVersions }`. Of all models and ontologies together. `bytes` is the size of the four tables with their indexes.
 
 ## Restore of one element
 
@@ -531,18 +531,31 @@ A build reads the document of the semantic model and its version number together
 
 ## Retention
 
-A daily job at `40 5 * * *` UTC (copy the pattern of `ai-usage/retention/`). It deletes versions older than `changeHistory.retentionDays`, counting whole UTC days. 0 keeps everything.
+A daily job (05:40, in the API process's time zone; `apps/api/src/change-history/retention/`) deletes the versions of the UTC days before today minus `changeHistory.retentionDays`. 0 keeps everything. When the setting cannot be read, or its stored value is not valid, nothing is deleted.
 
-**Never deleted by age:** the current version; pinned versions; versions with `builtOntology`; versions with `beforeImport` or `beforeRestore`; the newest baseline or full copy that a kept version needs (see below).
+**Never deleted by age:**
 
-For each subject, in one transaction with the subject's lock:
+- the current version, and every version from the first that is not old enough: what is left ends in a run without a gap;
+- pinned versions, and versions with `builtOntology`, `beforeImport` or `beforeRestore`;
+- the version just before a kept one with `detailOmitted`, since only the two states together tell what that one changed.
+
+For each subject, under the lock of its writers:
 
 1. List the versions to delete.
-2. For each kept version whose chain to a full copy goes through a deleted one: rebuild its state and store it as its full copy. If that fails (`HISTORY_UNREADABLE`), delete nothing for this subject and log an error code.
-3. Delete the versions (items and snapshots cascade).
-4. Delete blobs that no remaining version names.
+2. Each kept version whose chain to a full copy goes through a deleted one is rebuilt, checked against its hash and stored as a full copy. If one cannot be rebuilt, nothing is deleted for this subject and `HISTORY_UNREADABLE` is logged with its number.
+3. Delete the versions, oldest first (items and full copies cascade).
+4. Delete the context texts that no version left names.
 
-A run handles at most 200 subjects and 50,000 versions; the rest waits for the next day. It writes one audit event `change_history.retention_purged` with counts, the period and the cut-off. A retained version keeps its own change set, so its "before and after" stays readable. The version list shows the gap ("Older versions were removed by retention").
+One transaction deletes at most 1,000 versions and about 100,000 items, so that a long history does not hold up a write. After each one every version left can be rebuilt. A run handles at most 200 subjects and 50,000 versions; the rest waits for the next run. A subject that fails does not stop the others.
+
+A run that deleted something writes one audit event `change_history.retention_purged` (no actor) with the counts, the period and the cut-off.
+
+What a person sees afterwards:
+
+- A version that stays keeps its own change set, so its "before and after" stays readable. Any two versions that stay can be compared.
+- `historyStartsAt` says from when every version is there. Single versions kept from before it are still in the list.
+- An element that comes back after the version that removed it was deleted gets a new lineage.
+- A version that was deleted is 404 `HISTORY_VERSION_NOT_FOUND`, also for a pin that waited for the job.
 
 ## Settings
 
@@ -553,7 +566,7 @@ Block `changeHistory` of system settings, edited at Administration → Change hi
 | `changeHistory.retentionDays` | 365 | 0, or 30-3650 | Days a version is kept. 0 keeps everything |
 | `changeHistory.fullCopyEvery` | 25 | 5-200 | A full copy every this many versions |
 
-Recording cannot be switched off.
+The keys are in [`SETTINGS.md`](SETTINGS.md#change-history-changehistory-1171). Recording cannot be switched off.
 
 ## Permissions
 
