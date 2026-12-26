@@ -1222,6 +1222,15 @@ Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
 | 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
 | 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
 
+**With change history (#1165)**, measured on 2026-12-26 with `--extra-checks` and no embedding delay, on the same 4 cores with other work running. The seed also stores version 1 of the layer:
+
+| Tables | Seed transaction, before / after | Longest block of create, before / after | Peak process memory of create, before / after |
+|---|---|---|---|
+| 500 | not measured / 3.5 s | not measured / 184 ms | not measured / 556 MB |
+| 2,000 | 6.6 s / 14.5 s | 357 / 353 ms | 939 / 996 MB |
+
+The rebuild of 2,000 tables, which stores no version, blocked the main thread for 1,312 ms before the change (a miss) and 921 ms after it: under load that figure is close to its limit.
+
 **Deletion in the background (epic #744)**, measured on 2026-12-24 with `--extra-checks --chats <n>` and no embedding delay. Other work ran on the same 4 cores, so the times are rough:
 
 | Tables, chats | Answer (202) | Preview, first read | Graph | Glossary | Chats | Rest | Delete, total | Longest block | Peak process memory, delete / whole run | Rows and nodes left |
@@ -1523,13 +1532,13 @@ ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
 
 ## Change History Tests (epic #1146)
 
-The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. `test/model-history.pg.integration.spec.ts` starts the application on it, calls every route that writes a semantic model, and the writers no route reaches (generation, regeneration, benchmark suite, maintenance): one version for each raise of `modelVersion`, each rebuilt and compared with what is stored; also the baseline, a write outside the helper, refused writes and a merge that is tried again. Both run only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/architecture/change-history.spec.ts` lists every writer of a model and fails for one that records nothing. Mock-based specs take the history tables from `test/helpers/change-history-tables.ts`. CI runs the PostgreSQL specs in part 1 of the "Semantic Model and Ontology Integration" job.
+The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `business-history.spec.ts` there does the same for the state of a business layer. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. `test/model-history.pg.integration.spec.ts` starts the application on it, calls every route that writes a semantic model, and the writers no route reaches (generation, regeneration, benchmark suite, maintenance): one version for each raise of `modelVersion`, each rebuilt and compared with what is stored; also the baseline, a write outside the helper, refused writes and a merge that is tried again. `test/business-history.pg.integration.spec.ts` (#1165) runs every write of a business layer (routes, imports, seed modes, backfills, creation of an ontology) and checks that each stores one version that rebuilds to the layer as it was, and that a dry run stores none. They run only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/architecture/change-history.spec.ts` lists every writer of a model and fails for one that records nothing; `test/architecture/business-history.spec.ts` does so for a business layer. Mock-based specs take the history tables from `test/helpers/change-history-tables.ts`. CI runs the PostgreSQL specs in part 1 of the "Semantic Model and Ontology Integration" job.
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(change|model)-history\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change|model|business)-history\.pg'
 ```
 
 ## Test Configuration
