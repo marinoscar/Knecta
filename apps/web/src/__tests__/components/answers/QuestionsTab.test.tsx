@@ -25,6 +25,8 @@ vi.mock('../../../services/answers', () => ({
   listUsageElements: vi.fn(),
   exportUsage: vi.fn(),
 }));
+// The first block has its own tests.
+vi.mock('../../../components/answers/SuggestedVerifiedQueries', () => ({ SuggestedVerifiedQueries: () => null }));
 vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(async () => ({ items: [] })), getDataAgentFeatures: vi.fn() }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 
