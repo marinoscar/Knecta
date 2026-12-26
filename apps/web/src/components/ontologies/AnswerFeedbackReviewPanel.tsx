@@ -188,7 +188,14 @@ export function AnswerFeedbackReviewPanel({ ontologyId, semanticModelId, onNotif
   };
 
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
-    await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null, ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}) });
+    await createVerifiedQuery(ontologyId, {
+      question: values.question,
+      sql: values.sql,
+      notes: values.notes || null,
+      // The link by which the answer counts as verified (#1017).
+      sourceMessageId: verifyFrom?.messageId ?? null,
+      ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
+    });
     setVerifyFrom(null);
     onNotify?.('Verified query saved', 'success');
     onVerifiedQuerySaved?.();
