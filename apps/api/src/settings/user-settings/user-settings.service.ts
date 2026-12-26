@@ -12,6 +12,7 @@ import {
   UserSettingsValue,
 } from '../../common/types/settings.types';
 import { userSettingsSchema } from '../../common/schemas/settings.schema';
+import { isValidTimeZone } from '../../common/time/time-zone';
 
 @Injectable()
 export class UserSettingsService {
@@ -90,6 +91,12 @@ export class UserSettingsService {
       );
     }
 
+    // Absent keeps the zone, null removes it. A stored value that is no longer
+    // a zone is dropped: it must not block changes to other settings.
+    const storedZone =
+      current.timeZone && isValidTimeZone(current.timeZone) ? current.timeZone : undefined;
+    const timeZone = dto.timeZone === undefined ? storedZone : dto.timeZone;
+
     // Merge with existing settings
     const merged: UserSettingsValue = {
       theme: dto.theme ?? current.theme,
@@ -115,6 +122,7 @@ export class UserSettingsService {
       ...(current.dataAgent || dto.dataAgent
         ? { dataAgent: { ...current.dataAgent, ...dto.dataAgent } }
         : {}),
+      ...(timeZone ? { timeZone } : {}),
     };
 
     // Validate merged result
@@ -151,6 +159,7 @@ export class UserSettingsService {
       defaultProvider: value.defaultProvider,
       notifications: value.notifications,
       dataAgent: value.dataAgent,
+      timeZone: value.timeZone,
       updatedAt: settings.updatedAt,
       version: settings.version,
     };

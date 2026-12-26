@@ -27,6 +27,7 @@ import {
   OAUTH_PROVIDERS,
   isOAuthProviderEnabled,
 } from './sign-in-methods';
+import { isValidTimeZone } from '../common/time/time-zone';
 
 /** A user with roles and permissions, the shape the token code expects. */
 const USER_WITH_ROLE_PERMISSIONS = {
@@ -805,6 +806,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        userSettings: { select: { value: true } },
         identities: {
           select: { provider: true, providerEmail: true, createdAt: true },
           orderBy: { createdAt: 'asc' },
@@ -861,12 +863,17 @@ export class AuthService {
       : null;
     const activeSessions = await this.countActiveSessions(user.id);
 
+    // The saved zone (TZ.1); a stored value that is not a zone counts as none
+    const storedZone = (user.userSettings?.value as { timeZone?: string } | null | undefined)?.timeZone;
+    const timeZone = storedZone && isValidTimeZone(storedZone) ? storedZone : null;
+
     return {
       id: user.id,
       email: user.email,
       displayName,
       profileImageUrl,
       isActive: user.isActive,
+      timeZone,
       roles,
       permissions,
       signInMethods,
