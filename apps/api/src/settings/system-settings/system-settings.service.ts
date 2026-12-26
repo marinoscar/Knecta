@@ -330,6 +330,8 @@ export class SystemSettingsService {
         diagnostics: { ...current.dataAgent.diagnostics, ...(dto.dataAgent.diagnostics ?? {}) },
         // Rating an answer (ANS.4, #975)
         feedback: { ...current.dataAgent.feedback, ...(dto.dataAgent.feedback ?? {}) },
+        // Question usage (QU.3, #1054)
+        usage: { ...current.dataAgent.usage, ...(dto.dataAgent.usage ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

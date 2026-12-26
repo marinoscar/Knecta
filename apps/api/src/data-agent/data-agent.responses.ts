@@ -18,6 +18,9 @@ export const DataAgentFeaturesSchema = component(
     feedback: z.object({
       enabled: z.boolean(),
     }).describe('Whether an answer can be rated (`dataAgent.feedback.enabled`).'),
+    usage: z.object({
+      enabled: z.boolean(),
+    }).describe('Whether question usage is shown: `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on.'),
   }),
 );
 

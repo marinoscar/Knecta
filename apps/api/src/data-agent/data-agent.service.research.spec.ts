@@ -120,7 +120,17 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
         suggestions: { enabled: true },
         diagnostics: { enabled: true },
         feedback: { enabled: true },
+        usage: { enabled: true },
       });
+    });
+
+    it('reports usage on only with both switches on (QU.3, #1054)', async () => {
+      for (const [diagnostics, usage] of [[true, false], [false, true], [false, false]]) {
+        settings.getSettings.mockResolvedValueOnce({ dataAgent: { diagnostics: { enabled: diagnostics }, usage: { enabled: usage } } });
+        expect((await service.getFeatures()).usage).toEqual({ enabled: false });
+      }
+      settings.getSettings.mockRejectedValueOnce(new Error('down'));
+      expect((await service.getFeatures()).usage).toEqual({ enabled: true });
     });
 
     it('reports feedback off when the setting is off, on when the settings cannot be read (ANS.4, #975)', async () => {

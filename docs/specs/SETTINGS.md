@@ -542,6 +542,15 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
+### Question usage (`dataAgent.usage`, QU.3)
+
+| Key | Default | Range | Issue | Meaning |
+|-----|---------|-------|-------|---------|
+| `usage.enabled` | `true` | boolean | QU.3, #1054 | Each answer that ends gets a usage record: the metrics, fields, datasets, concepts and joins it used, never a question, SQL or value. Off, nothing is recorded and stored records are kept. |
+| `usage.retentionDays` | `0` | `0`, or 30-3650 (whole days) | QU.3, #1054 | Days records are kept. `0` keeps everything. Another value is refused (400). The job that applies it comes with #1055. |
+
+An answer, its stored message and its timing are the same with the switch on or off: recording runs after the answer is stored, nobody waits for it, and a failure is one warning in the log. There is no model call. Recording does not depend on `diagnostics.enabled`, but showing usage does: `GET /api/data-agent/features` reports `usage: { enabled: true }` only when both are on. There is no form yet (#1059): use `PATCH /api/system-settings`, which merges the block: `{ "dataAgent": { "usage": { "enabled": false } } }`. Behaviour: [QUESTION-USAGE.md](QUESTION-USAGE.md#recording).
+
 ### Answers, diagnostics downloads, feedback and history (`dataAgent.diagnostics`, `dataAgent.feedback`)
 
 | Key | Default | Issue | When on | When off |

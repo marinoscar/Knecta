@@ -29,6 +29,7 @@ import {
 } from '@prisma/client';
 import { CollectedTrace } from './agent/types';
 import { auditAnswerCompleted } from './answer-completed-audit';
+import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 import {
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
@@ -63,6 +64,7 @@ export class DataAgentService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
+    @Optional() private readonly usageRecorder?: AnswerUsageRecorder,
   ) {}
 
   /**
@@ -78,6 +80,8 @@ export class DataAgentService {
     diagnostics: { enabled: boolean };
     /** Whether an answer can be rated (`dataAgent.feedback.enabled`; ANS.4, #975). */
     feedback: { enabled: boolean };
+    /** Whether question usage is shown: recorded, and Answers is on (QU.3, #1054). */
+    usage: { enabled: boolean };
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     try {
@@ -88,6 +92,7 @@ export class DataAgentService {
         suggestions: { enabled: dataAgent.suggestions.enabled },
         diagnostics: { enabled: dataAgent.diagnostics.enabled },
         feedback: { enabled: dataAgent.feedback.enabled },
+        usage: { enabled: dataAgent.diagnostics.enabled && dataAgent.usage.enabled },
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
@@ -96,6 +101,7 @@ export class DataAgentService {
         suggestions: { enabled: defaults.suggestions.enabled },
         diagnostics: { enabled: defaults.diagnostics.enabled },
         feedback: { enabled: defaults.feedback.enabled },
+        usage: { enabled: defaults.diagnostics.enabled && defaults.usage.enabled },
       };
     }
   }
@@ -421,7 +427,8 @@ export class DataAgentService {
    * Update assistant message content and status. Every call ends the message,
    * so it also writes the `data_agent.answer_completed` audit event (DA4.18)
    * for chats that are not benchmark trial chats: this one place covers the
-   * web stream and the MCP ask_question tool. `ChatDeletedError` when the chat
+   * web stream and the MCP ask_question tool. What the answer used is recorded
+   * after that, beside the caller (QU.3, #1054). `ChatDeletedError` when the chat
    * was deleted while the answer ran, `AnswerEndedError` when the answer has
    * ended already (#819): nothing is written.
    */
@@ -450,6 +457,10 @@ export class DataAgentService {
 
     this.logger.log(`Assistant message ${messageId} updated with status ${status}`);
     await auditAnswerCompleted(this.prisma, { messageId, status, metadata, chatId: message.chatId, chat: chat ?? null });
+    if (chat) {
+      // The stored metadata: the caller still holds its own object
+      void this.usageRecorder?.record({ messageId, chatId: message.chatId, ...chat, status, metadata: message.metadata, answeredAt: message.createdAt });
+    }
     return message as DataChatMessage;
   }
 
