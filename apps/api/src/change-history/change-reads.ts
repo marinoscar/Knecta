@@ -115,6 +115,20 @@ export async function readHistoryStats(db: Pick<PrismaClient, '$queryRaw'>): Pro
 export const hasHistory = async (db: HistoryDb, subject: HistorySubject): Promise<boolean> =>
   (await db.changeVersion.findFirst({ where: { ...subject }, select: { id: true } })) !== null;
 
+/** Whether a version lists this element. One that is in the first version only is in no list. */
+export const hasElement = async (db: HistoryDb, subject: HistorySubject, lineageId: string): Promise<boolean> =>
+  (await db.changeItem.findFirst({ where: { lineageId, version: { ...subject } }, select: { id: true } })) !== null;
+
+/** What a restore of the whole subject undoes: the versions after one, newest first, and how many there are (CH.8). */
+export async function versionsAfter(db: HistoryDb, subject: HistorySubject, version: number, take: number): Promise<{ rows: VersionRow[]; total: number }> {
+  const where = { ...subject, version: { gt: version } };
+  const [rows, total] = await Promise.all([
+    db.changeVersion.findMany({ where, orderBy: { version: 'desc' }, take, select: VERSION_SELECT }),
+    db.changeVersion.count({ where }),
+  ]);
+  return { rows, total };
+}
+
 /** Everyone who made a version, by name. */
 export async function listAuthors(db: HistoryReadDb, subject: HistorySubject): Promise<HistoryPerson[]> {
   const made = await db.changeVersion.findMany({
