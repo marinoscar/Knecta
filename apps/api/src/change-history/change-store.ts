@@ -8,6 +8,7 @@
  * the caller holds the lock of the subject.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { CREATE_CHUNK_SIZE, chunked } from '../semantic-models/elements/element-batch';
 import {
   type ChangeItemData,
@@ -27,7 +28,7 @@ import { packState, unpackState, wantsFullCopy } from './snapshot';
 
 type Tables = 'changeVersion' | 'changeItem' | 'changeSnapshot' | 'changeBlob';
 /** A Prisma client or a transaction client. */
-export type HistoryDb = Pick<PrismaClient | Prisma.TransactionClient, Tables>;
+export type HistoryDb = Pick<PrismaClient | Prisma.TransactionClient, Tables | '$executeRaw'>;
 
 /** Most elements a version lists. Above it `detail_omitted`, and two full copies hold the change. */
 export const MAX_LISTED_ITEMS = 5000;
@@ -280,7 +281,7 @@ export async function insertVersion(tx: HistoryDb, subject: HistorySubject, inpu
     },
     select: { id: true },
   });
-  for (const some of chunked(items, CREATE_CHUNK_SIZE)) await tx.changeItem.createMany({ data: some.map((i) => itemRow(id, i)) });
+  for (const some of chunked(items, CREATE_CHUNK_SIZE)) await tx.$executeRaw(insertItemsSql(id, some));
   if (fullCopy) await tx.changeSnapshot.create({ data: { versionId: id, ...(await packState(after)) } });
   return { id, itemCount: diff.items.length, stateHash: hash, fullCopy, untrackedBefore, detailOmitted };
 }
@@ -293,14 +294,22 @@ const sidesOf = (items: readonly ChangeItemData[]) =>
     { kind, side: after },
   ]);
 
-const jsonOrNull = (side: ElementSide | null) => (side ? (side as unknown as Prisma.InputJsonValue) : Prisma.DbNull);
-
-const itemRow = (versionId: string, { before, after, ...item }: ChangeItemData): Prisma.ChangeItemCreateManyInput => ({
-  versionId,
-  ...item,
-  before: jsonOrNull(before),
-  after: jsonOrNull(after),
-});
+/**
+ * One JSON parameter for all the rows, not a bound parameter per value (#1178):
+ * for 5,000 elements `createMany` took 1.4 s, and this takes 0.3 s. The names in the JSON are those of `ChangeItemData`; the columns
+ * must match `ChangeItem` in schema.prisma. A side that is null is a null of the
+ * column; a null inside a side stays JSON. A number is stored exactly, which
+ * `createMany` does not do for one of 17 digits: its version had another hash.
+ */
+const insertItemsSql = (versionId: string, items: readonly ChangeItemData[]): Prisma.Sql => Prisma.sql`
+  INSERT INTO change_items (
+    id, version_id, kind, lineage_id, parent_lineage_id, element_id, key, previous_key, change, fields, before, after)
+  SELECT
+    r.id, ${versionId}::uuid, r.kind, r."lineageId", r."parentLineageId", r."elementId", r.key, r."previousKey", r.change, r.fields,
+    r.before, r.after
+  FROM json_to_recordset(${JSON.stringify(items.map((i) => ({ id: randomUUID(), ...i })))}::text::json) AS r(
+    id uuid, kind text, "lineageId" uuid, "parentLineageId" uuid, "elementId" uuid, key text, "previousKey" text, change text,
+    fields text[], before jsonb, after jsonb)`;
 
 /**
  * Gives a recorded version a full copy, if it has none. Without `state` it is
