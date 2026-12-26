@@ -10,6 +10,7 @@ const ALLOWED: Record<string, string> = {
   'components/data-agent/AgentProgressFeed.tsx': 'clock: elapsed time of an answer',
   'hooks/useElapsedTimer.ts': 'clock: elapsed time',
   'components/ai-usage/AiBudgetNotice.tsx': 'clock: time left until the daily AI budget starts again',
+  'pages/settings/AiUsageSettingsPage.tsx': 'clock: time left until the daily cap starts again, and the UTC day',
   'components/home/FirstRun.tsx': 'polls every 60 s also while hidden, on purpose, for its browser notification',
 };
 
