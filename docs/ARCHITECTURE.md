@@ -548,6 +548,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
+| AI usage retention | Daily | `ai-usage/retention/` |
 
 #### The job module
 
