@@ -1,8 +1,8 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)) and the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)) and the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
-The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)).
+The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)), except those of Insights, which are screenshots of the product with sample data.
 
 ## What it is for
 
@@ -29,7 +29,7 @@ It is the Administration → Diagnostics page, renamed and extended. The downloa
 
 Where a mock and an issue differ, the issue wins: the mocks leave out the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. Today only the **Answers** tab exists.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. Today the **Answers** and **Insights** tabs exist.
 
 ### Answers list
 
@@ -116,9 +116,40 @@ After saving, the card shows the "Verified" state:
 
 ### Insights
 
-![Insights with the helpful rate, ratings per week, reasons, quality by dataset and by AI model and what could not be answered](../ux/mocks/answers/05-insights-dark.png)
+![The Insights tab with its figures, ratings per week, reasons, quality by dataset and by AI model, unanswered topics and next steps (sample data)](../ux/screenshots/web-admin-answers-insights-desktop-dark.png)
 
-For one ontology and period (the last 30 days by default). Tiles: helpful rate, answers rated, could not answer, verified queries, median duration, tokens per answer. Then the blocks described in [Insights](#how-insights-counts), and at most four "What to do next" lines, each with a link. A line whose number is zero is left out. **Download data** gives the answers of the period as Excel or CSV.
+For the ontology and period of the page header (the last 30 days by default), at `?tab=insights`. The figures come from the insights route; the web divides them and builds the lines of text ([Insights](#how-insights-counts) says what is counted).
+
+From top to bottom:
+
+- The days covered, and **Download data**: Excel or CSV of the answers of the period, whatever the list filters.
+- **Tiles:** Helpful rate ("N of M rated answers"); Answers rated; Could not answer; Verified queries ("N helpful answers to verify"); Median duration; Tokens per answer (with the period total). No cost.
+- **Ratings per week:** stacked columns, helpful and not right, with a table of the same numbers. The chart and its table show the newest 52 weeks at most.
+- **Why answers were not right:** one bar per reason, and a link to the list filtered to "Not right". Answers without a reason are counted in a line below.
+- **Quality by dataset:** Answers, Rated, Helpful rate, Verified queries.
+- **By AI model:** Answers, Helpful rate, Median duration, Tokens per answer, with the rated count of each model below. The provider is added to the name only when two rows have the same model.
+- **What Knecta could not answer:** missing topic, Questions, People.
+- **What to do next:** at most four lines.
+
+Rules of the screen:
+
+- **Too few to judge:** a rate over 1 to 4 rated answers shows the counts ("2 of 3") and "too few to judge", not a percentage. With none rated it says "No ratings" (the Helpful rate tile shows a dash and "No answer rated yet").
+- **Weakest:** the dataset with the lowest helpful rate among those with at least 5 rated answers. A tie goes to the one with more ratings. No chip when none has 5 rated answers, or all that do are 100% helpful.
+- **Long tables:** the dataset, model and topic tables show 10 rows, then "Show all N". The weakest dataset is shown even when it is not among the first 10.
+- **Not recorded:** an unknown number of verified queries of a dataset, a missing model, duration or token count. Never 0.
+
+The next steps, in this order. A line whose number is zero is left out:
+
+| Line | Shown when | Link |
+|---|---|---|
+| Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `rating=up` and `verified=no` |
+| Review N open requests | `openReviews` is above 0 | The ontology's **Review** section (`/ontologies/:id?section=review`), since the list has no filter for open requests |
+| Add verified queries for a dataset | There is a weakest dataset | The ontology's **Verified queries** section (`?section=verified`) |
+| Add data for a topic | A missing concept was recorded. Reason codes name no data to add, so they never give this line; the concept with the most questions is taken | The semantic model's datasets (`/semantic-models/:id/datasets`), or the ontology's glossary (`?section=glossary`) when the model is not known |
+
+States: a skeleton while loading; an error with retry; "No answers in this period" with **Show all time**; "No answers yet" for All time; a notice when the figures are cut (the newest answers only). On a phone the tiles are in two columns, the blocks in one, and the tables are cards.
+
+<img src="../ux/screenshots/web-admin-answers-insights-phone-dark.png" alt="The Insights tab on a phone: tiles in two columns, then the chart, the bars and the tables as cards (sample data)" width="300">
 
 ### Settings
 
@@ -245,6 +276,7 @@ One row per answer, newest first. Columns, in order:
 | Ratings per week | ISO weeks, Monday, UTC. A week with no rating shows zeros |
 | Why answers were not right | By the five reason codes, most first |
 | Quality by dataset | By the datasets in the answer's evidence. An answer counts under **each** dataset it read, so rows can add up to more than the total. The lowest helpful rate with at least 5 rated answers is marked "Weakest" |
+| Verified queries per dataset | The API counts the ontology's active verified queries whose SQL reads the dataset (the SQL is only read in code, and sent nowhere). A query counts under each dataset it reads. Null when it cannot be told (the semantic model could not be read, or no longer has the dataset), never 0 |
 | Verified queries per dataset | Active verified queries whose stored SQL, tokenised on the server and sent nowhere, reads the dataset. Empty when the semantic model lacks the dataset or cannot be read. The total of verified queries ignores the period |
 | By AI model | By provider and default model. Answers without a recorded model form one row |
 | What could not be answered | By missing concept name where recorded, else by reason code. People are distinct chat owners |

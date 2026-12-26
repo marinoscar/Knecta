@@ -3,10 +3,13 @@
 import type { ComponentType } from 'react';
 
 import { AnswersListTab } from './AnswersListTab';
+import { InsightsTab } from './InsightsTab';
 
 export interface AnswersTabProps {
   ontologyId: string;
   ontologyName: string;
+  /** The semantic model behind the ontology; absent when the ontology is not in the list read. */
+  semanticModelId?: string;
 }
 
 export interface AnswersTabDef {
@@ -22,4 +25,7 @@ export interface AnswersTabDef {
   Component: ComponentType<AnswersTabProps>;
 }
 
-export const ANSWERS_TABS: readonly AnswersTabDef[] = [{ key: 'answers', label: 'Answers', scope: 'ontology', Component: AnswersListTab }];
+export const ANSWERS_TABS: readonly AnswersTabDef[] = [
+  { key: 'answers', label: 'Answers', scope: 'ontology', Component: AnswersListTab },
+  { key: 'insights', label: 'Insights', scope: 'ontology', Component: InsightsTab },
+];
