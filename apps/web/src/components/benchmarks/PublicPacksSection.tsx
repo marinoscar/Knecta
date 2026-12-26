@@ -27,6 +27,7 @@ import { StatusChip, useBreakpoint } from '../../ui';
 import { formatDownloadSize } from './format';
 import { BenchmarkJobCard } from './jobs/BenchmarkJobCard';
 import { jobOfState } from './jobs/benchmarkJobText';
+import { CodeBlock } from './suite/CodeBlock';
 
 function stateChip(state: PublicPackState): { status: string; label: string } {
   switch (state) {
@@ -108,6 +109,9 @@ export function PublicPacksSection({ packs, canRun, canInstall, installing, onIn
                 <Typography variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>
                   {pack.install.errorMessage}
                 </Typography>
+              )}
+              {pack.state === 'failed' && pack.install?.adminSql && (
+                <CodeBlock code={pack.install.adminSql} label="SQL for a PostgreSQL administrator" />
               )}
               {installable && blocked && (
                 <Box id={blockersId}>
