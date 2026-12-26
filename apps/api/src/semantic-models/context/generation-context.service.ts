@@ -1,11 +1,12 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from '../elements/element-batch';
 import { ContextPartContent, joinContextParts, readableParts, sameParts, textAsParts } from './context-parts';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** A user as the context response shows them. */
 export interface ContextUser {
@@ -155,8 +156,8 @@ export class GenerationContextService {
         addedAt: stored ? stored.addedAt : now,
       };
     });
-    await runBulkTransaction(this.prisma, async (tx) => {
-      await lockModelUnlessDeleting(tx, row.id);
+    const meta = { action: 'context_updated', actorUserId: userId, runId: opts.runId } as const;
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, row.id, meta, async () => {
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },
         data: {
@@ -190,7 +191,7 @@ export class GenerationContextService {
           } as Prisma.InputJsonValue,
         },
       });
-    });
+    }));
     this.logger.log(
       `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${rows.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );

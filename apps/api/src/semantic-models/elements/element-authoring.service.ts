@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, SemanticModelElement } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CheckedOssieDocument, prepareOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
@@ -226,7 +227,7 @@ export class ElementAuthoringService {
     const created = extractElements(checked.document).filter((e) => !before.has(elementId(e.kind, e.key)));
     const main = created.find((e) => e.kind === body.kind)!;
 
-    await runBulkTransaction(this.prisma, async (tx) => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'element_added', actorUserId: userId }, async () => {
       await this.elements.storeDocument(tx, semanticModelId, version, checked);
       await addModelSources(tx, semanticModelId, added);
       if (modelSources.length === 1 && added.length > 0) await keyRejectedDatasets(tx, semanticModelId, modelSources);
@@ -264,7 +265,7 @@ export class ElementAuthoringService {
           } as Prisma.InputJsonValue,
         },
       });
-    });
+    }));
     announceModelChange(this.events, semanticModelId, userId);
     this.logger.log(`Model ${semanticModelId}: ${main.kind} ${main.key} created with ${created.length - 1} more element(s) (version ${version + 1})`);
 
@@ -313,7 +314,7 @@ export class ElementAuthoringService {
     if (body.dryRun) return { modelVersion: version, element: authoredElement(row, element), dependents: plan.dependents };
 
     const newKey = plan.newKey;
-    await runBulkTransaction(this.prisma, async (tx) => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'element_edited', actorUserId: userId }, async () => {
       await this.elements.storeDocument(tx, semanticModelId, version, checked);
       await this.syncReplaced(tx, semanticModelId, { document, checked, element, plan, newKey });
       await tx.auditEvent.create({
@@ -334,7 +335,7 @@ export class ElementAuthoringService {
           } as Prisma.InputJsonValue,
         },
       });
-    });
+    }));
     announceModelChange(this.events, semanticModelId, userId);
     this.logger.log(
       `Model ${semanticModelId}: ${element.kind} ${element.key} replaced${newKey === element.key ? '' : `, now ${newKey}`} ` +

@@ -48,6 +48,12 @@ async function failure(p: Promise<unknown>) {
   throw new Error('expected an HTTP error');
 }
 
+/** The model had no element rows: its first version gives it those of an older model (#1164), and the change of the domains touches none. */
+function expectFirstRowsOnly(elements: any[]) {
+  expect(elements.length).toBeGreaterThan(0);
+  for (const e of elements) expect(e).toMatchObject({ origin: 'imported', reviewStatus: 'needs_review', checkStatus: 'not_checked', editedByUser: false, inModel: true });
+}
+
 describe('SemanticModelDomainsService (SMQ.19)', () => {
   describe('GET', () => {
     it('returns domains with dataset counts, the unassigned count and the version', async () => {
@@ -138,9 +144,9 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
       expect(s.assignments.orders).toEqual({ domain: 'Ops', reason: 'APPLIED-REASON-TEXT' });
       expect(s.assignments.customers).toEqual({ domain: 'Sales', reason: 'Same domain, new reason.' });
       expect(s.assignments.notes).toEqual({ domain: null });
-      // display-only: no hash change, no element row; the audit holds no reason
+      // display-only: no hash change, no element changed; the audit holds no reason
       expect(hashSemanticModel(doc())).toBe(hash);
-      expect(prisma.elements).toHaveLength(0);
+      expectFirstRowsOnly(prisma.elements);
       expect(prisma.audits).toHaveLength(1);
       expect(prisma.audits[0].meta).toMatchObject({ datasetsMoved: 2 });
       expect(JSON.stringify(prisma.audits[0])).not.toMatch(/APPLIED-REASON-TEXT|new reason|ignored/);
@@ -245,7 +251,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
       const hash = hashSemanticModel(doc());
       await service.replace(id, put([{ name: 'Sales' }], [{ dataset: 'orders', domain: 'Sales' }]), 1, USER);
       expect(hashSemanticModel(doc())).toBe(hash);
-      expect(prisma.elements).toHaveLength(0);
+      expectFirstRowsOnly(prisma.elements);
       expect(validateOssieDocument(doc()).valid).toBe(true);
       expect(prisma.models[0]).toMatchObject({ specValid: true });
     });

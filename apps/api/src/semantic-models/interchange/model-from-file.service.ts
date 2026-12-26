@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { type DatabaseType, Prisma } from '@prisma/client';
+import { recordModelCreated } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
 import { ossieSpecColumns, type OssieNormalization } from '../agent/osi/ossie-document';
@@ -31,6 +32,8 @@ export interface NewModelRequest extends SourceChoices {
   document: string | Record<string, unknown>;
   format?: ImportFormat;
   dryRun?: boolean;
+  /** The file the document came from: on the first version of the model, never logged or audited. */
+  fileName?: string;
 }
 
 export interface NewModelResult {
@@ -122,7 +125,7 @@ export class ModelFromFileService {
     result.counts = Object.fromEntries(ELEMENT_KINDS.map((kind) => [kind, counts[kind].added])) as Record<ElementKind, number>;
     if (result.dryRun) return result;
 
-    result.semanticModel = await this.store(request.name, own, placed.sources, userId);
+    result.semanticModel = await this.store(request.name, own, placed.sources, userId, request.fileName);
     await this.recordCreated(result, request, userId);
     return result;
   }
@@ -164,7 +167,7 @@ export class ModelFromFileService {
   }
 
   /** The model, its sources and its element rows: all of them or none. */
-  private store(name: string, { checked }: DocumentCheck, sources: readonly ModelSource[], userId: string) {
+  private store(name: string, { checked }: DocumentCheck, sources: readonly ModelSource[], userId: string, fileName?: string) {
     const document = checked.document;
     const description = definitionOf(document)?.description;
     const stats = computeModelStats(document);
@@ -188,6 +191,7 @@ export class ModelFromFileService {
         select: { id: true, name: true, modelVersion: true },
       });
       await syncElements(tx, created.id, null, document, { origin: 'imported' });
+      await recordModelCreated(tx, created.id, { action: 'created', actorUserId: userId, fileName });
       return created;
     });
   }

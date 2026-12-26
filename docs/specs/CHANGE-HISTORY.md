@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model records a version ([#1164](https://github.com/marinoscar/knecta/issues/1164)). No screen or route shows them yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -236,6 +236,9 @@ export async function withModelHistory<T>(
 ): Promise<T>;
 
 export async function recordModelCreated(tx, semanticModelId, meta): Promise<void>;
+
+// The baseline of an existing model, for a reader that needs one; nothing for a model with history, gone or being deleted
+export async function ensureModelHistory(tx, semanticModelId): Promise<void>;
 ```
 
 Steps of `withModelHistory`:
@@ -250,6 +253,8 @@ Steps of `withModelHistory`:
 8. Insert the version, its items, and a full copy when a rule below asks for one.
 
 **A full copy is stored** when: the subject has no version yet; the version number is a multiple of `changeHistory.fullCopyEvery`; the action is `created`, `baseline`, `imported`, `restored` or `regenerated`; `untrackedBefore`; the step 7 check failed; or the change set has more than 5,000 items. Before an `imported` or `restored` version the **previous** version also gets a full copy and `beforeImport` or `beforeRestore`. A pin and an ontology build give their version a full copy.
+
+The state is read whole before and after, so every transaction that records has the limits of a bulk write (60 s; 503 `BULK_TIMEOUT`).
 
 **Why this place.** Every write already takes the model lock and bumps the version inside one transaction (F2). A database trigger was considered and rejected: it knows neither the person nor the action.
 
@@ -552,6 +557,8 @@ No migration script. The first read or write of an existing model or layer store
 | Rebuild of a version of that model | at most 2 s |
 | `GET H` with 10,000 versions | at most 500 ms |
 | Stored size | change sets plus compressed full copies; shown on the admin card |
+
+**Measured** (#1164, dev container, PostgreSQL 16, about 100 datasets and 5,000 fields, median of 5): reviewing one element takes 0.98 s instead of 0.15 s; accepting all 5,006 fields 1.2 s instead of 0.4 s (above the listing limit); accepting 4,906 fields, all listed, 3.3 s instead of 0.4 s. That last one is over the 1.5 s above: only a write that lists nearly 5,000 elements at once is. The first write of an older model also stores its baseline: 0.2 to 0.6 s more.
 
 `scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss.
 

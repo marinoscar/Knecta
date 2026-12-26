@@ -1,3 +1,4 @@
+import { changeHistoryTables } from '../../../test/helpers/change-history-tables';
 import { backfillSemanticModelExtensions } from './backfill-extensions';
 import { hashSemanticModel } from './semantic-model-hash';
 import { readKnectaExtension } from '../agent/osi/knecta-extensions';
@@ -15,9 +16,20 @@ const legacy = () => ({
 function prismaWith(rows: Array<{ id: string; model: unknown }>) {
   const prisma: any = {
     semanticModel: {
-      findMany: jest.fn(async () => rows),
-      update: jest.fn(async () => ({})),
+      findMany: jest.fn(async () => rows.map((r) => ({ ...r }))),
+      findUnique: jest.fn(async ({ where }: any) => ({ modelVersion: 4, ...rows.find((r) => r.id === where.id) })),
+      update: jest.fn(async ({ where, data }: any) => {
+        const row: any = rows.find((r) => r.id === where.id);
+        Object.assign(row, data, { modelVersion: 4 + (data.modelVersion?.increment ?? 0) });
+        return row;
+      }),
     },
+    semanticModelElement: {
+      count: jest.fn(async () => 1),
+      findMany: jest.fn(async () => []),
+    },
+    semanticModelContextPart: { findMany: jest.fn(async () => []) },
+    ...changeHistoryTables(),
     $queryRaw: jest.fn(async () => [{ status: 'ready' }]),
     $transaction: jest.fn((work: any) => work(prisma)),
   };
@@ -54,6 +66,15 @@ describe('backfillSemanticModelExtensions', () => {
     // An already conforming model gets its result recorded, its document untouched
     expect(calls[2].data).not.toHaveProperty('model');
     expect(calls[2].data.specValid).toBe(true);
+    // Only a changed document is a new version (#1164)
+    expect(calls.map((c: any) => c.data.modelVersion)).toEqual([{ increment: 1 }, { increment: 1 }, undefined]);
+    const versions = prisma.changeVersion.create.mock.calls.map(([c]: any) => [c.data.semanticModelId, c.data.version, c.data.action]);
+    expect(versions).toEqual([
+      ['old', 4, 'baseline'],
+      ['old', 5, 'maintenance'],
+      ['bad', 4, 'baseline'],
+      ['bad', 5, 'maintenance'],
+    ]);
   });
 
   it('writes nothing on a dry run', async () => {

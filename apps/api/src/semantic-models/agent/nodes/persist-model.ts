@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
+import { recordModelCreated } from '../../../change-history/model-history';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
@@ -116,6 +117,7 @@ export function createPersistNode(prisma: PrismaService) {
           });
         }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+        await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });
 
         if (state.runId && report) {
           const ended = await endLiveRun(tx, state.runId, {
