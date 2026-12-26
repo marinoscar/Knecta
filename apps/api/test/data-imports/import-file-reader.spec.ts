@@ -256,6 +256,49 @@ describe('ImportFileReader', () => {
     await expect(second).resolves.toMatchObject({ columns: [{ name: 'producto' }] });
   });
 
+  const workbook = (sheets: Record<string, unknown[][]>) => {
+    const book = XLSX.utils.book_new();
+    for (const [name, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), name);
+    return fileWith(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), 'xlsx');
+  };
+  const readWorkbook = (path: string) =>
+    reader.read(async () => path, { fileType: 'excel', config: {}, csvTableName: 'x' }, noSheets, async (file) => {
+      const data: Record<string, unknown>[][] = [];
+      for (let index = 0; index < file.tables.length; index++) {
+        const rows: Record<string, unknown>[] = [];
+        for await (const batch of file.rows(index)) rows.push(...batch);
+        data.push(rows);
+      }
+      return { tables: file.tables, data };
+    });
+
+  it('reads every row of a sheet of 120,000 rows (#907)', async () => {
+    const path = await workbook({ Ventas: [['id'], ...Array.from({ length: 120000 }, (_, i) => [i + 1])] });
+
+    const { tables, data } = await readWorkbook(path);
+
+    expect(tables).toMatchObject([{ tableName: 'ventas', rowCount: 120000 }]);
+    expect(data[0]).toHaveLength(120000);
+    expect(data[0][119999]).toEqual({ id: 120000 });
+  });
+
+  it('gives sheets whose names collide distinct tables, each with its own rows (#907)', async () => {
+    const path = await workbook({
+      'Sales 2025': [['city'], ['Cartago']],
+      Sales_2025: [['city'], ['Heredia']],
+      sales_2025_2: [['city'], ['Limón']],
+    });
+
+    const { tables, data } = await readWorkbook(path);
+
+    expect(tables.map((t) => [t.sheetName, t.tableName])).toEqual([
+      ['Sales 2025', 'sales_2025'],
+      ['Sales_2025', 'sales_2025_3'],
+      ['sales_2025_2', 'sales_2025_2'],
+    ]);
+    expect(data).toEqual([[{ city: 'Cartago' }], [{ city: 'Heredia' }], [{ city: 'Limón' }]]);
+  });
+
   it('keeps the event loop free while it reads a workbook', async () => {
     const book = XLSX.utils.book_new();
     const rows = Array.from({ length: 60000 }, (_, i) => Array.from({ length: 12 }, (_, c) => (c % 2 ? `Sofía ${i}-${c}` : i * c)));

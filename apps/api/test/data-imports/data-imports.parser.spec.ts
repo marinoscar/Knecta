@@ -7,7 +7,11 @@
  */
 
 import * as XLSX from 'xlsx';
-import { DataImportsParser } from '../../src/data-imports/data-imports.parser';
+import {
+  DataImportsParser,
+  plannedTables,
+  tablesOfSheets,
+} from '../../src/data-imports/data-imports.parser';
 
 // ---------------------------------------------------------------------------
 // Helper: build Buffer payloads
@@ -458,5 +462,103 @@ describe('DataImportsParser — prepareForParquet', () => {
 
     expect(outRows[0]['b']).toBeNull();
     expect(outRows[0]['c']).toBeNull();
+  });
+});
+
+// ===========================================================================
+// Nothing lost without a word (#907)
+// ===========================================================================
+
+describe('tablesOfSheets', () => {
+  const names = (sheets: Array<{ sheetName: string; tableName?: string }>) => tablesOfSheets(sheets).map((t) => t.tableName);
+  const sheetsNamed = (...sheetNames: string[]) => sheetNames.map((sheetName) => ({ sheetName }));
+
+  it('gives sheets of one safe name distinct tables, without taking the name of another sheet', () => {
+    const tables = tablesOfSheets(sheetsNamed('Sales 2025', 'Sales_2025', 'sales_2025_2'));
+
+    expect(tables).toEqual([
+      { sheetName: 'Sales 2025', tableName: 'sales_2025' },
+      { sheetName: 'Sales_2025', tableName: 'sales_2025_3' },
+      { sheetName: 'sales_2025_2', tableName: 'sales_2025_2' },
+    ]);
+  });
+
+  it('keeps a suffixed name within 63 characters', () => {
+    const long = 'a'.repeat(63);
+
+    expect(names([{ sheetName: 'A', tableName: long }, { sheetName: 'B', tableName: long }])).toEqual([long, `${'a'.repeat(61)}_2`]);
+    expect(names(sheetsNamed(`${long}x`, `${long}y`))).toEqual([long, `${'a'.repeat(61)}_2`]);
+  });
+
+  it('suffixes a table name that was chosen twice', () => {
+    expect(names([{ sheetName: 'A', tableName: 'ventas' }, { sheetName: 'B', tableName: 'ventas' }])).toEqual(['ventas', 'ventas_2']);
+  });
+
+  it('lets a chosen name win over the name of an earlier sheet', () => {
+    expect(names([{ sheetName: 'Ventas' }, { sheetName: 'B', tableName: 'ventas' }])).toEqual(['ventas_2', 'ventas']);
+  });
+
+  it('names sheets with no Latin letters or digits', () => {
+    expect(names(sheetsNamed('Продажи', '売上', '---'))).toEqual(['sheet', 'sheet_2', 'sheet_3']);
+  });
+});
+
+describe('plannedTables', () => {
+  const excel = (values: { config?: unknown; parseResult?: unknown }) =>
+    plannedTables({ name: 'Libro', sourceFileType: 'excel', config: null, parseResult: null, ...values });
+  const found = { type: 'excel', sheets: [{ name: 'Sales 2025' }, { name: 'Sales_2025' }] };
+
+  it('is the one table of a CSV file, by the name of the import', () => {
+    const of = (name: string) => plannedTables({ name, sourceFileType: 'csv', config: null, parseResult: null });
+
+    expect(of('Ventas 2025')).toEqual([{ tableName: 'ventas_2025' }]);
+    expect(of('売上')).toEqual([{ tableName: 'data' }]);
+  });
+
+  it('is every sheet of the file without a choice', () => {
+    expect(excel({ parseResult: found })).toEqual([
+      { sheetName: 'Sales 2025', tableName: 'sales_2025' },
+      { sheetName: 'Sales_2025', tableName: 'sales_2025_2' },
+    ]);
+    expect(excel({ parseResult: found, config: { sheets: [] } })).toHaveLength(2);
+  });
+
+  it('is the chosen sheets when some were chosen', () => {
+    expect(excel({ parseResult: found, config: { sheets: [{ sheetName: 'Sales_2025' }] } })).toEqual([
+      { sheetName: 'Sales_2025', tableName: 'sales_2025' },
+    ]);
+  });
+
+  it('is null while the sheets are not known', () => {
+    expect(excel({})).toBeNull();
+    expect(excel({ parseResult: { errorCode: 'file_read_too_slow' } })).toBeNull();
+  });
+});
+
+describe('DataImportsParser — blank rows of a sheet', () => {
+  /** A sheet that says it reaches row `rows`, as one formatted down to there does. */
+  function formattedTo(rows: number, data: unknown[][]): Buffer {
+    const book = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet(data);
+    sheet['!ref'] = `A1:B${rows}`;
+    XLSX.utils.book_append_sheet(book, sheet, 'Ventas');
+    return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  it('drops the blank rows at the end and keeps those in the middle', () => {
+    const buffer = formattedTo(5000, [['id', 'nombre'], [1, 'Sofía'], [], [2, 'Mateo']]);
+    expect(parser.parseExcelSheets(buffer).sheets[0].rowCount).toBe(5000);
+
+    const read = parser.parseExcelRange(buffer, 'Ventas', undefined, true, Infinity);
+
+    expect(read.totalRows).toBe(3);
+    expect(read.rows).toEqual([[1, 'Sofía'], [null, null], [2, 'Mateo']]);
+  });
+
+  it('keeps the columns of a sheet with a header and no data', () => {
+    const read = parser.parseExcelRange(formattedTo(100, [['id', 'nombre']]), 'Ventas', undefined, true, Infinity);
+
+    expect(read.columns.map((c) => c.name)).toEqual(['id', 'nombre']);
+    expect(read.rows).toEqual([]);
   });
 });
