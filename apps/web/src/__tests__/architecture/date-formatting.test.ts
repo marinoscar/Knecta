@@ -43,7 +43,6 @@ const PENDING: string[] = [
   'components/ontologies/ValueIndexStatus.tsx',
   'components/ontologies/VerifiedQueriesPanel.tsx',
   'components/ontologies/deletion/deletionText.ts',
-  'components/ontologies/doctor/doctorScheduleTime.ts',
   'components/ontologies/doctor/doctorTime.ts',
   'components/ontologies/graph/graphPng.ts',
   'components/ontologies/graph/useGraphPng.tsx',
