@@ -9,7 +9,12 @@ const ALLOWED: Record<string, string> = {
   'components/device-activation/DeviceInfoCard.tsx': 'clock: time left on a device code',
   'components/data-agent/AgentProgressFeed.tsx': 'clock: elapsed time of an answer',
   'hooks/useElapsedTimer.ts': 'clock: elapsed time',
+<<<<<<< HEAD
   'components/ai-usage/AiBudgetNotice.tsx': 'clock: time left until the daily AI budget starts again',
+=======
+  'components/ai-usage/AiBudgetNotice.tsx': 'clock: time left until the daily cap starts again',
+  'pages/settings/AiUsageSettingsPage.tsx': 'clock: time left until the daily cap starts again, and the UTC day',
+>>>>>>> epic/984/issue/997-my-ai-usage
   'components/home/FirstRun.tsx': 'polls every 60 s also while hidden, on purpose, for its browser notification',
 };
 
