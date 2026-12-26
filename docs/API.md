@@ -4830,7 +4830,7 @@ The order of checks and the period are those of [Question usage](#question-usage
 ```
 
 - `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
-- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query by its [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint): the values of conditions do not count, the literals of a calculation do.
+- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query by its [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint): the values of conditions and the names the query's author chose (such as table aliases) do not count, the literals of a calculation do.
 - `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
 
 **Dismissed.** `{ patternKey, label, dismissedBy, dismissedAt }`, latest first, 20 per page, at most 50. `label` is null when no usage record has the key any more. `dismissedBy` is a display name, never an email, or null.
