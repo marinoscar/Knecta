@@ -78,6 +78,16 @@ export async function withModelHistory<T>(tx: Tx, semanticModelId: string, meta:
   return result;
 }
 
+/**
+ * The model as it is now, with the lineages of its last version, for a restore
+ * of the whole model (CH.7, #1168). What a write outside the history changed
+ * is in it, as it is in the state that `withModelHistory` starts from.
+ */
+export async function readModelState(prisma: PrismaClient, semanticModelId: string): Promise<{ version: number; state: HistoryState }> {
+  const last = await latestVersion(prisma, { semanticModelId });
+  return readModel(prisma, semanticModelId, last?.state ?? null);
+}
+
 /** Stores the first version of a model created in this transaction, after its element rows and context parts. */
 export async function recordModelCreated(tx: Tx, semanticModelId: string, meta: ChangeMeta): Promise<void> {
   const none = emptyState();

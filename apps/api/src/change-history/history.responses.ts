@@ -42,8 +42,8 @@ export const HistoryPageSchema = component(
   z.object({
     ...pageOf(HistoryVersionSchema),
     currentVersion: z.number().describe('0 for an ontology without a business layer.'),
-    historyStartsAt: dateTime().nullable().describe('When the oldest version was recorded; null without one.'),
-    retentionDays: z.number().describe('0: versions are kept for good.'),
+    historyStartsAt: dateTime().nullable().describe('When the oldest version was recorded after which none is missing; null without one. Older single versions can be kept (a pinned one).'),
+    retentionDays: z.number().describe('Days a version is kept; 0: versions are kept for good.'),
   }),
 );
 
@@ -84,7 +84,7 @@ export const HistoryVersionDetailSchema = component(
   'HistoryVersionDetail',
   z.object({
     ...version,
-    previousVersion: z.number().nullable().describe('The version recorded before it; null for the oldest one.'),
+    previousVersion: z.number().nullable().describe('The nearest older version that is kept; null for the oldest one.'),
     restorableWhole: z.boolean(),
     ...pageOf(HistoryElementSchema),
   }),
@@ -112,11 +112,22 @@ export const HistoryTimelineSchema = component(
         actor: PersonSchema.nullable(),
         key: z.string(),
         previousKey: z.string().nullable(),
-        change: z.enum(['added', 'removed', 'changed', 'unchanged']).describe('`unchanged`: how it was when history starts, always the last entry.'),
+        change: z.enum(['added', 'removed', 'changed', 'unchanged']).describe('`unchanged`: how it was at that version, which did not change it: the one where the history starts (`historyStartsAt` of the list). Only entries of single versions kept from before it follow.'),
         fields,
         after: ElementSideSchema.nullable(),
       }),
     ),
+  }),
+);
+
+export const HistoryStatsSchema = component(
+  'HistoryStats',
+  z.object({
+    versions: z.number(),
+    semanticModels: z.number().describe('Semantic models with a history.'),
+    ontologies: z.number().describe('Ontologies whose business layer has a history.'),
+    bytes: z.number().describe('Size of the four history tables with their indexes.'),
+    pinnedVersions: z.number(),
   }),
 );
 
@@ -139,6 +150,7 @@ const REFUSAL_CODES = [
   'QUERY_TOO_LONG',
   'QUERY_FAILS',
   'PRIMARY_KEY_REQUIRED',
+  'RUN_IN_PROGRESS',
   'ONTOLOGY_BUILDING',
   'ONTOLOGY_DELETING',
 ] as const;
@@ -168,7 +180,7 @@ const RestoreWarningSchema = component(
         'RELATIONSHIP_NOT_RESTORED',
         'VERSION_NOT_LISTED',
       ])
-      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer.'),
+      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer; `MAPPING_TARGET_MISSING` is also of a whole model.'),
     message: z.string(),
     details: openObject('Names, codes and counts').optional(),
   }),

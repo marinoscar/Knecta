@@ -135,7 +135,7 @@ async function readUses(db: Client, { semanticModelId, model, sources }: UsesTar
       const index = indexOf(ontology);
       const active = ontology.verifiedQueries.filter((q) => q.status === 'active');
       const unread = new Set(index.unresolved.filter((u) => u.kind === 'verified_query').map((u) => u.key));
-      return { id: ontology.id, index, active, unread: active.filter((q) => unread.has(q.id)) };
+      return { id: ontology.id, concepts: ontology.concepts, index, active, unread: active.filter((q) => unread.has(q.id)) };
     });
   return { elements, own, ontologies };
 }
@@ -192,18 +192,56 @@ export interface ElementUsers {
 export async function readElementUsers(db: Client, target: UsesTarget, wanted: { kind: string; key: string }): Promise<ElementUsers> {
   const out: ElementUsers = { verifiedQueries: [], concepts: [] };
   if (!usesCanBeTold(wanted)) return out;
-  const { elements, own, ontologies } = await readUses(db, target);
-  const element = elements.get(`${wanted.kind}:${wanted.key}`);
-  const uses = element && startsOf(element, own);
-  if (!uses) return out;
-  for (const { id: ontologyId, index, active, unread } of ontologies) {
-    const affects = uses.starts(index);
-    for (const name of new Set(affects.flatMap((a) => a.concepts.map((c) => c.key)))) out.concepts.push({ ontologyId, name });
-    const reading = new Set(affects.flatMap((a) => a.verifiedQueries.map((q) => q.key)));
-    for (const q of unread) if (uses.names.some((n) => mentions(q.sql, n))) reading.add(q.id);
-    for (const { id, question } of active) if (reading.has(id)) out.verifiedQueries.push({ ontologyId, id, question });
+  const uses = await readUses(db, target);
+  for (const { ontology, affects, queries } of usersIn(uses, [wanted])) {
+    for (const name of new Set(affects.flatMap((a) => a.concepts.map((c) => c.key)))) out.concepts.push({ ontologyId: ontology.id, name });
+    out.verifiedQueries.push(...queries);
   }
   return out;
+}
+
+/**
+ * CH.7 (#1168): what stops working, or may, when `model` becomes `after`. The
+ * verified queries that use one of the `touched` datasets and fields of
+ * `model`, by the same rules; and the concepts whose mapping names a dataset
+ * or a field that `model` has and `after` does not.
+ */
+export async function readUsersOfChange(
+  db: Client,
+  target: UsesTarget,
+  { after, touched }: { after: unknown; touched: readonly { kind: 'dataset' | 'field'; key: string }[] },
+): Promise<ElementUsers> {
+  const out: ElementUsers = { verifiedQueries: [], concepts: [] };
+  const uses = await readUses(db, target);
+  if (uses.ontologies.length === 0) return out;
+  const [now, then] = [mappableNames(target.model), mappableNames(after)];
+  const lost = (name: string) => now.has(name) && !then.has(name);
+  for (const { ontology, queries } of usersIn(uses, touched)) {
+    out.verifiedQueries.push(...queries);
+    for (const { concept, fields } of conceptMappingsOf(ontology)) {
+      if (fields.some((f) => lost(`${f.dataset}.${f.field}`.toLowerCase()) || lost(f.dataset.toLowerCase()))) out.concepts.push({ ontologyId: ontology.id, name: concept });
+    }
+  }
+  return out;
+}
+
+/** The names of the datasets and fields that a concept mapping can use, without letter case. */
+const mappableNames = (model: unknown): Set<string> =>
+  new Set(extractElements(model).flatMap((e) => (e.kind === 'dataset' || e.kind === 'field' ? [e.key.toLowerCase()] : [])));
+
+/** Per ontology: what the elements affect there, and the active verified queries that use one of them. */
+function usersIn({ elements, own, ontologies }: Awaited<ReturnType<typeof readUses>>, wanted: readonly { kind: string; key: string }[]) {
+  const uses = wanted.flatMap(({ kind, key }) => {
+    const element = elements.get(`${kind}:${key}`);
+    return (element && startsOf(element, own)) ?? [];
+  });
+  return ontologies.map((ontology) => {
+    const affects = uses.flatMap((u) => u.starts(ontology.index));
+    const reading = new Set(affects.flatMap((a) => a.verifiedQueries.map((q) => q.key)));
+    for (const q of ontology.unread) if (uses.some((u) => u.names.some((n) => mentions(q.sql, n)))) reading.add(q.id);
+    const queries = ontology.active.flatMap(({ id, question }) => (reading.has(id) ? [{ ontologyId: ontology.id, id, question }] : []));
+    return { ontology, affects, queries };
+  });
 }
 
 /** Where to look for what uses an element, and the names under which a text that could not be read may use it. Null when that cannot be told. */

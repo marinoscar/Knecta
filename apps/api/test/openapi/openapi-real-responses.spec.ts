@@ -387,6 +387,28 @@ describe('Real responses match the API reference', () => {
       await matches('post', restore, 428, { params: root, body: {} });
       await matches('post', restore, 404, { params: { ...root, version: '99' }, body: { dryRun: true } });
       await matches('post', restore, 400, { params: root, body: { reason: 'x'.repeat(501) } });
+
+      // The whole model: the sample document is not valid on purpose, so its dry run is refused, with all the rest
+      const whole = '/api/semantic-models/{id}/history/{version}/restore';
+      db.semanticModelRun.findFirst.mockResolvedValue(null);
+      db.user.findMany.mockResolvedValue([]);
+      const params = { id: ID, version: '1' };
+      expect((await matches('post', whole, 200, { params, body: { dryRun: true } })).data).toMatchObject({
+        canRestore: false,
+        refusals: [{ code: 'RESTORE_INVALID' }],
+        nextVersion: 3,
+        undone: [{ version: 2 }],
+        counts: { metric: { changedBack: 1 }, relationship: { changedBack: 1 } },
+      });
+      await matches('post', whole, 428, { params, body: {} });
+      await matches('post', whole, 404, { params: { id: ID, version: '99' }, body: { dryRun: true } });
+      await matches('post', whole, 400, { params, body: { reason: 'x'.repeat(501) } });
+    });
+
+    it('how much is stored', async () => {
+      const stats = { versions: 1284, semanticModels: 6, ontologies: 4, bytes: 48_234_496, pinnedVersions: 9 };
+      db.$queryRaw.mockResolvedValue([stats]);
+      expect((await matches('get', '/api/change-history/stats', 200)).data).toEqual(stats);
     });
 
     it('of a business layer', async () => {

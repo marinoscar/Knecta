@@ -1170,6 +1170,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Question usage rebuild started (`data_agent.usage_rebuild_started`), with ids only
 - Question usage retention (`data_agent.usage_purged`): system actor (no user), with the cut-off and the number of records deleted
 - AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
+- Change history retention (`change_history.retention_purged`): system actor (no user), with the period, the cut-off day and the numbers of versions, semantic models and ontologies
 
 **Audit Event Structure:**
 ```typescript

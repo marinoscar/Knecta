@@ -780,14 +780,14 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
-      # Change history (#1163, #1164, #1165, #1166, #1167, #1169, #1170): versions recorded, rebuilt, read, restored
+      # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
       # and pinned, the one an ontology was built from, and the graph after a restore, on a real PostgreSQL.
       # `migrate deploy` creates the database.
       - name: Run the change history specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|business-restore)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/change_history
@@ -928,6 +928,7 @@ jobs:
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg ai-usage-retention.pg
+          change-history-retention.pg
         working-directory: apps/api
         env:
           AUTH_E2E_IT: '1'
