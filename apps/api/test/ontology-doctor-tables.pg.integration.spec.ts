@@ -66,18 +66,24 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
       .map((entry) => entry.name);
     migrateDatabase(DB, { exclude: later });
 
-    const url = `postgresql://${pgSettings.user}:${encodeURIComponent(pgSettings.password)}@${pgSettings.host}:${pgSettings.port}/${DB}`;
-    prisma = new PrismaClient({ datasources: { db: { url } } });
-    await prisma.$connect();
-    await prisma.dataConnection.create({
-      data: { id: existing.connection, name: 'it', dbType: 'postgresql', host: 'localhost', port: 5432 },
-    });
-    await prisma.semanticModel.create({
-      data: { id: existing.semanticModel, name: 'it', connectionId: existing.connection, databaseName: 'db' },
-    });
-    await prisma.ontology.create({
-      data: { id: existing.ontology, name: 'existing', semanticModelId: existing.semanticModel },
-    });
+    // In SQL, naming columns of that release only: the generated client also names those added since
+    const old = await openClient(DB);
+    try {
+      await old.query(
+        `INSERT INTO data_connections (id, name, db_type, host, port, updated_at) VALUES ($1, 'it', 'postgresql', 'localhost', 5432, now())`,
+        [existing.connection],
+      );
+      await old.query(`INSERT INTO semantic_models (id, name, connection_id, database_name, updated_at) VALUES ($1, 'it', $2, 'db', now())`, [
+        existing.semanticModel,
+        existing.connection,
+      ]);
+      await old.query(`INSERT INTO ontologies (id, name, semantic_model_id, updated_at) VALUES ($1, 'existing', $2, now())`, [
+        existing.ontology,
+        existing.semanticModel,
+      ]);
+    } finally {
+      await old.end();
+    }
 
     before = await describeSchema();
     // This migration alone, so a later one that changes a table does not count against it
@@ -85,6 +91,10 @@ describeDoctorPg('Ontology Doctor tables on PostgreSQL (OD.2, #570)', () => {
     after = await describeSchema();
     // The rest: the generated client needs the current schema
     migrateDatabase(DB);
+
+    const url = `postgresql://${pgSettings.user}:${encodeURIComponent(pgSettings.password)}@${pgSettings.host}:${pgSettings.port}/${DB}`;
+    prisma = new PrismaClient({ datasources: { db: { url } } });
+    await prisma.$connect();
   });
 
   afterAll(async () => {
