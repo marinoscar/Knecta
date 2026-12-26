@@ -32,11 +32,11 @@ import { getAnswerInsights } from '../../services/answers';
 import { BRAND_SERIES } from '../../theme';
 import type { AnswerInsights, InsightsDataset, InsightsModel, InsightsTopic } from '../../types/answers';
 import { CardSkeleton, EmptyState, ErrorBanner, ResponsiveList, type Column } from '../../ui';
-import { formatDay } from '../benchmarks/format';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { AnswersDownloadMenu } from './AnswersDownloadMenu';
-import { durationText, NOT_RECORDED, percentText, RATING_LABELS, REASON_LABELS, tokensText } from './format';
+import { daysText, durationText, NOT_RECORDED, percentText, RATING_LABELS, REASON_LABELS, tokensText } from './format';
 import { chartWeeks, helpfulRate, largeNumberText, listLink, nextSteps, topicText, weakestDataset, weekText } from './insightsView';
+import { Note, Section } from './Section';
 import type { AnswersTabProps } from './tabs';
 import { Tile, TILE_GRID } from './Tile';
 import { useAnswersAddress, type AnswersPeriod } from './useAnswersAddress';
@@ -49,37 +49,6 @@ const FIRST_ROWS = 10;
 const TWO_COLUMNS = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 1.5, sm: 2 } } as const;
 const LINK = { display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, md: 32 } } as const;
 const number = (n: number) => n.toLocaleString();
-
-/** The days the figures cover, as the API used them (its end is exclusive); for all time they start at the first answer. */
-function periodText({ from, to }: AnswerInsights['period']): string {
-  const last = formatDay(new Date(new Date(to).getTime() - 1).toISOString()) ?? '';
-  return `${formatDay(from) ?? ''} to ${last}`;
-}
-
-function Section({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return (
-    <Paper variant="outlined" component="section" aria-labelledby={id} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }}>
-      <Typography id={id} variant="h6" component="h2">
-        {title}
-      </Typography>
-      {subtitle && (
-        <Typography variant="body2" color="text.secondary">
-          {subtitle}
-        </Typography>
-      )}
-      <Box sx={{ mt: 2 }}>{children}</Box>
-    </Paper>
-  );
-}
-
-function Note({ children }: { children: ReactNode }) {
-  return (
-    <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
-      {children}
-    </Typography>
-  );
-}
 
 /** A helpful rate in a table or card: a percentage, or the counts and why there is none. */
 function Rate({ of }: { of: { rated: number; helpful: number } }) {
@@ -427,7 +396,7 @@ export function InsightsTab({ ontologyId, ontologyName, semanticModelId }: Answe
     <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: { xs: 1.5, sm: 2 } }}>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="body2" color="text.secondary">
-          {periodText(insights.period)}
+          {daysText(insights.period)}
         </Typography>
         <AnswersDownloadMenu
           dataOnly

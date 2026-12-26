@@ -1162,6 +1162,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Answers reads and downloads (`data_agent.answers_listed`, `data_agent.answer_viewed`, `data_agent.answers_exported`), with ids, filters, page numbers, format and counts only (see "Answers")
+- Question usage reads and downloads (`data_agent.question_groups_listed`, `data_agent.usage_exported`), with ids, filters, page numbers, format and counts only (see "Question usage")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
@@ -1733,6 +1734,17 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Audited with ids only.** `data_agent.answers_listed`: `ontologyId`, `filters` (codes, ids, times and a model name without spaces), `page`, `pageSize`, `count`, `total`. `data_agent.answer_viewed`: `ontologyId`, `chatId`, `messageId`. The summary is not audited. `data_agent.answers_exported`: `scope` (`ontology` or `all`), `ontologyId`, `filters`, `format`, `count`, `truncated`. No question, comment, SQL, answer or value is ever logged or audited. A failed audit write never fails the request.
 - **No MCP, no share view.** `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` forbids `src/mcp` importing the Answers code.
 - **Writes nothing** but its audit rows. A verified query is still created only through the verified-query endpoints.
+
+### Question usage
+
+`GET /api/ontologies/:id/answers/usage/summary`, `.../patterns`, `.../elements` and `.../export` (QU.5, `apps/api/src/data-agent/usage/`; design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md)). A web session or a personal access token may use them.
+
+- **Who.** `data_agent:diagnostics` only (Admin). A reviewer has no access. 404 while `dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off.
+- **What it shows.** Counts, codes, names of model elements and times. Question text appears in one place, `patterns[].example`: read from the chat at request time, only for an answer that still exists and is inside the Answers history window, or that a review keeps. No name of a person: the download holds user ids.
+- **Download.** At most 50,000 records, `Cache-Control: no-store`, a file name of ids only. Text is never read as a formula.
+- **Limits.** 30 requests per route and 10 downloads per user per minute (429, in memory, per API process).
+- **Audited with ids, filters and counts only.** `data_agent.question_groups_listed` and `data_agent.usage_exported`. The summary and the elements are not audited. No question, label, pattern, SQL or value is logged or audited. A failed audit write never fails the request.
+- **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). It writes nothing but its audit rows.
 
 ### Answer audit
 

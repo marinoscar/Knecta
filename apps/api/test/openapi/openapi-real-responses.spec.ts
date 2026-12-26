@@ -781,6 +781,58 @@ describe('Real responses match the API reference', () => {
       db.dataChatMessage.findFirst.mockResolvedValue(null);
       await matches('get', '/api/ontologies/{id}/answers/{messageId}', 404, { params: { id: ID, messageId: OTHER } });
     });
+
+    it('question usage: summary, groups, elements and export, with and without the optional parts', async () => {
+      const base = '/api/ontologies/{id}/answers/usage';
+      const usage = { answers: 2, dataAnswers: 1, complete: 1, partial: 0, none: 0, matched: 0, high: 1, medium: 0, low: 0, noScore: 0 };
+      const tier = { answers: 1, tokensTotal: 0, answersWithTokens: 0, llmCalls: 0 };
+      const pattern = {
+        v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [{ field: 'orders.region', op: '=' }],
+        time: { field: 'orders.order_date', grain: 'month' }, datasets: ['orders'],
+      };
+      const group = {
+        patternKey: 'a', pattern, patternStatus: 'complete', gaps: null, answers: 2, people: 1, verified: 0, tokens: 10, tokensPerAnswer: 5,
+        medianDurationMs: 1200, sqlFingerprints: 1, firstAskedAt: new Date(), lastAskedAt: new Date(),
+      };
+      const bareGroup = {
+        ...group, patternKey: 'b', patternStatus: 'partial', gaps: ['no_model_metric'], tokensPerAnswer: null, medianDurationMs: null,
+        pattern: { ...pattern, time: null, sqlFingerprint: 'f' },
+      };
+      const used = { name: 'orders.status', role: 'group_by', answers: 1, people: 1, lastUsedAt: new Date() };
+      db.$queryRaw.mockImplementation(async (sql: any) => {
+        const text = sql.strings.join('?');
+        if (text.includes('AS "dataAnswers"')) return [usage];
+        if (text.includes('AS "distinct"')) return [{ distinct: 1, patterns: 1, answers: 2 }];
+        if (text.includes('AS "code"')) return [{ code: 'no_model_metric', answers: 1 }];
+        if (text.includes('AS "tokensTotal"')) return [{ ...tier, tier: 'simple', medianDurationMs: 10 }, { ...tier, tier: null, medianDurationMs: null }];
+        if (text.includes('AS "kind"')) return [{ kind: 'stated', answers: 1 }, { kind: null, answers: 1 }];
+        if (text.includes('AS "total"')) return [{ total: 2 }];
+        if (text.includes('AS "pattern"')) return [group, bareGroup];
+        if (text.includes('AS "messageId"')) return [{ patternKey: 'a', messageId: ID, userId: OTHER, answeredAt: new Date(), sqlFingerprint: 'f' }];
+        if (text.includes('AS "lastUsedAt"')) return [used, { ...used, name: 'orders.region', role: '' }];
+        return [{ name: 'orders.status', role: 'group_by' }, { name: 'orders.region', role: '' }];
+      });
+      const params = { id: ID };
+      await matches('get', `${base}/summary`, 200, { params });
+
+      db.dataChatMessage.findMany.mockImplementation(async ({ where, select }: any) =>
+        where.metadata ? [] : select.content ? [{ chatId: ID, content: 'How many orders?', createdAt: new Date(0) }] : [{ id: ID, chatId: ID, createdAt: new Date() }],
+      );
+      const groups = (await matches('get', `${base}/patterns`, 200, { params })).data;
+      expect(groups.items.map((g: any) => g.example)).toEqual([{ messageId: ID, question: 'How many orders?' }, null]);
+
+      const elements = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=field' })).data;
+      expect(elements).toMatchObject({ total: 2, modelTotal: null });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } } });
+      const unused = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=dataset&used=false' })).data;
+      expect(unused).toMatchObject({ items: [{ name: 'orders' }], modelTotal: 1, usedInModel: 0 });
+      await matches('get', `${base}/elements`, 400, { params });
+
+      db.dataAgentAnswerUsage.count.mockResolvedValue(0);
+      // A file without a documented schema: the type and headers only
+      const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/answers/usage/export`).set(authHeader(admin.accessToken) as any).expect(200);
+      expect(file.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'x-usage-truncated': 'false', 'cache-control': 'no-store' });
+    });
   });
 
   it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {

@@ -3,7 +3,21 @@
 // opens with `ontologies:write`.
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
-import type { AnswerDetail, AnswerInsights, AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
+import type {
+  AnswerDetail,
+  AnswerInsights,
+  AnswersExportFormat,
+  AnswersFile,
+  AnswersFilters,
+  AnswersListResponse,
+  AnswersSummary,
+  UsageElementKind,
+  UsageElementsResponse,
+  UsageExportFormat,
+  UsagePatternSort,
+  UsagePatternsResponse,
+  UsageSummary,
+} from '../types/answers';
 
 const enc = encodeURIComponent;
 
@@ -65,5 +79,63 @@ export function exportOntologyAnswers(ontologyId: string, filters: AnswersFilter
   return downloadAttachment(`/ontologies/${enc(ontologyId)}/answers/export?${params}`, `answers-${ontologyId}.${format}`, {
     headerPrefix: 'X-Answers',
     notFound: 'Answers are not available here.',
+  });
+}
+
+// ─── Question usage (epic #1051, docs/specs/QUESTION-USAGE.md, "Routes") ─────
+// Every route answers 404 while `dataAgent.usage.enabled` or Answers is off.
+
+type UsagePeriod = Pick<AnswersFilters, 'from' | 'to'>;
+
+/** The most answers one usage file holds. */
+export const USAGE_EXPORT_MAX = 50_000;
+
+/** Without a first day: all time. The routes' own default is the last 30 days. */
+const USAGE_START = '1970-01-01T00:00:00.000Z';
+
+function usageParams(period: UsagePeriod): URLSearchParams {
+  const params = filterParams({ from: period.from, to: period.to });
+  if (!params.has('from')) params.set('from', USAGE_START);
+  return params;
+}
+
+const usagePath = (ontologyId: string, route: string, params: URLSearchParams) => withQuery(`/ontologies/${enc(ontologyId)}/answers/usage/${route}`, params);
+
+/** The counts of the Questions tab for a period; the web divides. */
+export function getUsageSummary(ontologyId: string, period: UsagePeriod = {}): Promise<UsageSummary> {
+  return api.get<UsageSummary>(usagePath(ontologyId, 'summary', usageParams(period)));
+}
+
+/** The questions of a period, grouped by what they computed. Each has an example question, so every call is recorded in the audit log. */
+export function listUsagePatterns(ontologyId: string, query: UsagePeriod & { sort?: UsagePatternSort; page?: number; pageSize?: number } = {}): Promise<UsagePatternsResponse> {
+  const params = usageParams(query);
+  if (query.sort) params.set('sort', query.sort);
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<UsagePatternsResponse>(usagePath(ontologyId, 'patterns', params));
+}
+
+/** The elements of one kind that the answers of a period used, or (`used: false`) those of the model that none used. */
+export function listUsageElements(ontologyId: string, query: UsagePeriod & { kind: UsageElementKind; used?: boolean; page?: number; pageSize?: number }): Promise<UsageElementsResponse> {
+  const params = usageParams(query);
+  params.set('kind', query.kind);
+  if (query.used === false) params.set('used', 'false');
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<UsageElementsResponse>(usagePath(ontologyId, 'elements', params));
+}
+
+/** Where the usage records of a period are downloaded from, for `exportUsage`: the route needs the session's token. */
+export function usageExportUrl(ontologyId: string, period: UsagePeriod, format: UsageExportFormat): string {
+  const params = usageParams(period);
+  params.set('format', format);
+  return usagePath(ontologyId, 'export', params);
+}
+
+/** The usage records of a period as a file, one row per answer, at most `USAGE_EXPORT_MAX`. No question, query or value. */
+export function exportUsage(ontologyId: string, period: UsagePeriod, format: UsageExportFormat): Promise<AnswersFile> {
+  return downloadAttachment(usageExportUrl(ontologyId, period, format), `question-usage-${ontologyId}.${format}`, {
+    headerPrefix: 'X-Usage',
+    notFound: 'Question usage is not available here.',
   });
 }

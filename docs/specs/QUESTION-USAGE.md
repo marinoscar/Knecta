@@ -299,10 +299,10 @@ Query: `status=complete|partial`, `sort=answers|people|tokens` (default `answers
   medianDurationMs: number | null,
   sqlFingerprints: number,             // different fingerprints in the group
   firstAskedAt, lastAskedAt,
-  example: { messageId, question } | null }
+  example: { messageId, question: string | null } | null }   // no question when the chat has no user message before the answer
 ```
 
-`label` is built in code by `patternLabel(pattern)`: the metric names (a changed metric is "a changed metric"; with none, "rows of" the datasets), then "by ...", "per month" (the grain) and "filtered by ...". For example: `net_sales_revenue by product.category, per month, filtered by customer.region`.
+`label` is built in code by `patternLabel(pattern)`: the metric names (a changed metric is "a changed metric"; with none, "rows of" the datasets), then "by ...", "per month" (the grain) and "filtered by ...". A date with no grain reads "over" its field, and one grouped as it is reads like any other key. For example: `net_sales_revenue by product.category, per month, filtered by customer.region`.
 
 `example` is the latest answer of the group whose message still exists **and is inside the Answers history window** (`dataAgent.diagnostics.retentionDays`; an answer a review keeps is exempt). So it is never an answer whose page would answer `ANSWER_OUTSIDE_HISTORY`. The counts are not limited by the window. The route is audited because it returns question text.
 
@@ -312,11 +312,11 @@ Query: `kind=dataset|field|metric|concept|relationship` (required), `used=true|f
 
 - Both also answer `modelTotal: number | null`, the elements of that kind in the current model (all of them, never capped), and `usedInModel: number | null`, how many of them an answer of the period used. So the screen can say "10 of the 12 metrics were used". Both are null when the model or the concepts cannot be read.
 - `used=true`: items `{ name, role?, answers, people, lastUsedAt }`, one per name and role, most answers first.
-- `used=false`: items `{ name }`: elements of the current model that no answer of the period used, in any role. Datasets, fields, metrics and relationships come from the semantic model, concepts from the business ontology. For fields, the unused list is cut at the first 2,000 by name; `truncated: true` then. When the model cannot be read, `used=false` has no items.
+- `used=false`: items `{ name }`: elements of the current model that no answer of the period used, in any role. Datasets, fields, metrics and relationships come from the semantic model, concepts from the business ontology. For fields, the unused list is cut at the first 2,000 by name: `truncated` is then true, and `total` counts the cut list. `truncated` is false in every other answer. When the model cannot be read, `used=false` has no items.
 
 ### GET usage/export
 
-Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row per answer, newest first, at most 50,000, with `X-Usage-Truncated`. The columns are those of the usage record except `id`. `pattern` is JSON text. In CSV the gap codes are joined with `;` and text is never a formula. There is no question, name of a person or email.
+Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row per answer, newest first, at most 50,000, with `X-Usage-Truncated`. The columns are those of the usage record except `id`. `pattern` is JSON text in both formats. In CSV the gap codes are joined with `;` and text is never a formula. There is no question, name of a person or email.
 
 ### Rebuild
 
