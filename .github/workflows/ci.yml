@@ -714,6 +714,7 @@ jobs:
           'ai-usage-export\.pg'
           'ai-usage\.pg'
           'catalog-listing\.pg'
+          'schema-drift-access\.pg'
         working-directory: apps/api
         env:
           SEMANTIC_AUTHORING_IT: '1'
