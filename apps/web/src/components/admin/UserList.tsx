@@ -31,7 +31,7 @@ import { visuallyHidden } from '@mui/utils';
 
 import { methodLabel, ssoList } from '../account-security/signInLabels';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
-import { formatTokens } from '../../config/aiUsageLimits';
+import { formatTokensFull } from '../../utils/formatTokens';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSignInMethods } from '../../hooks/useSignInMethods';
@@ -257,7 +257,7 @@ export function UserList() {
   };
 
   /** An invitation is not a person yet, so it has no cap to show. */
-  const capText = (user: UserListItem) => (isInvitation(user) ? '—' : user.dailyTokenCap == null ? 'No limit' : formatTokens(user.dailyTokenCap));
+  const capText = (user: UserListItem) => (isInvitation(user) ? '—' : user.dailyTokenCap == null ? 'No limit' : formatTokensFull(user.dailyTokenCap));
 
   const nameCell = (user: UserListItem) => (
     <Box sx={{ minWidth: 0 }}>

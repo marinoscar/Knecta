@@ -803,6 +803,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
+| AI | AI usage | Tokens by person, feature, model and token type | `BarChartOutlined` | `/admin/settings/ai-usage` | `ai_usage:read` (**Set daily cap** on the page of one person needs `users:write`) |
 | AI | Token budgets | Daily token caps and how long usage is kept | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
@@ -987,6 +988,8 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
 | `/admin/settings/diagnostics` | `DiagnosticsPage` | `RequireSettingsCard` | The answers of one ontology, row downloads and export (§9.7k); ontology, filters and page live in the address |
+| `/admin/settings/ai-usage` | `AiUsagePage` | `RequireSettingsCard` | The tokens of every person and their export (§9.7l); filters and page live in the address |
+| `/admin/settings/ai-usage/users/:userId` | `AiUsagePersonPage` | `RequireSettingsCard` | The tokens of one person against their daily cap (§9.7l) |
 | `/admin/settings/token-budgets` | `TokenBudgetsPage` | `RequireSettingsCard` | The default daily token cap, the warning level and how long usage is kept (`docs/specs/AI-USAGE.md`) |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
@@ -1073,8 +1076,10 @@ interface PageAction {
   hidden?: boolean;                   // not rendered (viewer lacks permission)
   tooltip?: string;                   // why it is disabled, or what it does
   menu?: PageActionChoice[];          // the action opens a menu of choices (Export → JSON, CSV)
+  renderMenu?: (menu: PageActionMenu) => ReactNode;  // or a menu of its own, for what a flat list cannot hold
 }
 interface PageActionChoice { key: string; label: string; onClick?: () => void; to?: string; disabled?: boolean }
+interface PageActionMenu { id: string; anchorEl: HTMLElement | null; open: boolean; onClose: () => void }
 interface PageHeaderProps {
   title: ReactNode;                   // the page's <h1>; wraps, never truncates
   subtitle?: ReactNode;               // secondary text under the title
@@ -1093,6 +1098,7 @@ Behaviour:
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
 - An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
+- An action with `renderMenu` has the same button and opens the menu it renders (**Export** of AI usage, §9.7l). On a phone it is one "More" item, and its menu opens at the More button.
 
 ```tsx
 <PageHeader
@@ -1618,6 +1624,7 @@ It has two parts, top to bottom:
 - Feedback goes through `useSaveFeedback`: "Diagnostics downloaded", or the error. A 429 names the wait ("Too many downloads. Try again in 30 seconds.").
 - Menu items and buttons are at least 44 px high. The menu is 300 px wide and never wider than the screen less 32 px.
 - Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `agent-chat-diagnostics-menu`, `agent-diagnostics-menu`.
+- **Export** of AI usage (`components/ai-usage/UsageExportMenu.tsx`, §9.7l) has the same two parts with its own choices. Build a new export menu with several levels of detail the same way.
 
 ### 9.6 Home
 
@@ -1873,6 +1880,27 @@ Contract:
 
 ![The Diagnostics list for one ontology with filters, outcomes, signal chips and download icons, dark](ux/screenshots/web-admin-diagnostics-desktop-dark.png)
 *Answers of one ontology (sample data).*
+
+### 9.7l AI usage (admin card page)
+
+`/admin/settings/ai-usage` (`pages/admin/AiUsagePage.tsx`) and the page of one person, `/admin/settings/ai-usage/users/:userId` (`pages/admin/AiUsagePersonPage.tsx`). What they show: `docs/specs/AI-USAGE.md`. Card "AI usage" in the AI group, permission `ai_usage:read`. Tokens only, never money.
+
+- **Order:** header with **Export**, one panel with the filters, the four totals and the five token types, then Tokens per day, By feature beside By model (stacked below `md`), and By person.
+- **Address:** the period, the filters and the page are query parameters. A person's page keeps the period, and its back link returns with it.
+- **Token types** always have the same order and colour: Input, Cached input, Output, Reasoning, Embeddings, series 1 to 5 of `BRAND_SERIES` (`components/ai-usage/tokenTypes.ts`).
+- **Numbers:** `TokenCount` shows a compact number (`950`, `12.4K`, `48.2M`, `1.2B`, from `utils/formatTokens.ts`) and carries the full one in its `title` and `aria-label`. The tooltip and the table of the chart show full numbers.
+- **Chart:** `TokensPerDayChart` draws stacked bars with a legend, a dashed line for a daily cap, and "Tokens per day as a table" under it.
+- **By person:** a `ResponsiveList` with "All {n} people" as its last row; 25, 50 or 100 rows per page. The five token types drop out of the table below `lg`; a phone card shows them. `BudgetMeter` shows today against the cap; a `StatusChip` says "Near cap" or "Cap reached".
+- **Export** (menu as in §9.5b): three levels of detail as radio items, then CSV or JSON. After it, "Usage exported"; a cut file adds an info `Alert`, "The file holds the newest 100,000 calls of 240,113."
+- **States:** skeletons on first load, `ErrorBanner` with retry, "No AI usage in this period", "Person not found". While new figures load, the old ones stay, dimmed.
+- The parts in `components/ai-usage/` take plain props, so other pages can show the same figures.
+- Shots (`scripts/ux-screens/web.mjs`, desktop and phone): `admin-ai-usage`, `admin-ai-usage-export`, `admin-ai-usage-person`.
+
+![AI usage: filters, totals, token types, tokens per day, by feature, by model and by person, dark](ux/screenshots/web-admin-ai-usage-desktop-dark.png)
+*AI usage of a deployment (sample data).*
+
+![AI usage of one person who reached the daily cap, dark](ux/screenshots/web-admin-ai-usage-person-desktop-dark.png)
+*AI usage of one person (sample data).*
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2485,6 +2513,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
+| `admin-ai-usage` | `/admin/settings/ai-usage` (full page) | desktop, phone | light, dark |
+| `admin-ai-usage-export` | `/admin/settings/ai-usage` (Export menu open) | desktop, phone | dark |
+| `admin-ai-usage-person` | `/admin/settings/ai-usage/users/u-6` (full page, cap reached) | desktop, phone | light, dark |
 | `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
 | `admin-token-budgets` | `/admin/settings/token-budgets` (full page) | desktop, phone | light, dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
@@ -2803,7 +2834,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |

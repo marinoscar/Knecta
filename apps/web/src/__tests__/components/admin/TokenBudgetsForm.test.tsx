@@ -59,7 +59,7 @@ describe('TokenBudgetsForm', () => {
     expect(days()).toHaveAccessibleDescription('0 keeps everything (0, or 7 to 3650)');
     expect(save()).toBeDisabled();
     expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('href', '/admin/settings/users');
-    expect(screen.queryByRole('link', { name: 'AI usage' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'AI usage' })).toHaveAttribute('href', '/admin/settings/ai-usage');
   });
 
   it('shows separators while the field is not focused', async () => {
