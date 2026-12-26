@@ -4,12 +4,14 @@
 #   id           unique, lowercase letters, digits and underscores
 #   question     what the user types
 #   category     single_table | join_2 | join_3_4 | metric | filter_literal |
-#                time | fan_out | ambiguous_join | follow_up | cannot_answer |
-#                empty_result | information | research
+#                time | fan_out | ambiguous_join | follow_up | follow_up_chain |
+#                cannot_answer | empty_result | information | research
 #   referenceSql PostgreSQL (and DuckDB) query over the fixture warehouse
 #                (schema knecta_bench). Required unless `expect` is set.
 #   orderMatters optional, true when row order is part of the answer
 #   followUpOf   optional, id of an earlier question asked first in the same chat
+#                (follow_up: the parent is not a follow-up; follow_up_chain:
+#                the parent is itself a follow-up; at most 6 questions in a chain)
 #   expect       optional, cannot_answer | clarification | information: the
 #                outcome type is checked instead of rows (information: routing
 #                tier information and no SQL ran; DA3.6)
@@ -693,6 +695,260 @@ questions:
       JOIN knecta_bench.orders o ON o.order_id = oi.order_id
       WHERE o.status <> 'Cancelled'
         AND o.order_date >= DATE '2023-01-01' AND o.order_date < DATE '2024-01-01'
+
+  # ───────────────────────── follow-up chains (CTX.2, #1104) ─────────────────────────
+  # A chain is a root question and the questions asked after it in the same
+  # chat, each naming the one before it in `followUpOf`. The root keeps the
+  # category of its own shape; the second question is a `follow_up`; every
+  # later one is a `follow_up_chain`. A chain is at most 6 questions.
+  # A reference query holds everything the conversation has set by that turn.
+
+  # Chain 1, refinements keep a filter: the Corporate segment of turn 1 is
+  # still expected in turn 4, after three refinements in a row.
+  - id: fc_keep_corporate_orders
+    question: How many orders were placed by customers in the Corporate segment?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE c.segment = 'Corporate'
+
+  - id: fc_keep_by_year
+    question: Break that down by the year of the order date.
+    category: follow_up
+    followUpOf: fc_keep_corporate_orders
+    referenceSql: |
+      SELECT d.calendar_year, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE c.segment = 'Corporate'
+      GROUP BY d.calendar_year
+
+  - id: fc_keep_2024_by_status
+    question: Now only 2024, split by order status.
+    category: follow_up_chain
+    followUpOf: fc_keep_by_year
+    referenceSql: |
+      SELECT o.status, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE c.segment = 'Corporate' AND d.calendar_year = 2024
+      GROUP BY o.status
+
+  - id: fc_keep_completed_by_store
+    question: Just the completed ones, by store name.
+    category: follow_up_chain
+    followUpOf: fc_keep_2024_by_status
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      WHERE c.segment = 'Corporate' AND d.calendar_year = 2024 AND o.status = 'Completed'
+      GROUP BY s.store_name
+
+  # Chain 2, topic switch and return: turns 1 and 2 are about revenue by
+  # category, turn 3 is unrelated, and turn 4 goes back to the result of turn 2
+  # (the Electronics products of 2024), not to the employees of turn 3.
+  - id: fc_return_revenue_by_category
+    question: What was the gross revenue for each product category in 2024, by order date?
+    category: join_3_4
+    referenceSql: |
+      SELECT c.category_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY c.category_name
+
+  - id: fc_return_electronics_products
+    question: Break Electronics down by product.
+    category: follow_up
+    followUpOf: fc_return_revenue_by_category
+    referenceSql: |
+      SELECT p.product_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE c.category_name = 'Electronics'
+        AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY p.product_name
+
+  - id: fc_return_employees_per_title
+    question: How many employees do we have in each job title?
+    category: follow_up_chain
+    followUpOf: fc_return_electronics_products
+    referenceSql: |
+      SELECT job_title, COUNT(*) FROM knecta_bench.employees GROUP BY job_title
+
+  - id: fc_return_back_to_products
+    question: Go back to the Electronics breakdown by product and add the number of units sold next to the revenue.
+    category: follow_up_chain
+    followUpOf: fc_return_employees_per_title
+    referenceSql: |
+      SELECT p.product_name, SUM(oi.line_total), SUM(oi.quantity)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE c.category_name = 'Electronics'
+        AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY p.product_name
+
+  # Chain 3, a new topic does not inherit: Texas is set in turn 1; turn 2 asks
+  # about something else, so its answer covers every store, and turn 3 refines
+  # turn 2 and still has no Texas filter.
+  - id: fc_fresh_orders_texas
+    question: How many orders were placed by customers who live in Texas?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE c.state_code = 'TX'
+
+  - id: fc_fresh_employees_per_store
+    question: Different question. How many employees work at each store? Show the store name.
+    category: follow_up
+    followUpOf: fc_fresh_orders_texas
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores s ON s.store_id = e.store_id
+      GROUP BY s.store_name
+
+  - id: fc_fresh_hired_since_2020
+    question: Only count the ones hired in 2020 or later.
+    category: follow_up_chain
+    followUpOf: fc_fresh_employees_per_store
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores s ON s.store_id = e.store_id
+      WHERE e.hire_date >= DATE '2020-01-01'
+      GROUP BY s.store_name
+
+  # Chain 4, reference to the previous result: "the top one" of turn 2 is the
+  # store with the highest revenue in turn 1 (Atlanta Midtown; the test of
+  # ties in fixture.spec.ts checks that the runner-up is strictly lower), and
+  # turn 3 still means that store.
+  - id: fc_top_revenue_by_store
+    question: What was the gross revenue of each store in 2024, by order date? Show the store name.
+    category: join_3_4
+    referenceSql: |
+      SELECT s.store_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY s.store_name
+
+  - id: fc_top_store_by_category
+    question: And for the top one, what is it by product category?
+    category: follow_up
+    followUpOf: fc_top_revenue_by_store
+    referenceSql: |
+      SELECT c.category_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE s.store_name = 'Atlanta Midtown'
+        AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY c.category_name
+
+  - id: fc_top_store_by_quarter
+    question: Show that store by quarter instead of by category.
+    category: follow_up_chain
+    followUpOf: fc_top_store_by_category
+    referenceSql: |
+      SELECT d.calendar_quarter, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE s.store_name = 'Atlanta Midtown' AND d.calendar_year = 2024
+      GROUP BY d.calendar_quarter
+
+  # Chain 5, a long chain: six turns of refinements. The year of turn 1 is
+  # still expected in turn 6, three turns after the last one that repeats it.
+  - id: fc_long_orders_2024
+    question: How many orders were placed in 2024?
+    category: time
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2024
+
+  - id: fc_long_by_store
+    question: Break that down by store name.
+    category: follow_up
+    followUpOf: fc_long_orders_2024
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      WHERE d.calendar_year = 2024
+      GROUP BY s.store_name
+
+  - id: fc_long_completed
+    question: Only the completed orders.
+    category: follow_up_chain
+    followUpOf: fc_long_by_store
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      WHERE d.calendar_year = 2024 AND o.status = 'Completed'
+      GROUP BY s.store_name
+
+  - id: fc_long_consumer
+    question: And only for customers in the Consumer segment.
+    category: follow_up_chain
+    followUpOf: fc_long_completed
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE d.calendar_year = 2024 AND o.status = 'Completed' AND c.segment = 'Consumer'
+      GROUP BY s.store_name
+
+  - id: fc_long_by_quarter
+    question: Show it by quarter instead of by store.
+    category: follow_up_chain
+    followUpOf: fc_long_consumer
+    referenceSql: |
+      SELECT d.calendar_quarter, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE d.calendar_year = 2024 AND o.status = 'Completed' AND c.segment = 'Consumer'
+      GROUP BY d.calendar_quarter
+
+  - id: fc_long_second_half
+    question: Just the second half of the year.
+    category: follow_up_chain
+    followUpOf: fc_long_by_quarter
+    referenceSql: |
+      SELECT d.calendar_quarter, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE d.calendar_year = 2024 AND d.calendar_quarter IN (3, 4)
+        AND o.status = 'Completed' AND c.segment = 'Consumer'
+      GROUP BY d.calendar_quarter
 
   # ───────────────────────── cannot_answer ─────────────────────────
   - id: ca_satisfaction

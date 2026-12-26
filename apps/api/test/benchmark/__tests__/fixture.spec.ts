@@ -132,6 +132,11 @@ describe('fixture warehouse and reference queries (DuckDB)', () => {
     );
     // state with the most customers and the runner-up
     await strictlyAfter(`SELECT COUNT(*) AS n FROM ${FIXTURE_SCHEMA}.customers GROUP BY state_code ORDER BY n DESC LIMIT 2`);
+    // store with the highest gross revenue in 2024 and the runner-up (chain fc_top_*, CTX.2)
+    await strictlyAfter(
+      `SELECT SUM(oi.line_total) AS r FROM ${FIXTURE_SCHEMA}.order_items oi JOIN ${FIXTURE_SCHEMA}.orders o ON o.order_id = oi.order_id
+       WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01' GROUP BY o.store_id ORDER BY r DESC LIMIT 2`,
+    );
   });
 });
 
