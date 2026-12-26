@@ -46,6 +46,13 @@ function formatBytes(bytes: number | null | undefined): string {
 /** Fields named before "+N more". */
 const FIELDS_SHOWN = 5;
 
+/** "monto (2), fecha (1)": the columns with values their type could not hold. */
+const unfitColumns = (table: OutputTableInfo): string =>
+  table.columns
+    .filter((column) => column.unfitValues)
+    .map((column) => `${column.name} (${column.unfitValues!.toLocaleString()})`)
+    .join(', ');
+
 const tableName = (table: OutputTableInfo) => (
   <>
     <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
@@ -54,6 +61,11 @@ const tableName = (table: OutputTableInfo) => (
     {table.sheetName && (
       <Typography variant="caption" color="text.secondary" component="div" sx={{ overflowWrap: 'anywhere' }}>
         From sheet “{table.sheetName}”
+      </Typography>
+    )}
+    {unfitColumns(table) && (
+      <Typography variant="caption" color="warning.main" component="div" sx={{ overflowWrap: 'anywhere' }}>
+        Left empty, did not fit the type: {unfitColumns(table)}
       </Typography>
     )}
   </>

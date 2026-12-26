@@ -394,6 +394,17 @@ describe('DataImportDetailPage', () => {
       expect(screen.getByText('sales_2025_2').parentElement).toHaveTextContent('From sheet “Sales-2025”');
     });
 
+    it('names the columns with values their type could not hold', async () => {
+      const [table] = importWithOutputTables.outputTables!;
+      const columns = [{ name: 'id', type: 'BIGINT' }, { name: 'monto', type: 'BIGINT', unfitValues: 2 }, { name: 'fecha', type: 'DATE', unfitValues: 1 }];
+      server.use(
+        http.get('*/api/data-imports/import-detail-1', () => HttpResponse.json({ data: { ...importWithOutputTables, outputTables: [{ ...table, columns }] } })),
+      );
+      renderPage();
+
+      expect(await screen.findByText('Left empty, did not fit the type: monto (2), fecha (1)')).toBeInTheDocument();
+    });
+
     it('shows placeholder text when no output tables exist yet', async () => {
       server.use(
         http.get('*/api/data-imports/import-detail-1', () =>

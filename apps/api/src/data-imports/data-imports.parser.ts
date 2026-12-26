@@ -9,15 +9,9 @@ import type {
   PlannedTable,
 } from './data-imports.types';
 import type { WriterColumn } from '../common/utils/duckdb-writer';
+import { ColumnTypeGuess } from '../common/utils/cell-values';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
-const COMMON_DATE_RE = /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/;
-const INTEGER_RE = /^-?\d+$/;
-const FLOAT_RE = /^-?\d+\.\d+$/;
-const BOOL_VALUES = new Set(['true', 'false', '1', '0', 'yes', 'no']);
 
 /** The rows of a sheet or of a range of it, at most `limit`. */
 export interface SheetRange {
@@ -103,8 +97,9 @@ export class DataImportsParser {
     const hasHeader = config?.hasHeader ?? true;
     const skipRows = config?.skipRows ?? 0;
 
-    // Parse using XLSX (handles quoting, escaping correctly)
-    const wb = XLSX.read(text, { type: 'string', FS: detectedDelimiter });
+    // Parse using XLSX (handles quoting, escaping correctly). `raw`: every value stays the text
+    // of the file (#1134). `dense`: rows of cells, not one object of millions of cells
+    const wb = XLSX.read(text, { type: 'string', FS: detectedDelimiter, raw: true, dense: true });
     const sheetName = wb.SheetNames[0];
     const sheet = wb.Sheets[sheetName];
 
@@ -132,8 +127,8 @@ export class DataImportsParser {
     const rows = dataRows.slice(sampleStart);
     const sampleRows = rows.slice(0, 100);
 
-    // Detect types for each column
-    const detectedTypes = this.detectColumnTypes(headerRow, sampleRows);
+    // From every row: a later value must not be lost to the type of the first ones
+    const detectedTypes = this.detectColumnTypes(headerRow, rows);
 
     const columns = headerRow.map((name, idx) => ({
       name,
@@ -296,7 +291,7 @@ export class DataImportsParser {
 
     const totalRows = dataRows.length;
     const sampleRows = dataRows.slice(0, limit);
-    const detectedTypes = this.detectColumnTypes(headerRow, sampleRows);
+    const detectedTypes = this.detectColumnTypes(headerRow, dataRows);
 
     const columns = headerRow.map((name, idx) => ({
       name,
@@ -308,55 +303,16 @@ export class DataImportsParser {
 
   // ─── Type detection ──────────────────────────────────────────────────────
 
-  /**
-   * Heuristic column type detection based on sampling row values.
-   */
+  /** The type of each column that holds every one of its values (`cell-values.ts`). */
   detectColumnTypes(
     columnNames: string[],
     rows: unknown[][],
   ): Array<{ name: string; type: string }> {
     return columnNames.map((name, colIdx) => {
-      const values = rows
-        .map((row) => (Array.isArray(row) ? row[colIdx] : undefined))
-        .filter((v) => v != null && String(v).trim() !== '');
-
-      if (values.length === 0) {
-        return { name, type: 'VARCHAR' };
-      }
-
-      const type = this.inferType(values);
-      return { name, type };
+      const guess = new ColumnTypeGuess();
+      for (const row of rows) guess.add(Array.isArray(row) ? row[colIdx] : undefined);
+      return { name, type: guess.type };
     });
-  }
-
-  private inferType(values: unknown[]): string {
-    const strs = values.map((v) => String(v).trim().toLowerCase());
-
-    // Check boolean first (small set)
-    if (strs.every((s) => BOOL_VALUES.has(s))) {
-      return 'BOOLEAN';
-    }
-
-    // Check integer
-    if (strs.every((s) => INTEGER_RE.test(s))) {
-      return 'BIGINT';
-    }
-
-    // Check float
-    if (strs.every((s) => INTEGER_RE.test(s) || FLOAT_RE.test(s))) {
-      return 'DOUBLE';
-    }
-
-    // Check ISO date / datetime
-    const strsFull = values.map((v) => String(v).trim());
-    if (strsFull.every((s) => ISO_DATETIME_RE.test(s))) {
-      return 'TIMESTAMP';
-    }
-    if (strsFull.every((s) => ISO_DATE_RE.test(s) || COMMON_DATE_RE.test(s))) {
-      return 'DATE';
-    }
-
-    return 'VARCHAR';
   }
 
   // ─── Parquet preparation ─────────────────────────────────────────────────

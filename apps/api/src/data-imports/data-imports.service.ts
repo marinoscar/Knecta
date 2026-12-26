@@ -652,8 +652,9 @@ export class DataImportsService {
           await job.prove();
           emit('table_start', { tableName, index, total: tables.length });
           const localPath = join(localDir, `${tableName}.parquet`);
+          let unfit: number[];
           try {
-            await writeParquetBatches(rows(index), columns, localPath);
+            ({ unfit } = await writeParquetBatches(rows(index), columns, localPath));
           } catch (error) {
             // Without its reader, no table can be read any more
             if (job.stopReason || error instanceof ImportFileReadError) throw error;
@@ -664,12 +665,17 @@ export class DataImportsService {
             continue;
           }
           state.rowsDone += rowCount;
+          state.unfitValues += unfit.reduce((total, count) => total + count, 0);
           converted.push({
             tableName,
             sheetName,
             localPath,
             rowCount,
-            columns: columns.map((column) => ({ name: column.outputName, type: column.outputType })),
+            columns: columns.map((column, i) => ({
+              name: column.outputName,
+              type: column.outputType,
+              ...(unfit[i] ? { unfitValues: unfit[i] } : {}),
+            })),
           });
           job.advance('converting', converted.length);
           emit('table_complete', {
