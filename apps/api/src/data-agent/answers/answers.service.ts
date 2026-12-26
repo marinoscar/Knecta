@@ -36,6 +36,7 @@ import {
   canSaveVerified,
   personName,
   toAnswerSummary,
+  withoutRunRecord,
   type AnswerDetail,
   type AnswersSummary,
   type AnswerSummary,
@@ -213,7 +214,11 @@ export class AnswersService {
    *   (`dataAgent.diagnostics.enabled`): any answer, the whole conversation.
    * - `ontologies:write`, whatever the switch says: an answer that has
    *   feedback or a review (the rule of the review queue), and of its
-   *   conversation only such answers.
+   *   conversation only such answers. The technical record of the run
+   *   (`metadata.diagnostics`, `metadata.activity`) is left out, unless the
+   *   chat is the caller's own (#1040).
+   *
+   * `fullAccess` says which of the two it was.
    *
    * For both, an answer older than the history window that no review keeps is
    * 404 `ANSWER_OUTSIDE_HISTORY`, and is left out of the conversation. It is
@@ -269,10 +274,12 @@ export class AnswersService {
     const savedBy = saved?.createdByUserId ? await this.namesOf([saved.createdByUserId]) : null;
 
     await this.audit(user.id, 'data_agent.answer_viewed', 'data_chat_message', messageId, { ontologyId, chatId, messageId });
+    const stored = withoutJobColumns(message);
     return {
+      fullAccess: asAdministrator,
       summary,
       question: summary.question,
-      message: withoutJobColumns(message),
+      message: asAdministrator || summary.userId === user.id ? stored : { ...stored, metadata: withoutRunRecord(stored.metadata) },
       feedback: feedback.map(({ user: author, ...f }) => ({ ...f, userName: personName(author) })),
       review: reviewRow ? toAnswerReviewView(reviewRow) : null,
       conversation: conversation.map((a) => ({

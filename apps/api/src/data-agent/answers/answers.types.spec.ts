@@ -20,6 +20,7 @@ const row = (over: Partial<AnswerRow> = {}): AnswerRow => ({
   modelsByPhase: { default: { model: 'model-b' }, sql: { model: 'model-a' }, chart: { model: 'model-b' }, router: {} },
   usedVerifiedQuery: false,
   usedVerifiedQueryId: null,
+  isReply: false,
   ...over,
 });
 

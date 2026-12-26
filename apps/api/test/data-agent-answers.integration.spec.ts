@@ -62,7 +62,7 @@ describe('Data Agent Answers (Integration)', () => {
     content: ANSWER,
     status: 'complete',
     createdAt: created(id === ratedId ? 2 : 1),
-    metadata: { toolCalls: [{ name: 'query_database', args: { sql: SQL } }] },
+    metadata: { toolCalls: [{ name: 'query_database', args: { sql: SQL } }], diagnostics: { signals: [] }, activity: [] },
     heartbeatAt: null,
     stopRequestedAt: null,
   });
@@ -84,6 +84,7 @@ describe('Data Agent Answers (Integration)', () => {
     modelsByPhase: null,
     usedVerifiedQuery: false,
     usedVerifiedQueryId: null,
+    isReply: false,
   });
 
   /** Two answers as Insights reads them: one rated, one refused with a sentence that holds SQL. */
@@ -236,6 +237,8 @@ describe('Data Agent Answers (Integration)', () => {
       for (const id of [ratedId, unratedId]) {
         const detail = (await get(one(id)).expect(200)).body.data;
         expect(detail.summary.messageId).toBe(id);
+        expect(detail.fullAccess).toBe(true);
+        expect(detail.message.metadata).toMatchObject({ diagnostics: { signals: [] }, activity: [] });
         expect(detail.conversation.map((c: Row) => c.messageId)).toEqual([unratedId, ratedId]);
         expect(detail.canSaveVerified).toEqual({ allowed: true, reason: null, sql: SQL });
       }
@@ -253,6 +256,8 @@ describe('Data Agent Answers (Integration)', () => {
       const detail = (await get(one(), contributor).expect(200)).body.data;
       expect(detail.feedback).toEqual([expect.objectContaining({ comment: COMMENT, userName: 'Ana Ruiz', rating: 'down' })]);
       expect(detail.conversation.map((c: Row) => c.messageId)).toEqual([ratedId]);
+      expect(detail.fullAccess).toBe(false);
+      expect(Object.keys(detail.message.metadata)).toEqual(['toolCalls']);
       await get(one(unratedId), contributor).expect(403);
       expect(audits().map((a: any) => a.targetId)).toEqual([ratedId]);
     });
@@ -307,7 +312,9 @@ describe('Data Agent Answers (Integration)', () => {
       expect(detail.conversation.map((c: Row) => c.messageId)).toEqual([ratedId]);
       await get(one(unratedId), contributor).expect(403);
       // An Admin keeps only the access of a reviewer
-      expect((await get(one()).expect(200)).body.data.conversation).toHaveLength(1);
+      const reduced = (await get(one()).expect(200)).body.data;
+      expect(reduced).toMatchObject({ fullAccess: false, conversation: [{ messageId: ratedId }] });
+      expect(Object.keys(reduced.message.metadata)).toEqual(['toolCalls']);
       await get(one(unratedId)).expect(404);
     });
 

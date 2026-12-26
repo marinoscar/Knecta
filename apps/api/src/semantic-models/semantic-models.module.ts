@@ -105,6 +105,14 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
     SemanticModelTraceRetentionService,
     SemanticModelTraceRetentionTask,
   ],
-  exports: [SemanticModelsService, SemanticModelDeletionService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
+  exports: [
+    SemanticModelsService,
+    SemanticModelDeletionService,
+    AgentService,
+    SemanticModelElementsService,
+    SemanticModelSourcesService,
+    // The sample data an administrator installs (#1007) makes its model from the file Knecta ships
+    ModelFromFileService,
+  ],
 })
 export class SemanticModelsModule {}

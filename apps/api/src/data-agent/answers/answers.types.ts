@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { deriveMode, deriveOutcome, type DiagnosticMode, type DiagnosticOutcome } from '../diagnostics/outcome';
 import { finite, signalCodesOf, tierOf } from '../diagnostics/admin-diagnostics.service';
 import type { DiagnosticSignalCode } from '../diagnostics/types';
@@ -29,7 +30,7 @@ export interface AnswerSummary {
   /** Their display name, never an email; null when there is none. */
   userName: string | null;
   createdAt: Date;
-  /** Null when the chat has no user message before the answer. */
+  /** As the chat prefills it: a reply to a clarification comes with the question it completes. Null when the chat has no user message before the answer. */
   question: string | null;
   /** The question is not the first of its chat. */
   followUp: boolean;
@@ -108,9 +109,11 @@ export interface CanSaveVerified {
 }
 
 export interface AnswerDetail {
+  /** Read with administrator access: the conversation is whole and `message.metadata` is as stored (#1040). */
+  fullAccess: boolean;
   summary: AnswerSummary;
   question: string | null;
-  /** As in GET /api/data-agent/chats/:id. */
+  /** As in GET /api/data-agent/chats/:id; `metadata` has no `diagnostics` or `activity` for a reviewer of another person's answer. */
   message: {
     id: string;
     chatId: string;
@@ -132,6 +135,13 @@ type Meta = Record<string, any>;
 
 const asMeta = (value: unknown): Meta => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Meta) : {});
 const nonEmpty = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
+
+/** Metadata without the technical record of the run (`diagnostics`, `activity`), which needs `data_agent:diagnostics`. */
+export function withoutRunRecord(metadata: Prisma.JsonValue): Prisma.JsonValue {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
+  const { diagnostics: _diagnostics, activity: _activity, ...rest } = metadata;
+  return rest;
+}
 
 /** What to show for a person. A name that is an email address is not shown. */
 export function personName(user: { displayName: string | null; providerDisplayName: string | null } | null | undefined): string | null {

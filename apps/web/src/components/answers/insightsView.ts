@@ -6,7 +6,7 @@ import { SOURCE_REFUSAL_TEXT } from '../data-agent/answerSources';
 import { UNANSWERED_REASON_TEXT } from '../data-agent/researchView';
 import { percentText } from './format';
 import { ANSWERS_PATH } from './paths';
-import { LIST_FILTER_KEYS, type ListFilters } from './useAnswersAddress';
+import { LIST_FILTER_KEYS, TO_VERIFY, type ListFilters } from './useAnswersAddress';
 
 /** Below this many rated answers a rate says nothing yet. */
 export const MIN_RATED = 5;
@@ -137,7 +137,7 @@ export function nextSteps(insights: AnswerInsights, at: { params: URLSearchParam
       key: 'verify',
       title: `Verify ${count(toVerify, 'helpful answer', 'helpful answers')}`,
       detail: 'Each one becomes an example for similar questions.',
-      link: { label: 'Open the list', to: listLink(at.params, { rating: 'up', verified: 'no' }) },
+      link: { label: 'Open the list', to: listLink(at.params, TO_VERIFY) },
     });
   }
   if (openReviews > 0) {

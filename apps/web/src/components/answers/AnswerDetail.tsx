@@ -21,7 +21,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getOntologyAnswer } from '../../services/answers';
 import { getAnswerReview, getOntology } from '../../services/api';
-import { DIAGNOSTICS_PERMISSION, downloadOntologyMessageDiagnostics } from '../../services/diagnostics';
+import { downloadOntologyMessageDiagnostics } from '../../services/diagnostics';
 import { ANSWER_OUTSIDE_HISTORY, hasErrorCode, hasErrorStatus } from '../../services/errorCodes';
 import type { AnswerReview, Ontology } from '../../types';
 import type { AnswerConversationItem, AnswerDetail as Detail, AnswerFeedbackEntry, CannotSaveReason } from '../../types/answers';
@@ -273,7 +273,7 @@ function VerifiedCard({ detail, ontologyId, ontologyName, onSave }: { detail: De
 const MENU_ID = 'answer-diagnostics-menu';
 const FORMATS = ['json', 'md'] as const;
 
-/** For `data_agent:diagnostics`: the bundle of one answer, whoever asked. */
+/** For administrator access (`fullAccess`): the bundle of one answer, whoever asked. */
 function DownloadDiagnostics({ ontologyId, messageId }: { ontologyId: string; messageId: string }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { run, busy, feedback } = useDiagnosticsDownload();
@@ -311,7 +311,6 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
   const { hasPermission } = usePermissions();
   const names = useUserNames();
   const canWrite = hasPermission('ontologies:write');
-  const isAdministrator = hasPermission(DIAGNOSTICS_PERMISSION);
   const canReadOntology = hasPermission('ontologies:read');
 
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -404,7 +403,7 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
     );
   }
 
-  const { summary, message, feedback, review, conversation } = detail;
+  const { summary, message, feedback, review, conversation, fullAccess } = detail;
   const sql = detail.canSaveVerified.sql ?? finalSqlOf(message);
   const failure = summary.outcome === 'error' ? (answerErrorText(message.metadata?.error) ?? 'The answer ended with an error.') : null;
   // The API takes a review only for an answer that has feedback or a review
@@ -443,9 +442,9 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
               </Typography>
             )}
           </Section>
-          <Section title={isAdministrator ? `Conversation · ${conversation.length} ${conversation.length === 1 ? 'question' : 'questions'}` : 'Conversation'}>
-            <Conversation items={conversation} followUp={followUp} numbered={isAdministrator} pathOf={pathOf} linkState={linkState} />
-            {!isAdministrator && (
+          <Section title={fullAccess ? `Conversation · ${conversation.length} ${conversation.length === 1 ? 'question' : 'questions'}` : 'Conversation'}>
+            <Conversation items={conversation} followUp={followUp} numbered={fullAccess} pathOf={pathOf} linkState={linkState} />
+            {!fullAccess && (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
                 Only answers with feedback or a review are listed.
               </Typography>
@@ -491,7 +490,7 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
                   {review ? 'Edit review' : 'Record the correct answer'}
                 </Button>
               )}
-              {isAdministrator && <DownloadDiagnostics ontologyId={ontologyId} messageId={messageId} />}
+              {fullAccess && <DownloadDiagnostics ontologyId={ontologyId} messageId={messageId} />}
               {canWrite && !canRecord && (
                 <Typography variant="body2" color="text.secondary">
                   The correct answer can be recorded once the answer has feedback.

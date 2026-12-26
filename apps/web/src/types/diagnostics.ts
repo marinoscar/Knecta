@@ -29,7 +29,7 @@ export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 
 export type DiagnosticsMode = 'standard' | 'deep_research';
 export type DiagnosticsRating = 'up' | 'down';
 
-/** The filters of the administrator's export, and of the Answers list. Dates are local days, `YYYY-MM-DD`, both included. */
+/** The filters of the administrator's export, and of the Answers list. Dates are local days, `YYYY-MM-DD`, both included; `from` can be an instant (ISO 8601) in the diagnostics export. */
 export interface DiagnosticsFilters {
   from?: string;
   to?: string;

@@ -60,10 +60,12 @@ jobs:
               - 'examples/**'
               - 'infra/nginx/nginx.conf'
               - 'infra/deploy/knecta.conf'
+            # The API ships a copy of the example kit, and a test compares the two.
             api:
               - *ci
               - *deps
               - 'apps/api/**'
+              - 'examples/adventure-works/**'
             web:
               - *ci
               - *deps
@@ -301,14 +303,22 @@ jobs:
       # epic #666).
       # benchmark-suite-jobs: suite, generated, pack and check operations that a
       # stopped process left, ended by another one (#829). PostgreSQL only.
+      # sample-data: installing and removing the sample data as a database user
+      # that is no superuser, with generated files and no network (#1007). It
+      # makes its own database for Knecta and applies the migrations to it.
+      # managed-database: the read-only login of a suite or sample database that
+      # exists already, with a database user that is no superuser (#1034).
       - name: Run the benchmarks end-to-end test
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
-          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg'
+          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg' 'sample-data\.pg'
+          'managed-database\.pg'
         working-directory: apps/api
         env:
           BENCHMARK_SUITE_IT: '1'
+          SAMPLE_DATA_IT: '1'
+          MANAGED_DATABASE_IT: '1'
 
       # Every long-running process over real API processes: a dropped
       # connection, a SIGKILL and a restart, and two processes at once (#832).

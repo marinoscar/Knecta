@@ -564,6 +564,40 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
     expect(feedbackOfA6.map((f) => f.reason)).toEqual([null, 'wrong_number', 'other']);
   });
 
+  it('reads which answers replied to a clarification and gives them the whole question, in the list, one answer and the file (#1040)', async () => {
+    const chatId = randomUUID();
+    await prisma.dataChat.create({ data: { id: chatId, name: 'ans1040', ontologyId: ontologyB, ownerId: owner1 } });
+    try {
+      const resolved = (isReply: unknown, rounds: number) => ({ resolvedQuestion: { isReply, rounds } });
+      await pair('c1', chatId, 20, 'clarification_needed', resolved(false, 0));
+      await pair('c2', chatId, 21, 'clarification_needed', resolved(true, 1));
+      await pair('c3', chatId, 22, 'complete', recorded('gpt-5.5', { ...resolved(true, 2), activity: [] }));
+      // Another question after the chain; and values that are no flag
+      await pair('c4', chatId, 23, 'complete', resolved(false, 0));
+      await pair('c5', chatId, 24, 'complete', { resolvedQuestion: null });
+      const c2 = 'question c1\n\nClarification: question c2';
+      const expected = ['question c5', 'question c4', `${c2}\n\nClarification: question c3`, c2, 'question c1'];
+      const items = (await list({ from: at(20).toISOString() }, ontologyB)).items;
+      expect(items.map((i) => i.question)).toEqual(expected);
+      expect(items.map((i) => i.followUp)).toEqual([true, true, true, true, false]);
+
+      const detail = await service.getAnswer(ontologyB, id.c3, administrator);
+      expect(detail).toMatchObject({ fullAccess: true, question: expected[2], message: { metadata: { diagnostics: {}, activity: [] } } });
+      expect(detail.conversation.map((c) => c.question)).toEqual([...expected].reverse());
+
+      const file = (await service.export(ontologyB, admin, { format: 'csv', from: at(20) })).body.toString('utf8');
+      expect(file).toContain(`"${expected[2]}"`);
+
+      await prisma.dataAgentAnswerFeedback.create({ data: { messageId: id.c3, chatId, ontologyId: ontologyB, userId: owner1, rating: 'up' } });
+      const reviewed = await service.getAnswer(ontologyB, id.c3, reviewer);
+      expect(reviewed).toMatchObject({ fullAccess: false, question: expected[2] });
+      expect(reviewed.message.metadata).not.toHaveProperty('diagnostics');
+      expect(reviewed.message.metadata).not.toHaveProperty('activity');
+    } finally {
+      await prisma.dataChat.delete({ where: { id: chatId } });
+    }
+  });
+
   it('gives a reviewer only answers with feedback or a review, in the conversation too', async () => {
     const detail = await service.getAnswer(ontologyA, id.a4, reviewer);
     expect(detail.conversation.map((c) => nameOf(c.messageId))).toEqual(['a4', 'a5', 'a6']);

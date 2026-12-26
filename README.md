@@ -302,7 +302,7 @@ Before the first sign-in, seed the roles and permissions as described in [docs/D
 
 The application is then at **http://localhost:8319**. Snowflake Cortex and Databricks providers are added in Administration, not through `.env`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-No data to try it with? The [Adventure Works example](examples/adventure-works/README.md) takes you from an empty database to your first benchmark.
+No data to try it with? An administrator installs the Adventure Works sample from **Administration > Sample data** ([what it does](docs/specs/SAMPLE-DATA.md)). The [command-line example](examples/adventure-works/README.md) does it by hand, up to your first benchmark.
 
 ### Service URLs
 
@@ -359,7 +359,7 @@ cd apps/web && npm test
 
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
-- [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md)
+- [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets (planned)](docs/specs/AI-USAGE.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
 **Guides**

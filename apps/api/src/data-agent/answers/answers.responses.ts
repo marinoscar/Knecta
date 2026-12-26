@@ -18,8 +18,8 @@ export const AnswerSummarySchema = component(
     userId: z.string().describe('The owner of the chat.'),
     userName: z.string().nullable().describe('Their display name, never an email; null when there is none.'),
     createdAt: dateTime(),
-    question: z.string().nullable().describe('The last message of the user before the answer; null when there is none.'),
-    followUp: z.boolean().describe('The question is not the first of its chat.'),
+    question: z.string().nullable().describe('The last message of the user before the answer; a reply to a clarification comes with the question it completes. Null when there is none.'),
+    followUp: z.boolean().describe('The message of the user is not the first of its chat, as for a reply to a clarification.'),
     mode: z.enum(DIAGNOSTIC_MODES),
     outcome: z.enum(DIAGNOSTIC_OUTCOMES),
     status: z.string(),
@@ -125,6 +125,7 @@ export const AnswersInsightsSchema = component(
 export const AnswerDetailSchema = component(
   'AnswerDetail',
   z.object({
+    fullAccess: z.boolean().describe('The caller read the answer with administrator access (`data_agent:diagnostics`, while Answers is on). When false, as for a reviewer, `conversation` can leave answers out, and `message.metadata` has no `diagnostics` or `activity` unless the chat is the caller\'s own.'),
     summary: AnswerSummarySchema,
     question: z.string().nullable(),
     message: DataAgentMessageSchema,

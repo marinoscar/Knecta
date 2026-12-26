@@ -21,7 +21,7 @@ import { FilterButton, TOUCH_BUTTON } from './FilterButton';
 import { durationText, personName, RATING_LABELS, timeText, tokensText } from './format';
 import { answerPath, type AnswerLinkState } from './paths';
 import type { AnswersTabProps } from './tabs';
-import { filtersFromParams, LIST_FILTER_KEYS, useAnswersAddress, type ListFilterKey } from './useAnswersAddress';
+import { filtersFromParams, LIST_FILTER_KEYS, TO_VERIFY, useAnswersAddress, type ListFilterKey } from './useAnswersAddress';
 import { useUserNames } from './useUserNames';
 
 const PAGE_SIZES = [25, 50, 100];
@@ -113,9 +113,9 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
   const clearFilters = () => setValues(Object.fromEntries(LIST_FILTER_KEYS.map((key) => [key, null])));
 
   // The shortcut shows exactly the answers its figure counts, so it clears the other filters.
-  const toVerifyActive = activeFilters.length === 2 && listFilters.rating === 'up' && listFilters.verified === 'no';
+  const toVerifyActive = activeFilters.length === 3 && listFilters.outcome === TO_VERIFY.outcome && listFilters.rating === TO_VERIFY.rating && listFilters.verified === TO_VERIFY.verified;
   const toggleToVerify = () =>
-    setValues({ ...Object.fromEntries(LIST_FILTER_KEYS.map((key) => [key, null])), ...(toVerifyActive ? {} : { rating: 'up', verified: 'no' }) });
+    setValues({ ...Object.fromEntries(LIST_FILTER_KEYS.map((key) => [key, null])), ...(toVerifyActive ? {} : TO_VERIFY) });
 
   const { run, busy, feedback } = useDiagnosticsDownload();
   const [note, setNote] = useState<string | null>(null);
@@ -213,6 +213,7 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
           ontologyId={ontologyId}
           filters={filters}
           total={loading ? null : (list?.total ?? null)}
+          historyFrom={loading || !list ? undefined : (list.historyFrom ?? null)}
           disabled={busy || Boolean(rangeError) || (list !== null && list.total === 0)}
           run={run}
           onNote={setNote}

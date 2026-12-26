@@ -8,10 +8,12 @@ import { SuiteInstallService } from '../../src/benchmarks/suites/suite-install.s
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
+import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
+import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
-import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
+import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
@@ -403,6 +405,7 @@ describe('Real responses match the API reference', () => {
       Object.values(suiteKind).filter(({ kind }) => where.kind.in.includes(kind)).map((columns) => heldRow('BenchmarkSuiteJob', { ...suiteJob, ...columns })),
     );
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
+    db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -414,6 +417,7 @@ describe('Real responses match the API reference', () => {
       'doctor_check_up',
       'ontology_build',
       'ontology_deletion',
+      'sample_data',
       'semantic_model_deletion',
       'semantic_model_run',
       'synonym_suggestions',
@@ -421,7 +425,61 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(12);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(13);
+  });
+
+  describe('sample data', () => {
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const installed = (values = {}) =>
+      heldRow('SampleDataInstall', {
+        id: ID,
+        status: 'ready',
+        kind: 'install',
+        jobStatus: 'partial',
+        steps: [step('download', 'done', 13, 13), { ...step('build_ontology', 'skipped'), errorCode: 'embeddings_unavailable' }],
+        ontologyId: ID,
+        startedAt: new Date(),
+        finishedAt: new Date(),
+        installedAt: new Date(),
+        connection: { id: ID, name: 'Adventure Works (sample)' },
+        semanticModel: { id: ID, name: 'Adventure Works (sample)', status: 'ready' },
+        ontology: { id: ID, name: 'Adventure Works (sample)', status: 'ready' },
+        startedByUser: starter,
+        ...values,
+      });
+    const blocked = (found: object) =>
+      jest.spyOn(SampleDatabase.prototype, 'inspect').mockResolvedValue({
+        check: { databaseExists: false, roleExists: false, databaseComment: null, roleComment: null, adminSql: ['ALTER ROLE "knecta" CREATEDB;'], missing: ['create the sample database (CREATEDB)'] },
+        database: 'absent',
+        role: 'absent',
+        ...found,
+      });
+
+    beforeEach(() => db.dataAgentVerifiedQuery.findMany.mockResolvedValue([]));
+    afterEach(() => jest.restoreAllMocks());
+
+    it('not installed, with and without the rights to install it', async () => {
+      db.sampleDataInstall.findUnique.mockResolvedValue(null);
+      blocked({});
+      const { data } = await matches('get', '/api/sample-data', 200);
+      expect(data).toMatchObject({ state: 'not_installed', complete: false, progress: null, blocker: { code: 'insufficient_privilege' } });
+      await matches('post', '/api/sample-data/install', 409);
+      blocked({ database: 'foreign' });
+      expect((await matches('get', '/api/sample-data', 200)).data.blocker).toEqual({ code: 'database_exists', missing: [], adminSql: null });
+      await matches('delete', '/api/sample-data', 404);
+    });
+
+    it('installed, and at work', async () => {
+      db.sampleDataInstall.findUnique.mockResolvedValue(installed());
+      const { data } = await matches('get', '/api/sample-data', 200);
+      expect(data).toMatchObject({ state: 'ready', complete: false, questionsAdded: 0, blocker: null, progress: { kind: 'install', status: 'partial' } });
+      db.dataAgentVerifiedQuery.findMany.mockResolvedValue(sampleQuestions());
+      expect((await matches('post', '/api/sample-data/install', 202)).data).toMatchObject({ complete: true, questionsAdded: 40 });
+
+      db.sampleDataInstall.findUnique.mockResolvedValue(installed({ status: 'removing', kind: 'remove', jobStatus: 'running', steps: [], finishedAt: null }));
+      await matches('get', '/api/sample-data', 200);
+      await matches('delete', '/api/sample-data', 409);
+    });
   });
 
   describe('Ontology Doctor', () => {
@@ -559,6 +617,7 @@ describe('Real responses match the API reference', () => {
       modelsByPhase: { default: { model: 'gpt-5.5' } },
       usedVerifiedQuery: true,
       usedVerifiedQueryId: OTHER,
+      isReply: true,
       ...values,
     });
     /** An answer of which nothing was recorded. */
@@ -573,6 +632,7 @@ describe('Real responses match the API reference', () => {
       modelsByPhase: null,
       usedVerifiedQuery: false,
       usedVerifiedQueryId: null,
+      isReply: false,
     });
 
     /** Whole rows, of which a read gets the columns of its `select`, as from the database. */
@@ -661,7 +721,7 @@ describe('Real responses match the API reference', () => {
           chatId: ID,
           role: 'assistant',
           status: 'complete',
-          metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] },
+          metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }], diagnostics: {}, activity: [] },
         }),
       );
       db.dataAgentAnswerReview.findUnique.mockResolvedValue(
@@ -678,8 +738,14 @@ describe('Real responses match the API reference', () => {
       db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
       const path = '/api/ontologies/{id}/answers/{messageId}';
       const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
-      expect(data).toMatchObject({ verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
+      expect(data).toMatchObject({ fullAccess: true, verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
       expect(data.feedback).toHaveLength(1);
+
+      // A reviewer: the same shape, without the technical record of the run
+      const contributor = await createMockContributorUser(context);
+      const { data: reviewed } = await matches('get', path, 200, { params: { id: ID, messageId: ID }, credential: authHeader(contributor.accessToken) });
+      expect(reviewed.fullAccess).toBe(false);
+      expect(Object.keys(reviewed.message.metadata)).toEqual(['toolCalls']);
     });
 
     it('unknown answer', async () => {

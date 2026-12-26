@@ -366,6 +366,21 @@ describe('Answer feedback (Integration)', () => {
       expect(where).toEqual({ ontologyId, chat: { benchmarkId: null }, reviewStatus: 'open', rating: 'down' });
     });
 
+    it('shows the answer to a clarification reply with the question it completes (#1040)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      const message = { id: messageId, status: 'complete', metadata: { resolvedQuestion: { isReply: true, rounds: 1 } }, createdAt: answerCreatedAt };
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([{ ...queueRow(), message }]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(1);
+      const asked = new Date(answerCreatedAt.getTime() - 60_000);
+      context.prismaMock.dataChatMessage.findMany.mockImplementation((async ({ where }: any) =>
+        where.role === 'user'
+          ? [{ chatId, content: QUESTION, createdAt: asked }, { chatId, content: 'ship date', createdAt: answerCreatedAt }]
+          : [{ chatId, status: 'clarification_needed', createdAt: asked }, { chatId, status: 'complete', createdAt: answerCreatedAt }]) as any);
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+      expect(res.body.data.items[0].question).toBe(`${QUESTION}\n\nClarification: ship date`);
+    });
+
     it('lists the rating of a stopped answer with outcome stopped (#817)', async () => {
       const reviewer = await createMockContributorUser(context);
       context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });

@@ -3700,7 +3700,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
+`question` is the last user message of the chat before the answer (null when not found); a reply to a clarification comes with the question it completes, as in the [Answers list](#list). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
@@ -4512,8 +4512,8 @@ There is no free-text search.
 | `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
 | `userName` | the owner's display name, never an email; null when there is none |
 | `createdAt` | when the answer was created |
-| `question` | the last user message of the chat at or before the answer; null when there is none |
-| `followUp` | the question is not the first user message of its chat |
+| `question` | the last user message of the chat at or before the answer; null when there is none. When that message replied to a clarification (`metadata.resolvedQuestion.isReply`), the question it completes, then `Clarification: <reply>` per round, as the chat prefills it. A reply that carries its question already is not changed |
+| `followUp` | that message is not the first user message of its chat, so it is true for the answer to a clarification reply |
 | `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
 | `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
 | `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
@@ -4557,9 +4557,10 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 
 | Field | Meaning |
 |---|---|
-| `summary` | the item of the list |
+| `fullAccess` | whether you read it with administrator access: `data_agent:diagnostics`, while Answers is on. False for a reviewer, and for an administrator while Answers is off: `conversation` then holds only answers with feedback or a review |
+| `summary` | the item of the list, the same for every caller |
 | `question` | the same as `summary.question` |
-| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message |
+| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message. Without `fullAccess`, `metadata` has no `diagnostics` and no `activity`, unless the chat is your own |
 | `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
 | `review` | the [answer review](#answer-reviews-diag23), or null |
 | `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
@@ -4612,7 +4613,7 @@ To get the rest of a truncated file, narrow `from` and `to`. The ids are selecte
 The file of every ontology adds `ontology_id` and `ontology` (its name) at the end. A value that was not recorded is an empty cell, never 0. There is no comment, SQL, answer text, review note or cost.
 
 **The two formats:**
-- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula.
+- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula. The same `'` goes before `=`, `+`, `-` or `@` that follows `;`, a tab or a line break inside a text, with only spaces or quotes between: a spreadsheet with another separator can start a cell there. Numbers are not changed.
 - `xlsx` has one sheet, `Answers`, with a header row. Text is written as string cells, never as a formula. A text longer than an Excel cell holds (32,767 characters) is cut and ends with a note; the CSV file has the whole text.
 
 **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` is off), 400 (`format`, a filter, a time or an id is not valid), 429, then 404 (unknown ontology).
@@ -5345,7 +5346,7 @@ The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark
 Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.
 
 - `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
-- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
+- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`, as is one of these after `;`, a tab or a line break inside the text.
 
 Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
 
@@ -5398,6 +5399,56 @@ Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark).
 
 ##### DELETE /benchmarks/:id?deleteChats=true
 Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `deleteChats=true` the chats its trials ran in (owned by the benchmark system user) are deleted too; otherwise they stay, unlinked. Audited as `benchmark.deleted` (status, trials, `deleteChats`, `deletedChats`). **Error Cases:** 404; 409 `BENCHMARK_LIVE` (queued or running: cancel it first).
+
+---
+
+### Sample data
+
+The Adventure Works sample that an administrator installs to try Knecta, and removes again. Spec: [SAMPLE-DATA.md](specs/SAMPLE-DATA.md). Both changes run in the background: poll `GET`.
+
+#### GET /sample-data
+**Permission:** `system_settings:read`.
+
+| Field | Meaning |
+|-------|---------|
+| `state` | `not_installed`, `installing`, `ready`, `failed` or `removing` |
+| `complete` | Ready, with the ontology ready and all its verified questions |
+| `databaseName` | The database on Knecta's own PostgreSQL server |
+| `sample` | `key`, `title`, `description`, `tables`, `datasets`, `questions`, `downloadBytes`, `downloadHost`, `sourceUrl`, `licence` |
+| `embeddingsAvailable` | Without it, an install leaves out the ontology and the questions |
+| `blocker` | `{ code: insufficient_privilege\|database_exists, missing[], adminSql }` or `null`. Read only while not installed or failed; `null` also when it could not be read |
+| `progress` | The job view of the latest operation (kind `install` or `remove`), or `null` |
+| `errorCode` | Why it failed ([codes](specs/SAMPLE-DATA.md#error-codes)), or `null` |
+| `connection`, `semanticModel` | `{ id, name }` or `null` |
+| `ontology` | `{ id, name, status }` or `null` |
+| `questionsAdded`, `installedAt` | Verified questions on the ontology; time of the first install, or `null` |
+
+#### POST /sample-data/install
+**Permissions:** `system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`. No body. Answers **202** with the view above. When the sample is not installed, failed or not complete, it starts and goes on with what is missing. A complete install is returned unchanged.
+
+| Status | Code | When |
+|--------|------|------|
+| 409 | `SAMPLE_DATA_BUSY` | An install or a removal runs, or its ontology is being built |
+| 409 | `DATABASE_EXISTS` | The database or its login exists and the sample did not create it |
+| 409 | `INSUFFICIENT_PRIVILEGE` | `details.missing` and `details.adminSql` |
+| 409 | `SEMANTIC_MODEL_NAME_TAKEN` | The model must be created and another has its name |
+
+A refused request creates nothing.
+
+#### DELETE /sample-data
+**Permissions:** `system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`. Answers **202** with the view (`removing`); afterwards it is `not_installed`. It deletes the ontology with every person's chats on it and its verified questions, the semantic model, the connection, and the database with its login. It cannot be undone. A failed removal goes on when asked again.
+
+| Status | Code | When |
+|--------|------|------|
+| 404 | `SAMPLE_DATA_NOT_INSTALLED` | There is nothing to remove |
+| 409 | `SAMPLE_DATA_BUSY` | As above |
+| 409 | `SAMPLE_DATA_IN_USE` | `details.semanticModels` (others on its connection) and `details.ontologies` (others on its model) |
+| 409 | `RUN_IN_PROGRESS` | A semantic model run on it is live |
+| 409 | `BENCHMARK_RUNNING` | A benchmark on its ontology is queued or running |
+
+All are checked before anything is removed.
+
+**Audit:** `sample_data.installed`, `sample_data.install_failed` and `sample_data.removed`, with ids, codes and counts only.
 
 ---
 
@@ -5590,9 +5641,11 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
+| `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
 - For a suite, `subject.id` is its key and `name` its title.
+- For the sample data, `subject.id` is the id of its row, which is deleted by a removal: a finished removal is not listed.
 - A finished deletion is not listed: its row went with the ontology or the semantic model. The same holds for a finished uninstall of a suite.
 - Work on a suite is one job. The generation run, ontology build and deletions it does on the way are listed for nobody, and those rows name no starter: `startedBy` is `null` in the build and the deletion, `createdByUserId` in the run. Their audit entries name the person.
 - A benchmark is not listed: it is not a background job of this kind, and its page has its own progress.

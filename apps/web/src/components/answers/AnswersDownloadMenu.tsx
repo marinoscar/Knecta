@@ -11,6 +11,7 @@ import { ANSWERS_EXPORT_MAX, exportOntologyAnswers } from '../../services/answer
 import { DIAGNOSTICS_EXPORT_MAX, exportOntologyDiagnostics } from '../../services/diagnostics';
 import type { AnswersExportFormat, AnswersFilters } from '../../types/answers';
 import type { DiagnosticsFile, DiagnosticsLevel } from '../../types/diagnostics';
+import { formatDay } from '../benchmarks/format';
 import { FULL_LEVEL_WARNING, LEVELS } from '../diagnostics/DiagnosticsDownloadMenu';
 import { TOUCH_BUTTON } from './FilterButton';
 import { truncationText } from './format';
@@ -21,6 +22,8 @@ export interface AnswersDownloadMenuProps {
   filters: AnswersFilters;
   /** How many answers the filters match; null while it is not known. */
   total: number | null;
+  /** Where the history cuts the period, null when it does not; undefined while it is not known. */
+  historyFrom?: string | null;
   disabled: boolean;
   /** Fetch and save, and report it (`useDiagnosticsDownload`). */
   run: (fetchFile: () => Promise<DiagnosticsFile>, noun?: string) => Promise<DiagnosticsFile | null>;
@@ -39,11 +42,15 @@ function holds(total: number | null, max: number, which = 'listed'): string {
 
 const SUBHEADER = { lineHeight: '32px', bgcolor: 'transparent' } as const;
 
-export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run, onNote, dataOnly = false }: AnswersDownloadMenuProps) {
+export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, disabled, run, onNote, dataOnly = false }: AnswersDownloadMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [level, setLevel] = useState<DiagnosticsLevel>('shareable');
   // The diagnostics export has no Verified or Model filter: it holds more than the list then.
   const wider = Boolean(filters.verified || filters.model);
+
+  // The spreadsheets apply the history on the server; the diagnostics routes have none,
+  // so its start is sent as theirs. Older answers marked "keep" fall out of these files.
+  const historyDay = historyFrom ? formatDay(historyFrom) : null;
 
   const download = async (fetchFile: () => Promise<DiagnosticsFile>, noun: string, max: number) => {
     setAnchor(null);
@@ -53,7 +60,8 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
   };
   const sheet = (format: AnswersExportFormat) => download(() => exportOntologyAnswers(ontologyId, filters, format), 'Answers', ANSWERS_EXPORT_MAX);
   const diagnostics = (format: 'jsonl' | 'md') => {
-    const { from, to, outcome, mode, rating, signal, userId } = filters;
+    const { to, outcome, mode, rating, signal, userId } = filters;
+    const from = historyFrom ?? filters.from;
     return download(() => exportOntologyDiagnostics(ontologyId, { from, to, outcome, mode, rating, signal, userId }, format, level), 'Diagnostics', DIAGNOSTICS_EXPORT_MAX);
   };
 
@@ -70,8 +78,11 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
       Diagnostics
     </ListSubheader>,
     <Typography key="about" variant="body2" color="text.secondary" component="li" role="presentation" sx={{ px: 2, pb: 0.5 }}>
-      {holds(wider ? null : total, DIAGNOSTICS_EXPORT_MAX)}, with the technical record of each.
+      {historyDay
+        ? `The answers since ${historyDay}, when the history starts, at most ${DIAGNOSTICS_EXPORT_MAX.toLocaleString()}, with the technical record of each. Older answers marked “keep” are not in these files.`
+        : `${holds(wider ? null : total, DIAGNOSTICS_EXPORT_MAX)}, with the technical record of each.`}
       {wider && ' The Verified and Model filters do not apply.'}
+      {historyFrom === undefined && ' You can download them once the list has loaded.'}
     </Typography>,
     ...LEVELS.map((choice) => (
       <MenuItem key={choice.level} role="menuitemradio" aria-checked={level === choice.level} onClick={() => setLevel(choice.level)} sx={{ minHeight: 44 }}>
@@ -85,10 +96,10 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, disabled, run,
       </Alert>
     ),
     <Divider key="line-2" />,
-    <MenuItem key="jsonl" onClick={() => void diagnostics('jsonl')} sx={{ minHeight: 44 }}>
+    <MenuItem key="jsonl" disabled={historyFrom === undefined} onClick={() => void diagnostics('jsonl')} sx={{ minHeight: 44 }}>
       Diagnostics (JSONL)
     </MenuItem>,
-    <MenuItem key="md" onClick={() => void diagnostics('md')} sx={{ minHeight: 44 }}>
+    <MenuItem key="md" disabled={historyFrom === undefined} onClick={() => void diagnostics('md')} sx={{ minHeight: 44 }}>
       Diagnostics (Markdown)
     </MenuItem>,
   ];

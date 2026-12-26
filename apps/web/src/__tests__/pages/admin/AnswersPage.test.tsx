@@ -222,19 +222,25 @@ describe('the figures', () => {
     expect(screen.getByRole('group', { name: 'Helpful' })).toHaveTextContent('—');
   });
 
-  it('To verify sets rating and verified, clears the other filters, and a second press removes them', async () => {
+  it('To verify sets outcome, rating and verified, clears the other filters, and a second press removes them', async () => {
     const user = renderPage('?ontology=o1&period=all&outcome=error&page=2');
     await screen.findByText('34');
     const shortcut = within(screen.getByRole('group', { name: 'To verify' })).getByRole('button');
     await user.click(shortcut);
-    expect(query()).toEqual({ ontology: 'o1', period: 'all', rating: 'up', verified: 'no' });
+    expect(query()).toEqual({ ontology: 'o1', period: 'all', outcome: 'answer', rating: 'up', verified: 'no' });
     expect(shortcut).toHaveAttribute('aria-pressed', 'true');
     expect(shortcut).toHaveTextContent('shown below');
-    await waitFor(() => expect(lastQuery()).toMatchObject({ rating: 'up', verified: 'no', outcome: undefined, page: 1 }));
+    await waitFor(() => expect(lastQuery()).toMatchObject({ outcome: 'answer', rating: 'up', verified: 'no', page: 1 }));
     // The figures are of the period, not of the filters.
     expect(getAnswersSummary).toHaveBeenCalledTimes(1);
     await user.click(shortcut);
     expect(query()).toEqual({ ontology: 'o1', period: 'all' });
+  });
+
+  it('To verify is not pressed for a list that also holds other outcomes', async () => {
+    renderPage('?ontology=o1&period=all&rating=up&verified=no');
+    await screen.findByText('34');
+    expect(within(screen.getByRole('group', { name: 'To verify' })).getByRole('button')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('keeps the list when only the figures fail', async () => {
@@ -354,6 +360,20 @@ describe('filters', () => {
     expect(query().model).toBe('claude-opus-5-6');
   });
 
+  it('offers no pending invitation under Asked by', async () => {
+    vi.mocked(getUsers).mockResolvedValue({
+      items: [
+        { id: JAVIER, displayName: null, providerDisplayName: 'Javier Castillo', email: 'javier@example.com', status: 'active' },
+        { id: 'invite:al1', displayName: null, providerDisplayName: null, email: 'lucia@example.com', status: 'invited' },
+      ],
+    } as unknown as Awaited<ReturnType<typeof getUsers>>);
+    const user = renderPage(undefined, { user: { ...viewer, permissions: ['data_agent:diagnostics', 'users:read'] } });
+    await screen.findByRole('table');
+    await user.click(button('Asked by'));
+    expect(await screen.findByRole('menuitem', { name: 'Javier Castillo' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'lucia@example.com' })).not.toBeInTheDocument();
+  });
+
   it('asks for nothing while the days are the wrong way round', async () => {
     renderPage('?ontology=o1&from=2026-12-04&to=2026-12-03');
     expect(screen.getByText('On or after the first day')).toBeInTheDocument();
@@ -457,6 +477,39 @@ describe('the Download menu', () => {
     expect(screen.getByText(/can hold data values/)).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: 'Diagnostics (Markdown)' }));
     expect(vi.mocked(exportOntologyDiagnostics).mock.lastCall!.slice(2)).toEqual(['md', 'full']);
+  });
+
+  it.each([['no first day', 'period=all'], ['an earlier first day', 'from=2026-01-05']])('starts the diagnostics files where the history starts, with %s', async (_name, period) => {
+    const historyFrom = '2026-09-26T12:00:00.000Z';
+    vi.mocked(getOntologyAnswers).mockResolvedValue(list([row()], 34, { historyFrom }));
+    const user = renderPage(`?ontology=o1&${period}`);
+    await screen.findByRole('table');
+    await user.click(button('Download'));
+    expect(screen.getByRole('menuitem', { name: /^Excel/ })).toHaveTextContent('The 34 answers listed');
+    expect(screen.getByRole('menu')).toHaveTextContent(/The answers since .*2026, when the history starts, at most 500, with the technical record of each\./);
+    expect(screen.getByRole('menu')).not.toHaveTextContent('34 answers listed, with');
+    await user.click(screen.getByRole('menuitem', { name: 'Diagnostics (JSONL)' }));
+    expect(vi.mocked(exportOntologyDiagnostics).mock.lastCall![1].from).toBe(historyFrom);
+    // The API applies the history to the spreadsheets, and keeps the marked ones.
+    await user.click(await screen.findByRole('button', { name: 'Download' }));
+    await user.click(screen.getByRole('menuitem', { name: /^CSV/ }));
+    expect(vi.mocked(exportOntologyAnswers).mock.lastCall![1].from).not.toBe(historyFrom);
+  });
+
+  it('sends the first day of a period inside the history', async () => {
+    const user = renderPage('?ontology=o1&from=2026-12-05');
+    await screen.findByRole('table');
+    await user.click(button('Download'));
+    await user.click(screen.getByRole('menuitem', { name: 'Diagnostics (Markdown)' }));
+    expect(vi.mocked(exportOntologyDiagnostics).mock.lastCall![1].from).toBe('2026-12-05');
+  });
+
+  it('does not offer the diagnostics files while the start of the history is not known', async () => {
+    vi.mocked(getOntologyAnswers).mockReturnValue(new Promise(() => undefined));
+    const user = renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(screen.getByRole('menuitem', { name: 'Diagnostics (JSONL)' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: /^CSV/ })).not.toHaveAttribute('aria-disabled');
   });
 
   it('shows the rate-limit message of a 429', async () => {

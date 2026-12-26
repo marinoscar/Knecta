@@ -29,6 +29,7 @@ const row = (messageId: string, minute: number, over: Record<string, unknown> = 
   modelsByPhase: null,
   usedVerifiedQuery: false,
   usedVerifiedQueryId: null,
+  isReply: false,
   ...over,
 });
 
@@ -452,6 +453,32 @@ describe('AnswersService', () => {
       expect((await service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).conversation.map((c) => c.messageId)).toEqual(['m1', 'm2']);
       const reviewed = await service.getAnswer(ONTOLOGY, 'm1', REVIEWER);
       expect(reviewed.review).toMatchObject({ messageId: 'm1', rootCause: 'other' });
+    });
+
+    it('fullAccess says whether the caller read it as an administrator: not with the switch off, nor as a reviewer (#1040)', async () => {
+      feedback = [rating('m2', 'up')];
+      const access = async (caller: any) => (await service.getAnswer(ONTOLOGY, 'm2', caller)).fullAccess;
+      expect([await access(ADMIN), await access(DIAGNOSTICS_ONLY), await access(REVIEWER)]).toEqual([true, true, false]);
+      enabled = false;
+      expect([await access(ADMIN), await access(REVIEWER)]).toEqual([false, false]);
+    });
+
+    it('leaves the technical record out of the message for a reviewer of another person’s answer (#1040)', async () => {
+      feedback = [rating('m2', 'up')];
+      rows[0] = row('m2', 5, { signals: [{ code: 'slow_call' }], provider: 'openai' });
+      const metadata = { diagnostics: { context: { provider: 'openai' } }, activity: [{ type: 'llm_call' }], durationMs: 5, resolvedQuestion: null };
+      const read = prisma.dataChatMessage.findFirst.getMockImplementation();
+      prisma.dataChatMessage.findFirst.mockImplementation(async (args: any) => ({ ...(await read(args)), metadata }));
+      const seenBy = async (caller: any) => (await service.getAnswer(ONTOLOGY, 'm2', caller)).message.metadata;
+
+      expect(await seenBy(REVIEWER)).toEqual({ durationMs: 5, resolvedQuestion: null });
+      expect(await seenBy(ADMIN)).toEqual(metadata);
+      // The owner gets it with the chat already
+      expect(await seenBy({ ...REVIEWER, id: 'u1' })).toEqual(metadata);
+      enabled = false;
+      expect(await seenBy(ADMIN)).toEqual({ durationMs: 5, resolvedQuestion: null });
+      // The summary keeps what it is specified to have
+      expect((await service.getAnswer(ONTOLOGY, 'm2', REVIEWER)).summary).toMatchObject({ signals: ['slow_call'], provider: 'openai' });
     });
 
     it('403 for a reviewer on an answer without feedback or a review, and no audit', async () => {
