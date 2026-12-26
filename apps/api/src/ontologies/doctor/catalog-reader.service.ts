@@ -1,16 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConnectionFailureReason, DiscoveryService } from '../../discovery/discovery.service';
-import type { ColumnInfo, TableAccess, TableInfo } from '../../connections/drivers/driver.interface';
+import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import {
   CatalogReadOptions,
   CatalogReadReason,
+  applyTableAccess,
   catalogSchemas,
   isTableMissing,
   modelSources,
   orAborted,
   readModelColumns,
   readSchemaTables,
+  readTableAccess,
 } from '../../semantic-models/catalog/catalog-listing';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { selectionOfRun, type TableReference } from '../../semantic-models/sources/run-selection';
@@ -145,64 +147,18 @@ export class CatalogReader {
     }
 
     const columns = await readModelColumns(this.discovery, target, target.model, schemas, readOptions, elsewhere);
-    const access = await this.readAccess(target, readOptions);
-    const hiddenColumns = this.applyAccess(target, access, schemas, columns);
+    const found = await readTableAccess(this.discovery, target, target.model, {
+      signal,
+      onReadFailed: (errorName) => this.logger.warn(`Existence lookup failed for model ${target.id} (${errorName})`),
+    }, elsewhere);
+    const access = found === 'failed' ? null : found;
+    const hiddenColumns = applyTableAccess(access, target, schemas, columns) as Map<string, string[]>;
     // A table of the model always has columns. An empty listing means the catalog hides them
     // from this login, or the table is gone since; it is not proof that each column was removed.
     for (const [table, read] of columns) {
       if (read.status === 'checked' && read.items.length === 0) columns.set(table, { status: 'inconclusive', reasonCode: 'discovery_failed' });
     }
     return { ...this.toResult(target.model, { schemas, columns, ...(elsewhere?.size ? { notRead: elsewhere } : {}) }), hiddenColumns, missingIsCertain: access !== null };
-  }
-
-  /** By `schema.table` in lower case; null when existence cannot be told. */
-  private async readAccess(target: CatalogModel, options: CatalogReadOptions): Promise<Map<string, TableAccess> | null> {
-    const { signal } = options;
-    const sources = modelSources(target.model, target.notRead);
-    signal?.throwIfAborted();
-    try {
-      const rows = await orAborted(this.discovery.listTableAccess(target.connectionId, target.databaseName, [...sources.values()]), signal);
-      if (!rows) return null;
-      const out = new Map<string, TableAccess>();
-      for (const row of rows) {
-        const key = `${row.schema}.${row.table}`.toLowerCase();
-        const stored = sources.get(key);
-        // Two tables can differ in letter case only: the one spelled as in the model wins
-        if (!out.has(key) || (row.schema === stored?.schema && row.table === stored.table)) out.set(key, row);
-      }
-      return out;
-    } catch (error) {
-      signal?.throwIfAborted();
-      this.logger.warn(`Existence lookup failed for model ${target.id} (${(error as Error)?.name ?? 'Error'})`);
-      return null;
-    }
-  }
-
-  /**
-   * Corrects the listing with what exists: a table the login may not read, or
-   * that exists without being listed, is `inconclusive` and not gone. Returns
-   * the columns the login may not read, for the tables that were read.
-   */
-  private applyAccess(
-    target: CatalogModel,
-    access: Map<string, TableAccess> | null,
-    schemas: DriftCatalog['schemas'],
-    columns: DriftCatalog['columns'],
-  ): Map<string, string[]> {
-    const hidden = new Map<string, string[]>();
-    for (const [table, row] of access ?? []) {
-      if (isTableMissing(schemas, row)) {
-        const listing = schemas.get(row.schema.toLowerCase());
-        if (listing?.status === 'checked') listing.items.push({ name: row.table, schema: row.schema, database: target.databaseName, type: 'TABLE' });
-        // Readable but not listed: a kind of table the listing does not cover
-        columns.set(table, { status: 'inconclusive', reasonCode: row.readable ? 'discovery_failed' : 'permission_denied' });
-      } else if (!row.readable) {
-        columns.set(table, { status: 'inconclusive', reasonCode: 'permission_denied' });
-      } else if (row.unreadableColumns.length > 0 && columns.get(table)?.status === 'checked') {
-        hidden.set(table, row.unreadableColumns);
-      }
-    }
-    return hidden;
   }
 
   private toResult(doc: unknown, drift: DriftCatalog): CatalogResult {

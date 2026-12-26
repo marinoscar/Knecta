@@ -8,7 +8,7 @@ import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { checkMetric } from '../agent/metrics/metric-checks';
 import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
-import { CatalogTarget, isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
+import { CatalogTarget, isTableMissing, listedSource, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import { QUERY_REASON, resultColumn } from '../dataset-queries/dataset-query-check';
 import { DatasetColumnsService } from './dataset-columns.service';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
@@ -60,7 +60,9 @@ interface CheckTarget {
   sources: readonly RunSource[];
 }
 
-type CatalogTable = { status: 'found'; columns: ColumnInfo[] } | { status: 'missing' | 'inconclusive'; reasonCode: string };
+type CatalogTable =
+  | { status: 'found'; columns: ColumnInfo[]; at: CatalogTarget; table: { schema: string; table: string } }
+  | { status: 'missing' | 'inconclusive'; reasonCode: string };
 
 /**
  * SMA.2 (#620): check an element before it is saved. The element is put into a
@@ -270,9 +272,10 @@ export class ElementCheckService {
     const columns = (dataset.fields as Obj[]).map(sourceColumnOf);
     const missingColumns = [...new Set(columns.filter((c): c is string => c !== null && !live.has(c.toLowerCase())))];
     const evidence = { fields: columns.length, computedFields: columns.filter((c) => c === null).length, tableColumns: live.size };
-    return missingColumns.length > 0
-      ? { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { ...evidence, missingColumns } }
-      : { status: 'passed', reasonCode: null, evidence };
+    if (missingColumns.length === 0) return { status: 'passed', reasonCode: null, evidence };
+    const gone = await this.notHidden(target.id, table, missingColumns);
+    if (gone.length === 0) return { status: 'inconclusive', reasonCode: 'permission_denied', evidence: {} };
+    return { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { ...evidence, missingColumns: gone } };
   }
 
   private async checkField(target: CheckTarget, document: Obj, field: DocElement): Promise<CandidateCheck> {
@@ -284,9 +287,9 @@ export class ElementCheckService {
     const table = await this.catalogTable(target, dataset);
     if (table.status !== 'found') return tableProblem(table);
     const live = table.columns.find((c) => c.name === column) ?? table.columns.find((c) => c.name.toLowerCase() === column.toLowerCase());
-    return live
-      ? { status: 'passed', reasonCode: null, evidence: { column: live.name, dataType: live.dataType } }
-      : { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { missingColumns: [column] } };
+    if (live) return { status: 'passed', reasonCode: null, evidence: { column: live.name, dataType: live.dataType } };
+    if ((await this.notHidden(target.id, table, [column])).length === 0) return { status: 'inconclusive', reasonCode: 'permission_denied', evidence: {} };
+    return { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { missingColumns: [column] } };
   }
 
   /** #670: the column of a field of a query dataset is a column of the query's result (a zero-row run). */
@@ -298,6 +301,19 @@ export class ElementCheckService {
     return live
       ? { status: 'passed', reasonCode: null, evidence: { column: live.name, dataType: live.dataType } }
       : { status: 'failed', reasonCode: QUERY_REASON.columnMissing, evidence: { missingColumns: [column] } };
+  }
+
+  /** #1135: those of the columns that are not there, rather than there and not granted to this login. */
+  private async notHidden(semanticModelId: string, found: Extract<CatalogTable, { status: 'found' }>, columns: string[]): Promise<string[]> {
+    try {
+      const rows = await this.discovery.listTableAccess(found.at.connectionId, found.at.databaseName, [found.table]);
+      const row = rows?.find((r) => r.table === found.table.table && r.schema === found.table.schema) ?? rows?.[0];
+      const hidden = new Set(row?.unreadableColumns.map((c) => c.toLowerCase()));
+      return columns.filter((c) => !hidden.has(c.toLowerCase()));
+    } catch (error) {
+      this.logger.warn(`Table access could not be read for model ${semanticModelId} (${(error as Error)?.name ?? 'Error'})`);
+      return columns;
+    }
   }
 
   /** The table behind a dataset, and its columns. Whatever cannot be told is `inconclusive`. */
@@ -315,13 +331,12 @@ export class ElementCheckService {
     const listed = schemas.get(table.schema.toLowerCase())!;
     if (listed.status !== 'checked') return { status: 'inconclusive', reasonCode: listed.reasonCode };
     if (isTableMissing(schemas, table)) return this.missingTable(target.id, at, table);
-    // The catalog needs the stored letter case
-    const name = listed.items.find((t) => t.name === table.table)?.name ?? listed.items.find((t) => t.name.toLowerCase() === table.table.toLowerCase())!.name;
-    const read = await readTableColumns(this.discovery, at, { schema: table.schema, table: name }, options);
+    const names = listedSource(schemas, table);
+    const read = await readTableColumns(this.discovery, at, names, options);
     if (read.status !== 'checked') return { status: 'inconclusive', reasonCode: read.reasonCode };
     // A table always has columns: an empty listing means this login may not see them
     if (read.items.length === 0) return { status: 'inconclusive', reasonCode: 'permission_denied' };
-    return { status: 'found', columns: read.items };
+    return { status: 'found', columns: read.items, at, table: names };
   }
 
   /** A table that is not listed may exist and be hidden from this login, where the engine can tell. */

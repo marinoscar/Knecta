@@ -26,6 +26,10 @@ export interface DriftCatalog<C extends LiveColumn = ColumnInfo> {
   columns: Map<string, CatalogRead<C>>;
   /** Datasets these reads do not cover: they are in another source of the model, and nothing is said about them. */
   notRead?: ReadonlySet<string>;
+  /** Columns that exist and the login may not read, per `schema.table` (lower case): not listed, and not removed (#1135). */
+  hiddenColumns?: ReadonlyMap<string, readonly string[]>;
+  /** It could not be asked what exists beyond the listing: nothing is said to be removed (#1135). */
+  existenceUnknown?: boolean;
 }
 
 export interface SchemaDrift {
@@ -38,8 +42,9 @@ export interface SchemaDrift {
   removedColumns: { dataset: string; table: string; field: string; column: string }[];
   changedTypes: { dataset: string; table: string; field: string; column: string; modelType: string; liveType: string }[];
   /**
-   * Tables of model datasets whose columns could not be read. `column`: of a query dataset over several
-   * sources, the column of `table` that the reason is about (`input_type_not_supported`, #676); a name only.
+   * Tables of model datasets whose columns could not be read. `column`: a column of `table` that the reason
+   * is about, one the login may not read (#1135) or, of a query dataset over several sources,
+   * `input_type_not_supported` (#676); a name only.
    */
   inconclusiveTables: { dataset: string; table: string; column?: string; reasonCode: string }[];
   /** Fields with a computed expression: no column to compare. */
@@ -93,6 +98,7 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColum
   };
   let reads = 0;
   let failedReads = 0;
+  let unread = 0;
 
   for (const [schema, read] of [...catalog.schemas.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     reads += 1;
@@ -108,7 +114,12 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColum
       if (!inModel.has(st)) drift.newTables.push({ table: `${schema}.${t.name}`, type: t.type ?? 'TABLE', previouslyFailed: failed.has(st) });
     }
     for (const t of tables) {
-      if (t.schema === schema && !live.has(t.table)) drift.removedTables.push({ dataset: t.dataset, table: t.table });
+      if (t.schema !== schema || live.has(t.table)) continue;
+      if (!catalog.existenceUnknown) drift.removedTables.push({ dataset: t.dataset, table: t.table });
+      else {
+        unread += 1;
+        drift.inconclusiveTables.push({ dataset: t.dataset, table: t.table, reasonCode: 'discovery_failed' });
+      }
     }
   }
 
@@ -125,6 +136,8 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColum
     }
     const liveByName = new Map(read.items.map((c) => [c.name.toLowerCase(), c]));
     const used = new Set<string>();
+    const hidden = new Map((catalog.hiddenColumns?.get(t.table) ?? []).map((c) => [c.toLowerCase(), c]));
+    const notCompared = new Set<string>();
     for (const f of t.fields) {
       const column = fieldColumn(f);
       if (!column) {
@@ -134,7 +147,13 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColum
       used.add(column);
       const live = liveByName.get(column);
       if (!live) {
-        drift.removedColumns.push({ dataset: t.dataset, table: t.table, field: `${t.dataset}.${f.name}`, column });
+        const reasonCode = hidden.has(column) ? 'permission_denied' : catalog.existenceUnknown ? 'discovery_failed' : null;
+        if (!reasonCode) drift.removedColumns.push({ dataset: t.dataset, table: t.table, field: `${t.dataset}.${f.name}`, column });
+        else if (!notCompared.has(column)) {
+          notCompared.add(column);
+          unread += 1;
+          drift.inconclusiveTables.push({ dataset: t.dataset, table: t.table, column: hidden.get(column) ?? column, reasonCode });
+        }
         continue;
       }
       const modelType = normType(knectaValue(f, 'data_type'));
@@ -148,7 +167,7 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog<LiveColum
     }
   }
 
-  drift.status = reads > 0 && failedReads === reads ? 'inconclusive' : failedReads > 0 ? 'partial' : 'checked';
+  drift.status = reads > 0 && failedReads === reads ? 'inconclusive' : failedReads > 0 || unread > 0 ? 'partial' : 'checked';
   drift.counts = {
     newTables: drift.newTables.length,
     removedTables: drift.removedTables.length,
