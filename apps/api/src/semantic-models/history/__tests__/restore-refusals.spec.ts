@@ -3,7 +3,7 @@ import { HistoryUnreadableError } from '../../../change-history/change-store';
 import { salesDocument } from '../../../change-history/__tests__/fixtures';
 import { setSourceKey } from '../../sources/dataset-source';
 import type { RunSource } from '../../sources/run-sources';
-import { missingParts, missingSource, missingSourcesOf, refusal, refusalException, refusalOf, refusalOfCheck, RESTORE_REFUSALS } from '../restore-refusals';
+import { missingParts, missingSource, missingSourcesOf, refusal, refusalException, refusalOf, refusalOfCheck, refusalsOfQueries, RESTORE_REFUSALS } from '../restore-refusals';
 
 /** CH.6 (#1167): what an older state cannot come back to, by the refusal table of the spec. */
 const check = (status: string, reasonCode: string | null = null, evidence = {}) => ({ status, reasonCode, evidence });
@@ -69,6 +69,25 @@ describe('refusalOfCheck', () => {
   });
 });
 
+describe('refusalsOfQueries', () => {
+  const problem = (code: string | undefined, pointer = '/semantic_model/0/datasets/0/source') => ({ source: 'knecta' as const, severity: 'error' as const, pointer, message: `About ${code}`, code });
+
+  it('gives one refusal per code, with its problems', () => {
+    const problems = [problem('QUERY_TOO_LONG', '/a'), problem('QUERY_NOT_READ_ONLY'), problem('QUERY_TOO_LONG', '/b')];
+    expect(refusalsOfQueries(problems)).toEqual([
+      { code: 'QUERY_TOO_LONG', message: 'About QUERY_TOO_LONG', details: { problems: [problems[0], problems[2]], truncated: false } },
+      { code: 'QUERY_NOT_READ_ONLY', message: 'About QUERY_NOT_READ_ONLY', details: { problems: [problems[1]], truncated: false } },
+    ]);
+    expect(refusalsOfQueries([])).toEqual([]);
+  });
+
+  it('knows a missing source, calls any other problem invalid, and lists at most 100', () => {
+    expect(refusalsOfQueries([problem('SOURCE_REQUIRED'), problem('OTHER')]).map((r) => r.code)).toEqual(['RESTORE_SOURCE_MISSING', 'RESTORE_INVALID']);
+    const [many] = refusalsOfQueries(Array.from({ length: 101 }, () => problem('QUERY_TOO_LONG')));
+    expect([(many.details.problems as unknown[]).length, many.details.truncated]).toEqual([100, true]);
+  });
+});
+
 describe('refusalOf', () => {
   const body = (code: string, details?: object) => ({ code, message: 'Message', ...(details ? { details } : {}) });
 
@@ -81,6 +100,7 @@ describe('refusalOf', () => {
     [new UnprocessableEntityException(body('OSSIE_SCHEMA_INVALID')), 'RESTORE_INVALID', {}],
     [new ForbiddenException(body('QUERY_DATASETS_DISABLED')), 'QUERY_DATASETS_DISABLED', {}],
     [new UnprocessableEntityException(body('QUERY_TOO_LONG')), 'QUERY_TOO_LONG', {}],
+    [new ConflictException(body('RUN_IN_PROGRESS', { runId: 'r1' })), 'RUN_IN_PROGRESS', { runId: 'r1' }],
     [new HistoryUnreadableError(3, 'hash_differs'), 'HISTORY_UNREADABLE', {}],
   ])('%o is %s', (error, code, details) => {
     expect(refusalOf(error)).toMatchObject({ code, details });
