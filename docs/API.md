@@ -1273,6 +1273,8 @@ Replace all system settings. `ui` and `features` are required; the other blocks 
 
 `auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
+`ontologyDoctor.schedule` (`PUT` and `PATCH`) takes `enabled`, `quickTime`, `quickTimeZone`, `fullWeekday`, `fullTime` and `fullTimeZone`; an unknown zone or a bad time is 400. The deprecated `quickTimeUtc` and `fullTimeUtc` are read only when the new time and zone keys of that schedule are both absent (they set the time in `UTC`), else ignored. Zones and the server-written `*ChangedByUserId` and `*ChangedAt`: [SETTINGS.md](specs/SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
+
 **Request Body:**
 ```json
 {
@@ -4109,6 +4111,37 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 
 **Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `latest` and `live` carry [`progress`](#progress-of-a-check-up). `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
 
+#### GET /ontology-doctor/schedule
+**Permission:** `system_settings:read`
+
+The schedule of all ontologies. It is changed through [`PUT`/`PATCH /system-settings`](#patch-system-settings).
+
+**Response (200):**
+```json
+{
+  "enabled": true,
+  "quick": {
+    "time": "06:00", "timeZone": "UTC", "source": "default",
+    "changedBy": null, "changedAt": null,
+    "nextRunAt": "2026-12-27T06:00:00.000Z", "utcTime": "06:00"
+  },
+  "full": {
+    "time": "02:00", "timeZone": "Europe/Madrid", "source": "set",
+    "changedBy": { "id": "uuid", "displayName": "Lucia Herrera" }, "changedAt": "2026-12-20T10:00:00.000Z",
+    "nextRunAt": "2026-12-27T01:00:00.000Z", "utcTime": "01:00",
+    "weekday": 0, "utcWeekday": 0
+  }
+}
+```
+`source` is `default` while nobody has set that schedule. `changedBy` is `null` when no change is recorded or the account is gone. `weekday` is a weekday in `timeZone`; `utcTime` and `utcWeekday` are those of `nextRunAt`. `nextRunAt` is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`). 403 without the permission.
+
+#### GET /ontology-doctor/schedule/preview
+**Permission:** `system_settings:read`
+
+When a schedule would run next. Saves nothing. Query: `time` (`HH:mm`), `timeZone` (IANA id or `UTC`), `weekday` (0-6, 0 is Sunday; absent: every day).
+
+**Response (200):** `{ "nextRunAt": "2027-03-28T01:30:00.000Z", "utcTime": "01:30", "utcWeekday": 0, "adjusted": "skipped" }`. `adjusted` is `none`, `skipped` (the clock time does not exist that day; the run is later by the length of the gap) or `repeated` (it occurs twice; the run is at the first). 400 bad time, zone or weekday; 403 without the permission.
+
 #### GET /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:read`
 
@@ -4117,11 +4150,13 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 {
   "quickEnabled": true, "fullEnabled": false, "onChangeEnabled": true, "emailEnabled": false,
   "emailAvailable": false,
-  "quickTimeUtc": "06:00", "fullWeekday": 0, "fullTimeUtc": "02:00",
+  "quickTime": "06:00", "quickTimeZone": "UTC",
+  "fullWeekday": 0, "fullTime": "02:00", "fullTimeZone": "UTC",
+  "quickTimeUtc": "06:00", "fullTimeUtc": "02:00",
   "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
 }
 ```
-The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule`: each is a clock time in its time zone, and `fullWeekday` is a weekday in `fullTimeZone` (0 is Sunday). `quickTimeUtc` and `fullTimeUtc` are deprecated (kept for one release): the UTC clock of the next slot. `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
 
 #### PUT /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.

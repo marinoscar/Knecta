@@ -13,7 +13,14 @@ import {
 
 const DEFAULTS = {
   enabled: true,
-  schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' },
+  schedule: {
+    enabled: true,
+    quickTime: '06:00',
+    quickTimeZone: 'UTC',
+    fullWeekday: 0,
+    fullTime: '02:00',
+    fullTimeZone: 'UTC',
+  },
   quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
   full: {
     timeoutSeconds: 900,
@@ -185,8 +192,19 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
       renameSuggestion: { enabled: false },
     });
 
+    const now = new Date('2026-12-26T12:00:00.000Z');
     const apply = (patch: unknown) =>
-      mergeOntologyDoctorSettings(current, ontologyDoctorSettingsPatchSchema.parse(patch));
+      mergeOntologyDoctorSettings(current, ontologyDoctorSettingsPatchSchema.parse(patch), {
+        userId: null,
+        timeZone: null,
+        now,
+      });
+    /** What a change of a schedule key writes beside the key itself. */
+    const alsoWritten: Record<string, object> = {
+      quickTimeUtc: { quickTime: '08:00', quickChangedAt: now.toISOString() },
+      fullWeekday: { fullChangedAt: now.toISOString() },
+      fullTimeUtc: { fullTime: '04:00', fullChangedAt: now.toISOString() },
+    };
 
     const LEAVES: Array<[string, string, unknown]> = [
       ['schedule', 'enabled', true],
@@ -208,7 +226,7 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
     it.each(LEAVES)('of %s.%s changes that key only', (block, key, value) => {
       expect(apply(only(block, key, value))).toEqual({
         ...current,
-        [block]: { ...(current as any)[block], [key]: value },
+        [block]: { ...(current as any)[block], [key]: value, ...(block === 'schedule' ? alsoWritten[key] : {}) },
       });
     });
 
@@ -235,6 +253,8 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
       expect(updateSystemSettingsSchema.parse({ ...BASE, ontologyDoctor: { enabled: false } }).ontologyDoctor).toEqual({
         ...DEFAULTS,
         enabled: false,
+        // No time defaults in a request: the service fills them
+        schedule: {},
       });
       expect(
         updateSystemSettingsSchema.safeParse({ ...BASE, ontologyDoctor: { quick: { timeoutSeconds: 29 } } }).success,

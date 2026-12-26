@@ -92,6 +92,22 @@ function toSettings(d: Draft): OntologyDoctorSystemSettings {
   };
 }
 
+/**
+ * The schedule to send. The API returns the times with their zones; this form
+ * works on the deprecated UTC keys until the schedule screen (#1159). The API
+ * ignores those when the new keys are sent, and reading a UTC time as written
+ * moves a schedule to UTC, so a time goes only when the person changed it (the
+ * full one with its day, which is then a UTC day too).
+ */
+function scheduleToSend(next: Draft['schedule'], current: Draft['schedule']): Draft['schedule'] {
+  const full = next.fullTimeUtc !== current.fullTimeUtc || next.fullWeekday !== current.fullWeekday;
+  return {
+    enabled: next.enabled,
+    ...(next.quickTimeUtc !== current.quickTimeUtc ? { quickTimeUtc: next.quickTimeUtc } : {}),
+    ...(full ? { fullWeekday: next.fullWeekday, fullTimeUtc: next.fullTimeUtc } : {}),
+  } as Draft['schedule'];
+}
+
 function SwitchField({ label, help, checked, onChange, disabled }: { label: string; help: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return (
@@ -163,7 +179,7 @@ export function OntologyDoctorSettingsForm({ settings, onSave, disabled }: Ontol
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave(next);
+      await onSave({ ...next, schedule: scheduleToSend(next.schedule, current.schedule) });
     } finally {
       setSaving(false);
     }

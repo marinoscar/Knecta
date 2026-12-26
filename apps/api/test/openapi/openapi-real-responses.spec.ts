@@ -572,6 +572,22 @@ describe('Real responses match the API reference', () => {
       expect(data.items.map((item: any) => item.progress?.status ?? null)).toEqual(['running', null]);
     });
 
+    it('the schedule of all ontologies, its preview, and that of one ontology', async () => {
+      const path = '/api/ontology-doctor/schedule';
+      const schedule = { fullTimeZone: 'Asia/Tokyo', fullChangedByUserId: OTHER, fullChangedAt: '2026-12-03T10:00:00.000Z' };
+      db.systemSettings.findUnique.mockResolvedValue(
+        prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, ontologyDoctor: { schedule } } }),
+      );
+      db.user.findMany.mockResolvedValue([{ id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null }]);
+      const { data } = await matches('get', path, 200);
+      expect(data.full.changedBy).toEqual({ id: OTHER, displayName: 'Lucía Herrera' });
+      expect(data.quick.changedBy).toBeNull();
+      await matches('get', `${path}/preview`, 200, { query: '?time=02:00&timeZone=Asia/Tokyo&weekday=0' });
+      await matches('get', `${path}/preview`, 400, { query: '?time=02:00&timeZone=nowhere' });
+      db.ontologyDoctorSchedule.findUnique.mockResolvedValue(null);
+      expect((await matches('get', `${base}/schedule`, 200, { params: { id: ID } })).data).toMatchObject({ fullTimeZone: 'Asia/Tokyo' });
+    });
+
     it('one run', async () => {
       db.ontologyDoctorRun.findFirst.mockResolvedValue(live());
       expect((await matches('get', `${base}/runs/{runId}`, 200, { params: { id: ID, runId: ID } })).data.progress.steps).toHaveLength(1);
