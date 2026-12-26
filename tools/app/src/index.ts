@@ -16,6 +16,7 @@ import { registerBenchmarkCommands } from './commands/benchmarks.js';
 import { registerDataAgentCommands } from './commands/data-agent.js';
 import { registerDoctorCommands } from './commands/doctor.js';
 import { registerAiUsageCommands } from './commands/ai-usage.js';
+import { registerHistoryCommands } from './commands/history.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
@@ -57,6 +58,7 @@ registerBenchmarkCommands(program);
 registerDataAgentCommands(program);
 registerDoctorCommands(program);
 registerAiUsageCommands(program);
+registerHistoryCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -134,6 +136,10 @@ Examples:
     $ app ai-usage me                        # Your tokens today, your cap, the last 30 days
     $ app ai-usage summary --from 2026-12-01 # Everyone's tokens (administrator)
     $ app ai-usage export --detail calls --format json --out calls.json
+
+  Change history:
+    $ app history list --model <id>          # Versions, newest first (or --ontology <id>)
+    $ app history show 48 --model <id>       # One version: changed and affected elements
 
   Interactive:
     $ app                    # Launch interactive menu
