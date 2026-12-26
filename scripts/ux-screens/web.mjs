@@ -27,6 +27,7 @@ const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
@@ -1237,6 +1238,9 @@ const sm650Respond = (method, path) => (method === 'GET' && /\/semantic-models$/
 const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
+
+// #1173: the change history of the model m-1
+const HISTORY = historyFixtures({ ago, me, model: () => smModel(models[0]) });
 
 // #624: the relationship editor (mocks 05 and 06, docs/ux/mocks/semantic-model-authoring). A document with the fields of
 // four datasets, a check result per shot and three AI candidates.
@@ -3302,6 +3306,13 @@ const SHOTS = [
     action: async (p) => { await sma6Fill(p); await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
   },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // #1173: the History tab (mock 01, docs/ux/mocks/change-history), its filters on a phone, and a filter that matches nothing
+  { name: 'semantic-model-history', path: '/semantic-models/m-1/history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  {
+    name: 'semantic-model-history-filters', path: '/semantic-models/m-1/history?who=u-maria', viewports: ['phone'], modes: ['light', 'dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p) => { await p.getByRole('button', { name: 'Filters (1)' }).click(); await p.waitForTimeout(500); },
+  },
+  { name: 'semantic-model-history-empty', path: '/semantic-models/m-1/history?change=check', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: HISTORY.respond },
   // SMQ.14: the run report (mock 4), the Runs list, the wizard's table step with its search.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },

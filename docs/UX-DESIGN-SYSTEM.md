@@ -1355,6 +1355,18 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 <tr><td align="center"><b>Semantic model in use, dark</b><br><img src="ux/screenshots/web-semantic-model-in-use-desktop-dark.png" width="420" alt="A semantic model that ontologies use is not deleted, dark"></td><td align="center"><b>Stopped deletion, dark</b><br><img src="ux/screenshots/web-ontology-delete-stopped-desktop-dark.png" width="420" alt="A stopped deletion, dark"></td></tr>
 </table>
 
+**History tab** (semantic model, #1173; `components/history/`; see `docs/specs/CHANGE-HISTORY.md`, "The screens"). `HistoryList` shows the recorded versions, newest first, and needs only the read permission. It takes the layer (`{ layer: 'model' | 'business', id }`), so a business ontology shows the same list. Top to bottom: the filters Person, Kind of change, Period (last 90 days unless changed) and an element search, all kept in the address; `TimeZoneNote`; the list; the pager; and one line that says where history starts and what is kept. "What changed" is one sentence built from codes and counts (`versionSentence.ts`): a new action needs its sentence there. Chips are outlined words: "Current", "Before import", "Before restore", "Ontology built", "Pinned: name". Below `md` the versions are cards; below `sm` the three selects move into a **Filters** sheet and the search stays on the page.
+
+![The History tab of a semantic model with filters, the time zone line and eight versions with what changed, who, when and how many elements, dark](ux/screenshots/web-semantic-model-history-desktop-dark.png)
+*The version list, with the current version highlighted.*
+
+<table>
+<tr>
+<td align="center"><b>Versions as cards, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-history-phone-dark.png" width="200" alt="Versions as cards on a phone, dark"></td>
+<td align="center"><b>Filters sheet, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-history-filters-phone-dark.png" width="200" alt="Filters of the version list in a sheet on a phone, dark"></td>
+</tr>
+</table>
+
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
@@ -2421,6 +2433,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-relationships` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationships-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
 | `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
+| `semantic-model-history` | `/semantic-models/m-1/history` | desktop, phone | light, dark |
+| `semantic-model-history-filters` | `/semantic-models/m-1/history?who=u-maria` | phone | light, dark |
+| `semantic-model-history-empty` | `/semantic-models/m-1/history?change=check` | desktop, phone | dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
 | `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
@@ -2983,6 +2998,7 @@ Reference implementation paths (all verified to exist).
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |
+| Change history | `apps/web/src/components/history/`, `apps/web/src/services/changeHistory.ts` |
 | Chats and chat frame | `apps/web/src/pages/ChatsPage.tsx`, `apps/web/src/components/data-agent/{ChatHeader,ChatSidebar,ChatInput}.tsx`, `apps/web/src/utils/chatOutcome.ts` |
 | Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
 | Web tests | `apps/web/src/__tests__/components/shell/*`, `apps/web/src/__tests__/components/settings/*`, `apps/web/src/__tests__/ui/*`, `apps/web/src/__tests__/utils/viewport.ts` (`mockViewportWidth`), `apps/web/src/__tests__/AppSettingsRoutes.test.tsx` |
