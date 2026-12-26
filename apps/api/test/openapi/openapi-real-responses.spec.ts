@@ -774,6 +774,9 @@ describe('Real responses match the API reference', () => {
       expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
       expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
       expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
+      expect(data.timeZone).toBe('UTC');
+      const zoned = await matches('get', path, 200, { params: { id: ID }, query: '?timeZone=Asia%2FKolkata' });
+      expect(zoned.data.timeZone).toBe('Asia/Kolkata');
 
       db.$queryRaw.mockResolvedValue([]);
       const empty = (await matches('get', path, 200, { params: { id: ID } })).data;

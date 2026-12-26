@@ -370,7 +370,7 @@ describe('filters', () => {
   });
 
   it('reads the period: 30 days by default, an older link with days as chosen days', () => {
-    const read = (q: string) => periodFromParams(new URLSearchParams(q), new Date(2026, 11, 25));
+    const read = (q: string) => periodFromParams(new URLSearchParams(q), 'America/Mexico_City', new Date('2026-12-25T12:00:00Z'));
     expect(read('')).toMatchObject({ key: '30', from: '2026-11-26' });
     expect(read('period=7')).toMatchObject({ key: '7', from: '2026-12-19' });
     expect(read('period=all').from).toBeUndefined();

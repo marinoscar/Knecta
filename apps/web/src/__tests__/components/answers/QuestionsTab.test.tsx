@@ -170,7 +170,7 @@ describe('the figures', () => {
   it('shows nothing but a skeleton while they load', async () => {
     vi.mocked(getUsageSummary).mockImplementation(never);
     renderPage();
-    await waitFor(() => expect(getUsageSummary).toHaveBeenCalledWith('o1', { from: expect.any(String), to: undefined }));
+    await waitFor(() => expect(getUsageSummary).toHaveBeenCalledWith('o1', { from: expect.any(String), to: undefined, timeZone: 'UTC' }));
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
     expect(listUsagePatterns).not.toHaveBeenCalled();
   });
@@ -184,7 +184,7 @@ describe('the figures', () => {
     expect(screen.queryByRole('link', { name: 'Open Settings' })).not.toBeInTheDocument();
     expect(listUsagePatterns).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Show all time' }));
-    await waitFor(() => expect(getUsageSummary).toHaveBeenLastCalledWith('o1', { from: undefined, to: undefined }));
+    await waitFor(() => expect(getUsageSummary).toHaveBeenLastCalledWith('o1', { from: undefined, to: undefined, timeZone: 'UTC' }));
   });
 });
 
@@ -338,7 +338,7 @@ it('downloads the period and says when the file is cut', async () => {
   const user = renderPage();
   await user.click(await screen.findByRole('button', { name: 'Download JSON lines' }));
   await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'question-usage-ventas.jsonl'));
-  expect(exportUsage).toHaveBeenCalledWith('o1', { from: expect.any(String), to: undefined }, 'jsonl');
+  expect(exportUsage).toHaveBeenCalledWith('o1', { from: expect.any(String), to: undefined, timeZone: 'UTC' }, 'jsonl');
   expect(await screen.findByText(/50,000/)).toBeInTheDocument();
 });
 

@@ -61,9 +61,9 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, d
   };
   const sheet = (format: AnswersExportFormat) => download(() => exportOntologyAnswers(ontologyId, filters, format), 'Answers', ANSWERS_EXPORT_MAX);
   const diagnostics = (format: 'jsonl' | 'md') => {
-    const { to, outcome, mode, rating, signal, userId } = filters;
+    const { to, timeZone: periodZone, outcome, mode, rating, signal, userId } = filters;
     const from = historyFrom ?? filters.from;
-    return download(() => exportOntologyDiagnostics(ontologyId, { from, to, outcome, mode, rating, signal, userId }, format, level), 'Diagnostics', DIAGNOSTICS_EXPORT_MAX);
+    return download(() => exportOntologyDiagnostics(ontologyId, { from, to, timeZone: periodZone, outcome, mode, rating, signal, userId }, format, level), 'Diagnostics', DIAGNOSTICS_EXPORT_MAX);
   };
 
   const item = (label: string, hint: string, onClick: () => void) => (
