@@ -599,7 +599,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/ontologies/:id/business/domains/suggest` - Suggest domains `{ scope?: unassigned|all }`: from the semantic model with no model call, then one structured call for at most 400 concepts (`ontologies:write`; **writes nothing**, apply with `assign`; the model sees concept names and first sentences, never a dataset or value; 409 `LLM_NOT_CONFIGURED`, 429 `RATE_LIMITED` at 10 per user per minute; audited `ontology.business_domains_suggested`, counts only)
 - `GET /api/ontologies/:id/business/search?q=&types=concept,relationship,kpi,rule&limit=&conceptKind=entity|value` - Search by meaning over concepts, relationship sentences, KPIs and rules (`ontologies:read`; one embedding call, no chat model; `mode: "lexical"` when meaning search is unavailable; `q` 2-200, `limit` ≤ 50, 60 per user per minute; the query text is never logged: request URLs carry `q=[redacted]`)
 
-A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`); the installs of a benchmark suite and of the sample data add their shipped ones through that controller, as the administrator who started them. Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
@@ -743,6 +743,12 @@ No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.s
 
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
+### Sample data
+The Adventure Works sample an administrator installs to try Knecta; both changes are background jobs. Spec: `docs/specs/SAMPLE-DATA.md`.
+- `GET /api/sample-data` - State (`not_installed|installing|ready|failed|removing`), `complete`, what the sample is, `blocker` (privilege or a foreign database, with the administrator SQL), job `progress`, `errorCode` and the parts made (`system_settings:read`)
+- `POST /api/sample-data/install` - Install, or go on with what is missing; a complete one is returned unchanged (`system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`; 202; 409 `SAMPLE_DATA_BUSY`, `DATABASE_EXISTS`, `INSUFFICIENT_PRIVILEGE` with `details.missing` and `adminSql`, `SEMANTIC_MODEL_NAME_TAKEN`; audited `sample_data.installed` or `sample_data.install_failed`, ids, codes and counts)
+- `DELETE /api/sample-data` - Remove the ontology (with every person's chats on it), model, connection, database and login (`system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`; 202; 404 `SAMPLE_DATA_NOT_INSTALLED`; 409 `SAMPLE_DATA_BUSY`, `SAMPLE_DATA_IN_USE`, `RUN_IN_PROGRESS`, `BENCHMARK_RUNNING`, checked before anything is removed; audited `sample_data.removed`)
+
 ### Home
 - `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, `stopped` for an answer the owner stopped, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
 
@@ -844,6 +850,16 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
 - `benchmark_suite_jobs` - Latest background operation per suite install and slot (`suite|generated`: kind, status, steps with keys, counts and codes, who started it, claim token and heartbeat; never a message or value; cascade with the install)
 - `benchmark_check_runs` - Component-check runs (per check and per question results; steps, error code, who started it, claim token and heartbeat)
+- `sample_data_installs` - The installed sample data and its latest background operation, one row per sample (state, `database_owned`, `data_loaded_at`, links to connection, semantic model and ontology set null on delete, kind, steps, error code, who started it, claim token and heartbeat; ids, codes and counts only)
+
+## Sample data rules
+
+Read `docs/specs/SAMPLE-DATA.md` before changing `apps/api/src/sample-data/` or `apps/api/src/common/managed-database/`.
+
+- **The sample database is written to or dropped only when it is ours:** the row has `database_owned` and the database has the comment with the row's id (`sample-database.ts`; the one exception, an empty unmarked database, is in the spec). `managed-database.ts` is shared with the benchmark suites.
+- **The kit files are copies of `examples/adventure-works/`** (test `same-as-example.spec.ts`): change the example and the copy together.
+- **Verified questions are created through `VerifiedQueriesController` as the signed-in administrator** who started the install, as suite installs do; the model through `ModelFromFileService`. No other write path.
+- **Only `app.module.ts` imports the module:** no MCP tool and no Data Agent code reaches it (`apps/api/test/architecture/sample-data.spec.ts`).
 
 ## Semantic model authoring rules
 
