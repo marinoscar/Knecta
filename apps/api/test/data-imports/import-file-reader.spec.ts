@@ -340,7 +340,7 @@ describe('the time limit of a run (#948)', () => {
   async function batchReader(): Promise<void> {
     mockReader.script = await fileWith(
       `process.on('message', (request) => process.send({ type: 'result', result: request.type === 'load'` +
-        ` ? [{ tableName: 'ventas', columns: [], rowCount: ${BATCHES * PARQUET_BATCH_SIZE} }] : [] }));`,
+        ` ? { tables: [{ tableName: 'ventas', columns: [], rowCount: ${BATCHES * PARQUET_BATCH_SIZE} }], sheetsWithoutData: 0 } : [] }));`,
       'js',
     );
   }
