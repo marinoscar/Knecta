@@ -52,7 +52,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
   const benchChat = randomUUID();
   const chatB = randomUUID();
 
-  /** Assistant messages by name: a1..a7 are listed for ontology A, `generating` and `bench` never. */
+  /** Assistant messages by name: a1..a9 are listed for ontology A, `generating` and `bench` never. */
   const id: Record<string, string> = {};
   const savedQuery = randomUUID();
   const disabledQuery = randomUUID();
@@ -150,6 +150,9 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
     // Nothing recorded, as before diagnostics
     await pair('a6', chat2, 7, 'complete', null);
     await pair('a7', chat2, 8, 'failed', { error: 'planning_failed', verifiedQueryUsed: null, tokensUsed: { prompt: 0, completion: 0, total: 0 } });
+    // The other outcomes that are not an answer (#1063), and so never "Not yet"
+    await pair('a8', chat2, 11, 'clarification_needed', recorded('gpt-5.5'));
+    await pair('a9', chat2, 12, 'cancelled', recorded('gpt-5.5'));
     await pair('bench', benchChat, 9, 'complete', recorded('gpt-5.5', { verifiedQueryUsed: { id: 'vq-used' } }));
     await pair('other', chatB, 10, 'complete', recorded('gpt-5.5'));
 
@@ -186,7 +189,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
   const list = (q: Record<string, unknown> = {}, ontologyId = ontologyA) => service.list(ontologyId, admin, answersListQuerySchema.parse(q));
   const names = async (q: Record<string, unknown> = {}) => (await list(q)).items.map((i) => nameOf(i.messageId));
 
-  const all = ['a7', 'a6', 'a5', 'a4', 'a3', 'a2', 'a1'];
+  const all = ['a9', 'a8', 'a7', 'a6', 'a5', 'a4', 'a3', 'a2', 'a1'];
 
   it('runs with a session time zone other than UTC', async () => {
     const [row] = await prisma.$queryRaw<Array<{ TimeZone: string }>>`SHOW TimeZone`;
@@ -195,7 +198,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
 
   it('lists the finished answers newest first, without benchmark, generating or other ontology rows', async () => {
     const page = await list();
-    expect(page).toMatchObject({ total: 7, page: 1, pageSize: 50, totalPages: 1 });
+    expect(page).toMatchObject({ total: 9, page: 1, pageSize: 50, totalPages: 1 });
     expect(page.items.map((i) => nameOf(i.messageId))).toEqual(all);
   });
 
@@ -237,34 +240,45 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
 
   it.each([
     [{ verified: 'yes' }, ['a3', 'a1']],
-    [{ verified: 'no' }, ['a7', 'a6', 'a5', 'a4', 'a2']],
+    // Only answers of outcome `answer` (#1063): not the refusal a5, the error a7, the clarification a8 or the stopped a9
+    [{ verified: 'no' }, ['a6', 'a4', 'a2']],
+    [{ verified: 'no', outcome: 'answer' }, ['a6', 'a4', 'a2']],
+    ...(['clarification', 'cannot_answer', 'error', 'stopped'] as const).map((outcome) => [{ verified: 'no', outcome }, []] as [object, string[]]),
     // The default model of the run, exactly; a model of one phase only does not count
-    [{ model: 'gpt-5.5' }, ['a5', 'a2', 'a1']],
+    [{ model: 'gpt-5.5' }, ['a9', 'a8', 'a5', 'a2', 'a1']],
     [{ model: 'model-b' }, ['a4', 'a3']],
     [{ model: 'gpt-5.5-mini' }, []],
     [{ model: 'gpt-5' }, []],
     [{ model: 'gpt-5.5', verified: 'yes' }, ['a1']],
-    [{ model: 'gpt-5.5', verified: 'no' }, ['a5', 'a2']],
+    [{ model: 'gpt-5.5', verified: 'no' }, ['a2']],
     [{ rating: 'up', verified: 'no', outcome: 'answer' }, ['a4', 'a2']],
-    [{ rating: 'none', verified: 'no' }, ['a7']],
+    [{ rating: 'none', verified: 'no' }, []],
   ])('filter %j', async (filter, expected) => {
     expect(await names(filter)).toEqual(expected);
     expect((await list(filter)).total).toBe(expected.length);
+  });
+
+  it('verified yes and no together are the answers of outcome answer, one of each outcome seeded (#1063)', async () => {
+    const outcomes = new Set((await list({})).items.map((i) => i.outcome));
+    expect([...outcomes].sort()).toEqual(['answer', 'cannot_answer', 'clarification', 'error', 'stopped']);
+    const [yes, no, answers] = await Promise.all([names({ verified: 'yes' }), names({ verified: 'no' }), names({ outcome: 'answer' })]);
+    expect([...yes, ...no].sort()).toEqual([...answers].sort());
+    expect((await list({ verified: 'no' })).items.every((i) => i.outcome === 'answer' && i.verified === null)).toBe(true);
   });
 
   it('pages a filtered list without overlap or gap', async () => {
     const pages: string[] = [];
     for (const page of [1, 2, 3]) {
       const res = await list({ verified: 'no', page, pageSize: 2 });
-      expect(res).toMatchObject({ total: 5, totalPages: 3 });
+      expect(res).toMatchObject({ total: 3, totalPages: 2 });
       pages.push(...res.items.map((i) => nameOf(i.messageId)));
     }
-    expect(pages).toEqual(['a7', 'a6', 'a5', 'a4', 'a2']);
+    expect(pages).toEqual(['a6', 'a4', 'a2']);
   });
 
   it('counts a period, and toVerify is the list filtered by rating=up&verified=no&outcome=answer', async () => {
     expect(await service.summary(ontologyA, {})).toEqual({
-      answers: 7,
+      answers: 9,
       rated: 6,
       helpful: 5,
       notRight: 1,

@@ -71,7 +71,7 @@ export class AnswersController {
       'Benchmark trial chats are excluded. A value that was not recorded is null. ' +
       'Filters: from (inclusive) and to (exclusive), ISO 8601 with a time zone, on the time the answer was created; ' +
       'outcome; mode; rating (none: no feedback); signal; userId (the owner of the chat); ' +
-      'verified (yes: an active verified query was saved from the answer, or the answer used one); model (the `model` of the answer, exactly). ' +
+      'verified (yes: an active verified query was saved from the answer, or the answer used one; no: an answer of outcome answer that is not verified); model (the `model` of the answer, exactly). ' +
       HISTORY_NOTE +
       'When that cuts the period, historyFrom is the time it starts. ' +
       `${ANSWERS_PAGE_SIZE} per page, at most ${ANSWERS_MAX_PAGE_SIZE}. 404 while dataAgent.diagnostics.enabled is off. ` +

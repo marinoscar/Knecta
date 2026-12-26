@@ -4508,7 +4508,7 @@ Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `r
 
 | Parameter | Values |
 |---|---|
-| `verified` | `yes`: `verified` of the item is not null. `no`: it is null |
+| `verified` | `yes`: `verified` of the item is not null. `no`: the outcome is `answer` and `verified` is null. An item of another outcome (`clarification`, `cannot_answer`, `error`, `stopped`) with `verified` null matches neither |
 | `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
 
 There is no free-text search.
