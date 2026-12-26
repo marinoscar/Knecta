@@ -20,7 +20,7 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
     cards: [
       {
         title: 'Profile',
-        description: 'Your display name and profile image.',
+        description: 'Your display name, picture and time zone.',
         Icon: PersonOutlineIcon,
         path: '/settings/profile',
       },

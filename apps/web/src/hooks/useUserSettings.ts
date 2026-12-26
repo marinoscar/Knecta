@@ -68,6 +68,9 @@ export function useUserSettings(): UseUserSettingsReturn {
           await fetchSettings();
           throw new Error('Settings were updated elsewhere. Please try again.');
         }
+        if (err instanceof ApiError && err.status === 400 && updates.timeZone !== undefined) {
+          throw new Error('Knecta does not know that time zone. Choose another one from the list.');
+        }
         const message = err instanceof ApiError ? err.message : 'Failed to save settings';
         setError(message);
         throw err;
