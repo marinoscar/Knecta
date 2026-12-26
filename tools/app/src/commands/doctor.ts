@@ -513,6 +513,7 @@ const CODE_SENTENCES: Record<string, string> = {
   relationship_proof_inconclusive: 'The proof did not finish or could not decide, so the relationship is not reported as healthy.',
   metric_dry_run_failed: 'The metric does not run on the warehouse, or returns nothing, so answers that use it fail or are empty.',
   metric_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the metric is not reported as healthy.',
+  metric_null_for_groups: 'The metric is empty, not 0, for groups that have rows but none that meets the condition of its numerator.',
   verified_query_dry_run_failed: 'The query does not run on the warehouse, so it cannot be used as an example until it is corrected.',
   verified_query_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the query is not reported as healthy.',
   query_table_removed: 'The query of the dataset reads a table that the warehouse no longer has, so nothing that uses the dataset can be answered.',

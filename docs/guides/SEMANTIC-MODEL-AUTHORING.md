@@ -266,6 +266,8 @@ On the **Metrics** tab press **Add metric**, or **Edit** on one. A metric needs 
 
 A ratio returns nothing, not 0, for a group with no row in its numerator. If 0 is the right answer there, put `COALESCE` around the numerator, and `NULLIF` only on the denominator, so that a division by zero still gives no value: `COALESCE(SUM(orders.returned_amount), 0) / NULLIF(SUM(orders.total_amount), 0)`.
 
+The [Ontology Doctor](ONTOLOGY-DOCTOR.md)'s full examination reports a metric with a conditional sum in its numerator, such as `SUM(CASE WHEN ... THEN ... END)`, when it finds a group that is empty this way. It tries only a few fields, so no finding does not prove that every group has a value.
+
 **Check** runs eight checks, including a read-only dry run that never shows a value. A plain total of one column is a warning and still passes. If an administrator turned dry runs off, the check cannot pass, so save the metric and accept it from the list.
 
 **Draft with AI** (new metrics): say in one sentence what the metric should measure. It asks before it replaces text you wrote.

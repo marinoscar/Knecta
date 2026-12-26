@@ -348,6 +348,7 @@ export class DoctorPipeline {
       elements: inputs.elements,
       index,
       known: knownFailures(ctx.findings).metrics,
+      fieldStats: inputs.valueIndexStats,
       max: ctx.settings.full.maxMetrics,
     });
     this.dropStoredChecks(ctx, { metric_check_inconclusive: new Set(result.examined) });

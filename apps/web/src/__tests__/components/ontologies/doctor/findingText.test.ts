@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   DOCTOR_FINDING_CODES,
   DOCTOR_SEVERITIES,
+  type DoctorFinding,
   type DoctorFindingCode,
   type DoctorSubject,
   type TreatmentAction,
@@ -63,6 +64,7 @@ const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: strin
   relationship_proof_inconclusive: { subject: relationship, title: 'Relationship orders_to_customers could not be proved' },
   metric_dry_run_failed: { subject: metric, title: 'Metric net_revenue does not run' },
   metric_dry_run_inconclusive: { subject: metric, title: 'Metric net_revenue could not be tested' },
+  metric_null_for_groups: { subject: metric, title: 'Metric net_revenue is empty for some groups' },
   verified_query_dry_run_failed: { subject: vq, title: 'A verified query does not run' },
   verified_query_dry_run_inconclusive: { subject: vq, title: 'A verified query could not be tested' },
   // Datasets from a query (#675)
@@ -348,6 +350,30 @@ describe('reason codes of the full examination', () => {
     expect(findingText(finding({ code: 'metric_dry_run_failed', subject: metric, evidence: { reason: 'returns_null' } }))).toEqual({
       title: 'Metric net_revenue returns nothing',
       sentence: 'It runs on the warehouse and has no result, so answers that use it are empty.',
+    });
+  });
+
+  it('counts the groups a metric is empty for, and names the field it was tested by (#883)', () => {
+    const text = (evidence: DoctorFinding['evidence']) => findingText(finding({ code: 'metric_null_for_groups', severity: 'info', subject: metric, evidence })).sentence;
+    const why = 'rows but no value, because no row meets the condition of the numerator. An answer shows nothing there, not 0.';
+    expect(text({ dimension: 'orders.region', groups: 12, emptyGroups: 3 })).toBe(`By orders.region, 3 of 12 groups have ${why}`);
+    expect(text({ dimension: 'orders.region', groups: 12, emptyGroups: 1, sourceKey: 'sales' })).toBe(`By orders.region, 1 of 12 groups has ${why}`);
+    expect(text({ dimension: 'orders.region' })).toBe(`By orders.region, some groups have ${why}`);
+    expect(text({})).toBe(`Some groups have ${why}`);
+  });
+
+  it('advises COALESCE in the numerator only when 0 is right (#883)', () => {
+    const f = finding({ code: 'metric_null_for_groups', severity: 'info', subject: metric });
+    expect(treatmentText({ action: 'edit_metric', params: { metric: 'orders::net_revenue' } }, f)).toBe(
+      'If 0 is the right answer there, put COALESCE(..., 0) around each conditional sum in the numerator of the metric net_revenue, and keep NULLIF on the denominator only. If no value is right, nothing needs to change.',
+    );
+  });
+
+  it('says that only the test by group did not finish, when the metric runs over all rows (#883)', () => {
+    const text = findingText(finding({ code: 'metric_dry_run_inconclusive', severity: 'inconclusive', subject: metric, evidence: { reason: 'timeout', dimension: 'orders.region' } }));
+    expect(text).toEqual({
+      title: 'Metric net_revenue could not be tested by group',
+      sentence: 'It runs over all rows, and its test by orders.region did not finish, so it is not reported as healthy. The warehouse did not answer in time.',
     });
   });
 

@@ -565,10 +565,29 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
     evidenceText(f.evidence, 'reason') === 'returns_null'
       ? { title: `Metric ${subjectName(f.subject)} returns nothing`, sentence: 'It runs on the warehouse and has no result, so answers that use it are empty.' }
       : { title: `Metric ${subjectName(f.subject)} does not run`, sentence: `Answers that use it fail.${reason(f.evidence)}` },
-  metric_dry_run_inconclusive: (f) => ({
-    title: `Metric ${subjectName(f.subject)} could not be tested`,
-    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}${tableAt(f.evidence)}`,
-  }),
+  metric_dry_run_inconclusive: (f) => {
+    // #883: the formula ran over all rows, and only its test by group gave no result
+    const dimension = evidenceText(f.evidence, 'dimension');
+    return dimension
+      ? {
+          title: `Metric ${subjectName(f.subject)} could not be tested by group`,
+          sentence: `It runs over all rows, and its test by ${dimension} did not finish, so it is not reported as healthy.${reason(f.evidence)}${tableAt(f.evidence)}`,
+        }
+      : {
+          title: `Metric ${subjectName(f.subject)} could not be tested`,
+          sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}${tableAt(f.evidence)}`,
+        };
+  },
+  metric_null_for_groups: (f) => {
+    const dimension = evidenceText(f.evidence, 'dimension');
+    const groups = evidenceNumber(f.evidence, 'groups');
+    const empty = evidenceNumber(f.evidence, 'emptyGroups');
+    const which = groups !== null && empty !== null ? `${num(empty)} of ${plural(groups, 'group')} ${empty === 1 ? 'has' : 'have'}` : 'some groups have';
+    return {
+      title: `Metric ${subjectName(f.subject)} is empty for some groups`,
+      sentence: `${dimension ? `By ${dimension}, ${which}` : words(which)} rows but no value, because no row meets the condition of the numerator. An answer shows nothing there, not 0.`,
+    };
+  },
   verified_query_dry_run_failed: (f) => {
     // #675: the query of a dataset it reads fails, so the dataset is what is corrected
     const datasets = evidenceText(f.evidence, 'reason') === 'query_dataset_fails' ? evidenceNames(f.evidence, 'datasets') : [];
@@ -760,6 +779,8 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   edit_metric: (o, f) =>
     f.code === 'metric_check_inconclusive'
       ? 'Open the metric and check it again, or correct its formula.'
+      : f.code === 'metric_null_for_groups'
+      ? `If 0 is the right answer there, put COALESCE(..., 0) around each conditional sum in the numerator of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, and keep NULLIF on the denominator only. If no value is right, nothing needs to change.`
       : `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
   edit_model: (_, f) =>
     f.code === 'query_column_type_changed' || f.code === 'query_new_column'

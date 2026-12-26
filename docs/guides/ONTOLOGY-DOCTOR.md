@@ -48,7 +48,7 @@ There are two kinds:
 | Reads | The list of tables and columns in the warehouse, and what Knecta has stored | The same, plus your data |
 | Also tests | Nothing on your data | Proves every relationship, and test-runs every metric and active verified query |
 | Cost | Reads no row. Each dataset from a query is run once with zero rows | Uses warehouse compute and can take several minutes; asks you to confirm |
-| Finds | A removed or changed column or table, lost access, broken references | Also a join that no longer matches, rows without a match, a formula or query the warehouse refuses |
+| Finds | A removed or changed column or table, lost access, broken references | Also a join that no longer matches, rows without a match, a formula or query the warehouse refuses, a ratio that is empty for some groups |
 
 A quick check-up keeps the results of the last full examination while the semantic model has not changed. Such a finding says "Found by the full examination on" and the date.
 
@@ -117,6 +117,7 @@ The Doctor recommends a treatment for each finding. Its button takes you to the 
 | New tables or columns | Add the tables, or regenerate the dataset. Nothing is added by itself |
 | A relationship fails or has rows without a match | Review the relationship |
 | A metric or computed field does not run | Edit its formula |
+| A metric is empty for some groups (**Info**, full examination) | If 0 is the right answer there, edit its formula: see [Add or edit a metric](SEMANTIC-MODEL-AUTHORING.md#add-or-edit-a-metric). If no value is right, change nothing. Only a few fields are tried, so no finding does not prove that every group has a value |
 | The last check of a relationship or metric ended without a result | Check it again on its screen, or run a full examination. Keep the relationship if you know the join is right |
 | The model is not valid | Open the semantic model and correct it |
 | A concept mapping points at something gone | Open the concept mapping |

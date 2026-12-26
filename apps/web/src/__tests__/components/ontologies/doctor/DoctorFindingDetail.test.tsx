@@ -267,6 +267,30 @@ describe('One finding: per kind', () => {
     expect(within(confirm).getAllByRole('button').map((b) => b.textContent)).toEqual(['Run full examination']);
   });
 
+  it('a metric that is empty for some groups: the counts in words, and its editor as a decision (#883)', async () => {
+    const { container } = show(
+      detail({
+        code: 'metric_null_for_groups',
+        severity: 'info',
+        layer: 'semantic_model',
+        subject: { kind: 'metric', key: 'orders::net' },
+        evidence: { dimension: 'orders.region', groups: 12, emptyGroups: 3 },
+        affects: noAffects(),
+        treatment: { action: 'edit_metric', params: { metric: 'orders::net' }, alternatives: [] },
+      }),
+    );
+    const page = await article();
+    expect(page).toHaveAccessibleName('Metric net is empty for some groups');
+    expect(within(page).getByText('Info')).toBeInTheDocument();
+    expect(page).toHaveTextContent('By orders.region, 3 of 12 groups have rows but no value');
+    expect(page).not.toHaveTextContent(/emptyGroups|metric_null_for_groups/);
+    expect(region('What it affects, layer by layer')).toHaveTextContent('1 metric');
+    expect(steps(container).map((s) => s.dataset.step)).toEqual(['treat', 'rebuild', 'confirm']);
+    expect(steps(container)[0]).toHaveTextContent('If no value is right, nothing needs to change.');
+    expect(within(steps(container)[0]).getByRole('link', { name: 'Edit net' })).toHaveAttribute('href', '/semantic-models/sm-1/metrics?element=orders%3A%3Anet');
+    expect(within(steps(container).at(-1)!).getByRole('button', { name: 'Run full examination' })).toBeInTheDocument();
+  });
+
   it('shows 20 fields of a long row, then all', async () => {
     const fields = Array.from({ length: 21 }, (_, i) => ref('field', `orders.f${i}`));
     const { user } = show(detail({ affects: affects({ fields }) }));

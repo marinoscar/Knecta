@@ -29,6 +29,8 @@ export interface ValueIndexFieldStat {
   field: string;
   indexed: boolean;
   reasonSkipped: string | null;
+  /** How many different values it had; null or absent when that was not counted. */
+  distinctCount?: number | null;
 }
 
 export interface OntologyCheckInput {

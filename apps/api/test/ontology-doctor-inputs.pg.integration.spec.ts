@@ -182,8 +182,8 @@ describeDoctorPg('DoctorInputsService on PostgreSQL (integration)', () => {
     ]);
     expect(inputs.projectionStale).toBe(true);
     expect(inputs.valueIndexStats).toEqual([
-      { dataset: 'customers', field: 'name', indexed: false, reasonSkipped: 'values_failed' },
-      { dataset: 'sales_regions', field: 'region_name', indexed: true, reasonSkipped: null },
+      { dataset: 'customers', field: 'name', indexed: false, reasonSkipped: 'values_failed', distinctCount: null },
+      { dataset: 'sales_regions', field: 'region_name', indexed: true, reasonSkipped: null, distinctCount: null },
     ]);
     expect([...inputs.verifiedQueries].sort((a, b) => a.status.localeCompare(b.status))).toEqual([
       { id: ids.activeQuery, sql: SQL, status: 'active', hasValidationError: false, updatedAt: expect.any(Date) },

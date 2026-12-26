@@ -292,6 +292,7 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   relationship_proof_inconclusive: examinedAgain,
   metric_dry_run_failed: onSubject('edit_metric'),
   metric_dry_run_inconclusive: examinedAgain,
+  metric_null_for_groups: onSubject('edit_metric'),
   verified_query_dry_run_failed: verifiedQueryFails,
   verified_query_dry_run_inconclusive: examinedAgain,
   query_key_not_unique: ({ subject }) => treatment(option('choose_key', subject.dataset ? { dataset: subject.dataset } : {}), [option('edit_query', subject.dataset ? { dataset: subject.dataset } : {})]),

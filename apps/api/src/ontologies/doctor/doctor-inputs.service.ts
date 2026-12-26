@@ -152,7 +152,7 @@ export class DoctorInputsService {
       this.business.loadLayer(ontologyId),
       this.prisma.ontologyFieldValueStat.findMany({
         where: { ontologyId },
-        select: { datasetName: true, fieldName: true, indexed: true, reasonSkipped: true },
+        select: { datasetName: true, fieldName: true, indexed: true, reasonSkipped: true, distinctCount: true },
         orderBy: [{ datasetName: 'asc' }, { fieldName: 'asc' }],
       }),
       this.prisma.dataAgentVerifiedQuery.findMany({
@@ -184,7 +184,7 @@ export class DoctorInputsService {
         return [{ concept: c.name, domain: knectaAnnotations(c.document).domain ?? null, datasets, fields }];
       }),
       projectionStale: layer.model?.projectionStale ?? false,
-      valueIndexStats: stats.map((s) => ({ dataset: s.datasetName, field: s.fieldName, indexed: s.indexed, reasonSkipped: s.reasonSkipped })),
+      valueIndexStats: stats.map((s) => ({ dataset: s.datasetName, field: s.fieldName, indexed: s.indexed, reasonSkipped: s.reasonSkipped, distinctCount: s.distinctCount })),
       verifiedQueries: queries.map((q) => ({
         id: q.id,
         sql: q.sql,

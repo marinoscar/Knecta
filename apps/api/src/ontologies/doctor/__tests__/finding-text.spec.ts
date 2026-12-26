@@ -164,6 +164,32 @@ describe('server finding text', () => {
     });
   });
 
+  it('says which field a metric is empty by, and what to do, or nothing if no value is right (#883)', () => {
+    const f = { ...bare('metric_null_for_groups'), subject: doctorSubject.metric('orders::Return rate') };
+    expect(findingText({ ...f, evidence: { dimension: 'orders.channel', groups: 3, emptyGroups: 1 } })).toEqual({
+      title: 'Metric Return rate is empty for some groups',
+      sentence: 'By orders.channel, 1 of 3 groups has rows but no value, because no row meets the condition of the numerator. An answer shows nothing there, not 0.',
+    });
+    expect(findingText({ ...f, evidence: { dimension: 'orders.channel', groups: 1200, emptyGroups: 2 } }).sentence).toMatch(/^By orders\.channel, 2 of 1,200 groups have rows but no value,/);
+    expect(findingText(f).sentence).toMatch(/^Some groups have rows but no value,/);
+    expect(treatmentText({ action: 'edit_metric', params: { metric: 'orders::Return rate' } }, f)).toBe(
+      'If 0 is the right answer there, put COALESCE(..., 0) around each conditional sum in the numerator of the metric Return rate, and keep NULLIF on the denominator only. If no value is right, nothing needs to change.',
+    );
+    expect(FINDING_CATALOGUE.metric_null_for_groups).toEqual({ layer: 'semantic_model', defaultSeverity: 'info', tier: 'full' });
+  });
+
+  it('says whether the dry run or only the test by group of a metric gave no result (#883)', () => {
+    const f = { ...bare('metric_dry_run_inconclusive'), subject: doctorSubject.metric('orders::Return rate') };
+    expect(findingText({ ...f, evidence: { reason: 'timeout' } })).toMatchObject({
+      title: 'Metric Return rate could not be tested',
+      sentence: expect.stringMatching(/^Its dry run did not finish, so it is not reported as healthy\./),
+    });
+    expect(findingText({ ...f, evidence: { reason: 'timeout', dimension: 'stores.country' } })).toEqual({
+      title: 'Metric Return rate could not be tested by group',
+      sentence: expect.stringMatching(/^It runs over all rows, and its test by stores\.country did not finish, so it is not reported as healthy\. .+/),
+    });
+  });
+
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();
@@ -245,6 +271,13 @@ describe('the web says the same', () => {
     { reason: 'parse_error: near something' },
     { reason: 'a_code_without_a_sentence' },
     { reason: 'timeout', partial: true, count: 2 },
+    // #883: by group
+    { dimension: 'orders.channel', groups: 3, emptyGroups: 1 },
+    { dimension: 'orders.channel', groups: 1200, emptyGroups: 2 },
+    { dimension: 'orders.channel' },
+    { groups: 1, emptyGroups: 1 },
+    { reason: 'timeout', dimension: 'stores.country' },
+    { reason: 'query_failed', dimension: 'stores.country', tables: ['shop.big'], tableSources: ['shop'] },
   ];
   const REF = { key: 'customers.region_code', name: 'region_code' };
   const AFFECTED = [emptyAffects(), { ...emptyAffects(), fields: [REF], metrics: [REF, REF], verifiedQueries: [REF] }];
