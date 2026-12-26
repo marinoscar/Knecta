@@ -105,8 +105,12 @@ export class ApiProcess {
     });
   }
 
-  /** Work that reaches this gate from now on waits there. */
-  hold = (gate: string) => this.command('hold', gate);
+  /** Work that reaches this gate from now on waits there, and `reached` counts from here. */
+  async hold(gate: string): Promise<void> {
+    await this.command('hold', gate);
+    // A late call of earlier work is not the arrival of the next one
+    this.seen.set(gate, this.held.get(gate) ?? 0);
+  }
   /** Work that reaches this gate from now on fails there. */
   fail = (gate: string) => this.command('fail', gate);
   /** New work passes; what waits there goes on waiting. */
