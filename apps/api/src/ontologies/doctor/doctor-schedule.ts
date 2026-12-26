@@ -1,12 +1,14 @@
 /**
- * When a scheduled check-up is due (OD.13, #581). Pure, in UTC.
+ * When a scheduled check-up is due (OD.13, #581). Pure.
  *
- * A tier has a slot: every day at `quickTimeUtc`, or every week on
- * `fullWeekday` at `fullTimeUtc`. What counts is the latest slot that has
+ * A tier has a slot: every day at `quickTime` in `quickTimeZone`, or every week
+ * on `fullWeekday` at `fullTime` in `fullTimeZone` (TZ.8, #1158; a clock change
+ * is handled by `common/time/schedule-slot.ts`). What counts is the latest slot that has
  * passed, so a check-up missed while the API was down is caught up, and a time
  * shortly before midnight still falls between two ticks.
  */
-import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
+import { doctorClockSchedule, type OntologyDoctorSettings } from '../../common/schemas/settings.schema';
+import { scheduleSlot } from '../../common/time/schedule-slot';
 import { isLiveRun, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorTier } from './doctor.types';
 
@@ -17,7 +19,6 @@ export const TICK_MINUTES = 15;
 export const MAX_SCHEDULED_ATTEMPTS = 2;
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 export interface DoctorSlot {
   /** The latest slot that has passed: runs created from here on count for it. */
@@ -33,12 +34,8 @@ export interface SlotRun {
 }
 
 export function slotOf(schedule: OntologyDoctorSettings['schedule'], tier: DoctorTier, now: Date): DoctorSlot {
-  const [hours, minutes] = (tier === 'quick' ? schedule.quickTimeUtc : schedule.fullTimeUtc).split(':').map(Number);
-  const daysBack = tier === 'quick' ? 0 : (now.getUTCDay() - schedule.fullWeekday + 7) % 7;
-  const period = tier === 'quick' ? DAY_MS : 7 * DAY_MS;
-  let since = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysBack, hours, minutes);
-  if (since > now.getTime()) since -= period;
-  return { since: new Date(since), next: new Date(since + period) };
+  const { since, next } = scheduleSlot(doctorClockSchedule(schedule, tier), now);
+  return { since, next };
 }
 
 /**

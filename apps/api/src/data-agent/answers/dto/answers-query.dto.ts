@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { timeZoneSchema } from '../../../common/time/time-zone';
 import {
   ADMIN_DIAGNOSTICS_MAX_PAGE_SIZE,
   ADMIN_DIAGNOSTICS_PAGE_SIZE,
@@ -61,6 +62,8 @@ export const answersInsightsQuerySchema = z
     to: diagnosticsFilterFields.to,
     /** Every answer the history shows, up to `to` (#1027). A query string is text: only the words true and false are accepted. */
     allTime: optional(z.enum(['true', 'false']).transform((v) => v === 'true')),
+    /** The IANA zone ISO weeks are cut in (#1157); `UTC` when absent. */
+    timeZone: optional(timeZoneSchema),
   })
   .superRefine(orderedPeriod)
   .superRefine((v, ctx) => {

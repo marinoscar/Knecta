@@ -19,6 +19,13 @@ const DB = `od_582_doctor_alerts_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const T0 = new Date('2027-03-10T08:00:00.000Z');
+/** The zone the second administrator saved in the settings; the first saved none. */
+const SAVED_ZONE = 'America/Mexico_City';
+/** The day and the clock time of an instant in a zone, as `Dec 26, 2026` and `09:14`. */
+const dayAndTime = (at: Date, timeZone: string) => ({
+  day: new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric', year: 'numeric' }).format(at),
+  time: new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at),
+});
 /** Texts that must reach no message, audit row or log line. */
 const SENTINELS = ['zzsentinel_question', 'zzsentinel_literal', 'zzsentinel_description'];
 
@@ -102,6 +109,19 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
   const breakingOf = (runId: string) =>
     prisma.ontologyDoctorFinding.findMany({ where: { runId, severity: 'breaking', causedBy: null }, orderBy: { code: 'asc' } });
 
+  /** The second line of a message about a run, without a saved zone and in {@link SAVED_ZONE}. */
+  const checkedLines = async (runId: string) => {
+    const { finishedAt } = await prisma.ontologyDoctorRun.findUniqueOrThrow({ where: { id: runId } });
+    const utc = dayAndTime(finishedAt, 'UTC');
+    const local = dayAndTime(finishedAt, SAVED_ZONE);
+    // The UTC day is named only when it is not the local one
+    const utcPart = local.day === utc.day ? utc.time : `${utc.day}, ${utc.time}`;
+    return {
+      utc: `Checked ${utc.day}, ${utc.time} UTC.`,
+      zoned: `Checked ${local.day}, ${local.time} ${SAVED_ZONE} (${utcPart} UTC).`,
+    };
+  };
+
   const warehouse = (statement: string) => client.query(statement);
   const renameStoreId = () => warehouse('ALTER TABLE knecta_bench.orders RENAME COLUMN store_id TO shop_id');
 
@@ -131,6 +151,11 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
     };
     ({ id: adminId, token: admin } = await signIn('lucia@example.com', 'Lucía Fernández', 'admin'));
     ({ id: secondAdminId } = await signIn('carlos@example.com', 'Carlos Mendoza', 'admin'));
+    await prisma.userSettings.upsert({
+      where: { userId: secondAdminId },
+      create: { userId: secondAdminId, value: { timeZone: SAVED_ZONE } },
+      update: { value: { timeZone: SAVED_ZONE } },
+    });
     const gone = await signIn('elena@example.com', 'Elena Vargas', 'admin');
     await prisma.user.update({ where: { id: gone.id }, data: { isActive: false } });
     await signIn('diego@example.com', 'Diego Ramírez', 'contributor');
@@ -236,15 +261,17 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
     const breaking = await breakingOf(broken);
     expect(breaking.length).toBeGreaterThan(0);
     const codes = [...new Set(breaking.map((f: any) => f.code))].sort().join(', ');
+    const lines = await checkedLines(broken);
+    const message = (userId: string, checked: string) => ({
+      title: 'Ontology Doctor: Commercial operations needs treatment',
+      body: `New breaking findings: ${breaking.length} (${codes})\n${checked}`,
+      module: 'ontologies',
+      severity: 'error',
+      clickUrl: `http://localhost:8319/ontologies/${ontologyId}?section=doctor`,
+      userId,
+    });
     expect([...sent].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
-      [adminId, secondAdminId].sort().map((userId) => ({
-        title: 'Ontology Doctor: Commercial operations needs treatment',
-        body: `New breaking findings: ${breaking.length} (${codes})`,
-        module: 'ontologies',
-        severity: 'error',
-        clickUrl: `http://localhost:8319/ontologies/${ontologyId}?section=doctor`,
-        userId,
-      })),
+      [message(adminId, lines.utc), message(secondAdminId, lines.zoned)].sort((a, b) => a.userId.localeCompare(b.userId)),
     );
 
     // Nothing new: neither a repeat run nor a manual one sends

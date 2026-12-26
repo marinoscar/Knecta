@@ -19,8 +19,8 @@ import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
 import { usePolling } from '../../../hooks/usePolling';
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import type { BenchmarkGeneratedElementScore, BenchmarkGeneratedSemantics, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
-import { CATCHES_UP, ConnectionNotice, ErrorBanner, JobStatusCompact, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
-import { formatShare, formatStarted, formatUsdSmall } from '../format';
+import { CATCHES_UP, ConnectionNotice, ErrorBanner, JobStatusCompact, ListSkeleton, StatusChip, statusLabel, useConfirm, RelativeTime, toValidDate } from '../../../ui';
+import { formatShare, formatUsdSmall } from '../format';
 import { BenchmarkJobCard } from '../jobs/BenchmarkJobCard';
 import { isJobRunning } from '../jobs/benchmarkJobText';
 
@@ -374,7 +374,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
               <Fact label="Model">{modelText(data) ?? 'Not recorded'}</Fact>
               <Fact label="Cost">{costText(data) ?? 'Not recorded'}</Fact>
               <Fact label="Usage">{usageText(data) ?? 'Not recorded'}</Fact>
-              <Fact label="Generated">{formatStarted(data.generatedAt) ?? (generating ? 'In progress' : 'Not recorded')}</Fact>
+              <Fact label="Generated">{toValidDate(data.generatedAt) ? <RelativeTime value={data.generatedAt} /> : generating ? 'In progress' : 'Not recorded'}</Fact>
               {data.score && (
                 <>
                   <Fact label="Relationships">{scoreText(data.score.relationships)}</Fact>

@@ -1,4 +1,6 @@
 // The period of a usage page: UTC days (`YYYY-MM-DD`), both included.
+import { formatCalendarDay } from '../../ui/time';
+
 const DAY_MS = 86_400_000;
 export const DEFAULT_PERIOD_DAYS = 30;
 /** The API answers 400 past this. */
@@ -55,12 +57,6 @@ export function periodSearch(params: URLSearchParams): string {
   return text ? `?${text}` : '';
 }
 
-const SHORT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const LONG = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-
-/** "Dec 25". */
-export const formatDay = (day: string): string => SHORT.format(toMs(day));
-/** "Dec 25, 2026". */
-export const formatDayLong = (day: string): string => LONG.format(toMs(day));
-/** "Nov 26, 2026 to Dec 25, 2026". */
-export const formatPeriod = ({ from, to }: UsagePeriod): string => (from === to ? formatDayLong(from) : `${formatDayLong(from)} to ${formatDayLong(to)}`);
+/** "Nov 26, 2026 to Dec 25, 2026": UTC days, never converted. */
+export const formatPeriod = ({ from, to }: UsagePeriod): string =>
+  from === to ? formatCalendarDay(from) : `${formatCalendarDay(from)} to ${formatCalendarDay(to)}`;

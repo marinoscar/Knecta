@@ -2,21 +2,23 @@
 // settings. Ranges and defaults follow `ontologyDoctorSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on
 // save. The switches of one ontology are in its Doctor tab, not here.
-import { Box, Button, FormControlLabel, FormHelperText, MenuItem, Switch, TextField, Typography } from '@mui/material';
+import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { OntologyDoctorSystemSettings } from '../../types';
-import { dailyText, weeklyText } from '../ontologies/doctor/doctorScheduleTime';
+import { useDoctorGlobalSchedule } from '../../hooks/useDoctorGlobalSchedule';
+import type { DoctorGlobalScheduleEntry } from '../../services/ontologyDoctor';
+import type { OntologyDoctorSettingsPatch, OntologyDoctorSystemSettings } from '../../types';
+import { ErrorBanner, useDisplayTimeZone } from '../../ui';
+import { DoctorScheduleCard, ScheduleRulesCard } from './DoctorScheduleCard';
 
 export const DOCTOR_DEFAULTS: OntologyDoctorSystemSettings = {
   enabled: true,
-  schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' },
+  schedule: { enabled: true, quickTime: '06:00', quickTimeZone: 'UTC', fullWeekday: 0, fullTime: '02:00', fullTimeZone: 'UTC' },
   quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
   full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
   retention: { runsPerOntology: 200 },
   renameSuggestion: { enabled: true },
 };
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export interface DoctorLimit {
@@ -53,11 +55,24 @@ export function doctorLimitError(limit: DoctorLimit, text: string): string | nul
   return ok ? null : `${limit.integer ? 'A whole number' : 'A number'} from ${limit.min} to ${limit.max}`;
 }
 
+/** Only the keys this form knows: the API also returns deprecated and server-written ones. */
+function scheduleOf(s: Partial<OntologyDoctorSystemSettings['schedule']> | undefined): OntologyDoctorSystemSettings['schedule'] {
+  const d = DOCTOR_DEFAULTS.schedule;
+  return {
+    enabled: s?.enabled ?? d.enabled,
+    quickTime: s?.quickTime ?? d.quickTime,
+    quickTimeZone: s?.quickTimeZone ?? d.quickTimeZone,
+    fullWeekday: s?.fullWeekday ?? d.fullWeekday,
+    fullTime: s?.fullTime ?? d.fullTime,
+    fullTimeZone: s?.fullTimeZone ?? d.fullTimeZone,
+  };
+}
+
 /** The stored settings with every absent key at its default. */
 export function withDoctorDefaults(s: OntologyDoctorSystemSettings | undefined): OntologyDoctorSystemSettings {
   return {
     enabled: s?.enabled ?? DOCTOR_DEFAULTS.enabled,
-    schedule: { ...DOCTOR_DEFAULTS.schedule, ...s?.schedule },
+    schedule: scheduleOf(s?.schedule),
     quick: { ...DOCTOR_DEFAULTS.quick, ...s?.quick },
     full: { ...DOCTOR_DEFAULTS.full, ...s?.full },
     retention: { ...DOCTOR_DEFAULTS.retention, ...s?.retention },
@@ -65,26 +80,80 @@ export function withDoctorDefaults(s: OntologyDoctorSystemSettings | undefined):
   };
 }
 
+type Schedule = OntologyDoctorSystemSettings['schedule'];
+type Tier = 'quick' | 'full';
+
 interface Draft {
   enabled: boolean;
   rename: boolean;
-  schedule: OntologyDoctorSystemSettings['schedule'];
+  scheduleEnabled: boolean;
+  quickTime: string;
+  fullWeekday: number;
+  fullTime: string;
+  /** A zone the person chose here; null: the field follows the rule of `zoneShown`. */
+  quickZone: string | null;
+  fullZone: string | null;
   numbers: Record<string, string>;
 }
 
 const toDraft = (s: OntologyDoctorSystemSettings): Draft => ({
   enabled: s.enabled,
   rename: s.renameSuggestion.enabled,
-  schedule: s.schedule,
+  scheduleEnabled: s.schedule.enabled,
+  quickTime: s.schedule.quickTime,
+  fullWeekday: s.schedule.fullWeekday,
+  fullTime: s.schedule.fullTime,
+  quickZone: null,
+  fullZone: null,
   numbers: Object.fromEntries(DOCTOR_LIMITS.map((l) => [idOf(l), String(valueOf(s, l))])),
 });
 
-function toSettings(d: Draft): OntologyDoctorSystemSettings {
+/** Whether the time, or for the weekly one the day, differs from what is saved. */
+const clockChanged = (d: Draft, stored: Schedule, tier: Tier) =>
+  tier === 'quick' ? d.quickTime !== stored.quickTime : d.fullTime !== stored.fullTime || d.fullWeekday !== stored.fullWeekday;
+
+/**
+ * The zone of a schedule's field: the chosen one, else the saved one. A change
+ * of the time of a schedule nobody has set yet moves the field to the reader's
+ * zone, so they see the zone before saving (docs/specs/TIME-ZONES.md, "Which
+ * zone a change gets").
+ */
+function zoneShown(d: Draft, stored: Schedule, tier: Tier, isDefault: boolean, readerZone: string): string {
+  const chosen = tier === 'quick' ? d.quickZone : d.fullZone;
+  if (chosen) return chosen;
+  if (isDefault && clockChanged(d, stored, tier)) return readerZone;
+  return stored[`${tier}TimeZone`];
+}
+
+/**
+ * The keys of the schedule to send: only what changed. The zone of a default
+ * schedule goes with a change of its time even when it is the saved one, so the
+ * API does not choose another than the field shows.
+ */
+function schedulePatch(
+  d: Draft,
+  stored: Schedule,
+  zones: Record<Tier, string>,
+  isDefault: Record<Tier, boolean>,
+): Partial<Schedule> {
+  const patch: Partial<Schedule> = {};
+  if (d.scheduleEnabled !== stored.enabled) patch.enabled = d.scheduleEnabled;
+  if (d.quickTime !== stored.quickTime) patch.quickTime = d.quickTime;
+  if (d.fullWeekday !== stored.fullWeekday) patch.fullWeekday = d.fullWeekday;
+  if (d.fullTime !== stored.fullTime) patch.fullTime = d.fullTime;
+  for (const tier of ['quick', 'full'] as const) {
+    const moved = zones[tier] !== stored[`${tier}TimeZone`];
+    if (moved || (isDefault[tier] && clockChanged(d, stored, tier))) patch[`${tier}TimeZone`] = zones[tier];
+  }
+  return patch;
+}
+
+function toSettings(d: Draft, schedule: Partial<Schedule>): OntologyDoctorSettingsPatch {
   const block = (name: DoctorLimit['block']) =>
     Object.fromEntries(DOCTOR_LIMITS.filter((l) => l.block === name).map((l) => [l.key, Number(d.numbers[idOf(l)])]));
   return {
     enabled: d.enabled,
-    schedule: d.schedule,
+    ...(Object.keys(schedule).length > 0 ? { schedule } : {}),
     quick: block('quick') as OntologyDoctorSystemSettings['quick'],
     full: block('full') as OntologyDoctorSystemSettings['full'],
     retention: block('retention') as OntologyDoctorSystemSettings['retention'],
@@ -130,7 +199,7 @@ const GRID = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm:
 export interface OntologyDoctorSettingsFormProps {
   /** undefined on an API that does not return the block (the defaults show). */
   settings: OntologyDoctorSystemSettings | undefined;
-  onSave: (settings: OntologyDoctorSystemSettings) => Promise<void>;
+  onSave: (settings: OntologyDoctorSettingsPatch) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
   disabled?: boolean;
 }
@@ -147,27 +216,48 @@ export function OntologyDoctorSettingsForm({ settings, onSave, disabled }: Ontol
   }, [stored]);
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
-  const setSchedule = (p: Partial<Draft['schedule']>) => setDraft((d) => ({ ...d, schedule: { ...d.schedule, ...p } }));
 
-  const { schedule } = draft;
-  const quickOk = TIME.test(schedule.quickTimeUtc);
-  const fullOk = TIME.test(schedule.fullTimeUtc);
-  const next = toSettings(draft);
-  const invalid = !quickOk || !fullOk || DOCTOR_LIMITS.some((l) => doctorLimitError(l, draft.numbers[idOf(l)]) !== null);
+  const readerZone = useDisplayTimeZone();
+  const { schedule: saved, error: scheduleError, reload } = useDoctorGlobalSchedule();
+  const isDefault = { quick: saved?.quick.source === 'default', full: saved?.full.source === 'default' };
+  const zones = {
+    quick: zoneShown(draft, current.schedule, 'quick', isDefault.quick, readerZone),
+    full: zoneShown(draft, current.schedule, 'full', isDefault.full, readerZone),
+  };
+  const scheduleChanges = schedulePatch(draft, current.schedule, zones, isDefault);
+  const next = toSettings(draft, scheduleChanges);
+  const invalid = !TIME.test(draft.quickTime) || !TIME.test(draft.fullTime) || DOCTOR_LIMITS.some((l) => doctorLimitError(l, draft.numbers[idOf(l)]) !== null);
   const hasChanges =
     next.enabled !== current.enabled ||
     next.renameSuggestion.enabled !== current.renameSuggestion.enabled ||
-    (Object.keys(next.schedule) as (keyof Draft['schedule'])[]).some((k) => next.schedule[k] !== current.schedule[k]) ||
-    DOCTOR_LIMITS.some((l) => valueOf(next, l) !== valueOf(current, l));
+    next.schedule !== undefined ||
+    DOCTOR_LIMITS.some((l) => (next[l.block] as Record<string, number>)[l.key] !== valueOf(current, l));
 
   const handleSave = async () => {
     setSaving(true);
     try {
       await onSave(next);
+      // Who set a schedule, and when, changed with it.
+      await reload();
     } finally {
       setSaving(false);
     }
   };
+
+  const card = (tier: Tier, title: string, entry: DoctorGlobalScheduleEntry | undefined) => (
+    <DoctorScheduleCard
+      title={title}
+      time={tier === 'quick' ? draft.quickTime : draft.fullTime}
+      timeZone={zones[tier]}
+      weekday={tier === 'full' ? draft.fullWeekday : undefined}
+      stored={entry}
+      changed={clockChanged(draft, current.schedule, tier) || zones[tier] !== current.schedule[`${tier}TimeZone`]}
+      onTime={(time) => patch(tier === 'quick' ? { quickTime: time } : { fullTime: time })}
+      onTimeZone={(zone) => patch(tier === 'quick' ? { quickZone: zone } : { fullZone: zone })}
+      onWeekday={(fullWeekday) => patch({ fullWeekday })}
+      disabled={disabled}
+    />
+  );
 
   const limits = (blocks: DoctorLimit['block'][]) => (
     <Box sx={GRID}>
@@ -220,49 +310,14 @@ export function OntologyDoctorSettingsForm({ settings, onSave, disabled }: Ontol
         <SwitchField
           label="Scheduled check-ups"
           help="Off: nothing starts at these times. Check-ups after a model change or a rebuild still run."
-          checked={schedule.enabled}
-          onChange={(enabled) => setSchedule({ enabled })}
+          checked={draft.scheduleEnabled}
+          onChange={(scheduleEnabled) => patch({ scheduleEnabled })}
           disabled={disabled}
         />
-        <Box sx={GRID}>
-          <TextField
-            label="Quick check-up time (UTC)"
-            type="time"
-            value={schedule.quickTimeUtc}
-            onChange={(e) => setSchedule({ quickTimeUtc: e.target.value })}
-            disabled={disabled}
-            error={!quickOk}
-            helperText={quickOk ? `For you: ${dailyText(schedule.quickTimeUtc)}` : 'Enter a time'}
-            InputLabelProps={{ shrink: true }}
-            fullWidth
-            sx={{ gridColumn: '1 / -1', maxWidth: { sm: 'calc(50% - 8px)' } }}
-          />
-          <TextField
-            select
-            label="Full examination day (UTC)"
-            value={schedule.fullWeekday}
-            onChange={(e) => setSchedule({ fullWeekday: Number(e.target.value) })}
-            disabled={disabled}
-            fullWidth
-          >
-            {WEEKDAYS.map((name, i) => (
-              <MenuItem key={name} value={i} sx={{ minHeight: 44 }}>
-                {name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            label="Full examination time (UTC)"
-            type="time"
-            value={schedule.fullTimeUtc}
-            onChange={(e) => setSchedule({ fullTimeUtc: e.target.value })}
-            disabled={disabled}
-            error={!fullOk}
-            helperText={fullOk ? `For you: ${weeklyText(schedule.fullWeekday, schedule.fullTimeUtc)}` : 'Enter a time'}
-            InputLabelProps={{ shrink: true }}
-            fullWidth
-          />
-        </Box>
+        <ErrorBanner error={scheduleError} onRetry={() => void reload()} />
+        {card('quick', 'Daily quick check-up', saved?.quick)}
+        {card('full', 'Weekly full examination', saved?.full)}
+        <ScheduleRulesCard />
         <FormHelperText sx={{ ml: 0, mt: 1 }}>A check-up starts within 15 minutes after its time, or later when many ontologies are due at once.</FormHelperText>
       </Section>
 

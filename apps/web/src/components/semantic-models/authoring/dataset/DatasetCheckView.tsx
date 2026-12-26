@@ -4,6 +4,7 @@ import type { CheckElementResult } from '../../../../services/semanticModelAutho
 import { reasonSentence } from '../../review/reasonSentences';
 import { queryReasonSentence } from '../../../../services/semanticModelDatasetQueries';
 import { CheckResultCard } from '../EditorParts';
+import { formatTime, useDisplayTimeZone } from '../../../../ui';
 
 const n = (v: unknown): number => (typeof v === 'number' ? v : 0);
 const count = (v: number, one: string, many: string) => `${v.toLocaleString('en-US')} ${v === 1 ? one : many}`;
@@ -16,6 +17,7 @@ export interface DatasetCheckViewProps {
 }
 
 export function DatasetCheckView({ result, checkedAt, query = false }: DatasetCheckViewProps) {
+  const timeZone = useDisplayTimeZone();
   if (query) return <QueryDatasetCheck result={result} checkedAt={checkedAt} />;
   const { check, warnings } = result;
   if (!check) return null;
@@ -32,7 +34,7 @@ export function DatasetCheckView({ result, checkedAt, query = false }: DatasetCh
           ? `The table does not have ${missing.length === 1 ? 'a column a field reads' : 'every column the fields read'}`
           : 'The table could not be checked';
   return (
-    <CheckResultCard status={status} title={title} note={checkedAt ? `Checked at ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, read-only` : undefined}>
+    <CheckResultCard status={status} title={title} note={checkedAt ? `Checked at ${formatTime(checkedAt, { timeZone })}, read-only` : undefined}>
       <Box sx={{ '& > p': { overflowWrap: 'anywhere' } }}>
         {status === 'passed' && (
           <Typography variant="body2">
@@ -73,6 +75,7 @@ const QUERY_TITLE: Record<string, string> = {
 
 /** The check of a query dataset: the query ran read-only, its columns against the fields, and the key. Names and counts only. */
 function QueryDatasetCheck({ result, checkedAt }: { result: CheckElementResult; checkedAt: Date | null }) {
+  const timeZone = useDisplayTimeZone();
   const { check, warnings } = result;
   if (!check) return null;
   const { evidence, reasonCode, status } = check;
@@ -83,7 +86,7 @@ function QueryDatasetCheck({ result, checkedAt }: { result: CheckElementResult; 
   const title =
     status === 'passed' ? 'The query runs, and the primary key is unique' : status === 'inconclusive' ? 'The query could not be checked' : ((reasonCode && QUERY_TITLE[reasonCode]) ?? 'The check failed');
   return (
-    <CheckResultCard status={status} title={title} note={checkedAt ? `Checked at ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, read-only` : undefined}>
+    <CheckResultCard status={status} title={title} note={checkedAt ? `Checked at ${formatTime(checkedAt, { timeZone })}, read-only` : undefined}>
       <Box sx={{ '& > p': { overflowWrap: 'anywhere' } }}>
         {status === 'passed' && (
           <Typography variant="body2">

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, deprecated } from '../openapi/response-schema';
 
 export const UserSettingsSchema = component(
   'UserSettings',
@@ -292,9 +292,17 @@ export const SystemSettingsSchema = component(
       enabled: z.boolean(),
       schedule: z.object({
         enabled: z.boolean(),
-        quickTimeUtc: z.string(),
-        fullWeekday: z.number(),
-        fullTimeUtc: z.string(),
+        quickTime: z.string().describe('HH:mm in quickTimeZone.'),
+        quickTimeZone: z.string(),
+        fullWeekday: z.number().describe('0 is Sunday; a weekday in fullTimeZone.'),
+        fullTime: z.string().describe('HH:mm in fullTimeZone.'),
+        fullTimeZone: z.string(),
+        quickChangedByUserId: z.string().optional(),
+        quickChangedAt: z.string().optional(),
+        fullChangedByUserId: z.string().optional(),
+        fullChangedAt: z.string().optional(),
+        quickTimeUtc: deprecated(z.string(), 'Use quickTime and quickTimeZone.'),
+        fullTimeUtc: deprecated(z.string(), 'Use fullTime and fullTimeZone.'),
       }),
       quick: z.object({
         timeoutSeconds: z.number(),

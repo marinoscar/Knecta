@@ -7,7 +7,9 @@ import {
 } from '@mui/icons-material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorRunSummary, DoctorTier, DoctorVerdict } from '../../../services/ontologyDoctor';
-import { formatDuration, formatWhen } from './doctorTime';
+import { DateTime, formatRelative, useDisplayTimeZone } from '../../../ui';
+import { useMinuteTick } from '../../../ui/useMinuteTick';
+import { formatDuration } from './doctorTime';
 import { verdictText } from './findingText';
 
 const VERDICT: Record<DoctorVerdict, { label: string; color: string; Icon: typeof HealthyIcon }> = {
@@ -24,14 +26,14 @@ function startedText(run: DoctorRunSummary): string {
   return run.startedBy ? `started by ${run.startedBy.name}` : 'started by hand';
 }
 
-/** "Last check-up today at 06:12 (scheduled, quick check-up, 41 seconds)." */
+/** "Last check-up 2 h ago (scheduled, quick check-up, 41 seconds)." */
 export function lastCheckupText(run: DoctorRunSummary, now: Date = new Date(), subject = 'Last check-up'): string {
   const details = [
     startedText(run),
     run.tier === 'full' ? 'full examination' : 'quick check-up',
     ...(run.durationMs !== null ? [formatDuration(run.durationMs)] : []),
   ];
-  return `${subject} ${formatWhen(run.finishedAt ?? run.createdAt, now)} (${details.join(', ')}).`;
+  return `${subject} ${formatRelative(run.finishedAt ?? run.createdAt, now)} (${details.join(', ')}).`;
 }
 
 export interface DoctorRunButtonsProps {
@@ -73,6 +75,9 @@ export interface DoctorVerdictCardProps {
 
 /** The verdict of a completed check-up, the latest one by default, in business terms. */
 export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, scheduleTo, past = false }: DoctorVerdictCardProps) {
+  // The sentence of the last check-up is a string in the display zone, relative to now
+  useDisplayTimeZone();
+  useMinuteTick();
   const verdict = VERDICT[run.verdict ?? 'needs_attention'];
   const text = verdictText(run);
   return (
@@ -99,10 +104,12 @@ export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, sche
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
             {scheduleTo ? (
               <Link component={RouterLink} to={scheduleTo} replace sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
-                Next check-up {formatWhen(nextRunAt)}
+                Next check-up <DateTime value={nextRunAt} format="dayTime" interactive={false} />
               </Link>
             ) : (
-              `Next check-up ${formatWhen(nextRunAt)}.`
+              <>
+                Next check-up <DateTime value={nextRunAt} format="dayTime" />.
+              </>
             )}
           </Typography>
         )}

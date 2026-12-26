@@ -143,8 +143,10 @@ export interface SubmitOptions {
   /** Row cap of the answer. */
   rowCap: number;
   guards: Pick<GuardSettings, 'metricConformance' | 'emptyResultProbe' | 'periodCoverage'>;
-  /** The UTC date of the run. */
+  /** The date of the run, in the asker's zone (#1160). */
   today: string;
+  /** The zone `today` was taken in; UTC when absent. */
+  todayZone?: string;
   /**
    * False when the question states no period (#962): a date filter of the
    * statement is then the agent's own, `no_data_for_period` is not a reason to
@@ -553,6 +555,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
               guards: submit.guards,
               denyPatterns: options.denyPatterns,
               today: submit.today,
+              todayZone: submit.todayZone,
               maxRows: submit.rowCap,
               ...(submit.onProbeExecuted ? { onExecuted: submit.onProbeExecuted } : {}),
             }),

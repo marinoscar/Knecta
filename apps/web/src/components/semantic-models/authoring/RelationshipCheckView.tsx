@@ -16,6 +16,7 @@ import { crossSourceReason, isCrossSource, sampledMatch, shareText } from '../re
 import { percent, proofSentence, relationshipEvidence } from '../review/relationshipEvidence';
 import { CheckResultCard } from './EditorParts';
 import { relationshipValues } from './relationshipFragment';
+import { formatTime, useDisplayTimeZone } from '../../../ui';
 
 export interface RelationshipCheckViewProps {
   /** The draft that was checked. */
@@ -50,6 +51,7 @@ const n = (v: number) => v.toLocaleString('en-US');
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export function RelationshipCheckView({ fragment, check, checkedAt }: RelationshipCheckViewProps) {
+  const timeZone = useDisplayTimeZone();
   const v = relationshipValues(fragment);
   const ev = relationshipEvidence(check);
   const c = ev.containment;
@@ -103,7 +105,7 @@ export function RelationshipCheckView({ fragment, check, checkedAt }: Relationsh
     <CheckResultCard
       status={check.status}
       title={title}
-      note={checkedAt ? `Checked at ${checkedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} ${across ? 'on samples of the keys' : 'on the warehouse'}, read-only` : 'From the last stored check'}
+      note={checkedAt ? `Checked at ${formatTime(checkedAt, { timeZone })} ${across ? 'on samples of the keys' : 'on the warehouse'}, read-only` : 'From the last stored check'}
     >
       {tiles.length > 0 && (
         <Box component="ul" aria-label="Counts" sx={{ listStyle: 'none', p: 0, m: 0, mb: 1.5, display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: `repeat(${tiles.length}, minmax(0, 1fr))` }, gap: 1.25 }}>

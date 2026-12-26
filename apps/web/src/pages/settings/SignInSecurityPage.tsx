@@ -3,7 +3,7 @@
 // or Set; hidden while password sign-in is off), the single sign-on accounts
 // that open the same account, and the sessions with "Sign out everywhere else".
 import { Box, Button, Divider, Paper, Stack, Typography } from '@mui/material';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import { ChangePasswordDialog } from '../../components/account-security/ChangePasswordDialog';
 import { MethodIcon, methodLabel } from '../../components/account-security/signInLabels';
@@ -14,19 +14,18 @@ import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS
 import { useSignInMethods } from '../../hooks/useSignInMethods';
 import { getAccountSecurity, signOutOtherSessions } from '../../services/accountSecurity';
 import type { AccountSecurity } from '../../types/account-security';
-import { CardSkeleton, ErrorBanner, StatusChip, useConfirm } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { CardSkeleton, DateTime, ErrorBanner, RelativeTime, StatusChip, useConfirm } from '../../ui';
 
 const PATH = '/settings/security';
 
-function shortDate(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(iso));
-}
-
-/** "Last changed 5d ago", "Last changed on Jan 15". */
-function lastChanged(iso: string): string {
-  const rel = formatRelativeTime(iso);
-  return rel.endsWith('ago') || rel === 'just now' ? `Last changed ${rel}` : `Last changed on ${rel}`;
+/** The parts that are there, with " · " between them. */
+function dotted(parts: ReactNode[]): ReactNode {
+  return parts.filter(Boolean).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && ' · '}
+      {part}
+    </Fragment>
+  ));
 }
 
 function Section({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
@@ -132,7 +131,10 @@ export default function SignInSecurityPage() {
                 title={account.password.set ? 'Password is set' : 'No password yet'}
                 detail={
                   account.password.set
-                    ? [account.password.changedAt ? lastChanged(account.password.changedAt) : null, account.email].filter(Boolean).join(' · ')
+                    ? dotted([
+                        account.password.changedAt && <RelativeTime value={account.password.changedAt} prefix="Last changed" />,
+                        account.email,
+                      ])
                     : `Set one to sign in with ${account.email} and a password.`
                 }
                 action={
@@ -157,9 +159,15 @@ export default function SignInSecurityPage() {
                     title={name}
                     detail={
                       linked
-                        ? [linked.email ?? account.email, linked.linkedAt ? `linked ${shortDate(linked.linkedAt)}` : null, on ? null : 'switched off for this deployment']
-                            .filter(Boolean)
-                            .join(' · ')
+                        ? dotted([
+                            linked.email ?? account.email,
+                            linked.linkedAt && (
+                              <>
+                                linked <DateTime value={linked.linkedAt} format="date" />
+                              </>
+                            ),
+                            !on && 'switched off for this deployment',
+                          ])
                         : `Not linked. It links the first time you sign in with a ${name} account that has this email.`
                     }
                     action={linked ? <StatusChip status="active" label="Linked" /> : <StatusChip status="draft" label="Not linked" />}

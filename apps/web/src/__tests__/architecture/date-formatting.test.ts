@@ -26,63 +26,10 @@ const ALLOWED: Record<string, { rules: Rule[]; reason: string }> = {
     reason: 'AI usage days are UTC days: calendar arithmetic of the period sent to the API',
   },
   'components/pat/patExpiry.ts': {
-    rules: ['local Date accessor'],
-    reason: 'calendar arithmetic of the token expiry preview, not formatting',
+    rules: [],
+    reason: 'UTC calendar arithmetic of the token expiry preview (as the API computes it), not formatting',
   },
 };
-
-/**
- * Files not converted yet, one per line and sorted. A change that converts a
- * file removes its line: the test fails on a file that no longer offends. The
- * list only shrinks.
- */
-const PENDING: string[] = [
-  'components/admin/AllowlistTable.tsx',
-  'components/admin/LlmProviderTestChecks.tsx',
-  'components/admin/UserList.tsx',
-  'components/ai-usage/AiBudgetNotice.tsx',
-  'components/ai-usage/period.ts',
-  'components/answers/AnswersSettingsTab.tsx',
-  'components/answers/format.ts',
-  'components/answers/insightsView.ts',
-  'components/answers/useAnswersAddress.ts',
-  'components/benchmarks/format.ts',
-  'components/data-agent/ChatSidebar.tsx',
-  'components/data-agent/EvidenceReceipt.tsx',
-  'components/data-agent/ShareDialog.tsx',
-  'components/ontologies/AnswerFeedbackReviewPanel.tsx',
-  'components/ontologies/AnswerReviewSummary.tsx',
-  'components/ontologies/ValueIndexStatus.tsx',
-  'components/ontologies/VerifiedQueriesPanel.tsx',
-  'components/ontologies/deletion/deletionText.ts',
-  'components/ontologies/doctor/doctorScheduleTime.ts',
-  'components/ontologies/doctor/doctorTime.ts',
-  'components/ontologies/graph/graphPng.ts',
-  'components/ontologies/graph/useGraphPng.tsx',
-  'components/pat/patExpiry.ts',
-  'components/semantic-models/AgentLog.tsx',
-  'components/semantic-models/authoring/RelationshipCheckView.tsx',
-  'components/semantic-models/authoring/dataset/DatasetCheckView.tsx',
-  'components/semantic-models/regeneration/SchemaDriftDialog.tsx',
-  'components/semantic-models/runs/RunStatusLine.tsx',
-  'components/semantic-models/runs/runReport.ts',
-  'components/shell/workInProgressText.ts',
-  'components/user/UserProfileCard.tsx',
-  'pages/ChatsPage.tsx',
-  'pages/ConnectionsPage.tsx',
-  'pages/DataImportsPage.tsx',
-  'pages/HomePage.tsx',
-  'pages/OntologiesPage.tsx',
-  'pages/SemanticModelDetailPage.tsx',
-  'pages/SemanticModelsPage.tsx',
-  'pages/admin/AboutPage.tsx',
-  'pages/admin/SystemSettingsFrame.tsx',
-  'pages/settings/SignInSecurityPage.tsx',
-  'services/diagnostics.ts',
-  'services/semanticModelSuggestions.ts',
-  'ui/StepProgressCard.tsx',
-  'utils/formatRelativeTime.ts',
-];
 
 const LOCALE = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
 const TO_STRING = new Set(['toDateString', 'toTimeString']);
@@ -215,21 +162,14 @@ describe('dates are formatted in one place', () => {
     expect(checked.length).toBeGreaterThan(300);
   });
 
-  it('finds no date formatted outside ui/time.ts, beyond the files still to convert', () => {
-    const messages = [...offending]
-      .filter(([file]) => !PENDING.includes(file))
-      .flatMap(([file, found]) => found.map((o) => `${file}:${o.line} ${o.rule}: ${o.code}`));
+  it('finds no date formatted outside ui/time.ts', () => {
+    const messages = [...offending].flatMap(([file, found]) => found.map((o) => `${file}:${o.line} ${o.rule}: ${o.code}`));
     // Use the formatters or <DateTime>/<RelativeTime> of src/ui.
     expect(messages).toEqual([]);
   });
 
-  it('lists no converted file as pending', () => {
-    // Remove these lines from PENDING.
-    expect(PENDING.filter((file) => !offending.has(file))).toEqual([]);
-  });
-
-  it('keeps PENDING sorted and without repeats, and ALLOWED naming existing files', () => {
-    expect(PENDING).toEqual([...new Set(PENDING)].sort());
+  it('keeps ALLOWED naming existing files, each with a reason', () => {
     expect(Object.keys(ALLOWED).filter((file) => !checked.includes(file))).toEqual([]);
+    expect(Object.entries(ALLOWED).filter(([, entry]) => !entry.reason.trim())).toEqual([]);
   });
 });

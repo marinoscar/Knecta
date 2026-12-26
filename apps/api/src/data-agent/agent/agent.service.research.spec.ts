@@ -255,6 +255,23 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('gives the research graph the asker\'s day and zone, and stores the day without the zone (#1160)', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-26T03:00:00.000Z'));
+    try {
+      prisma.userSettings.findUnique.mockResolvedValue({ value: { timeZone: 'America/Costa_Rica' } } as any);
+      const events: any[] = [];
+      await run('deep_research', events);
+
+      expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ today: '2026-12-25', todayKind: 'local_differs', todayZone: 'America/Costa_Rica' }));
+      const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+      expect(metadata.today).toEqual({ day: '2026-12-25', source: 'profile' });
+      expect(JSON.stringify(metadata)).not.toContain('Costa_Rica');
+      expect(JSON.stringify(events)).not.toContain('Costa_Rica');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('gives the graph the tool-calling model and stores why the concept tools could not run (#848)', async () => {
     const scope = { ...runResult().scope, toolsUnavailable: { code: 'tools_not_supported' } };
     invoke.mockResolvedValueOnce(runResult({ scope }));
