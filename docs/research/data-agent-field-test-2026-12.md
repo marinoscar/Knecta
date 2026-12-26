@@ -4,6 +4,8 @@ This is the record of a field test of the Data Agent on a deployed Knecta, with 
 
 **Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision. [Section 12](#12-second-run-2026-12-25-after-epic-844) records the second run, after the work was built. [Section 13](#13-third-run-2026-12-25-after-960-961-and-962) records the third run, after three fixes.
 
+**Note (2026-12-26).** A later [assessment on two ontologies](data-agent-assessment-2026-12.md) ran the same 36 questions before and after edits to the semantic model, and also tested the Adventure Works sample.
+
 The Data Agent has two modes:
 
 - **Standard**: the default. Code gathers the context once, then a few model calls write, run and explain the SQL.
