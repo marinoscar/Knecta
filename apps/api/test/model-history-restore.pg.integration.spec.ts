@@ -236,7 +236,8 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
   /** A dry run and then the restore: one new version that rebuilds to what is stored. */
   async function restore(id: string, from: number, lineageId: string, reason?: string) {
     const seen = await preview(id, from, lineageId);
-    expect(seen).toMatchObject({ canRestore: true, refusals: [], fromVersion: from, nextVersion: (await version(id)) + 1 });
+    expect(seen).toMatchObject({ canRestore: true, refusals: [], fromVersion: from, nextVersion: (await version(id)) + 1, changesTotal: seen.changes.length });
+    expect(seen.changes[0].lineageId).toBe(lineageId);
     const known = await db.changeVersion.count({ where: { semanticModelId: id } });
     const res = await call('post', path(id, from, lineageId), await version(id), reason === undefined ? {} : { reason });
     if (res.status !== 200) throw new Error(`The restore answered ${res.status}: ${res.text}`);
@@ -246,6 +247,14 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     expect(await db.changeVersion.count({ where: { semanticModelId: id } })).toBe(known + 1);
     const made = await db.changeVersion.findFirstOrThrow({ where: { semanticModelId: id, version: seen.nextVersion }, include: { items: true } });
     expect(made).toMatchObject({ action: 'restored', actorUserId: userId, restoredFromVersion: from, reason: reason ?? null });
+    // Every change shown is one that the version lists, told in the same way
+    for (const change of seen.changes) {
+      const item = made.items.find((i) => i.lineageId === change.lineageId);
+      expect(item).toMatchObject({ kind: change.kind, key: change.key, parentLineageId: change.parentLineageId, previousKey: change.previousKey, change: change.change, fields: change.fields });
+      expect([change.before === null, change.after === null]).toEqual([change.change === 'added', change.change === 'removed']);
+    }
+    const { element } = res.body.data;
+    if (element) expect(element).toMatchObject({ lineageId, kind: seen.changes[0].kind, key: seen.changes[0].key });
     const state = await loadState(db, { semanticModelId: id }, seen.nextVersion);
     const plain = (value: unknown) => JSON.parse(stableJson(JSON.parse(JSON.stringify(value))));
     expect(plain(documentFromState(state))).toEqual(plain((await stored(id)).model));
@@ -374,6 +383,7 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
 
     const { seen, state } = await restore(id, from, dataset);
     expect(seen.changes.map((c: any) => c.key)).toEqual(['customers', 'customers.customer_id', 'customers.name', 'customers.region']);
+    expect(seen.changes.map((c: any) => [c.change, c.parentLineageId])).toEqual([['added', null], ...Array(3).fill(['added', dataset])]);
     expect((await def(id)).datasets.at(-1).fields.map((f: any) => f.name)).toEqual(['customer_id', 'name', 'region']);
     expect(await row(id, 'field', 'customers.name')).toMatchObject({ reviewStatus: 'accepted', decidedByUserId: userId });
     expect(state.items.get(dataset)!.key).toBe('customers');
@@ -436,6 +446,10 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     expect(parts.map((p) => [p.title, p.text])).toEqual([['Notes', 'Amounts are net.'], ['Rules', 'A year starts in October.']]);
     expect(context.state.items.has(rules)).toBe(true);
     await refused(id, from, rules, 'RESTORE_NOTHING_TO_CHANGE', 409);
+    // A part added since then goes, after the one that was asked for
+    await send(id, 'put', 'context', { parts: [{ kind: 'text', title: 'Later', text: 'Added since.' }] });
+    const again = await restore(id, from, rules);
+    expect(again.seen.changes.map((c: any) => [c.key, c.change]).sort()).toEqual([['Later', 'removed'], ['Notes', 'added'], ['Rules', 'added']]);
     // Before it had a context
     await refused(id, START, rules, 'RESTORE_ELEMENT_ABSENT', 409);
 
