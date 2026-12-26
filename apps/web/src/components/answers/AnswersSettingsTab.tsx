@@ -14,7 +14,7 @@ import { ANSWERS_EXPORT_MAX, exportAllAnswers } from '../../services/answers';
 import type { SystemSettings } from '../../types';
 import type { AnswersExportFormat } from '../../types/answers';
 import { CardSkeleton, ErrorBanner, useConfirm } from '../../ui';
-import { retentionDaysError, usageDaysError } from '../admin/retentionDays';
+import { retentionDaysError, shortensHistory, usageDaysError } from '../admin/retentionDays';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { truncationText } from './format';
@@ -40,12 +40,6 @@ const TEXT_WIDTH = '72ch';
 const CHOICES_SX = { display: 'flex', flexWrap: 'wrap', gap: 1, mt: 2, '& .MuiToggleButtonGroup-grouped': { m: 0, border: 1, borderColor: 'divider', borderRadius: 1, '&.Mui-selected': { borderColor: 'primary.main' } } } as const;
 const CHOICE_SX = { minHeight: 44, px: 2, textTransform: 'none' } as const;
 const BUTTON_SX = { minHeight: 44, width: { xs: '100%', sm: 'auto' } } as const;
-
-/** Whether `next` days keep less than `current` days do; 0 keeps everything. */
-export function shortensHistory(current: number, next: number): boolean {
-  const kept = (days: number) => (days === 0 ? Infinity : days);
-  return kept(next) < kept(current);
-}
 
 /** What the person changed and has not saved. */
 interface Draft {
