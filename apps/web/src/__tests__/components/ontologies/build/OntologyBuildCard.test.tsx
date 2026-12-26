@@ -179,6 +179,16 @@ describe('OntologyBuildCard', () => {
 });
 
 describe('OntologyBuildCard at the daily AI budget (#998)', () => {
+  const failedIcon = () => within(screen.getByRole('list', { name: 'Steps of the build' })).getByTestId('step-icon-failed');
+
+  it('draws the failed step as a warning, not as an error like another failure', () => {
+    const { unmount } = render(<OntologyBuildCard build={failedBuild('TOKEN_BUDGET_EXCEEDED')} />);
+    expect(within(failedIcon()).getByTestId('WarningAmberIcon')).toBeInTheDocument();
+    unmount();
+    render(<OntologyBuildCard build={failedBuild()} />);
+    expect(within(failedIcon()).getByTestId('ErrorOutlinedIcon')).toBeInTheDocument();
+  });
+
   it.each([
     ['failed', failedBuild('TOKEN_BUDGET_EXCEEDED'), 'Your semantic model is unchanged.'],
     ['partial', partialBuild('TOKEN_BUDGET_EXCEEDED'), 'The graph works.'],

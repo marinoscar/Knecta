@@ -106,6 +106,29 @@ describe('AiUsageSettingsPage', () => {
     expect(screen.getByTestId('address')).toBeEmptyDOMElement();
   });
 
+  it('shows the figures of the chosen period in the panels, and the same today', async () => {
+    // Each period has its own figures; the budget is today's whatever is asked.
+    const figures: Record<string, [number, string]> = { '2026-11-26': [4_000_000, 'data_agent'], '2026-12-19': [700_000, 'benchmarks'] };
+    getMyUsage.mockImplementation(async (period) => {
+      const [input, feature] = figures[period!.from!];
+      return mine(capped(500_000, 'ok'), {
+        totals: totalsOf(input, 0, 0, 0, 0, input / 1000),
+        byFeature: [{ feature, calls: 1, totalTokens: input, countsTowardCap: true }],
+      });
+    });
+    const user = renderPage();
+    const tiles = await screen.findByRole('list', { name: 'Token types' });
+    const todayBefore = screen.getByRole('region', { name: 'Today' }).textContent;
+    expect(tiles).toHaveTextContent('Input4.0M');
+    expect(screen.getByRole('list', { name: 'Tokens by feature' })).toHaveTextContent('Data Agent4.0M');
+
+    await user.click(screen.getByRole('button', { name: '7 days' }));
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Token types' })).toHaveTextContent('Input700.0K'));
+    expect(screen.getByRole('list', { name: 'Tokens by feature' })).toHaveTextContent('Benchmarks · not counted toward caps700.0K');
+    expect(screen.getByRole('region', { name: 'Today' }).textContent).toBe(todayBefore);
+    expect(todayBefore).toContain('500.0K of 2.0M tokens today');
+  });
+
   it.each([
     ['?days=90', '2026-09-27', '90 days'],
     ['?days=12', '2026-11-26', '30 days'],
@@ -135,10 +158,10 @@ describe('AiUsageSettingsPage', () => {
     expect(screen.queryByRole('heading', { name: 'Tokens per day' })).not.toBeInTheDocument();
   });
 
-  it('says from which day usage is kept', async () => {
+  it('says from which day usage is recorded', async () => {
     getMyUsage.mockResolvedValue(mine({}, { historyStartsOn: '2026-12-01' }));
     renderPage();
-    expect(await screen.findByText('Usage is kept from Dec 1, 2026')).toBeInTheDocument();
+    expect(await screen.findByText('Usage is recorded from Dec 1, 2026')).toBeInTheDocument();
   });
 
   it('shows a skeleton until the figures arrive', () => {

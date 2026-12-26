@@ -28,7 +28,7 @@ const UsageTotalsSchema = component('AiUsageTotals', z.object(totals));
 const figures = {
   from: z.string().describe('First UTC day, YYYY-MM-DD.'),
   to: z.string().describe('Last UTC day, included.'),
-  historyStartsOn: z.string().nullable().describe('The first day still kept, when `from` is before it.'),
+  historyStartsOn: z.string().nullable().describe('The day of the oldest recorded usage, when `from` is before it; else `null`'),
   totals: UsageTotalsSchema,
   previousTotalTokens: z.number().describe('The tokens of the period of the same length right before `from`, with the same filters.'),
   byDay: z.array(z.object({ date: z.string(), ...totals })).describe('Every day of the period, days without usage included.'),

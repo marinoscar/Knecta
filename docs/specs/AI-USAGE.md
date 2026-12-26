@@ -1,8 +1,8 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994, [Retention](#retention)), in the web the Token budgets page, the cap on Users (#995) and AI usage with its Export menu and the page of one person (#996), and the CLI (#999). A part not marked as built is planned.
+**Status:** Built. Epic [#984](https://github.com/marinoscar/knecta/issues/984).
 
-The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
+The screenshots show the product with sample data. For how to use it, see the [administrator guide](../guides/AI-USAGE.md). The approved [design mocks](../ux/mocks/ai-usage/README.md) are kept as a record.
 
 ## What it is for
 
@@ -32,7 +32,7 @@ The feature counts tokens only. No screen, file or route of this feature shows c
 | Who | Can |
 |---|---|
 | Anyone signed in | See their own usage and their own cap: Settings → AI usage, `GET /api/ai-usage/me` |
-| Admin, with `ai_usage:read` (new) | See everyone's usage and download it: Administration → AI usage |
+| Admin, with `ai_usage:read` | See everyone's usage and download it: Administration → AI usage |
 | Admin, with `users:write` | Set one person's daily cap, on Administration → Users |
 | Admin, with `system_settings:write` | Set the default cap, the warning level and the retention, on Administration → Token budgets (`system_settings:read` to see them) |
 
@@ -42,13 +42,13 @@ The feature counts tokens only. No screen, file or route of this feature shows c
 
 ## The screens
 
-Where a mock and an issue differ, the issue wins. The mocks mark the two new cards with a "New" chip and show a "Mock · sample data" chip; the product shows neither. The features and models in the mocks are examples: the real lists are in [Features](#features) and come from the usage rows.
+The features and models in the screenshots are sample data: the real lists are in [Features](#features) and come from the usage rows.
 
 ### Administration → AI usage
 
-A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`, shown with `ai_usage:read`.
+A card in the **AI** group of Administration, at `/admin/settings/ai-usage`, shown with `ai_usage:read`.
 
-![Administration, AI usage: filters and Export, totals, the five token types, tokens per day, and the breakdowns by feature, by model and by person](../ux/mocks/ai-usage/01-ai-usage-dark.png)
+![Administration, AI usage: filters and Export, totals, the token types, tokens per day, and the breakdowns by feature, by model and by person (sample data)](../ux/screenshots/web-admin-ai-usage-desktop-dark.png)
 
 - **Filters:** From and To (UTC days, the last 30 days at first), Person, Feature, Model. They are kept in the address.
 - **Tiles:** Total tokens (with the change against the period of the same length before); Model calls (with tokens per call); Active people (of all people with an account); At their cap today (with how many more are past the warning level).
@@ -61,7 +61,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 
 ### The Export menu
 
-![AI usage with the Export menu open: three levels of detail, CSV or JSON, and an example of the file](../ux/mocks/ai-usage/02-ai-usage-export-dark.png)
+![AI usage with the Export menu open (sample data)](../ux/screenshots/web-admin-ai-usage-export-desktop-dark.png)
 
 - **Contents:** Daily totals per person; Daily totals with feature and model; Every model call.
 - **Download as:** CSV or JSON.
@@ -74,7 +74,7 @@ A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`,
 
 At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
-![AI usage of one person: today against the cap, tokens per day with the cap line, by feature and by model](../ux/mocks/ai-usage/03-ai-usage-person-dark.png)
+![AI usage of one person (sample data)](../ux/screenshots/web-admin-ai-usage-person-desktop-dark.png)
 
 - Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model.
 - The same Export menu, for this person only.
@@ -82,10 +82,10 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ### Administration → Users: the daily cap
 
-![Users with the Daily token cap column, and the dialog that sets one person's cap](../ux/mocks/ai-usage/04-users-daily-cap-dark.png)
+![Users: setting one person's daily token cap (sample data)](../ux/screenshots/web-admin-users-token-cap-desktop-dark.png)
 
-- A new column **Daily token cap**: the number, or "No limit".
-- A new row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
+- A column **Daily token cap**: the person's own number, the default cap marked "(default)", or "No limit" when there is neither.
+- A row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
 - The dialog says how much the person used today and when the count starts again.
 - Invitations (rows that are not users yet) have no cap action.
 - With the field empty and a default cap set, the dialog says that the default cap applies. For a person who still has a cap of their own it reads the default from the system settings (`system_settings:read`).
@@ -93,9 +93,9 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ### Administration → Token budgets
 
-A second new card in the **AI** group, at `/admin/settings/token-budgets`, shown with `system_settings:read`.
+A second card in the **AI** group, at `/admin/settings/token-budgets`, shown with `system_settings:read`.
 
-![Token budgets: the default daily cap, empty so there is no limit, the warning level and the retention](../ux/mocks/ai-usage/05-token-budgets-dark.png)
+![Token budgets: the default daily cap, the warning level and the retention (sample data)](../ux/screenshots/web-admin-token-budgets-desktop-dark.png)
 
 | Field | Setting | Default | Allowed |
 |---|---|---|---|
@@ -107,9 +107,9 @@ In the web: `TokenBudgetsPage.tsx` and `TokenBudgetsForm.tsx` (#995). The web ke
 
 ### Settings → AI usage
 
-A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Everyone has it.
+A card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Everyone has it.
 
-![Settings, AI usage: today's use against the person's cap, the last 30 days and where the tokens went](../ux/mocks/ai-usage/06-my-ai-usage-dark.png)
+![Settings, AI usage: a person's own use and cap (sample data)](../ux/screenshots/web-settings-ai-usage-desktop-dark.png)
 
 - **Today:** use against the cap, what is left and when the count starts again. An alert shows near the cap and at it.
 - Without a cap the page says "No daily limit" and shows no meter and no alert.
@@ -120,7 +120,11 @@ In the web: `AiUsageSettingsPage.tsx` (#997), from the parts in `apps/web/src/co
 
 ### Reaching the cap
 
-![What a capped person sees: a warning in the chat, the refusal in the chat, a stopped background job, and the command line and API answer](../ux/mocks/ai-usage/07-reaching-the-cap-dark.png)
+![The warning in the chat (sample data)](../ux/screenshots/web-chat-budget-warning-desktop-dark.png)
+
+![The chat at the daily cap (sample data)](../ux/screenshots/web-chat-budget-reached-desktop-dark.png)
+
+![Home at the daily cap (sample data)](../ux/screenshots/web-home-budget-reached-desktop-dark.png)
 
 | Where | What happens |
 |---|---|
@@ -290,7 +294,7 @@ The routes of benchmarks and their suites are never refused. The jobs that call 
 
 ## Data
 
-### `ai_usage_events` (new)
+### `ai_usage_events`
 
 | Column | Type | Notes |
 |---|---|---|
@@ -311,7 +315,7 @@ The routes of benchmarks and their suites are never refused. The jobs that call 
 
 Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only added, and deleted by the retention job.
 
-### `users.daily_token_cap` (new)
+### `users.daily_token_cap`
 
 Integer, null. Null means the person has no cap of their own. A CHECK allows 1,000 to 2,000,000,000.
 
@@ -401,7 +405,6 @@ A job runs every night (05:20, in the API process's time zone; `apps/api/src/ai-
 | `ai_usage.purged` | A retention run that deleted something | Cut-off day, rows deleted |
 | `user:update` (existing) | A person's cap changes | The new value |
 | `system_settings:patch` (existing) | A setting changes | As today |
-| `ai_usage.purged` | The nightly job deleted rows | The cutoff day and the count |
 
 - A usage row, a log line and an audit row never hold a prompt, an answer, a question, SQL or a data value.
 - A person's usage is shown to that person and to people with `ai_usage:read` only.

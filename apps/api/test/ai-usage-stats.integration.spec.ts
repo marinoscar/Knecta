@@ -23,6 +23,12 @@ function totalsIn(value: any): any[] {
   return [...('inputTokens' in value ? [value] : []), ...Object.values(value).flatMap(totalsIn)];
 }
 
+function expectTypesAddUp(value: unknown, atLeast: number) {
+  const found = totalsIn(value);
+  expect(found.length).toBeGreaterThanOrEqual(atLeast);
+  for (const totals of found) expect(TOKEN_TYPES.reduce((sum, type) => sum + totals[type], 0)).toBe(totals.totalTokens);
+}
+
 /** The usage statistics through the HTTP API (#992). */
 describe('AI usage statistics (integration)', () => {
   let context: TestContext;
@@ -105,7 +111,9 @@ describe('AI usage statistics (integration)', () => {
       { ...claude, kind: 'chat', calls: 1, totalTokens: 200 },
       { provider: 'openai', model: 'text-embedding-3-small', kind: 'embedding', calls: 1, totalTokens: 7 },
     ]);
-    for (const totals of totalsIn(summary)) expect(TOKEN_TYPES.reduce((sum, type) => sum + totals[type], 0)).toBe(totals.totalTokens);
+    expectTypesAddUp(summary, 2);
+    // Lucía, Mateo and the calls of nobody
+    expectTypesAddUp((await data(`users?from=${from}&to=${today}`)).items, 3);
 
     expect((await data('summary')).byDay).toHaveLength(30);
     expect((await data(`summary?from=${addDays(today, -41)}`)).historyStartsOn).toBe(addDays(today, -40));
@@ -211,7 +219,7 @@ describe('AI usage statistics (integration)', () => {
   it('me: a Viewer reads their own rows only, whatever person they ask for', async () => {
     const viewer = await createMockViewerUser(context);
     given([
-      usageRow(today, viewer.id, { inputTokens: 40, outputTokens: 2 }),
+      usageRow(today, viewer.id, { inputTokens: 20, cachedInputTokens: 10, outputTokens: 2, reasoningTokens: 7, embeddingTokens: 3 }),
       usageRow(today, LUCIA, { inputTokens: 9_000 }, { feature: 'deep_research', model: 'gpt-5' }),
       usageRow(addDays(today, -30), LUCIA, { inputTokens: 9_000 }),
       usageRow(today, null, { inputTokens: 9_000 }),
@@ -220,6 +228,7 @@ describe('AI usage statistics (integration)', () => {
     expect(me).toMatchObject({ totals: { calls: 1, totalTokens: 42 }, previousTotalTokens: 0, budget: { used: 42, limit: null, state: 'none' } });
     expect(me.byFeature.map((row: any) => [row.feature, row.totalTokens])).toEqual([['data_agent', 42]]);
     expect(me.byModel).toHaveLength(1);
+    expectTypesAddUp(me, 2);
     for (const key of ['activeUsers', 'totalUsers', 'capsToday', 'person']) expect(me).not.toHaveProperty(key);
     await get('summary', viewer.accessToken, 403);
     await get(`summary?userId=${viewer.id}`, viewer.accessToken, 403);

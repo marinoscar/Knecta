@@ -1,6 +1,6 @@
 // The daily token cap of one person (#995), opened from Administration > Users.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { DailyTokenCapDialog } from '../../../../components/admin/users/DailyTokenCapDialog';
@@ -69,6 +69,14 @@ describe('DailyTokenCapDialog', () => {
     await user.click(save());
     expect(updateUser).toHaveBeenCalledExactlyOnceWith('u-6', { dailyTokenCap: 3_500_000 });
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(3_500_000);
+  });
+
+  it('selects the number when the keyboard reaches the field, so that typing replaces it', async () => {
+    const { user } = open(PAOLA);
+    act(() => field().focus());
+    expect(field()).toHaveValue('2000000');
+    await user.keyboard('3500000');
+    expect(field()).toHaveValue('3500000');
   });
 
   it('clears the cap with an empty field', async () => {

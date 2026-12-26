@@ -103,7 +103,8 @@ export default function TokensPerDayBars({ days, cap }: TokensPerDayBarsProps) {
           label={`Daily cap · ${formatTokens(cap)}`}
           labelAlign="end"
           lineStyle={{ stroke: theme.palette.warning.main, strokeWidth: 2, strokeDasharray: '6 4' }}
-          labelStyle={{ fill: theme.palette.warning.main, fontSize: 12 }}
+          // A rim of the panel's colour keeps the label readable over a bar that passes the cap.
+          labelStyle={{ fill: theme.palette.warning.main, fontSize: 12, stroke: theme.palette.background.paper, strokeWidth: 4, paintOrder: 'stroke' }}
         />
       )}
     </BarChart>

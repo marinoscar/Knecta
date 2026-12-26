@@ -87,6 +87,23 @@ describe('TokenBudgetsForm', () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith({ defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 });
   });
 
+  it('shows "No limit" when drawn again from the value an empty cap saved', async () => {
+    let saved: AiUsageSystemSettings = { defaultDailyTokenCap: 2_000_000, warnAtPercent: 80, retentionDays: 365 };
+    const onSave = vi.fn(async (value: AiUsageSystemSettings) => {
+      saved = value;
+    });
+    const first = render(<TokenBudgetsForm settings={saved} onSave={onSave} />);
+    const user = userEvent.setup();
+    await retype(user, cap(), '');
+    await user.click(save());
+    first.unmount();
+
+    render(<TokenBudgetsForm settings={saved} onSave={onSave} />);
+    expect(cap()).toHaveValue('');
+    expect(cap()).toHaveAttribute('placeholder', 'No limit');
+    expect(save()).toBeDisabled();
+  });
+
   it.each([
     ['the cap', '999', cap, CAP_ERROR],
     ['the cap', '2000000001', cap, CAP_ERROR],

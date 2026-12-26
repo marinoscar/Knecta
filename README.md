@@ -25,7 +25,7 @@
 - **Trace** every answer to its datasets, joins, filters and time windows.
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
-- **Control AI use** (planned): see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
+- **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
 
 ---
 
@@ -193,11 +193,11 @@ Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [review
 
 Answer benchmarks spend LLM tokens under a budget. Details: [docs/specs/BENCHMARKS.md](docs/specs/BENCHMARKS.md) and [docs/TESTING.md](docs/TESTING.md#benchmarks).
 
-## AI usage and token budgets (planned)
+## AI usage and token budgets
 
-Knecta calls AI models for answers, research, semantic models and ontologies. This feature shows where the tokens go and lets an administrator limit them. It is designed in epic [#984](https://github.com/marinoscar/knecta/issues/984) and is not built yet; see [docs/specs/AI-USAGE.md](docs/specs/AI-USAGE.md).
+Knecta calls AI models for answers, research, semantic models and ontologies. It shows where the tokens go and lets an administrator limit them.
 
-- **Statistics:** tokens by person, feature, model and day, split into five token types: input, cached input, output, reasoning and embeddings.
+- **Statistics:** tokens by person, feature, model and day, split into five token types: input, cached input, output, reasoning and embeddings. Each person also sees their own.
 - **Daily token budgets:** an optional cap of tokens per person per day. **No cap is the default:** nobody is limited until an administrator sets a cap for a person or a default cap for everyone. Administrators are capped like anyone else.
 - **Download:** administrators export the figures as CSV or JSON. The file holds token counts only: no prompts and no answers.
 - **Retention:** a setting says how long usage is kept (365 days at first; 0 keeps everything).
@@ -205,13 +205,16 @@ Knecta calls AI models for answers, research, semantic models and ontologies. Th
 - **Tokens, not money:** the feature shows no cost in money.
 
 <p align="center">
-  <a href="docs/specs/AI-USAGE.md"><img src="docs/ux/mocks/ai-usage/01-ai-usage-dark.png" alt="Design mock of the planned AI usage page for administrators, with totals, the five token types, tokens per day and breakdowns by feature, model and person" width="49%"></a>
-  <a href="docs/specs/AI-USAGE.md"><img src="docs/ux/mocks/ai-usage/05-token-budgets-dark.png" alt="Design mock of the planned Token budgets page, with an empty default daily cap that means no limit, the warning level and the retention" width="49%"></a>
+  <a href="docs/guides/AI-USAGE.md"><img src="docs/ux/screenshots/web-admin-ai-usage-desktop-dark.png" alt="The AI usage page for administrators, with totals, the five token types, tokens per day and breakdowns by feature, model and person" width="49%"></a>
+  <a href="docs/guides/AI-USAGE.md"><img src="docs/ux/screenshots/web-admin-token-budgets-desktop-dark.png" alt="The Token budgets page, with the default daily cap, the warning level and how long usage is kept" width="49%"></a>
   <br>
-  <a href="docs/specs/AI-USAGE.md"><img src="docs/ux/mocks/ai-usage/07-reaching-the-cap-dark.png" alt="Design mock of what a capped person sees: a warning in the chat, the refusal in the chat, a stopped background job and the command line answer" width="70%"></a>
+  <a href="docs/guides/AI-USAGE.md"><img src="docs/ux/screenshots/web-settings-ai-usage-desktop-dark.png" alt="A person's own AI usage in Settings, with today's tokens against the daily cap and tokens per day" width="49%"></a>
+  <a href="docs/guides/AI-USAGE.md"><img src="docs/ux/screenshots/web-chat-budget-reached-desktop-dark.png" alt="A chat at the daily cap, with a notice saying when the person can ask again and the question box off" width="49%"></a>
   <br>
-  <sub>Design mocks with invented data, not product screenshots.</sub>
+  <sub>AI usage, token budgets and the daily cap (sample data).</sub>
 </p>
+
+Details: [the administrator guide](docs/guides/AI-USAGE.md) and [the specification](docs/specs/AI-USAGE.md).
 
 ## Use Knecta from AI apps (MCP)
 
@@ -355,13 +358,13 @@ cd apps/web && npm test
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers (planned)](docs/specs/ANSWERS.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
-- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets (planned)](docs/specs/AI-USAGE.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
+- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
 **Guides**
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)
