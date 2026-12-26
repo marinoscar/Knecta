@@ -234,6 +234,14 @@ describe('question usage', () => {
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
+  it('says, while off, that a later rebuild also records the answers given meanwhile', async () => {
+    await setup(withUsage({ enabled: false, retentionDays: 0 }));
+    expect(usageSwitch()).not.toBeChecked();
+    expect(
+      screen.getByText('New answers are not recorded and the Questions tab is hidden. What was recorded is kept. A later rebuild also records answers given while this is off.'),
+    ).toBeInTheDocument();
+  });
+
   it('saves only the switch, and tells the page', async () => {
     const onSaved = vi.fn();
     const user = await setup(stored(), ALL, undefined, onSaved);
