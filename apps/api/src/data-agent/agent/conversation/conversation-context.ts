@@ -15,6 +15,7 @@
  * follow-up prompt sections and for grounding.
  */
 import { TurnSummary, turnSummaryFromMetadata } from './turn-summary';
+import type { ConversationUse } from '../types';
 import { portableMetricExpression } from '../../../semantic-models/agent/metrics/portable-expression';
 
 /** Default total budget of the conversation context, in estimated tokens. */
@@ -158,6 +159,21 @@ export function buildConversationContext(
       latestSqlCut,
     },
   };
+}
+
+/**
+ * What of the conversation was not used (#1107), or null when all of it was:
+ * messages or turn summaries dropped to fit the budget, or messages of the chat
+ * older than the ones read. Dropping only the SQL of an older turn is not
+ * reported: its summary is still there.
+ *
+ * @param read messages read as history (the current question included)
+ * @param total messages of the chat the history read could have returned
+ */
+export function conversationUse(stats: ConversationContextResult['stats'], read: number, total: number): ConversationUse | null {
+  const olderMessages = Math.max(0, total - read);
+  if (stats.droppedMessages <= 0 && stats.droppedTurns <= 0 && olderMessages <= 0) return null;
+  return { read, dataTurns: stats.dataTurns, droppedMessages: stats.droppedMessages, droppedTurns: stats.droppedTurns, olderMessages };
 }
 
 function precedingUserText(messages: ConversationMessage[], index: number): string {

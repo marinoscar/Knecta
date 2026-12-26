@@ -17,9 +17,9 @@ import type { CoverageRetry } from './utils/coverage-retry';
 import type { MeasureCatalogReader } from './utils/competing-measures';
 import { routingMetadata } from './utils/routing-metadata';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
+import { ConversationUse, DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
-import { datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
+import { conversationCaveats, datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
 import { datasetsOnlyRecorder } from './utils/datasets-only';
 import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
@@ -31,6 +31,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { GuardSettings, resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import {
   buildConversationContext,
+  conversationUse,
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
 import { resolveQuestion, type ResolvedQuestion } from './conversation/resolve-question';
@@ -332,13 +333,21 @@ export class DataAgentAgentService {
     onEvent({ type: 'message_start', startedAt });
     onEvent({ type: 'discovery_start' });
 
-    // ── Step 2: Load conversation history (last 10 messages) ──
+    // ── Step 2: Load conversation history (the last `conversation.historyMessages` messages, 10 by default) ──
+    const agentSettings = await this.agentSettings();
+    const historyWhere = { chatId, status: { in: ['complete', 'clarification_needed'] } };
     const previousMessages = await this.prisma.dataChatMessage.findMany({
-      where: { chatId, status: { in: ['complete', 'clarification_needed'] } },
+      where: historyWhere,
       orderBy: MESSAGES_NEWEST_FIRST,
-      take: 10,
+      take: agentSettings.historyMessages,
     });
     previousMessages.reverse();
+    // #1107: how many messages the same read could have returned. Counted, never read, and only
+    // when the read came back full: a shorter one has every message of the chat.
+    const historyTotal =
+      previousMessages.length >= agentSettings.historyMessages
+        ? await this.prisma.dataChatMessage.count({ where: historyWhere })
+        : previousMessages.length;
 
     // #850: a reply to a clarification is answered as the question that was clarified plus the reply.
     // The rounds are those of the current chain, not of every clarification in the chat.
@@ -349,7 +358,6 @@ export class DataAgentAgentService {
     // Conversation context v2 (DA2.16): the last data turns as structured
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
-    const agentSettings = await this.agentSettings();
     engineOptions.rowCap = agentSettings.research.intermediateRowCap;
     engineOptions.datasetsOnly = agentSettings.guards.datasetsOnly?.enabled !== false;
     // DA5.1: activity events, the model call time limit and visible retries
@@ -396,9 +404,13 @@ export class DataAgentAgentService {
     const conversationContext = conversation.text;
     const previousTurn = conversation.previousTurn;
     activity('grounding', 'context_read', { followUp: !!previousTurn, turns: conversation.stats.dataTurns });
+    // #1107: what of the conversation this answer does not use, or null; counts only
+    const conversationNotUsed = conversationUse(conversation.stats, previousMessages.length, historyTotal);
     this.logger.log(
       `Conversation context: ${conversation.stats.dataTurns} data turns, ${conversation.stats.messages} messages, ` +
-        `~${conversation.stats.estimatedTokens}/${conversation.stats.budgetTokens} tokens`,
+        `~${conversation.stats.estimatedTokens}/${conversation.stats.budgetTokens} tokens, ` +
+        `read=${previousMessages.length} droppedMessages=${conversation.stats.droppedMessages} ` +
+        `droppedTurns=${conversation.stats.droppedTurns} olderMessages=${conversationNotUsed?.olderMessages ?? 0}`,
     );
 
     // ── Step 3: Load user preferences for this ontology ──
@@ -539,6 +551,7 @@ export class DataAgentAgentService {
         datasetsOnly,
         agentSettings,
         conversationContext,
+        conversationNotUsed,
         effectivePreferences,
         clarificationRound,
         ontologyDatasetNames,
@@ -728,7 +741,12 @@ export class DataAgentAgentService {
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = datasetsOnly.outcome();
       const caveats = [
-        ...new Set([...(explainerOutput?.caveats ?? []), ...sourceChangesCaveats(sourceChangesOutcome), ...datasetsOnlyCaveats(datasetsOnlyOutcome)]),
+        ...new Set([
+          ...(explainerOutput?.caveats ?? []),
+          ...sourceChangesCaveats(sourceChangesOutcome),
+          ...datasetsOnlyCaveats(datasetsOnlyOutcome),
+          ...conversationCaveats(conversationNotUsed),
+        ]),
       ];
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
@@ -749,6 +767,7 @@ export class DataAgentAgentService {
         cannotAnswer: finalState.cannotAnswer || undefined,
         ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
         resolvedQuestion,
+        ...(conversationNotUsed ? { conversation: conversationNotUsed } : {}),
         revisionsUsed: finalState.revisionCount || 0,
         durationMs: Date.now() - startedAt,
         startedAt,
@@ -956,6 +975,8 @@ export class DataAgentAgentService {
     datasetsOnly: ReturnType<typeof datasetsOnlyRecorder>;
     agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
     conversationContext: string;
+    /** What of the conversation the answer does not use (#1107), or null. */
+    conversationNotUsed: ConversationUse | null;
     effectivePreferences: Array<{ key: string; value: string; source: string }>;
     clarificationRound: number;
     ontologyDatasetNames: string[];
@@ -1150,11 +1171,13 @@ export class DataAgentAgentService {
           ...(report?.caveats.length ? report.caveats : result.scope.caveats),
           ...sourceChangesCaveats(sourceChangesOutcome),
           ...datasetsOnlyCaveats(datasetsOnlyOutcome),
+          ...conversationCaveats(ctx.conversationNotUsed),
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
         ...common,
         research: researchMeta,
+        ...(ctx.conversationNotUsed ? { conversation: ctx.conversationNotUsed } : {}),
         ...(result.periodCoverage ? { periodCoverage: result.periodCoverage } : {}),
         ...(report?.evidence ? { evidence: report.evidence } : {}),
         ...(caveats.length ? { caveats } : {}),
@@ -1474,6 +1497,8 @@ export class DataAgentAgentService {
    */
   private async agentSettings(): Promise<{
     contextBudgetTokens: number;
+    /** `dataAgent.conversation.historyMessages` (#1107): messages read as history. */
+    historyMessages: number;
     fastPathEnabled: boolean;
     guards: GuardSettings;
     valueIndexDenyPatterns: string[];
@@ -1494,6 +1519,7 @@ export class DataAgentAgentService {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
       contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS,
+      historyMessages: defaults.conversation.historyMessages,
       fastPathEnabled: defaults.fastPath.enabled,
       guards: defaults.guards,
       valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
@@ -1516,6 +1542,7 @@ export class DataAgentAgentService {
       const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
       return {
         contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
+        historyMessages: dataAgent.conversation.historyMessages,
         fastPathEnabled: dataAgent.fastPath.enabled,
         guards: dataAgent.guards,
         valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
