@@ -239,6 +239,14 @@ export class OutputCapture {
   get text(): string {
     return this.chunks.join('');
   }
+
+  /**
+   * `text` without the times the request logger takes (`time`, `responseTime`),
+   * for a search for a number: a measured time can hold any digits.
+   */
+  get textWithoutTimings(): string {
+    return this.text.replace(/("level":\d+,"time":)\d+/g, '$1null').replace(/("responseTime":)\d+(\.\d+)?(e-\d+)?/g, '$1null');
+  }
 }
 
 function safeStringify(value: unknown): string {
@@ -344,6 +352,9 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
   app.setGlobalPrefix('api');
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
+  // The cron of the Ontology Doctor fires on the quarter hour: a check-up of its own would be in the way of a test's
+  const { SchedulerRegistry } = require('@nestjs/schedule') as typeof import('@nestjs/schedule');
+  module.get(SchedulerRegistry, { strict: false }).getCronJob('ontology-doctor-schedule').stop();
 
   return {
     app,
