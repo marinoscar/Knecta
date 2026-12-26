@@ -386,6 +386,68 @@ const sm647Map = async (p, vp) => {
   await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(500);
 };
+// #958: a new model from a file. Sources by name (dwh_ventas, not on any connection), by connection (operaciones) and over two databases.
+const SM958_TEXT = ['version: 0.1.1', 'semantic_model:', '  - name: Ventas y compras', '    datasets:', ...[['pedidos', 'dwh_ventas.SALES.PEDIDOS'], ['promociones', 'dwh_ventas.SALES.PROMOCIONES'], ['ordenes_compra', 'erp.public.ordenes_compra'], ['tiendas', 'ventas.comercial.tiendas'], ['inventario', 'inventario.public.existencias']].flatMap(([name, source]) => [`      - name: ${name}`, `        source: ${source}`])].join('\n');
+const SM958_UNMAPPED = {
+  status: 422,
+  json: { code: 'IMPORT_SOURCE_UNMAPPED', message: 'The document names sources that have no connection yet', details: { unmapped: [], unnamed: [], names: [
+    { name: 'dwh_ventas', databases: ['dwh_ventas'], datasets: ['pedidos', 'promociones'] },
+    { name: 'operaciones', databases: ['erp'], datasets: ['ordenes_compra'] },
+    { name: 'servidor-central', databases: ['ventas', 'inventario'], datasets: ['tiendas', 'inventario'] },
+  ] } },
+};
+const SM958_RESULT = {
+  dryRun: true, valid: true, problems: [], fixedIssues: [], counts: { dataset: 5, field: 48, relationship: 4, metric: 6 },
+  warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source', message: 'Dataset promociones: source ANALYTICS.SALES.PROMOCIONES was not found on the connection', element: { kind: 'dataset', key: 'promociones' } }],
+  sources: { status: 'checked', checked: 5, missing: [{ dataset: 'promociones', source: 'ANALYTICS.SALES.PROMOCIONES', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  modelSources: [
+    { key: 'dwh-ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+    { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' },
+    { key: 'servidor-central', connectionId: 'w-6', connectionName: 'Servidor Central', dbType: 'postgresql', databaseName: null },
+  ],
+  sourceMapping: [['pedidos', 'dwh-ventas'], ['promociones', 'dwh-ventas'], ['ordenes_compra', 'operaciones'], ['tiendas', 'servidor-central'], ['inventario', 'servidor-central']].map(([dataset, sourceKey]) => ({ dataset, sourceKey })),
+  databasesChanged: [{ from: 'dwh_ventas', to: 'ANALYTICS', datasets: 2 }],
+  normalization: null, specVersion: '0.1.1', lossy: [], suggestedName: 'Ventas y compras', semanticModel: null,
+};
+/** Without the source of ordenes_compra, and with two datasets of one name. */
+const SM958_BROKEN_TEXT = SM958_TEXT.replace('\n        source: erp.public.ordenes_compra', '').replace('name: tiendas', 'name: inventario');
+const SM958_INVALID = {
+  ...SM958_RESULT, valid: false, counts: null, warnings: [], databasesChanged: [], modelSources: [], sourceMapping: [], sources: { status: 'skipped', checked: 0, missing: [], unchecked: [] },
+  problems: [
+    { source: 'ossie', severity: 'error', pointer: '/semantic_model/0/datasets/2', message: "must have required property 'source'", element: { kind: 'dataset', key: 'ordenes_compra' } },
+    { source: 'knecta', severity: 'error', code: 'DUPLICATE_NAME', pointer: '/semantic_model/0/datasets/4/name', message: 'Two datasets are named inventario', element: { kind: 'dataset', key: 'inventario' } },
+  ],
+};
+/** Each dry run gets the next of `answers`; every picture starts again. */
+const sm958Shot = (name, answers, after, text = SM958_TEXT) => {
+  let sent = 0;
+  return {
+    name, path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    mock: (method, p) => (method === 'POST' && /\/semantic-models\/import$/.test(p) ? answers[Math.min(sent++, answers.length - 1)] : undefined),
+    action: async (p, vp) => {
+      sent = 0;
+      await headerAction(p, vp, 'From a file');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(text);
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await after(p);
+      await p.waitForTimeout(500);
+    },
+  };
+};
+const sm958Answer = async (p) => {
+  const step = p.getByRole('region', { name: 'Which connection is each source?' });
+  await step.getByRole('combobox', { name: 'Connection for dwh_ventas' }).click();
+  await p.getByRole('option', { name: /Ventas Warehouse/ }).click();
+  await step.getByRole('combobox', { name: 'Database for dwh_ventas' }).click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+};
+const sm958Preview = async (p) => {
+  await sm958Answer(p);
+  await p.getByRole('button', { name: 'Dry run' }).click();
+  await p.getByTestId('new-model-preview').waitFor();
+};
 /** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
 const SMA5_DEPENDENTS = [
   { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
@@ -1919,7 +1981,7 @@ const accessTokens = [
 ];
 const systemSettings = {
   apiDocs: { enabled: true },
-  ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
+  ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
   // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
@@ -1938,12 +2000,13 @@ const systemSettings = {
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000,
-      investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
+      investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
-    // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
+    // DIAG.3/DIAG.5 (#517, #519) and ANS.4 (#975): Answers and diagnostics downloads, the history, and feedback in chats
     diagnostics: { enabled: true, retentionDays: 90 },
+    feedback: { enabled: true },
     // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
     // on Agent configuration (#736, #853, #855).
     guards: {
@@ -3032,6 +3095,11 @@ const SHOTS = [
       await p.waitForTimeout(400);
     },
   },
+  // #958: "From a file" of the list: the sources to answer, a valid dry run, a document with problems; and the empty list with both ways to start.
+  sm958Shot('semantic-model-from-file-sources', [SM958_UNMAPPED], sm958Answer),
+  sm958Shot('semantic-model-from-file-checked', [SM958_UNMAPPED, { status: 200, json: { data: SM958_RESULT } }], sm958Preview),
+  sm958Shot('semantic-model-from-file-problems', [{ status: 200, json: { data: SM958_INVALID } }], (p) => p.getByRole('list', { name: 'Import problems' }).waitFor(), SM958_BROKEN_TEXT),
+  { name: 'semantic-models-empty', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/semantic-models(\/runs)?(\?|$)/.test(path) ? page([]) : undefined) },
   // #768: the same dialog after the dry run of an Ossie 0.3 document: the version read and what will be left out
   {
     name: 'semantic-model-import-ossie-03', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
@@ -3772,6 +3840,7 @@ const SHOTS = [
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'admin-web-search', path: '/admin/settings/web-search', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
@@ -3788,8 +3857,12 @@ const SHOTS = [
   // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
   { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
-  // DIAG.6 (#520): the diagnostics switch and retention on the Agent configuration page.
-  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
+  { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true },
+  { name: 'admin-answers-shorten', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: '30 days' }).click(); await p.getByRole('button', { name: 'Save changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
+  // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
+  { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
@@ -3903,7 +3976,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

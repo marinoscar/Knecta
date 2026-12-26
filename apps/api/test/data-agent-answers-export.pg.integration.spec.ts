@@ -31,14 +31,16 @@ describeIfDb('Answers export on PostgreSQL (integration)', () => {
 
   let prisma: PrismaClient;
   let service: AnswersService;
+  /** `dataAgent.diagnostics.retentionDays`; 0 is no history window. */
+  let retentionDays = 0;
 
   const run = randomUUID().slice(0, 8);
   const admin = randomUUID();
   const connectionId = randomUUID();
   const semanticModelId = randomUUID();
   const benchmarkId = randomUUID();
-  const ontology = { a: randomUUID(), b: randomUUID(), deleting: randomUUID(), big: randomUUID() };
-  const chat = { a: randomUUID(), b: randomUUID(), deleting: randomUUID(), big: randomUUID(), bench: randomUUID() };
+  const ontology = { a: randomUUID(), b: randomUUID(), deleting: randomUUID(), big: randomUUID(), old: randomUUID() };
+  const chat = { a: randomUUID(), b: randomUUID(), deleting: randomUUID(), big: randomUUID(), old: randomUUID(), bench: randomUUID() };
   const FROM = '2031-01-01T00:00:00Z';
   /** Second `n` of a day no other data has. */
   const at = (n: number) => new Date(Date.UTC(2031, 0, 1, 0, 0, n));
@@ -68,7 +70,9 @@ describeIfDb('Answers export on PostgreSQL (integration)', () => {
     const host = process.env.POSTGRES_HOST || '127.0.0.1';
     prisma = new PrismaClient({ datasourceUrl: `postgresql://${user}:${password}@${host}:${process.env.POSTGRES_PORT || '5432'}/${database}` });
     const db = prisma as unknown as PrismaService;
-    service = new AnswersService(db, new DiagnosticsExportService(db, new DiagnosticsService(db)), new VerifiedQueryAnswersService(db));
+    service = new AnswersService(db, new DiagnosticsExportService(db, new DiagnosticsService(db)), new VerifiedQueryAnswersService(db), {
+      getSettings: async () => ({ dataAgent: { diagnostics: { retentionDays } } }),
+    } as any);
 
     await prisma.user.create({ data: { id: admin, email: `ans974-${run}@example.test`, displayName: 'Sofía Morales' } });
     await prisma.dataConnection.create({ data: { id: connectionId, name: `ans974-${run}`, dbType: 'postgresql', host: 'localhost', port: 5432 } });
@@ -132,6 +136,44 @@ describeIfDb('Answers export on PostgreSQL (integration)', () => {
     // Its own file still has it, as its list does
     const own = await service.export(ontology.deleting, admin, answersExportQuerySchema.parse({ format: 'csv' }));
     expect(rowsOf(own.body).map((r) => r[MESSAGE_ID])).toEqual(deleting);
+  });
+
+  it('both files leave out what is older than the history, except a kept answer of the period (ANS.4, #975)', async () => {
+    const DAY = 86_400_000;
+    const now = Date.now();
+    const daysAgo = async (days: number) => {
+      const id = randomUUID();
+      await prisma.dataChatMessage.create({
+        data: { id, chatId: chat.old, role: 'assistant', status: 'complete', content: 'a', createdAt: new Date(now - days * DAY) },
+      });
+      return id;
+    };
+    const [recent, old, kept] = [await daysAgo(1), await daysAgo(40), await daysAgo(50)];
+    await prisma.dataAgentAnswerReview.create({
+      data: { messageId: kept, chatId: chat.old, ontologyId: ontology.old, rootCause: 'other', keepTraces: true, createdById: admin, updatedById: admin },
+    });
+    const file = async (ontologyId: string | null, from?: number) => {
+      const query = { format: 'csv', ...(from ? { from: new Date(now - from * DAY).toISOString() } : {}) };
+      const { body, count, total } = ontologyId
+        ? await service.export(ontologyId, admin, answersExportQuerySchema.parse(query))
+        : await service.export(null, admin, allAnswersExportQuerySchema.parse(query));
+      const ids = rowsOf(body).map((r) => r[MESSAGE_ID]);
+      expect([count, total]).toEqual([ids.length, ids.length]);
+      // Other specs may share the database
+      return ids.filter((id) => [recent, old, kept].includes(id));
+    };
+    try {
+      for (const scope of [ontology.old, null]) {
+        retentionDays = 30;
+        expect(await file(scope)).toEqual([recent, kept]);
+        expect(await file(scope, 60)).toEqual([recent, kept]);
+        expect(await file(scope, 45)).toEqual([recent]);
+        retentionDays = 0;
+        expect(await file(scope)).toEqual([recent, old, kept]);
+      }
+    } finally {
+      retentionDays = 0;
+    }
   });
 
   it('repeats and skips no answer while others arrive, are rated or deleted; stops at 10,000', async () => {

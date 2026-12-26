@@ -23,7 +23,7 @@ const research = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
-  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
+  investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 const settings = {
@@ -86,6 +86,19 @@ describe('DeepResearchSettingsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
     expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { research: { ...research, maxQueries: 30 } } });
+  });
+
+  it('shows the investigation loop on, and switching it off saves the one-pass mode (#970)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write']);
+    const toggle = screen.getByLabelText('Let the agent search again and probe');
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(updateSettings).toHaveBeenCalledWith({
+      dataAgent: { research: { ...research, investigation: { ...research.investigation, mode: 'pipeline' } } },
+    });
   });
 
   it('is read-only without system_settings:write', () => {

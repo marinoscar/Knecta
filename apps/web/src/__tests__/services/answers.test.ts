@@ -1,7 +1,7 @@
 // The Answers client (ANS.5, #976): the list, the figures and the spreadsheet.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api } from '../../services/api';
-import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
+import { exportAllAnswers, exportOntologyAnswers, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
 import { DiagnosticsRateLimitError } from '../../services/diagnostics';
 
 const fetchMock = vi.fn();
@@ -65,6 +65,13 @@ describe('the spreadsheet', () => {
     const file = await exportOntologyAnswers('o1', { rating: 'up', verified: 'no' }, 'xlsx');
     expect(pathOf()).toBe('/ontologies/o1/answers/export?rating=up&verified=no&format=xlsx');
     expect(file).toMatchObject({ filename: 'answers-ventas.xlsx', truncated: true, count: 10000, total: 12480 });
+  });
+
+  it('asks for every ontology with the format only', async () => {
+    fetchMock.mockImplementation(async () => new Response('x', { status: 200, headers: { 'X-Answers-Count': '412', 'X-Answers-Total': '412', 'X-Answers-Truncated': 'false' } }));
+    const file = await exportAllAnswers('csv');
+    expect(pathOf()).toBe('/data-agent/answers/export?format=csv');
+    expect(file).toMatchObject({ filename: 'answers.csv', truncated: false, count: 412, total: 412 });
   });
 
   it('says how long to wait on a 429, and names Answers on a 404', async () => {

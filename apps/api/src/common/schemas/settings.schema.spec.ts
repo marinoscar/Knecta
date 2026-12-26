@@ -93,7 +93,7 @@ const research = {
   maxParallel: 3,
   budgetUsd: 2,
   intermediateRowCap: 10000,
-  investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
+  investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 },
 };
 
 describe('dataAgent research settings (epic #333, DA4.8)', () => {
@@ -147,6 +147,22 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
     expect(dataAgentSettingsPatchSchema.parse({ research: { investigation: { mode: 'tools' } } }).research).toEqual({ investigation: { mode: 'tools' } });
   });
 
+  it('the investigation mode is tools unless one is stored; a stored pipeline is kept (#970)', () => {
+    const mode = (stored: unknown) => resolveDataAgentSettings(stored).research.investigation.mode;
+
+    expect(researchSettingsSchema.parse({}).investigation.mode).toBe('tools');
+    expect(researchSettingsSchema.parse({ investigation: {} }).investigation.mode).toBe('tools');
+    // A stored block without the path, at every level
+    for (const stored of [{}, { research: {} }, { research: { investigation: { probeRowCap: 50 } } }]) {
+      expect(mode(stored)).toBe('tools');
+    }
+    expect(mode({ research: { investigation: { mode: 'pipeline' } } })).toBe('pipeline');
+    expect(mode({ research: { investigation: { mode: 'tools' } } })).toBe('tools');
+    // A block that does not validate falls back to the defaults
+    expect(resolveDataAgentSettings({ research: { investigation: { mode: 'auto' } } }).research).toEqual(research);
+    expect(mode({ research: { maxQueries: 0, investigation: { mode: 'pipeline' } } })).toBe('tools');
+  });
+
   it('accepts and strips a leftover enabled key, in the full and patch schemas (#540)', () => {
     for (const leftover of [false, true, 'yes', null]) {
       const stored = { research: { enabled: leftover, maxQueries: 5 }, fastPath: { enabled: false } };
@@ -184,6 +200,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
     // DIAG.3 (#517), DIAG.5 (#519)
     diagnostics: { enabled: true, retentionDays: 90 },
+    // ANS.4 (#975)
+    feedback: { enabled: true },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -201,8 +219,16 @@ describe('dataAgent settings schema (DA2.6)', () => {
       activity,
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
+      feedback: { enabled: true },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
+  });
+
+  it('feedback can be switched off, in the full and patch schemas (ANS.4, #975)', () => {
+    expect(resolveDataAgentSettings({ feedback: { enabled: false } })).toEqual({ ...defaults, feedback: { enabled: false } });
+    expect(dataAgentSettingsPatchSchema.parse({ feedback: { enabled: false } })).toEqual({ feedback: { enabled: false } });
+    expect(dataAgentSettingsPatchSchema.parse({ feedback: {} })).toEqual({ feedback: {} });
+    expect(dataAgentSettingsPatchSchema.safeParse({ feedback: { enabled: 'no' } }).success).toBe(false);
   });
 
   it('an invalid stored block falls back to defaults', () => {
@@ -229,6 +255,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       activity,
       llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
       diagnostics: { enabled: true, retentionDays: 90 },
+      feedback: { enabled: true },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();

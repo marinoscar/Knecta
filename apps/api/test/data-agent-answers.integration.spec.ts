@@ -151,6 +151,8 @@ describe('Data Agent Answers (Integration)', () => {
     p.dataAgentAnswerReview.findMany.mockResolvedValue([]);
     p.dataAgentVerifiedQuery.findMany.mockResolvedValue([]);
     p.auditEvent.create.mockResolvedValue({} as any);
+    // The answers have a fixed date: no history window unless a test sets one
+    diagnosticsSettings({ retentionDays: 0 });
     admin = await createMockAdminUser(context, 'admin@example.com');
   });
 
@@ -170,13 +172,11 @@ describe('Data Agent Answers (Integration)', () => {
       .map((c: any) => c[0].data)
       .filter((d: any) => String(d.action).startsWith('data_agent.answer'));
 
-  const switchOff = () => {
+  const diagnosticsSettings = (diagnostics: Row) => {
     const settings: any = createMockSystemSettings();
-    context.prismaMock.systemSettings.findUnique.mockResolvedValue({
-      ...settings,
-      value: { ...settings.value, dataAgent: { diagnostics: { enabled: false } } },
-    });
+    context.prismaMock.systemSettings.findUnique.mockResolvedValue({ ...settings, value: { ...settings.value, dataAgent: { diagnostics } } });
   };
+  const switchOff = () => diagnosticsSettings({ enabled: false, retentionDays: 0 });
 
   const tokenOf = (user: TestUser) => {
     context.prismaMock.personalAccessToken.findUnique.mockImplementation((async () => ({
@@ -347,6 +347,47 @@ describe('Data Agent Answers (Integration)', () => {
       role: 'assistant',
       status: { not: 'generating' },
       chat: { ontologyId, benchmarkId: null },
+    });
+  });
+
+  describe('the history window (ANS.4, #975)', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const errorOf = async (url: string, user: TestUser = admin) => {
+      const { status, body } = await get(url, user);
+      return { status, code: body.code };
+    };
+
+    it('the list says where the history starts when it cuts the period, and null when it does not', async () => {
+      const historyFrom = async (query = '') => (await get(`${base()}${query}`).expect(200)).body.data.historyFrom;
+      expect(await historyFrom()).toBeNull();
+      diagnosticsSettings({ retentionDays: 30 });
+      const start = Date.now() - 30 * DAY;
+      const cut = Date.parse(await historyFrom());
+      expect(cut).toBeGreaterThanOrEqual(start);
+      expect(cut).toBeLessThanOrEqual(Date.now() - 30 * DAY);
+      expect(await historyFrom(`?from=${new Date(Date.now() - 29 * DAY).toISOString()}`)).toBeNull();
+    });
+
+    it('Insights starts its period at the cutoff', async () => {
+      diagnosticsSettings({ retentionDays: 7 });
+      const { period } = (await get(`${base()}/insights`).expect(200)).body.data;
+      const length = Date.parse(period.to) - Date.parse(period.from);
+      expect(Math.abs(length - 7 * DAY)).toBeLessThan(5_000);
+    });
+
+    it('an older answer is 404 ANSWER_OUTSIDE_HISTORY for an Admin and a reviewer who may read it; a kept one is returned', async () => {
+      const contributor = await createMockContributorUser(context, 'c@example.com');
+      diagnosticsSettings({ retentionDays: 90 });
+      expect(await errorOf(one())).toEqual({ status: 404, code: 'ANSWER_OUTSIDE_HISTORY' });
+      expect(await errorOf(one(), contributor)).toEqual({ status: 404, code: 'ANSWER_OUTSIDE_HISTORY' });
+      const refused = await errorOf(one(unratedId), contributor);
+      expect(refused.status).toBe(403);
+      expect(refused.code).not.toBe('ANSWER_OUTSIDE_HISTORY');
+      expect(statements()).toHaveLength(0);
+      expect(audits()).toHaveLength(0);
+
+      context.prismaMock.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ratedId }] as any);
+      for (const user of [admin, contributor]) expect((await get(one(), user).expect(200)).body.data.summary.messageId).toBe(ratedId);
     });
   });
 

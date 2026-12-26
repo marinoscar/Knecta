@@ -67,8 +67,8 @@ export class DataAgentService {
 
   /**
    * Which Data Agent features are on, for any user who can use the Data Agent
-   * (DA4.15): web search (global feature flag), suggestions and the
-   * diagnostics downloads. Defaults when the settings cannot be read. Deep
+   * (DA4.15): web search (global feature flag), suggestions, the diagnostics
+   * downloads and rating an answer. Defaults when the settings cannot be read. Deep
    * research is always available, so it is not listed (#540).
    */
   async getFeatures(): Promise<{
@@ -76,6 +76,8 @@ export class DataAgentService {
     suggestions: { enabled: boolean };
     /** Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`; DIAG.3, #517). */
     diagnostics: { enabled: boolean };
+    /** Whether an answer can be rated (`dataAgent.feedback.enabled`; ANS.4, #975). */
+    feedback: { enabled: boolean };
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     try {
@@ -85,6 +87,7 @@ export class DataAgentService {
         webSearch: { enabled: settings?.features?.['webSearchEnabled'] === true },
         suggestions: { enabled: dataAgent.suggestions.enabled },
         diagnostics: { enabled: dataAgent.diagnostics.enabled },
+        feedback: { enabled: dataAgent.feedback.enabled },
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
@@ -92,6 +95,7 @@ export class DataAgentService {
         webSearch: { enabled: false },
         suggestions: { enabled: defaults.suggestions.enabled },
         diagnostics: { enabled: defaults.diagnostics.enabled },
+        feedback: { enabled: defaults.feedback.enabled },
       };
     }
   }

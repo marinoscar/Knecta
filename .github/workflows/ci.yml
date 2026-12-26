@@ -528,6 +528,7 @@ jobs:
           'semantic-model-authoring-tables\.pg'
           'semantic-model-sources.*\.pg'
           'semantic-model-context\.pg'
+          'investigation-default-migration\.pg'
           'catalog-listing\.pg'
         working-directory: apps/api
         env:
@@ -635,8 +636,8 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
-      # The Answers list, summary, download and Insights (#973, #974, #978): their SQL, the
-      # filters and one answer. `migrate deploy` creates the database.
+      # The Answers list, summary, download (#973, #974) and Insights (#978): their SQL,
+      # the filters and one answer. `migrate deploy` creates the database.
       - name: Run the Answers spec
         run: |
           npx prisma migrate deploy

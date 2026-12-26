@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 44 embed images, 360 rows below.
-- 1288 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). Their new rows say `no` and `added`.
+- 86 Markdown files (this one not counted); 44 embed images, 362 rows below.
+- 1314 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`.
 
 ## Images by document
 
@@ -190,6 +190,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-semantic-model-run-stopped` | screenshot (ux-screens) | desktop dark | yes | added |
 | `web-semantic-model-wizard-tables` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-semantic-models` | screenshot (ux-screens) | desktop dark | yes | added |
+| `web-semantic-models-empty` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-settings-appearance` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-settings-connected-apps` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-settings-hub` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
@@ -437,6 +438,7 @@ The design mocks it also embeds are not listed.
 | `web-semantic-model-domains` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-domains-suggest` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-drift` | screenshot (ux-screens) | desktop dark | no | unchanged |
+| `web-semantic-model-from-file-checked` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-semantic-model-import-ossie-03` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-query-dataset-tested` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-relationships` | screenshot (ux-screens) | desktop dark | no | unchanged |
@@ -663,7 +665,6 @@ A shot still writes them.
 | `web-admin-about` | desktop light, phone light | no | regenerated |
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
-| `web-admin-agents-diagnostics` | desktop dark, phone dark | no | regenerated |
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ai-clients` | desktop light, phone light | no | regenerated |
@@ -672,6 +673,9 @@ A shot still writes them.
 | `web-admin-answers` | phone dark | no | added |
 | `web-admin-answers-download` | desktop dark, phone dark | no | added |
 | `web-admin-answers-empty` | desktop dark, phone dark | no | added |
+| `web-admin-answers-off` | desktop dark, phone dark | no | added |
+| `web-admin-answers-settings` | desktop dark, phone dark | no | added |
+| `web-admin-answers-shorten` | desktop dark, phone dark | no | added |
 | `web-admin-answers-to-verify` | desktop dark, phone dark | no | added |
 | `web-admin-api-reference` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-admin-api-reference-off` | desktop dark, phone dark | no | unchanged |
@@ -707,6 +711,7 @@ A shot still writes them.
 | `web-agent-evidence` | desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback-form` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-agent-feedback-off` | desktop dark, phone dark | no | added |
 | `web-agent-insights` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-insights-research` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-insights-sheet` | w360 dark, w360 light | no | unchanged |
@@ -905,6 +910,9 @@ A shot still writes them.
 | `web-semantic-model-edit-dataset-rename` | phone dark | no | unchanged |
 | `web-semantic-model-editor-stale` | desktop dark, phone dark | no | unchanged |
 | `web-semantic-model-editor-stale-new` | desktop dark, phone dark | no | unchanged |
+| `web-semantic-model-from-file-checked` | desktop light, phone dark, phone light | no | added |
+| `web-semantic-model-from-file-problems` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-semantic-model-from-file-sources` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-semantic-model-import` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-semantic-model-import-connections` | desktop light, phone dark, phone light | no | unchanged |
 | `web-semantic-model-import-connections-checked` | desktop light, phone dark, phone light | no | unchanged |
@@ -993,6 +1001,7 @@ A shot still writes them.
 | `web-semantic-models-connections` | desktop dark, desktop light, phone dark, phone light | yes | regenerated |
 | `web-semantic-models-deleted` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-semantic-models-deleting` | desktop dark, desktop light, phone dark, phone light | yes | added |
+| `web-semantic-models-empty` | desktop light, phone dark, phone light | no | added |
 | `web-settings-access-tokens` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-settings-appearance` | desktop light, phone light | no | unchanged |
 | `web-settings-change-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |

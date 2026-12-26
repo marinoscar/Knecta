@@ -2,6 +2,9 @@
 
 export const ANSWERS_PATH = '/admin/settings/answers';
 
+/** The Settings tab (ANS.9, #980). */
+export const ANSWERS_SETTINGS_PATH = `${ANSWERS_PATH}?tab=settings`;
+
 /** The page of one answer in Administration (`data_agent:diagnostics`). */
 export const answerPath = (ontologyId: string, messageId: string): string =>
   `${ANSWERS_PATH}/${encodeURIComponent(ontologyId)}/${encodeURIComponent(messageId)}`;

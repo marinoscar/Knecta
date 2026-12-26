@@ -208,6 +208,25 @@ describe('Answers export (Integration)', () => {
     expect(idReads(context.prismaMock.dataAgentVerifiedQuery.findMany.mock.calls)).toHaveLength(1);
   });
 
+  it('both files leave out what is older than the history, except what a review keeps (ANS.4, #975)', async () => {
+    const settings: any = createMockSystemSettings();
+    context.prismaMock.systemSettings.findUnique.mockResolvedValue({
+      ...settings,
+      value: { ...settings.value, dataAgent: { diagnostics: { retentionDays: 30 } } },
+    });
+    const kept = randomUUID();
+    context.prismaMock.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: kept }] as any);
+    for (const url of [one, all]) await get(`${url}?format=csv&from=2020-01-01T00:00:00Z`).expect(200);
+    const [first, ...others] = statements();
+    expect(others.length).toBeGreaterThanOrEqual(3);
+    for (const sql of [first, ...others]) {
+      expect(sqlText(sql)).toContain('(m.created_at >= ? OR m.id = ANY(?::uuid[]))');
+      expect(sql.values).toContainEqual([kept]);
+    }
+    // The period asked for still bounds the kept answers
+    expect(first.values).toContainEqual(new Date('2020-01-01T00:00:00Z'));
+  });
+
   it('with no matching answer the file holds the header only', async () => {
     selected = [];
     const res = await get(`${one}?format=csv`).expect(200);

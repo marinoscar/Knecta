@@ -3,6 +3,7 @@
 import type { ComponentType } from 'react';
 
 import { AnswersListTab } from './AnswersListTab';
+import { AnswersSettingsTab } from './AnswersSettingsTab';
 import { InsightsTab } from './InsightsTab';
 
 export interface AnswersTabProps {
@@ -22,10 +23,13 @@ export interface AnswersTabDef {
    * empty props.
    */
   scope: 'ontology' | 'none';
+  /** The permission the tab needs besides the page's own; without it the tab is not shown. */
+  permission?: string;
   Component: ComponentType<AnswersTabProps>;
 }
 
 export const ANSWERS_TABS: readonly AnswersTabDef[] = [
   { key: 'answers', label: 'Answers', scope: 'ontology', Component: AnswersListTab },
   { key: 'insights', label: 'Insights', scope: 'ontology', Component: InsightsTab },
+  { key: 'settings', label: 'Settings', scope: 'none', permission: 'system_settings:read', Component: AnswersSettingsTab },
 ];

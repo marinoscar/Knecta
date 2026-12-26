@@ -22,7 +22,6 @@ import { ELEMENT_KINDS, definitionOf } from '../elements/element-document';
 import {
   DocumentCheck,
   DocumentDiff,
-  ImportDocumentError,
   ImportFormat,
   ImportMode,
   LocatedProblem,
@@ -31,19 +30,31 @@ import {
   diffDocuments,
   mapImportSources,
   mergeDocuments,
-  parseImportDocument,
   withoutDefaultAiContext,
 } from './import-document';
-import { LossyMapping, ReadDocument, keepStoredWording, readAsStored, readImportDocument, relocate } from './import-ossie-03';
+import { LossyMapping, ReadDocument, keepStoredWording, readAsStored, relocate } from './import-ossie-03';
 import { datasetTable, isQueryDataset, parseDatasetSource, sourceOfDataset, tableKey } from '../sources/dataset-source';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { analyzeDatasetQuery, type DatasetQueryRead } from '../sources/dataset-query';
 import { datasetQueryDialect } from '../sources/dataset-relation';
-import { checkImportQueries, IMPORT_QUERY_CODES } from './import-queries';
+import { checkImportQueries } from './import-queries';
+import {
+  SourceCheck,
+  auditDocument,
+  importInvalid,
+  importQueriesInvalid,
+  missingQueryTables,
+  readRequestDocument,
+  skippedSources,
+  sourceWarnings,
+  sourcesAt,
+} from './import-checks';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
 import { commitWithinBudget } from '../../common/request-budget';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+
+export type { SourceCheck } from './import-checks';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -55,23 +66,6 @@ export interface ImportRequest {
   dryRun?: boolean;
   /** A database or source key of the document to a source key of the model. */
   sourceMap?: Record<string, string>;
-}
-
-/** Whether every dataset `source` names a table or view on the model's connection. */
-export interface SourceCheck {
-  /** `checked`: every source was looked up; `inconclusive`: some could not be; `skipped`: no lookup ran. */
-  status: 'checked' | 'inconclusive' | 'skipped';
-  checked: number;
-  /** For a query dataset (`sourceKind: 'query'`) `source` is a table its query reads, never the query. */
-  missing: { dataset: string; source: string; pointer: string; sourceKind?: 'query' }[];
-  unchecked: {
-    dataset: string;
-    source: string;
-    pointer: string;
-    reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' | 'query_not_read';
-    sourceKind?: 'query';
-  }[];
-  reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
 /** The datasets that one table listing answers for. */
@@ -147,7 +141,7 @@ export class SemanticModelInterchangeService {
   ) {}
 
   /** `semanticModel.queryDatasets`: whether a query dataset may be written, and how long its query may be. */
-  private async queryDatasetSettings() {
+  async queryDatasetSettings() {
     const settings = await this.systemSettings?.getSettings();
     return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
   }
@@ -165,7 +159,7 @@ export class SemanticModelInterchangeService {
     assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
-    const read = this.read(request);
+    const read = readRequestDocument(request);
     const { specVersion, lossy } = read;
     if (!read.document) return this.unread(id, request, read, existing.modelVersion);
 
@@ -219,11 +213,7 @@ export class SemanticModelInterchangeService {
 
     if (problems.length > 0 && !dryRun) {
       this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} problem(s)`);
-      throw new UnprocessableEntityException({
-        code: 'IMPORT_INVALID',
-        message: `The document is not a valid Ossie ${specVersion} semantic model: ${problems.length} problem(s)`,
-        details: { specVersion, problems, truncated },
-      });
+      throw importInvalid(specVersion, problems, truncated);
     }
 
     if (problems.length === 0 && mapped && mapped.unmapped.length > 0) {
@@ -236,35 +226,23 @@ export class SemanticModelInterchangeService {
     }
 
     let next = final && problems.length === 0 ? final.checked.document : null;
-    let sources = next ? await this.checkSources(existing, next) : this.skippedSources();
+    let sources = next ? await this.checkSources(existing, next) : skippedSources();
     // In a merge the sources are those of the result
-    if (request.mode === 'replace') sources = this.sourcesAt(sources, read);
+    if (request.mode === 'replace') sources = sourcesAt(sources, read);
     // A table a query reads that the catalog does not list: the query cannot run, so the import is refused
-    const gone = sources.missing.filter((m) => m.sourceKind === 'query');
+    const gone = missingQueryTables(sources);
     if (gone.length > 0) {
-      problems = gone.slice(0, MAX_SCHEMA_PROBLEMS).map((m) => ({
-        source: 'knecta' as const,
-        severity: 'error' as const,
-        code: IMPORT_QUERY_CODES.tableNotFound,
-        pointer: m.pointer,
-        message: `Dataset "${m.dataset}": its query reads ${m.source}, which is not a table or view on the connection`,
-        element: { kind: 'dataset' as const, key: m.dataset },
-        ...(request.mode === 'merge' ? { document: 'result' as const } : {}),
-      }));
+      problems = gone.slice(0, MAX_SCHEMA_PROBLEMS).map((p) => (request.mode === 'merge' ? { ...p, document: 'result' as const } : p));
       if (!dryRun) {
         this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} table(s) of a query not found`);
-        throw new UnprocessableEntityException({
-          code: 'IMPORT_INVALID',
-          message: `The document has ${problems.length} dataset query problem(s)`,
-          details: { specVersion, problems, truncated: gone.length > MAX_SCHEMA_PROBLEMS },
-        });
+        throw importQueriesInvalid(specVersion, problems, gone.length > MAX_SCHEMA_PROBLEMS);
       }
       next = null;
     }
     const delta = next ? diffDocuments(existing.model, next) : null;
     const warnings = [
       ...(final?.warnings ?? own.warnings),
-      ...this.sourceWarnings(sources).map((w) => (request.mode === 'merge' ? { ...w, document: 'result' as const } : w)),
+      ...sourceWarnings(sources).map((w) => (request.mode === 'merge' ? { ...w, document: 'result' as const } : w)),
     ];
 
     const result: ImportResult = {
@@ -348,7 +326,7 @@ export class SemanticModelInterchangeService {
       };
     }
 
-    await this.audit(userId, 'semantic_model.imported', id, {
+    await auditDocument(this.prisma, this.logger, { actorUserId: userId, action: 'semantic_model.imported', id }, {
       semanticModelId: id,
       mode: request.mode,
       format: typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object',
@@ -371,28 +349,12 @@ export class SemanticModelInterchangeService {
     return result;
   }
 
-  /** The document of a request, read in the shape of either version; 422 when it cannot be. */
-  private read(body: { document?: string | Record<string, unknown>; format?: ImportFormat }): ReadDocument {
-    try {
-      return readImportDocument(parseImportDocument(body.document, body.format));
-    } catch (err) {
-      if (err instanceof ImportDocumentError) {
-        throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
-      }
-      throw err;
-    }
-  }
-
   /** A 0.3 document that fails its schema, or says what 0.1.1 cannot: 422, or the answer of a dry run. */
   private unread(id: string, request: ImportRequest, { specVersion, schema, problems: all, lossy }: ReadDocument, modelVersion: number): ImportResult {
     const problems = all.slice(0, MAX_SCHEMA_PROBLEMS).map((p) => (request.mode === 'merge' ? { ...p, document: 'imported' as const } : p));
     if (request.dryRun !== true) {
       this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} problem(s)`);
-      throw new UnprocessableEntityException({
-        code: 'IMPORT_INVALID',
-        message: `The document is not a valid Ossie ${specVersion} semantic model: ${problems.length} problem(s)`,
-        details: { specVersion, problems, truncated: schema?.truncated === true || all.length > problems.length },
-      });
+      throw importInvalid(specVersion, problems, schema?.truncated === true || all.length > problems.length);
     }
     return {
       dryRun: true,
@@ -405,18 +367,12 @@ export class SemanticModelInterchangeService {
       counts: null,
       modelChanged: false,
       documentChanged: false,
-      sources: this.skippedSources(),
+      sources: skippedSources(),
       normalization: { versionAdded: false, knectaValuesMoved: { elements: 0, values: 0 } },
       specVersion,
       lossy,
       modelVersion,
     };
-  }
-
-  /** The source check with its pointers in the document as given. */
-  private sourcesAt(check: SourceCheck, { pointerOf }: ReadDocument): SourceCheck {
-    const at = <T extends { pointer: string }>(entry: T): T => ({ ...entry, pointer: pointerOf(entry.pointer) });
-    return { ...check, missing: check.missing.map(at), unchecked: check.unchecked.map(at) };
   }
 
   /**
@@ -441,12 +397,12 @@ export class SemanticModelInterchangeService {
       }
       read = readAsStored(existing.model as Record<string, any>);
     } else {
-      read = this.read(body);
+      read = readRequestDocument(body);
     }
     const check = read.document && checkDocument(read.document);
     const sources = check?.structuralValid
-      ? this.sourcesAt(await this.checkSources(existing, check.checked.document), read)
-      : this.skippedSources();
+      ? sourcesAt(await this.checkSources(existing, check.checked.document), read)
+      : skippedSources();
     const at = new Date();
     if (stored) {
       await commitWithinBudget(() => this.prisma.$transaction(async (tx) => {
@@ -471,7 +427,7 @@ export class SemanticModelInterchangeService {
       knecta: {
         valid: check?.structuralValid === true,
         problems: knecta,
-        warnings: [...relocate(check?.warnings ?? [], read), ...this.sourceWarnings(sources)],
+        warnings: [...relocate(check?.warnings ?? [], read), ...sourceWarnings(sources)],
         fixedIssues: check?.fixedIssues ?? [],
         sources,
       },
@@ -581,51 +537,11 @@ export class SemanticModelInterchangeService {
     return out;
   }
 
-  private skippedSources(): SourceCheck {
-    return { status: 'skipped', checked: 0, missing: [], unchecked: [] };
-  }
-
-  private sourceWarnings(sources: SourceCheck): LocatedProblem[] {
-    const out: LocatedProblem[] = sources.missing.map((m) => ({
-      source: 'knecta' as const,
-      severity: 'warning' as const,
-      code: m.sourceKind === 'query' ? IMPORT_QUERY_CODES.tableNotFound : 'SOURCE_NOT_FOUND',
-      pointer: m.pointer,
-      message:
-        m.sourceKind === 'query'
-          ? `Dataset "${m.dataset}": its query reads ${m.source}, which is not a table or view on the connection`
-          : `Dataset "${m.dataset}": its source is not a table or view on the connection`,
-      element: { kind: 'dataset' as const, key: m.dataset },
-    }));
-    if (sources.status === 'inconclusive') {
-      out.push({
-        source: 'knecta',
-        severity: 'warning',
-        code: 'SOURCE_CHECK_INCONCLUSIVE',
-        pointer: '',
-        message: `${sources.unchecked.length} dataset source(s) could not be checked on the connection`,
-        element: null,
-      });
-    }
-    return out;
-  }
-
   private stale(modelVersion?: number) {
     return new ConflictException({
       code: 'MODEL_VERSION_STALE',
       message: 'The semantic model changed since you loaded it; reload and try again',
       ...(modelVersion !== undefined ? { details: { modelVersion } } : {}),
     });
-  }
-
-  /** Audit meta holds ids, codes and counts only: never a document, a description, an expression or a source. */
-  private async audit(actorUserId: string, action: string, id: string, meta: Record<string, unknown>): Promise<void> {
-    try {
-      await this.prisma.auditEvent.create({
-        data: { actorUserId, action, targetType: 'semantic_model', targetId: id, meta: meta as Prisma.InputJsonValue },
-      });
-    } catch (error) {
-      this.logger.warn(`Audit ${action} for semantic model ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
   }
 }

@@ -58,6 +58,8 @@ interface ChatViewProps {
   onActivityLogOpenChange?: (open: boolean) => void;
   /** `features.diagnostics.enabled` (DIAG.6): the header offers "Download chat diagnostics", except on a benchmark trial chat. */
   diagnosticsEnabled?: boolean;
+  /** `features.feedback.enabled` (ANS.9): off, no answer can be rated; a rating already given shows read-only. Default on. */
+  feedbackEnabled?: boolean;
 }
 
 /** Sub-question texts of a stored research brief, for its rebuilt activity log. */
@@ -96,6 +98,7 @@ export function ChatView({
   activityLogOpen,
   onActivityLogOpenChange,
   diagnosticsEnabled = false,
+  feedbackEnabled = true,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -108,7 +111,10 @@ export function ChatView({
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
-  const feedbackChatId = chat && !isBenchmarkChat && hasPermission('data_agent:write') ? chat.id : undefined;
+  const ownChatId = chat && !isBenchmarkChat && hasPermission('data_agent:write') ? chat.id : undefined;
+  // With feedback switched off (ANS.9) there are no buttons, but a rating already given still shows.
+  const feedbackChatId = feedbackEnabled ? ownChatId : undefined;
+  const showGivenFeedback = Boolean(ownChatId) && !feedbackEnabled;
   const saveVerified = useSaveVerifiedQuery({ ontologyId: chat?.ontologyId, semanticModelId: chat?.ontology?.semanticModelId });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -330,6 +336,7 @@ export function ChatView({
                       }
                       onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
                       feedbackChatId={feedbackChatId}
+                      showGivenFeedback={showGivenFeedback}
                       onMarkVerified={(() => {
                         if (!canVerify || !chat) return undefined;
                         const sql = savableSqlOf(message);

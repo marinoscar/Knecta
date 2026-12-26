@@ -1248,7 +1248,7 @@ Get system-wide settings.
 | Field | Type | Description |
 |-------|------|-------------|
 | `ui.allowUserThemeOverride` | boolean | Allow users to override system theme |
-| `features` | object | Feature flags (boolean values) |
+| `features` | object | Boolean switches; only `webSearchEnabled` (default off) is read, other keys are accepted and kept |
 | `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
 | `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
@@ -2565,6 +2565,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
+| POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
 ##### Deleting a semantic model (#826)
@@ -2694,6 +2695,66 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 In the 0.3 shape, a dataset's `source` is an object, `{ "kind": "table", "identifier": ["shop", "public", "orders"] }`, with the names unquoted; a `source` that names no table stays a string. A metric's label is its `display_name`, and is not repeated in Knecta's entry of `nonportable_extensions`. The 0.1.1 export is unchanged: `source` is the string `database.schema.table`, with a part in double quotes only when it needs them.
 
 Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). A model with a dataset whose query reads several connections also sends `X-Ossie-Lossy-Mappings` for 0.1.1, counts each such dataset in it, and sends `X-Ossie-Lossy-Datasets` (their names, URL-encoded, comma-separated). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. A dataset from a query keeps its query as the `source` string in both shapes. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document; `crossSourceQueryDatasets` when there is one). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### POST /semantic-models/import
+
+Make a new semantic model from an Ossie 0.1.1 or 0.3.0.dev0 document, without a generation run (#958). **Permissions:** `semantic_models:write` and `connections:read`. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#a-new-model-from-a-file-958).
+
+```json
+{
+  "name": "Adventure Works",
+  "document": "<YAML or JSON text> | { ...object }",
+  "format": "yaml | json (optional)",
+  "dryRun": false,
+  "sourceMap": { "<database or source_key>": { "connectionId": "<uuid>", "database": "<name> | null" } },
+  "defaultSource": { "connectionId": "<uuid>", "database": "<name> | null" }
+}
+```
+
+- `name`: 1 to 255 characters. No semantic model may have it (trimmed, without case).
+- `document` and `format`: as in the [import](#post-semantic-modelsidimport) (1,000,000 characters, request body 1 MiB).
+- `sourceMap` (at most 100 entries, 20 connections): where each database or `source_key` of the document is. Letter case is ignored; the same name twice is 400. A name the document does not use is ignored. A dataset is looked up by its `source_key` (a query dataset by its `source_keys`), else by the database its `source` names. Nothing is guessed. A table dataset with a `source_key` and a database goes by whichever of the two is mapped, the key first.
+- `defaultSource`: for datasets that name neither. Without it they go to the only source, when every name is mapped and they all point to one.
+- `database: null` keeps the databases the document names.
+
+Checks, in this order. A failure stops at its step:
+
+1. Body and permissions (400, 403).
+2. The name is free (409 `SEMANTIC_MODEL_NAME_TAKEN`, dry runs too).
+3. The document can be read (422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, dry runs too).
+4. The structural checks and the Ossie schema of its version.
+5. Every source name has a connection (422 `IMPORT_SOURCE_UNMAPPED`), and no name with several databases is given one (422 `SOURCE_SEVERAL_DATABASES`). Both on dry runs too.
+6. The connections exist and can list tables, as for a generation run (404; 422 `SOURCE_NOT_DISCOVERABLE`, `details: { connectionId, reason: not_tested|no_discovery }`).
+7. The rules of dataset queries.
+8. The tables are looked up by listing. A missing table of a table dataset is a warning `SOURCE_NOT_FOUND`; a table that a dataset query reads and is missing blocks (`QUERY_TABLE_NOT_FOUND`).
+
+Problems of steps 4, 7 and 8 answer 200 with `valid: false`, `counts: null` and `problems` on a dry run, and 422 `IMPORT_INVALID` with `details: { specVersion, problems, truncated }` otherwise. Nothing is stored then. Pointers go into the document as given.
+
+When the chosen database is not `null` and differs (without case) from the database a table dataset's `source` names, the `source` is rewritten to the chosen one. A `source` without a database gets none. A dataset query is never rewritten: when it names another database, the table lookup refuses it by name. `databasesChanged` lists what was moved.
+
+422 `IMPORT_SOURCE_UNMAPPED` has `details: { unmapped: [{ dataset, source }], names: [{ name, databases, datasets }], unnamed: [dataset] }`. `names` lists the source names of the document that have no connection, in document order. `source` is empty for a query dataset. No query text is returned.
+
+Response (200 for a dry run, 201 when the model was created):
+
+```json
+{
+  "dryRun": true, "valid": true,
+  "problems": [], "warnings": [], "fixedIssues": [],
+  "counts": { "dataset": 14, "field": 127, "relationship": 12, "metric": 12 },
+  "sources": { "status": "checked", "checked": 14, "missing": [], "unchecked": [] },
+  "modelSources": [{ "key": "adventure-works", "connectionId": "<uuid>", "connectionName": "Adventure Works", "dbType": "postgresql", "databaseName": "adventureworks" }],
+  "sourceMapping": [{ "dataset": "product", "sourceKey": "adventure-works" }],
+  "databasesChanged": [{ "from": "shop", "to": "shop_test", "datasets": 3 }],
+  "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
+  "specVersion": "0.1.1", "lossy": [],
+  "suggestedName": "Adventure Works",
+  "semanticModel": null
+}
+```
+
+The numbers and lists are examples. `counts` are numbers per kind, `null` while the document is not valid. `suggestedName` is the name inside the document. `semanticModel` is `{ id, name, modelVersion }` once created, else `null`.
+
+The model is created in one transaction with status `ready` and its element rows (`origin: imported`, `needs_review`, `not_checked`). Its description is the document's. Other errors: 409 `SEMANTIC_MODEL_NAME_TAKEN`; 413 body over 1 MiB; 503 `BULK_TIMEOUT` when the write takes too long, nothing created. Nothing runs on a warehouse, only listings, and no AI model is called. Audited `semantic_model.created_from_file` with `{ semanticModelId, format, specVersion, lossyMappings, perKind, connectionIds, warnings, sourcesMissing, sourceCheck, databasesChanged }` (ids, codes and counts; `databasesChanged` is a count); a dry run is not audited.
 
 #### POST /semantic-models/:id/import
 
@@ -4268,7 +4329,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether the diagnostics downloads are on.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
@@ -4421,9 +4482,20 @@ What people asked on one ontology, how it was answered and rated, and which answ
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
+##### History window
+
+Answers goes back `dataAgent.diagnostics.retentionDays` days (default 90; `0`: no limit). It hides older answers from the routes here (list, summary, one answer, Insights and both spreadsheet downloads) and deletes nothing.
+
+- An answer whose [review](#answer-reviews-diag23) has `keepTraces` is shown however old it is, but only inside the period asked for (`from`, `to`).
+- **List:** `historyFrom` is the cutoff when it cuts the period (no `from`, or an earlier one), else null. The **summary** and the **downloads** leave out the same answers.
+- **One answer:** an older answer that nobody keeps is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers, and is left out of `conversation`.
+- **Insights:** `period.from` is moved to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`). Kept older answers in the period asked for are counted. `weekly` lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, the period asked for is the 30 days before `to`.
+
+The [administrator diagnostics](#administrator-diagnostics-diag4), [answer feedback](#answer-feedback-review-queue-da418) and [answer review](#answer-reviews-diag23) routes have no window, so the review queue can list an answer that these routes no longer open.
+
 ##### List
 
-`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages }`, newest first. `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
+`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages, historyFrom }`, newest first. `historyFrom` is an ISO 8601 time or null (see [History window](#history-window)). `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
 
 Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `rating`, `signal` and `userId` as in [the diagnostics list](#administrator-diagnostics-diag4), plus:
 
@@ -4480,7 +4552,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `ontologies:write` only (reviewer) | an answer with feedback or a review; else 403. `conversation` holds only such answers | the same |
 | neither | 403 | 403 |
 
-404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check).
+404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check). Then, for a caller who may read the answer, 404 `ANSWER_OUTSIDE_HISTORY` when it is older than the [history window](#history-window) and not kept. The order is: permissions, switch, ontology, message, reviewer access, window.
 
 | Field | Meaning |
 |---|---|
@@ -4489,7 +4561,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message |
 | `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
 | `review` | the [answer review](#answer-reviews-diag23), or null |
-| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }` |
+| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
 | `verifiedQuery` | the verified query saved from this answer, or null: `{ id, status, createdAt, createdByUserId, createdByUserName }`. With several, the newest active one, else the newest. `status` can be `disabled`: the answer then does not count as `saved` |
 | `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
 
@@ -4609,9 +4681,11 @@ The chat owner rates a finished assistant message. One feedback per message and 
 
 **Audit** (`targetType: answer_feedback`): `data_agent.feedback_recorded` with `{ feedbackId, chatId, messageId, ontologyId, rating, reviewRequested }`, `data_agent.feedback_removed` with the ids. Never the comment, the question or SQL.
 
+**Switch** (`dataAgent.feedback.enabled`, default on). Off, `PUT` answers 403 `FEEDBACK_DISABLED`. `DELETE` still works, `GET /chats/:id` still returns your `feedback`, and the [review queue](#answer-feedback-review-queue-da418) still lists stored feedback.
+
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the message is a user message
-- 403 Forbidden - Missing `data_agent:write`
+- 403 Forbidden - Missing `data_agent:write`, or (PUT) `FEEDBACK_DISABLED`
 - 404 Not Found - Chat not found or not yours, message not in the chat, or (DELETE) no feedback
 - 409 Conflict - `BENCHMARK_CHAT_NO_FEEDBACK` (benchmark trial chat), `MESSAGE_NOT_FINISHED` (the answer is still being written)
 
@@ -4634,7 +4708,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | Most output tokens of one Data Agent model call, reasoning tokens included; 0 means none is set and the provider's maximum applies |
 | `semanticModel.llm.callTimeoutSeconds` | 120 | 0, or 10 to 1800 | Longest time of one model call of a suggestion or a draft, never of a generation run; 0 means none. A request also ends after 50 seconds |
 | `semanticModel.llm.maxOutputTokens` | 16000 | 0, or 1000 to 128000 | The same limit for one model call of semantic model generation, suggestions, drafts and domain suggestions |
-| `dataAgent.research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a Deep research sub-question is investigated: in one pass, or with the agent searching again and probing before it submits one statement. Experimental |
+| `dataAgent.research.investigation.mode` | `tools` | `pipeline`, `tools` | How a Deep research sub-question is investigated: with the agent searching again and probing before it submits one statement (`tools`, the default since #970), or in one pass (`pipeline`) |
 | `dataAgent.research.investigation.maxToolCallsPerSubQuestion` | 24 | 4 to 60 | Tool calls of one sub-question together (mode `tools`) |
 | `dataAgent.research.investigation.maxProbesPerSubQuestion` | 10 | 0 to 30 | Probes of one sub-question; each also counts toward `dataAgent.research.maxQueries` |
 | `dataAgent.research.investigation.probeRowCap` | 100 | 10 to 500 | Rows one probe returns to the model |
@@ -4653,9 +4727,12 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
+| `dataAgent.diagnostics.enabled` | true | boolean | Answers for administrators and the diagnostics downloads. Off, those routes answer 404; a reviewer with `ontologies:write` can still open one answer with feedback or a review |
+| `dataAgent.diagnostics.retentionDays` | 90 | 0, or 7 to 3650 | Days model traces are kept and [Answers](#history-window) goes back; 0 keeps and shows everything |
+| `dataAgent.feedback.enabled` | true | boolean | Off, saving a rating of an answer answers 403 `FEEDBACK_DISABLED`; stored ratings are kept |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
-PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
+PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`, `diagnostics`, `feedback`) field by field, and replaces `phases` as a whole for the provider it is sent for.
 
 #### POST /data-agent/chats/:chatId/messages/:messageId/stream
 Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
@@ -5745,6 +5822,8 @@ The common codes; routes with their own codes list them in their sections.
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
+| `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
+| `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
@@ -5788,7 +5867,7 @@ The common codes; routes with their own codes list them in their sections.
 A route that waits for a data source or a model has 50 seconds. After that it answers 504 `REQUEST_TIMED_OUT`, its statements and model calls are cancelled where the provider supports it, and **nothing was changed**. Try again, with less at once if you can.
 
 - **A write is never cut off unseen.** Once the route has started to save, it answers with the result of the write, not with this code.
-- **Routes:** connection tests, schema discovery and the catalog; the LLM provider test; on a semantic model, `PATCH`, reading or reviewing one element, `elements/bulk`, applying or dismissing a regenerated version, saving the generation context, starting a regeneration, `import`, `validate`, `drift`, `tables/available`, `elements/from-table`, adding, replacing, checking, rechecking and remapping an element, `columns`, the dataset query test and draft, and every AI suggestion or draft; verified queries (create, update, validate); answer reviews (`PUT`); and the business layer routes that write, search, suggest domains or read a slice.
+- **Routes:** connection tests, schema discovery and the catalog; the LLM provider test; on a semantic model, `PATCH`, reading or reviewing one element, `elements/bulk`, applying or dismissing a regenerated version, saving the generation context, starting a regeneration, `import` (into a model, or a new one from a file), `validate`, `drift`, `tables/available`, `elements/from-table`, adding, replacing, checking, rechecking and remapping an element, `columns`, the dataset query test and draft, and every AI suggestion or draft; verified queries (create, update, validate); answer reviews (`PUT`); and the business layer routes that write, search, suggest domains or read a slice.
 - The API reference (`/api/docs`) lists the 504 on each of them.
 - Work that takes longer (a build, a generation run, a check-up) answers at once and goes on in the background.
 

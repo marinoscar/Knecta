@@ -181,16 +181,36 @@ describe('buildInsights', () => {
       expect(buildInsights([], options({ period })).weekly.map((w) => w.weekStart)).toEqual(['2026-11-30', '2026-12-07']);
     });
 
-    it('lists the week of a kept answer older than the period, with the weeks between', () => {
-      const { weekly, totals } = buildInsights([row({ createdAt: at('2026-11-18T10:00:00Z'), ratings: [down()] })], options());
+    it('lists the week of a kept answer older than the period, without the empty weeks between', () => {
+      const { weekly, totals } = buildInsights([row({ createdAt: at('2026-11-10T10:00:00Z'), ratings: [down()] })], options());
       expect(weekly.map((w) => [w.weekStart, w.notRight])).toEqual([
-        ['2026-11-16', 1],
-        ['2026-11-23', 0],
+        ['2026-11-09', 1],
         ['2026-11-30', 0],
         ['2026-12-07', 0],
         ['2026-12-14', 0],
       ]);
       expect(weekly.reduce((n, w) => n + w.notRight, 0)).toBe(totals.notRight);
+    });
+
+    it('counts a kept answer of the week the period starts in once, in that week', () => {
+      const period = { from: at('2026-12-03T15:00:00Z'), to: at('2026-12-14T00:00:00Z') };
+      const { weekly } = buildInsights([row({ createdAt: at('2026-12-01T10:00:00Z'), ratings: [up()] })], options({ period }));
+      expect(weekly.map((w) => [w.weekStart, w.helpful])).toEqual([['2026-11-30', 1], ['2026-12-07', 0]]);
+    });
+
+    it('lists no empty week for an empty period, only those of kept answers', () => {
+      const end = at('2026-12-03T00:00:00Z');
+      const period = { from: end, to: end };
+      expect(buildInsights([], options({ period })).weekly).toEqual([]);
+      const rows = ['2026-11-10T10:00:00Z', '2026-12-01T10:00:00Z'].map((t) => row({ createdAt: at(t), ratings: [up()] }));
+      expect(buildInsights(rows, options({ period })).weekly.map((w) => [w.weekStart, w.helpful])).toEqual([['2026-11-09', 1], ['2026-11-30', 1]]);
+    });
+
+    it('lists a kept answer apart from a period too long to list every week', () => {
+      const period = { from: at('2026-11-30T00:00:00Z'), to: at('9999-01-01T00:00:00Z') };
+      const kept = row({ createdAt: at('2026-11-10T10:00:00Z'), ratings: [up()] });
+      expect(buildInsights([kept], options({ period })).weekly.map((w) => w.weekStart)).toEqual(['2026-11-09']);
+      expect(buildInsights([kept, row({ ratings: [up()] })], options({ period })).weekly.map((w) => w.weekStart)).toEqual(['2026-11-09', '2026-12-07']);
     });
 
     it('does not show weeks it has not read as zero when the answers were cut', () => {

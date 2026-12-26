@@ -24,7 +24,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 ### Core Capabilities
 
 - **User Settings**: Per-user preferences (theme, profile, default LLM provider)
-- **System Settings**: Global application configuration (feature flags, UI overrides, Data Agent provider config)
+- **System Settings**: Global application configuration (web search switch, UI overrides, Data Agent provider config)
 - **Optimistic Concurrency**: Version-based conflict detection with 409 responses
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
 - **Audit Trails**: All system settings changes logged to `audit_events` table
@@ -35,7 +35,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 ### Use Cases
 
 1. **User Customization**: Users set theme preference, profile image, and default LLM provider
-2. **Admin Control**: Admins configure feature flags and global UI settings
+2. **Admin Control**: Admins configure web search and global UI settings
 3. **Data Agent Configuration**: Admins configure per-provider LLM model settings (temperature, reasoning level)
 4. **Graceful Defaults**: Missing settings keys use default values from Zod schemas
 5. **Concurrent Updates**: Multiple admin sessions prevented from overwriting each other's changes
@@ -54,7 +54,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 │  SettingsPage → useUserSettings hook → API client          │
 │  SystemSettingsPage → useSystemSettings hook → API client  │
 │  ThemeSettings, ProfileSettings, DefaultProviderSettings    │
-│  UISettings, FeatureFlagsList, DataAgentSettings            │
+│  UISettings, WebSearchSettingsForm, DataAgentSettings       │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
                              ▼
@@ -87,7 +87,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 #### Frontend
 - **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
-- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `FeatureFlagsList.tsx`, `DataAgentSettings.tsx`, `SystemSettingsEditor.tsx` and one form per settings block)
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
@@ -243,7 +243,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | Key | What it holds | Where documented |
 |-----|---------------|------------------|
 | `ui` | `allowUserThemeOverride` (required) | below |
-| `features` | `Record<string, boolean>` feature flags (required) | below |
+| `features` | `Record<string, boolean>` switches, of which only `webSearchEnabled` is read (required) | below |
 | `agentConfigs` | `dataAgent` and `semanticModel`: per-provider model settings and `phases` | [Data Agent Provider Configuration](#data-agent-provider-configuration) |
 | `notifications` | `email.enabled`, `sms.enabled` | [MCP and notification switches](#mcp-and-notification-switches) |
 | `mcp` | MCP hosted clients | [MCP and notification switches](#mcp-and-notification-switches) |
@@ -261,7 +261,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `ui.allowUserThemeOverride` | Boolean | `true` | Stored and editable (Administration > Interface); no code enforces it today |
-| `features` | Record<string, boolean> | `{}` | Feature flags. `webSearchEnabled` (built in, off unless set) lets the Data Agent search the web; other names are custom |
+| `features` | Record<string, boolean> | `{}` | `webSearchEnabled` (off unless set, Administration > Web search) lets the Data Agent search the web. No code reads another key; the API still accepts and keeps them |
 | `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name; unset uses the provider's configured model |
 | `agentConfigs.dataAgent.<provider>.temperature` | Number 0-2 | unset | Temperature |
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
@@ -541,13 +541,14 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
-### Diagnostics downloads and trace retention (`dataAgent.diagnostics`, DIAG.3, DIAG.5)
+### Answers, diagnostics downloads, feedback and history (`dataAgent.diagnostics`, `dataAgent.feedback`)
 
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
-| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. Edited in the web at Administration > Agent configuration, **Diagnostics**, with `retentionDays` (DIAG.6, #520). | Both download routes answer 404 and `features` reports `false`. |
+| `diagnostics.enabled` | `true` | DIAG.3, #517; ANS.4, #975 | Answers for administrators and diagnostics downloads: the Answers routes and the administrator diagnostics routes work, the owner of a chat can download diagnostics, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Those routes answer 404 (a reviewer can still open one answer with feedback or a review), `features` reports `false`, and nothing stored is deleted. |
+| `feedback.enabled` | `true` | ANS.4, #975; ANS.9, #980 | Chat answers offer Helpful, Not right and Request review (the owner of the chat only), and `features` reports `feedback: { enabled: true }`. | The chat shows no buttons, saving a rating is refused (403 `FEEDBACK_DISABLED`) and `features` reports `false`. Stored ratings are kept and shown, and their owner can still remove them. |
 
-The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+All of `dataAgent.diagnostics` and `dataAgent.feedback` is edited at Administration > Answers > Settings (ANS.9, #980; [ANSWERS.md](ANSWERS.md#settings)). `metadata.diagnostics` is recorded on each run whether `diagnostics.enabled` is on or off. PATCH merges the blocks: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [ANSWERS.md](ANSWERS.md#settings-1) and [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
 
 | Key | Default | Range | Issue | Meaning |
 |-----|---------|-------|-------|---------|
@@ -555,8 +556,10 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
 - **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
-- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
-- Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed. Such an answer is also exempt from the history window of Answers.
+- Retention runs whether `diagnostics.enabled` is on or off.
+- It is also the history window of Answers: older answers leave the Answers screens and downloads ([ANSWERS.md](ANSWERS.md#settings-1)).
+- No chat, message, rating or review is ever deleted by age.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
 - PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
 
@@ -581,10 +584,12 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
 | `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345). For a semantic model with several connections it applies in **both** Standard and Deep research mode: each query read from one connection to be joined is cut at this cap, and a cut input refuses the answer ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is also the most rows one table of a dataset query over several connections may have, for every reader: the query test, checks, proofs, metric dry runs, the profile, the value index, the Ontology Doctor and the Data Agent. Over it nothing is joined and the outcome is `input_too_large`. The discovery service reads it and keeps it 30 seconds ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)) |
-| `research.investigation.mode` | `pipeline` | `pipeline`, `tools` | How a sub-question is investigated: in one pass, or with the agent searching again and probing ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844)). Experimental (#859) |
+| `research.investigation.mode` | `tools` | `pipeline`, `tools` | How a sub-question is investigated: with the agent searching again and probing (`tools`, the default since #970), or in one pass (`pipeline`, also the fallback) ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#11-investigation-loop-epic-844)) |
 | `research.investigation.maxToolCallsPerSubQuestion` | `24` | 4-60 | Tool calls of one sub-question together |
 | `research.investigation.maxProbesPerSubQuestion` | `10` | 0-30 | Probes of one sub-question; each also counts toward `maxQueries` |
 | `research.investigation.probeRowCap` | `100` | 10-500 | Rows one probe returns to the model |
+
+**Operator note.** The update to #970 changes a stored `research.investigation.mode` of `pipeline` to `tools`, once, by a migration; a `pipeline` chosen on purpose is switched too. To keep one pass per sub-question, switch off "Let the agent search again and probe" on the Deep research card after the update. A rollback does not reverse the change ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#the-default-mode)).
 
 PATCH merges the block key by key, `investigation` too: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
@@ -729,7 +734,7 @@ export const PERMISSIONS = {
 **Notes**:
 - All users (including Viewer) can manage their own settings
 - Only Admins can access system settings
-- System settings include sensitive configuration (feature flags, provider API settings)
+- System settings include sensitive configuration (web search switch, provider API settings)
 
 ---
 
@@ -1008,7 +1013,7 @@ If-Match: 13
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **AI clients (MCP)**, **Interface**, **Feature flags** and **Advanced (JSON)**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **AI clients (MCP)**, **Answers** (its Settings tab) and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*
@@ -1075,17 +1080,15 @@ If-Match: 13
 
 ---
 
-### Feature Flags List Component
+### Web Search Settings Component
 
-**Location**: `apps/web/src/components/admin/FeatureFlagsList.tsx`
+**Location**: `apps/web/src/components/admin/WebSearchSettingsForm.tsx`
 
-**Purpose**: Manage feature flags dynamically
+**Purpose**: Allow or forbid web search by the Data Agent (Administration > AI > Web search, `/admin/settings/web-search`, `WebSearchSettingsPage.tsx`)
 
 **Features**:
-- A **Built-in Features** list (`webSearchEnabled`, shown as Web Search) and a **Custom Flags** list
-- A switch per flag; custom flags can be deleted
-- **Add Flag** dialog with a name field (spaces become underscores); the new flag starts off
-- **Save Changes** writes the whole `features` object
+- One switch, **Allow web search**
+- **Save Changes** sends `PATCH { features: { webSearchEnabled } }`; the server merges `features`, so other stored keys are kept
 
 ---
 
@@ -1103,19 +1106,6 @@ If-Match: 13
 - **Advanced: per phase** overrides (`DataAgentPhaseSettings.tsx`)
 
 The saved value is `agentConfigs.dataAgent`.
-
----
-
-### System Settings Editor Component
-
-**Location**: `apps/web/src/components/admin/SystemSettingsEditor.tsx`
-
-**Purpose**: Raw JSON editor for advanced users
-
-**Features**:
-- A monospace multiline text field holding the `ui` and `features` blocks only
-- Checks that the text is JSON and that `ui.allowUserThemeOverride` is a boolean; the API validates the rest
-- **Save Changes** sends the edited blocks as a `PATCH`
 
 ---
 
@@ -1429,17 +1419,13 @@ File: `apps/web/src/__tests__/components/settings/ProfileSettings.test.tsx`
 
 ---
 
-#### FeatureFlagsList Tests
+#### Web Search Page Tests
 
-File: `apps/web/src/__tests__/components/admin/FeatureFlagsList.test.tsx`
+File: `apps/web/src/__tests__/pages/admin/SystemSettingsPages.test.tsx`
 
 **Coverage**:
-- ✅ Renders table with flags
-- ✅ Toggles flag on switch click
-- ✅ Opens add dialog on "Add New Flag" click
-- ✅ Adds new flag on dialog submit
-- ✅ Deletes flag on delete button click
-- ✅ Shows confirmation dialog before delete
+- ✅ Shows the stored value on the switch
+- ✅ Saves `features.webSearchEnabled` with Save Changes
 
 ---
 
@@ -1472,7 +1458,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
 2. **System Settings**:
    - Login as admin
    - Navigate to `/admin/settings`
-   - Open Feature flags → enable Web Search → Save → Verify the chat offers web search
+   - Open Web search → turn on Allow web search → Save Changes → Verify the chat offers web search
    - Configure OpenAI reasoning level to "high" → Create Data Agent chat → Verify LLM uses reasoning_effort=high
    - Configure Anthropic thinking budget to 4096 → Create Data Agent chat → Verify thinking budget applied
 
@@ -1547,7 +1533,7 @@ The Settings feature provides a production-ready, type-safe configuration framew
 - **Audit Trail**: System settings changes logged for compliance and debugging
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
 - **User Preferences**: Theme, profile, and LLM provider defaults
-- **Admin Control**: Feature flags, UI overrides, and Data Agent configuration
+- **Admin Control**: Web search, UI overrides, and Data Agent configuration
 - **Data Integrity**: Display name synced between settings and users table
 
 This specification serves as both documentation and a blueprint for extending the settings framework with new configuration options.

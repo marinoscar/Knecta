@@ -10,7 +10,6 @@ const files = [
   'pages/admin/AnswerPage.tsx',
   'pages/admin/AnswersPage.tsx',
   'pages/OntologyAnswerPage.tsx',
-  'components/admin/DiagnosticsSettingsForm.tsx',
 ];
 
 describe('diagnostics and answers source', () => {

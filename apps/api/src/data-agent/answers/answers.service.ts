@@ -4,8 +4,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { withoutJobColumns } from '../../common/jobs/job-columns';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { totalPagesOf } from '../../common/utils/paging';
 import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { datasetsOf } from '../../semantic-models/suggestions/suggestion-input';
 import { questionsOfAnswers } from '../answer-question';
 import { auditFilters } from '../diagnostics/admin-diagnostics.service';
@@ -48,6 +50,7 @@ import {
   type AnswersListQuery,
   type AnswersSummaryQuery,
 } from './dto/answers-query.dto';
+import { ANSWER_OUTSIDE_HISTORY, clampPeriod, historyCutoff, type HistoryWindow } from './history-window';
 import {
   buildInsights,
   countVerifiedQueriesByDataset,
@@ -72,7 +75,7 @@ export interface AnswersExport {
 /** The newest change first, so the first `down` is the newest one. */
 const FEEDBACK_NEWEST_FIRST = [{ updatedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.DataAgentAnswerFeedbackOrderByWithRelationInput[];
 
-/** The period of Insights: `to` is now unless given, `from` 30 days before it. A `from` in the future gives an empty period. */
+/** The period asked of Insights: `to` is now unless given, `from` 30 days before it. A `from` in the future gives an empty period. */
 function insightsPeriod({ from, to }: AnswersInsightsQuery): { from: Date; to: Date } {
   const end = to ?? new Date(Math.max(Date.now(), from?.getTime() ?? 0));
   return { from: from ?? new Date(end.getTime() - INSIGHTS_DEFAULT_DAYS * 24 * 60 * 60 * 1000), to: end };
@@ -85,7 +88,8 @@ function insightsPeriod({ from, to }: AnswersInsightsQuery): { from: Date; to: D
  *
  * The routes check `data_agent:diagnostics` for the list, the summary and
  * Insights; `getAnswer` decides for itself. Benchmark trial chats and answers still
- * being written are never listed, counted or returned. It writes nothing but
+ * being written are never listed, counted or returned, nor is an answer older
+ * than the history window that no review keeps (`historyOf`; ANS.4, #975). It writes nothing but
  * its audit rows. Not reachable through MCP.
  *
  * Audit and logs hold ids, filters, codes and counts: never a question, a
@@ -99,13 +103,15 @@ export class AnswersService {
     private readonly prisma: PrismaService,
     private readonly diagnosticsExport: DiagnosticsExportService,
     private readonly verifiedQueries: VerifiedQueryAnswersService,
+    private readonly systemSettings: SystemSettingsService,
   ) {}
 
   async list(ontologyId: string, userId: string, query: AnswersListQuery): Promise<AnswerSummaryPage> {
     await this.assertOntology(ontologyId);
     const started = Date.now();
     const { page, pageSize, ...filters } = query;
-    const scope = await this.scopeOf(ontologyId, filters);
+    const history = await this.historyOf({ ontologyId, from: filters.from });
+    const scope = await this.scopeOf(ontologyId, filters, history);
     const [items, counted] = await Promise.all([
       this.readPage(scope, pageSize, (page - 1) * pageSize),
       this.prisma.$queryRaw<Array<{ total: number }>>(diagnosticsCountSql(scope)),
@@ -122,13 +128,14 @@ export class AnswersService {
     this.logger.log(
       `Answers listed: ontology=${ontologyId} page=${page} pageSize=${pageSize} items=${items.length} total=${total} ms=${Date.now() - started}`,
     );
-    return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
+    return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize), historyFrom: history?.from ?? null };
   }
 
   /** Counts of the answers of a period. Not audited. */
   async summary(ontologyId: string, query: AnswersSummaryQuery): Promise<AnswersSummary> {
     await this.assertOntology(ontologyId);
-    const [feedback, verified] = await Promise.all([
+    const [history, feedback, verified] = await Promise.all([
+      this.historyOf({ ontologyId, from: query.from }),
       this.prisma.dataAgentAnswerFeedback.findMany({
         where: { ontologyId },
         select: { messageId: true, rating: true, reviewStatus: true },
@@ -137,7 +144,7 @@ export class AnswersService {
     ]);
     const openReview = [...new Set((feedback ?? []).filter((f) => f.reviewStatus === 'open').map((f) => f.messageId))];
     const [counts] = await this.prisma.$queryRaw<AnswersCountRow[]>(
-      answersSummarySql(answersScopeSql({ ontologyId, filters: query }), { ...splitRatings(feedback ?? []), openReview, verified }),
+      answersSummarySql(answersScopeSql({ ontologyId, history, filters: query }), { ...splitRatings(feedback ?? []), openReview, verified }),
     );
     const helpful = Number(counts?.helpful ?? 0);
     const notRight = Number(counts?.notRight ?? 0);
@@ -155,15 +162,20 @@ export class AnswersService {
   /**
    * The figures of the Insights tab for a period, by default the last 30
    * days. Counts and names of datasets, models and concepts only; not audited.
+   *
+   * `period.from` of the result is moved to the history cutoff. A kept answer
+   * before it is counted in every figure when it is in the period asked for,
+   * as in the summary.
    */
   async insights(ontologyId: string, query: AnswersInsightsQuery): Promise<AnswerInsights> {
     await this.assertOntology(ontologyId);
     const started = Date.now();
-    const period = insightsPeriod(query);
+    const asked = insightsPeriod(query);
+    const history = await this.historyOf({ ontologyId, from: asked.from });
     const [rows, ratings, activeQueries, datasets] = await Promise.all([
       // One more than the limit tells whether the period was cut
       this.prisma.$queryRaw<InsightsSqlRow[]>(
-        answersInsightsSql(answersScopeSql({ ontologyId, filters: period }), INSIGHTS_MAX_ANSWERS + 1),
+        answersInsightsSql(answersScopeSql({ ontologyId, history, filters: asked }), INSIGHTS_MAX_ANSWERS + 1),
       ),
       this.ratingsOf(ontologyId),
       this.verifiedQueries.activeQueries(ontologyId),
@@ -177,7 +189,7 @@ export class AnswersService {
       ratings: ratings.get(messageId) ?? [],
     }));
     const insights = buildInsights(answers, {
-      period,
+      period: clampPeriod(asked, history),
       truncated,
       verifiedQueries: activeQueries.length,
       verifiedQueriesByDataset: datasets && countVerifiedQueriesByDataset(activeQueries, datasets),
@@ -196,6 +208,10 @@ export class AnswersService {
    * - `ontologies:write`, whatever the switch says: an answer that has
    *   feedback or a review (the rule of the review queue), and of its
    *   conversation only such answers.
+   *
+   * For both, an answer older than the history window that no review keeps is
+   * 404 `ANSWER_OUTSIDE_HISTORY`, and is left out of the conversation. It is
+   * told only to a caller who may read the answer.
    */
   async getAnswer(ontologyId: string, messageId: string, user: RequestUser): Promise<AnswerDetail> {
     const holdsDiagnostics = user.permissions.includes(PERMISSIONS.DATA_AGENT_DIAGNOSTICS);
@@ -232,8 +248,12 @@ export class AnswersService {
     if (!asAdministrator && feedback.length === 0 && !reviewRow) {
       throw holdsDiagnostics ? new NotFoundException('Not found') : this.forbidden();
     }
+    const history = await this.historyOf({ ontologyId, chatId });
+    if (history && message.createdAt < history.from && !history.keptMessageIds.includes(messageId)) {
+      throw new NotFoundException({ code: ANSWER_OUTSIDE_HISTORY, message: 'This answer is older than the history that Answers shows' });
+    }
 
-    const answers = (await this.readPage(answersScopeSql({ ontologyId, chatId }))).reverse();
+    const answers = (await this.readPage(answersScopeSql({ ontologyId, history, chatId }))).reverse();
     const summary = answers.find((a) => a.messageId === messageId);
     if (!summary) throw new NotFoundException('Message not found');
     const reviewed = asAdministrator ? null : await this.reviewedMessageIds(chatId);
@@ -273,7 +293,8 @@ export class AnswersService {
     if (ontologyId !== null) await this.assertOntology(ontologyId);
     const started = Date.now();
     const { format, ...filters } = query;
-    const scope = await this.scopeOf(ontologyId, filters);
+    const history = await this.historyOf({ ontologyId, from: filters.from });
+    const scope = await this.scopeOf(ontologyId, filters, history);
     const selected = await this.prisma.$queryRaw<Array<{ id: string }>>(diagnosticsIdsSql(scope, ANSWERS_EXPORT_MAX + 1));
     const messageIds = (selected ?? []).slice(0, ANSWERS_EXPORT_MAX).map((r) => r.id);
     const truncated = (selected ?? []).length > ANSWERS_EXPORT_MAX;
@@ -281,7 +302,7 @@ export class AnswersService {
     const rows: AnswerExportRow[] = [];
     for (let i = 0; i < messageIds.length; i += ANSWERS_EXPORT_PAGE_SIZE) {
       const page = await this.readPage(
-        answersScopeSql({ ontologyId, messageIds: messageIds.slice(i, i + ANSWERS_EXPORT_PAGE_SIZE) }),
+        answersScopeSql({ ontologyId, history, messageIds: messageIds.slice(i, i + ANSWERS_EXPORT_PAGE_SIZE) }),
       );
       const ontologies = ontologyId === null ? await this.ontologiesOf(page.map((a) => a.chatId)) : null;
       for (const answer of page) rows.push({ answer, ontology: ontologies?.get(answer.chatId) });
@@ -317,16 +338,37 @@ export class AnswersService {
   // ─── Shared by the list, one answer and the downloads ───
 
   /**
-   * The answers that match the filters, on one ontology or, with null, on every
-   * one. The list and the downloads read through it: the place for a limit that
-   * holds for both, such as the history window (ANS.4, #975).
+   * The history window (ANS.4, #975) of one ontology or, with null, of every
+   * one. Null when it leaves nothing out: everything is kept
+   * (`dataAgent.diagnostics.retentionDays` 0), or the period starts inside it.
+   * `chatId` limits the kept answers that are read to one chat.
    */
-  private async scopeOf(ontologyId: string | null, filters: AnswersFilters): Promise<Prisma.Sql> {
+  private async historyOf({ ontologyId, from, chatId }: { ontologyId: string | null; from?: Date; chatId?: string }): Promise<HistoryWindow | null> {
+    const { dataAgent } = await this.systemSettings.getSettings();
+    const cutoff = historyCutoff(new Date(), resolveDataAgentSettings(dataAgent).diagnostics.retentionDays);
+    if (!cutoff || (from && from >= cutoff)) return null;
+    const kept = await this.prisma.dataAgentAnswerReview.findMany({
+      where: {
+        ...(ontologyId === null ? {} : { ontologyId }),
+        ...(chatId ? { chatId } : {}),
+        keepTraces: true,
+        message: { createdAt: { lt: cutoff } },
+      },
+      select: { messageId: true },
+    });
+    return { from: cutoff, keptMessageIds: (kept ?? []).map((r) => r.messageId) };
+  }
+
+  /**
+   * The answers that match the filters, on one ontology or, with null, on every
+   * one. The list and the downloads read through it.
+   */
+  private async scopeOf(ontologyId: string | null, filters: AnswersFilters, history: HistoryWindow | null): Promise<Prisma.Sql> {
     const [rating, verifiedMessageIds] = await Promise.all([
       ratingScope(this.prisma, ontologyId, filters.rating),
       filters.verified ? this.verifiedQueries.verifiedMessageIds(ontologyId) : [],
     ]);
-    return answersScopeSql({ ontologyId, filters, rating, verifiedMessageIds });
+    return answersScopeSql({ ontologyId, history, filters, rating, verifiedMessageIds });
   }
 
   /** Answers in scope, newest first: `take` of them, or all. */

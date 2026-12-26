@@ -110,8 +110,11 @@ describe('rail console mode', () => {
     const people = within(rail).getByRole('list', { name: 'People & access' });
     expect(within(people).getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
     expect(within(people).getByRole('link', { name: 'Allowlist' })).not.toHaveAttribute('aria-current');
-    for (const name of ['LLM providers', 'Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
+    for (const name of ['LLM providers', 'Agent configuration', 'Web search', 'Interface', 'API reference']) {
       expect(within(rail).getByRole('link', { name })).toBeInTheDocument();
+    }
+    for (const name of ['Feature flags', 'Advanced (JSON)']) {
+      expect(within(rail).queryByRole('link', { name })).toBeNull();
     }
     // The everyday destinations are gone in console mode.
     expect(within(rail).queryByRole('link', { name: 'Home' })).toBeNull();

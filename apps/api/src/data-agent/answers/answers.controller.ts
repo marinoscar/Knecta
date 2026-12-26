@@ -26,6 +26,10 @@ import {
 } from './dto/answers-query.dto';
 import { INSIGHTS_MAX_ANSWERS } from './insights';
 
+/** The history window, the same on the list, the summary and Insights. */
+const HISTORY_NOTE =
+  'Answers older than dataAgent.diagnostics.retentionDays (0: no limit) are left out, except those a review keeps (keepTraces). ';
+
 /** Lists, and summaries, per user per minute (counted separately). */
 export const ANSWERS_READ_RATE_LIMIT = 120;
 /** Insights reads per user per minute. */
@@ -68,6 +72,8 @@ export class AnswersController {
       'Filters: from (inclusive) and to (exclusive), ISO 8601 with a time zone, on the time the answer was created; ' +
       'outcome; mode; rating (none: no feedback); signal; userId (the owner of the chat); ' +
       'verified (yes: an active verified query was saved from the answer, or the answer used one); model (the `model` of the answer, exactly). ' +
+      HISTORY_NOTE +
+      'When that cuts the period, historyFrom is the time it starts. ' +
       `${ANSWERS_PAGE_SIZE} per page, at most ${ANSWERS_MAX_PAGE_SIZE}. 404 while dataAgent.diagnostics.enabled is off. ` +
       `${ANSWERS_READ_RATE_LIMIT} per user per minute. Audited as data_agent.answers_listed (ontology id, filters, page and counts).`,
   })
@@ -100,6 +106,7 @@ export class AnswersController {
     description:
       'Counts of the finished answers created from `from` (inclusive) to `to` (exclusive): all, rated, helpful, not right, with an open review, ' +
       'that could not be answered, and helpful but not verified yet. Benchmark trial chats are excluded. ' +
+      HISTORY_NOTE +
       `404 while dataAgent.diagnostics.enabled is off. ${ANSWERS_READ_RATE_LIMIT} per user per minute. Not audited.`,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -130,6 +137,8 @@ export class AnswersController {
       'by dataset, by AI model, and what could not be answered. Counts only, no rate; what was not recorded is left out of medians and averages. ' +
       `Without \`to\` the period ends now, without \`from\` it starts ${INSIGHTS_DEFAULT_DAYS} days before its end. ` +
       `At most the newest ${INSIGHTS_MAX_ANSWERS} answers are read (\`truncated\`). Benchmark trial chats are excluded. ` +
+      HISTORY_NOTE +
+      '`period.from` is moved to the start of the history when it was earlier. ' +
       `404 while dataAgent.diagnostics.enabled is off. ${ANSWERS_INSIGHTS_RATE_LIMIT} per user per minute. Not audited.`,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -159,6 +168,8 @@ export class AnswersController {
       'and whether its query can be saved as one. An administrator (`data_agent:diagnostics`) reads any answer. A reviewer (`ontologies:write`) ' +
       'reads an answer that has feedback or a review, and sees only such answers in `conversation`. ' +
       'While dataAgent.diagnostics.enabled is off only the access of a reviewer remains. ' +
+      'For both, an answer older than dataAgent.diagnostics.retentionDays (0: no limit) is 404 ANSWER_OUTSIDE_HISTORY and is left out of `conversation`, ' +
+      'unless its review keeps it (keepTraces). ' +
       `${ANSWER_VIEW_RATE_LIMIT} per user per minute. Audited as data_agent.answer_viewed (ids only).`,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -167,7 +178,7 @@ export class AnswersController {
   @ApiResponse({ status: 403, description: 'Neither data_agent:diagnostics nor ontologies:write, or a reviewer opened an answer without feedback or a review' })
   @ApiResponse({
     status: 404,
-    description: 'No such finished answer on this ontology (a benchmark trial chat counts as none), or Answers is switched off',
+    description: 'No such finished answer on this ontology (a benchmark trial chat counts as none), Answers is switched off, or the answer is older than the history (ANSWER_OUTSIDE_HISTORY)',
   })
   @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async getAnswer(

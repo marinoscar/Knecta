@@ -9,7 +9,7 @@
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import type { SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
-import { retentionDaysError } from './DiagnosticsSettingsForm';
+import { retentionDaysError } from './retentionDays';
 import { callTimeoutError, maxOutputTokensError } from './LiveActivitySettingsForm';
 
 export const DOMAINS_DEFAULTS: SemanticModelDomainsSettings = { enabled: true, max: 12 };

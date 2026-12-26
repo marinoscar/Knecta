@@ -169,6 +169,33 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID } });
     });
 
+    it('a new one from a file: dry run, created, name taken and no connection', async () => {
+      const path = '/api/semantic-models/import';
+      const field = { name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } };
+      const document = { semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'old.public.orders', fields: [field] }] }] };
+      const body = { name: 'Ventas', document, sourceMap: { old: { connectionId: ID, database: 'sales' } } };
+      db.semanticModel.findMany.mockResolvedValue([]);
+      db.dataConnection.findUnique.mockResolvedValue(connection({ lastTestResult: true }));
+      db.dataConnection.findMany.mockResolvedValue([connection()]);
+      const listTables = jest.spyOn(context.module.get(DiscoveryService, { strict: false }), 'listTables').mockResolvedValue({ data: [] });
+
+      const dry = (await matches('post', path, 200, { body: { ...body, dryRun: true } })).data;
+      expect(dry).toMatchObject({ valid: true, semanticModel: null, databasesChanged: [{ from: 'old', to: 'sales', datasets: 1 }] });
+      expect(dry.sources.missing).toHaveLength(1);
+      expect(db.semanticModel.create).not.toHaveBeenCalled();
+
+      db.$transaction.mockImplementation((write: any) => write(db));
+      db.semanticModel.create.mockResolvedValue({ id: OTHER, name: 'Ventas', modelVersion: 1 });
+      db.semanticModelElement.findMany.mockResolvedValue([]);
+      expect((await matches('post', path, 201, { body })).data.semanticModel.id).toBe(OTHER);
+
+      expect((await matches('post', path, 422, { body: { ...body, sourceMap: {}, dryRun: true } })).code).toBe('IMPORT_SOURCE_UNMAPPED');
+      await matches('post', path, 400, { body: { ...body, sourceMap: { ...body.sourceMap, OLD: { connectionId: OTHER, database: null } } } });
+      db.semanticModel.findMany.mockResolvedValue([{ name: ' ventas ' }]);
+      expect((await matches('post', path, 409, { body: { ...body, dryRun: true } })).code).toBe('SEMANTIC_MODEL_NAME_TAKEN');
+      listTables.mockRestore();
+    });
+
     it('one that is being deleted: list, get, update, delete and continue', async () => {
       const params = { id: ID };
       const deletion = (values = {}) =>
@@ -580,6 +607,8 @@ describe('Real responses match the API reference', () => {
     it('list', async () => {
       const { data } = await matches('get', '/api/ontologies/{id}/answers', 200, { params: { id: ID } });
       expect(data.items.map((i: any) => [i.verified, i.tokens?.total ?? null])).toEqual([['saved', 15], [null, null]]);
+      // The default history cuts a list without a period
+      expect(data.historyFrom).toEqual(expect.any(String));
     });
 
     it('summary', async () => {
@@ -645,6 +674,8 @@ describe('Real responses match the API reference', () => {
           updatedBy: null,
         }),
       );
+      // The row is older than the default history: its review keeps it
+      db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
       const path = '/api/ontologies/{id}/answers/{messageId}';
       const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
       expect(data).toMatchObject({ verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });

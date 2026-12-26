@@ -69,7 +69,10 @@ export interface InsightsAnswerRow {
 }
 
 export interface InsightsOptions {
-  /** The effective period: `from` inclusive, already moved to the history cutoff; `to` exclusive. */
+  /**
+   * The effective period: `from` inclusive, already moved to the history cutoff; `to` exclusive.
+   * An answer before `from` is one that a review keeps (ANS.4): it is counted like any other.
+   */
   period: { from: Date; to: Date };
   /** More than `INSIGHTS_MAX_ANSWERS` answers matched and `rows` holds the newest. */
   truncated: boolean;
@@ -280,7 +283,11 @@ function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   return value;
 }
 
-/** Every week of the period, by the answer's own week, so the sums equal the totals. */
+/**
+ * Every week of the period, by the answer's own week, so the sums equal the
+ * totals. Before the period only the weeks of rated answers that a review
+ * keeps (ANS.4) are listed: the others are not shown, which is not zero.
+ */
 function weeklyRatings(
   rated: ReadonlyMap<number, { helpful: number; notRight: number }>,
   rows: readonly InsightsAnswerRow[],
@@ -288,32 +295,30 @@ function weeklyRatings(
 ): InsightsWeek[] {
   const { from, to } = options.period;
   const weeks = [...rated.keys()].sort((a, b) => a - b);
+  const listed = (starts: readonly number[]): InsightsWeek[] =>
+    starts.map((week) => ({
+      weekStart: new Date(week).toISOString().slice(0, 10),
+      helpful: rated.get(week)?.helpful ?? 0,
+      notRight: rated.get(week)?.notRight ?? 0,
+    }));
+  // Nothing of the period is shown but what is kept
+  if (to.getTime() <= from.getTime()) return listed(weeks);
+
   let first = isoWeekStart(from);
-  let last = to.getTime() > from.getTime() ? isoWeekStart(new Date(to.getTime() - 1)) : first;
+  let last = isoWeekStart(new Date(to.getTime() - 1));
   // The answers before the oldest one read are unknown, not zero
   if (options.truncated && rows.length > 0) {
-    first = isoWeekStart(rows.reduce((oldest, r) => (r.createdAt < oldest ? r.createdAt : oldest), rows[0].createdAt));
+    first = Math.max(first, isoWeekStart(rows.reduce((oldest, r) => (r.createdAt < oldest ? r.createdAt : oldest), rows[0].createdAt)));
   }
+  const before = weeks.filter((week) => week < first);
   if ((last - first) / WEEK_MS >= MAX_WEEKS) {
-    if (weeks.length === 0) return [];
-    first = weeks[0];
+    if (before.length === weeks.length) return listed(before);
+    first = weeks[before.length];
     last = weeks[weeks.length - 1];
   }
-  // An answer whose review keeps it is counted however old it is (ANS.4)
-  if (weeks.length > 0) {
-    first = Math.min(first, weeks[0]);
-    last = Math.max(last, weeks[weeks.length - 1]);
-  }
-  const out: InsightsWeek[] = [];
-  for (let week = first; week <= last; week += WEEK_MS) {
-    const counts = rated.get(week);
-    out.push({
-      weekStart: new Date(week).toISOString().slice(0, 10),
-      helpful: counts?.helpful ?? 0,
-      notRight: counts?.notRight ?? 0,
-    });
-  }
-  return out;
+  const inPeriod: number[] = [];
+  for (let week = first; week <= last; week += WEEK_MS) inPeriod.push(week);
+  return listed([...before, ...inPeriod]);
 }
 
 // ─── The figures ───
