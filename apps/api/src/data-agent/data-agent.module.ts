@@ -31,6 +31,12 @@ import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 import { UsageModelFactsReader } from './usage/usage-model-facts';
+import { UsageEnabledGuard } from './usage/usage-enabled.guard';
+import { AnswerUsageJobsController } from './usage/usage-rebuild.controller';
+import { UsageRebuildService } from './usage/usage-rebuild.service';
+import { UsageRebuildWorker } from './usage/usage-rebuild.worker';
+import { UsageRetentionService } from './usage/usage-retention.service';
+import { UsageRetentionTask } from './usage/usage-retention.task';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -57,8 +63,9 @@ import {
     AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
-    // Before AnswersController: `answers/export` is not a message id
+    // Before AnswersController: `answers/export` and `answers/usage` are no message ids
     AnswersExportController,
+    AnswerUsageJobsController,
     AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
@@ -70,6 +77,7 @@ import {
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
+  // UsageRebuildService and UsageRetentionService (QU.4, #1055): usage records of stored answers, and the end of old ones
   providers: [
     DataAgentService,
     LiveAnswersService,
@@ -87,6 +95,11 @@ import {
     AnswersService,
     AnswerUsageRecorder,
     UsageModelFactsReader,
+    UsageEnabledGuard,
+    UsageRebuildWorker,
+    UsageRebuildService,
+    UsageRetentionService,
+    UsageRetentionTask,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
