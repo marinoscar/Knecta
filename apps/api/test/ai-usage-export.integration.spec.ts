@@ -1,7 +1,7 @@
 import { get as httpGet, type IncomingMessage } from 'http';
 import type { AddressInfo } from 'net';
 import request from 'supertest';
-import { AiUsageExportService } from '../src/ai-usage/ai-usage-export.service';
+import { AiUsageExportService, EXPORT_MAX_CALLS } from '../src/ai-usage/ai-usage-export.service';
 import { AiUsageController, EXPORTS_PER_MINUTE } from '../src/ai-usage/ai-usage.controller';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockViewerUser, type TestUser } from './helpers/auth-mock.helper';
@@ -22,11 +22,13 @@ describe('AI usage export (integration)', () => {
   let context: TestContext;
   let admin: TestUser;
   let service: AiUsageExportService;
+  let shipped: AiUsageExportService['limits'];
   const defaults = { batchRows: 5_000, maxCalls: 100_000 };
 
   beforeAll(async () => {
     context = await createTestApp({ useMockDatabase: true });
     service = context.module.get(AiUsageExportService, { strict: false });
+    shipped = { ...service.limits };
   }, 60_000);
   afterAll(() => closeTestApp(context));
 
@@ -51,6 +53,11 @@ describe('AI usage export (integration)', () => {
   };
   const get = (query: string, status = 200, token = admin.accessToken) =>
     request(context.app.getHttpServer()).get(`/api/ai-usage/export?${query}`).set(authHeader(token)).expect(status);
+
+  it('ships with at most 100,000 calls in one file', () => {
+    expect(EXPORT_MAX_CALLS).toBe(100_000);
+    expect(shipped.maxCalls).toBe(EXPORT_MAX_CALLS);
+  });
 
   it('is a CSV of daily totals by default, with its headers and one audit row', async () => {
     given(2, () => [daily('=lucia@example.com'), daily(null)]);

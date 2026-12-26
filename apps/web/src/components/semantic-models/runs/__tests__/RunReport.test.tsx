@@ -5,7 +5,7 @@
  * phone layout.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within, waitFor, act } from '@testing-library/react';
+import { screen, within, waitFor, act, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
@@ -530,6 +530,15 @@ describe('a run that stopped at the daily AI budget (#998)', () => {
     const again = screen.getByRole('button', { name: 'Start again' });
     await waitFor(() => expect(again).toBeDisabled());
     expect(again).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+  });
+
+  it('is drawn as a warning, not as an error like another failure', () => {
+    serveBudget(aiBudget());
+    show();
+    expect(screen.getByRole('progressbar', { name: 'Progress of the run' })).toHaveClass('MuiLinearProgress-colorWarning');
+    cleanup();
+    show('llm_error');
+    expect(screen.getByRole('progressbar', { name: 'Progress of the run' })).toHaveClass('MuiLinearProgress-colorError');
   });
 
   it('can be started again once the budget is open', async () => {

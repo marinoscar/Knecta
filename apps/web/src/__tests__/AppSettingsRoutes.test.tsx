@@ -64,6 +64,8 @@ vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
 vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
 vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
 vi.mock('../pages/admin/TokenBudgetsPage', () => stub('token-budgets'));
+vi.mock('../pages/admin/AiUsagePage', () => stub('ai-usage'));
+vi.mock('../pages/admin/AiUsagePersonPage', () => stub('ai-usage-person'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 
 import App from '../App';
@@ -173,6 +175,21 @@ describe('settings routes', () => {
       expect(await screen.findByTestId('page')).toHaveTextContent('home /');
     },
   );
+
+  const AI_USAGE_ROUTES = [
+    ['/admin/settings/ai-usage', 'ai-usage'],
+    ['/admin/settings/ai-usage/users/u-6', 'ai-usage-person'],
+  ];
+
+  it.each(AI_USAGE_ROUTES)('routes %s with ai_usage:read', async (route, name) => {
+    await visit(route, { ...mockAdminUser, permissions: [...mockAdminUser.permissions, 'ai_usage:read'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
+  });
+
+  it.each(AI_USAGE_ROUTES)('refuses %s without ai_usage:read', async (route) => {
+    await visit(route, mockAdminUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
 
   it('sends an admin without allowlist:read from the allowlist page to the hub', async () => {
     await visit('/admin/settings/allowlist', mockAdminUser);

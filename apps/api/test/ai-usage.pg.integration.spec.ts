@@ -135,9 +135,10 @@ gated('AI usage end to end', () => {
   const budget = async (person: Person) => ok(await as(person).get('/api/ai-usage/me/budget'));
 
   /** A question in a Standard chat of the person: the message and the response of the stream. */
-  async function ask(person: Person, question = `How many customers are there? ${MARKER}`) {
+  async function ask(person: Person, mode?: 'deep_research') {
+    const question = `How many customers are there? ${MARKER}`;
     person.chatId ??= ok(await as(person).post('/api/data-agent/chats', { name: `Customers ${MARKER}`, ontologyId }), 201).id;
-    const sent = ok(await as(person).post(`/api/data-agent/chats/${person.chatId}/messages`, { content: question }), 201);
+    const sent = ok(await as(person).post(`/api/data-agent/chats/${person.chatId}/messages`, { content: question, mode }), 201);
     const messageId: string = sent.assistantMessage?.id ?? sent.id;
     const res = await as(person).post(`/api/data-agent/chats/${person.chatId}/messages/${messageId}/stream`);
     const message = await until(
@@ -162,7 +163,8 @@ gated('AI usage end to end', () => {
     const { res, message } = await ask(person);
     expect(res.status).toBe(429);
     expect(res.body.code).toBe('TOKEN_BUDGET_EXCEEDED');
-    expect(res.body.details).toMatchObject({ limit, used: used(person) });
+    expect(res.body.details).toMatchObject({ limit, used: used(person), resetsAt: expect.stringMatching(/T00:00:00\.000Z$/) });
+    expect(Date.parse(res.body.details.resetsAt)).toBeGreaterThan(Date.now());
     expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
     expect(message.status).toBe('failed');
     expect(JSON.stringify(message.metadata)).toContain('budget_exceeded');
@@ -328,6 +330,38 @@ gated('AI usage end to end', () => {
       const own = ok(await as(person).get('/api/ai-usage/me'));
       expect(own.totals).toMatchObject(sum(of(person)));
     }
+  });
+
+  it('2. a Deep research answer books every call, embeddings included, to deep_research and the person', async () => {
+    const { res, message } = await doing(sofia, 'deep_research', () => ask(sofia, 'deep_research'));
+    expect(res.status).toBe(200);
+    expect(message.status).toBe('complete');
+
+    const spent = of(sofia).filter((row) => row.feature === 'deep_research');
+    expect(spent.map((row) => row.kind)).toContain('embedding');
+    const rows = await prisma().aiUsageEvent.findMany({ where: { userId: sofia.id, feature: 'deep_research' } });
+    expect((rows as any[]).map((r) => line(sofia.email, r.feature, r.kind, TYPES.map((t) => r[t]), r.countsTowardCap)).sort())
+      .toEqual(spent.map(expectedLine).sort());
+  });
+
+  // ─── An answer that passes the cap while it runs ────────────────────────────
+
+  it('2. an answer that starts under the cap and passes it still finishes; the next one is refused', async () => {
+    // One token left: the first call of the answer passes the cap
+    const limit = used(sofia) + 1;
+    await setCap(sofia, limit);
+    expect(await budget(sofia)).toMatchObject({ limit, remaining: 1 });
+    const before = of(sofia).length;
+
+    await answered(sofia);
+
+    const calls = of(sofia).slice(before);
+    expect(calls.length).toBeGreaterThan(1);
+    // Calls were still sent after the one that passed the cap
+    expect(used(sofia) - calls[calls.length - 1].totalTokens).toBeGreaterThanOrEqual(limit);
+    expect(await budget(sofia)).toMatchObject({ limit, used: used(sofia), state: 'reached' });
+    await refused(sofia, limit);
+    await setCap(sofia, null);
   });
 
   // ─── 3. A cap below what was used ───────────────────────────────────────────

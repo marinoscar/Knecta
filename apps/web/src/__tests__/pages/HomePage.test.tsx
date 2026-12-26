@@ -769,6 +769,35 @@ describe('HomePage and the daily AI budget (#998)', () => {
     expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
   });
 
+  const OPEN = [
+    ['none', aiBudget({ limit: null, source: 'none', state: 'none' })],
+    ['ok', aiBudget({ used: 10, remaining: 1_999_990, state: 'ok' })],
+  ] as const;
+
+  it('shows and switches off nothing under a cap that is far off', async () => {
+    vi.mocked(getMyBudget).mockResolvedValue(OPEN[1][1]);
+    vi.mocked(api.getStarterQuestions).mockResolvedValueOnce({ ontologyId: 'ont-sales', questions: [{ text: 'Revenue by region', source: 'template' }] } as any);
+    renderAs();
+    expect(await screen.findByRole('button', { name: /Revenue by region/ })).toBeEnabled();
+    await act(async () => {});
+    expect(screen.getByLabelText('Your question')).toBeEnabled();
+    expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
+  });
+
+  it.each(OPEN)('first run with state %s: no notice, and the box keeps its own reason', async (_state, budget) => {
+    vi.mocked(getMyBudget).mockResolvedValue(budget);
+    mockSummary(readySummary({ state: 'setup', ontologies: [], setup: { step: 'ontology', connection: null, run: null } }));
+    renderAs();
+    await waitFor(() => expect(getMyBudget).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
+    expect(screen.queryByText(/AI budget/)).not.toBeInTheDocument();
+    // Off before the first ontology for any budget; the budget adds nothing to it.
+    expect(screen.getByText('Unlocks when your first ontology is ready')).toBeInTheDocument();
+    expect(screen.queryByText(/You can ask again/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create the ontology' })).not.toHaveAttribute('aria-disabled');
+  });
+
   it('warning: above the box, which stays open', async () => {
     vi.mocked(getMyBudget).mockResolvedValue(nearBudget());
     renderAs();

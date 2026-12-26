@@ -61,6 +61,20 @@ describe('AiUsagePersonPage', () => {
     for (const name of ['By feature', 'By model']) expect(screen.getByRole('heading', { name })).toBeInTheDocument();
   });
 
+  it('shows a skeleton until the figures arrive', () => {
+    vi.mocked(getUsageSummary).mockReturnValue(new Promise(() => undefined));
+    renderPage();
+    expect(document.querySelector('.MuiSkeleton-root')).toBeInTheDocument();
+    expect(screen.queryByText('Today')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set daily cap' })).toBeDisabled();
+  });
+
+  it('says from when usage is recorded', async () => {
+    vi.mocked(getUsageSummary).mockResolvedValue({ ...paola(REACHED), historyStartsOn: '2026-12-20' });
+    renderPage();
+    expect(await screen.findByText('Usage is recorded from Dec 20, 2026')).toBeInTheDocument();
+  });
+
   it('goes back to AI usage with the same period', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Paola Vargas' });
@@ -83,6 +97,10 @@ describe('AiUsagePersonPage', () => {
     vi.mocked(getUsageSummary).mockResolvedValue(paola({ used: 2_000_000, limit: 3_000_000, source: 'user', state: 'ok' }, 0));
     await user.click(screen.getByRole('button', { name: 'Save cap' }));
     await waitFor(() => expect(screen.queryByText('Cap reached')).not.toBeInTheDocument());
+    const meter = screen.getByRole('progressbar', { name: 'Share of the daily cap used today' });
+    expect(meter).toHaveAttribute('aria-valuetext', '2,000,000 of 3,000,000 tokens');
+    expect(meter).toHaveAttribute('aria-valuenow', '67');
+    expect(await screen.findByTestId('bars')).toHaveTextContent('cap 3000000');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(getUsageSummary).toHaveBeenCalledTimes(2);
   });

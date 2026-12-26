@@ -32,7 +32,7 @@ The feature counts tokens only. No screen, file or route of this feature shows c
 | Who | Can |
 |---|---|
 | Anyone signed in | See their own usage and their own cap: Settings → AI usage, `GET /api/ai-usage/me` |
-| Admin, with `ai_usage:read` (new) | See everyone's usage and download it: Administration → AI usage |
+| Admin, with `ai_usage:read` | See everyone's usage and download it: Administration → AI usage |
 | Admin, with `users:write` | Set one person's daily cap, on Administration → Users |
 | Admin, with `system_settings:write` | Set the default cap, the warning level and the retention, on Administration → Token budgets (`system_settings:read` to see them) |
 
@@ -46,7 +46,7 @@ The features and models in the screenshots are sample data: the real lists are i
 
 ### Administration → AI usage
 
-A new card in the **AI** group of Administration, at `/admin/settings/ai-usage`, shown with `ai_usage:read`.
+A card in the **AI** group of Administration, at `/admin/settings/ai-usage`, shown with `ai_usage:read`.
 
 ![Administration, AI usage: filters and Export, totals, the token types, tokens per day, and the breakdowns by feature, by model and by person (sample data)](../ux/screenshots/web-admin-ai-usage-desktop-dark.png)
 
@@ -84,8 +84,8 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ![Users: setting one person's daily token cap (sample data)](../ux/screenshots/web-admin-users-token-cap-desktop-dark.png)
 
-- A new column **Daily token cap**: the person's own number, the default cap marked "(default)", or "No limit" when there is neither.
-- A new row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
+- A column **Daily token cap**: the person's own number, the default cap marked "(default)", or "No limit" when there is neither.
+- A row-menu action **Set daily token cap**. The dialog has one field, "Tokens per day". Empty means no limit. A change takes effect at once.
 - The dialog says how much the person used today and when the count starts again.
 - Invitations (rows that are not users yet) have no cap action.
 - With the field empty and a default cap set, the dialog says that the default cap applies. For a person who still has a cap of their own it reads the default from the system settings (`system_settings:read`).
@@ -93,7 +93,7 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ### Administration → Token budgets
 
-A second new card in the **AI** group, at `/admin/settings/token-budgets`, shown with `system_settings:read`.
+A second card in the **AI** group, at `/admin/settings/token-budgets`, shown with `system_settings:read`.
 
 ![Token budgets: the default daily cap, the warning level and the retention (sample data)](../ux/screenshots/web-admin-token-budgets-desktop-dark.png)
 
@@ -107,7 +107,7 @@ In the web: `TokenBudgetsPage.tsx` and `TokenBudgetsForm.tsx` (#995). The web ke
 
 ### Settings → AI usage
 
-A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Everyone has it.
+A card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Everyone has it.
 
 ![Settings, AI usage: a person's own use and cap (sample data)](../ux/screenshots/web-settings-ai-usage-desktop-dark.png)
 
@@ -294,7 +294,7 @@ The routes of benchmarks and their suites are never refused. The jobs that call 
 
 ## Data
 
-### `ai_usage_events` (new)
+### `ai_usage_events`
 
 | Column | Type | Notes |
 |---|---|---|
@@ -315,7 +315,7 @@ The routes of benchmarks and their suites are never refused. The jobs that call 
 
 Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only added, and deleted by the retention job.
 
-### `users.daily_token_cap` (new)
+### `users.daily_token_cap`
 
 Integer, null. Null means the person has no cap of their own. A CHECK allows 1,000 to 2,000,000,000.
 

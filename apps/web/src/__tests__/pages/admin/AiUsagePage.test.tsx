@@ -1,6 +1,6 @@
 // Administration → AI usage (AIU.9, #996).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
@@ -146,6 +146,29 @@ describe('AiUsagePage', () => {
     await user.click(await screen.findByRole('menuitemradio', { name: /^Every model call/ }));
     await user.click(screen.getByRole('menuitem', { name: 'JSON' }));
     await waitFor(() => expect(downloadUsageExport).toHaveBeenCalledWith({ ...filters, userId: undefined }, 'calls', 'json'));
+  });
+
+  it('sends From, To and Person as changed on the page to the address, the panels and the export', async () => {
+    const user = renderPage(PERIOD, withUsers);
+    await screen.findByText('Total tokens');
+    vi.mocked(getUsageSummary).mockResolvedValue(
+      summaryOf({ person: { userId: 'u-1', email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', daysAtCap: 0, budget: budgetOf() } })
+    );
+    // A date field takes its value whole.
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-10' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-20' } });
+    await waitFor(() => expect(getUsageUsers).toHaveBeenLastCalledWith(expect.objectContaining({ from: '2026-12-10', to: '2026-12-20' })));
+    await pick(user, 'Person', 'Ana Jiménez');
+
+    const filters = { from: '2026-12-10', to: '2026-12-20', userId: 'u-1', feature: undefined, model: undefined };
+    expect(location).toBe('/admin/settings/ai-usage?from=2026-12-10&to=2026-12-20&userId=u-1');
+    await waitFor(() => expect(getUsageSummary).toHaveBeenLastCalledWith(filters));
+    const table = await screen.findByRole('table', { name: 'Usage by person' });
+    await waitFor(() => expect(within(table).getByRole('link', { name: 'Ana Jiménez' })).toHaveAttribute('href', '/admin/settings/ai-usage/users/u-1?from=2026-12-10&to=2026-12-20'));
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'CSV' }));
+    await waitFor(() => expect(downloadUsageExport).toHaveBeenCalledWith(filters, 'daily', 'csv'));
   });
 
   it('restores the filters of the address after a reload', async () => {
