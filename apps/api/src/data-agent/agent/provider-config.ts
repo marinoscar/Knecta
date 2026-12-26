@@ -1,0 +1,40 @@
+/**
+ * The Agent configuration a Data Agent answer runs with (#1093).
+ *
+ * `agentConfigs.dataAgent` is keyed by provider type. A chat that names no
+ * provider runs on the default provider, so its configuration is the entry of
+ * that provider's type: without this, Administration > Agent configuration
+ * did nothing for such a chat and the provider record's own model was used.
+ *
+ * This only chooses which settings are read. It never changes which provider
+ * a run uses: the caller still passes the chat's own provider (or none) on.
+ */
+import type { LlmModelConfig } from '../../llm/llm.service';
+import { TYPE_ALIASES } from '../../llm/types/provider-config.types';
+
+/** Who can name the type of the default provider (`DataAgentAgentService`). */
+export interface DefaultProviderSource {
+  getDefaultProviderType(): Promise<string>;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * `agentConfigs.dataAgent[<type the run uses>]`, or undefined when there is
+ * none. The type is `provider` when the chat names one, else the default
+ * provider's. The entry is looked up under the name as given first, then under
+ * its alias (`azure` is `azure_openai`), as `LlmService.resolveModelName`
+ * resolves a type. With no Agent configuration at all, the default provider is
+ * not looked up and the result is undefined, as before.
+ */
+export async function resolveDataAgentProviderConfig(
+  dataAgentConfigs: unknown,
+  provider: string | null | undefined,
+  defaults: DefaultProviderSource,
+): Promise<LlmModelConfig | undefined> {
+  if (!isObject(dataAgentConfigs) || !Object.values(dataAgentConfigs).some(isObject)) return undefined;
+  const type = provider || (await defaults.getDefaultProviderType());
+  if (!type) return undefined;
+  const entry = isObject(dataAgentConfigs[type]) ? dataAgentConfigs[type] : dataAgentConfigs[TYPE_ALIASES[type] ?? type];
+  return isObject(entry) ? (entry as LlmModelConfig) : undefined;
+}

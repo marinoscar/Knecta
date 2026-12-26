@@ -14,6 +14,7 @@ import {
   DataAgentAgentService,
 } from '../data-agent/agent/agent.service';
 import { DataAgentMessageMetadata } from '../data-agent/agent/types';
+import { resolveDataAgentProviderConfig } from '../data-agent/agent/provider-config';
 import { AGENT_MODES, AgentMode, ResearchReport } from '../data-agent/agent/research/types';
 import { UserSettingsService } from '../settings/user-settings/user-settings.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -858,9 +859,13 @@ export class McpToolsService {
     const userSettings = await this.userSettingsService.getSettings(userId);
     const provider = userSettings.defaultProvider || undefined;
     const systemSettings = await this.systemSettingsService.getSettings();
-    const providerConfig = provider
-      ? systemSettings.agentConfigs?.dataAgent?.[provider]
-      : undefined;
+    // The Agent configuration of the provider the run will use (#1093): the person's
+    // default, else the system default provider's. The chat's provider is not changed.
+    const providerConfig = await resolveDataAgentProviderConfig(
+      systemSettings.agentConfigs?.dataAgent,
+      provider,
+      this.agentService,
+    );
     // DRD.2 (#448): a Deep research answer waits as long as its own time budget allows
     const waitSeconds = askQuestionWaitSeconds(
       args.mode,
