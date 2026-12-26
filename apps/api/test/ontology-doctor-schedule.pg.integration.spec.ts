@@ -155,7 +155,7 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
       const settings = real.module.get(SystemSettingsService, { strict: false });
       const current = async () => {
         const all = await settings.getSettings();
-        return { ...all, ontologyDoctor: { ...all.ontologyDoctor, schedule: { ...all.ontologyDoctor.schedule, quickTimeUtc: slotTime } } };
+        return { ...all, ontologyDoctor: { ...all.ontologyDoctor, schedule: { ...all.ontologyDoctor.schedule, quickTime: slotTime, quickTimeZone: 'UTC' } } };
       };
       const own = { getSettings: current };
       const runs = new DoctorRunService(prisma, own, real.module.get(DoctorPipeline, { strict: false }));

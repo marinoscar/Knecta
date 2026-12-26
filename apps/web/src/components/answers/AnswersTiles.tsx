@@ -19,7 +19,7 @@ export interface AnswersTilesProps {
 }
 
 export function AnswersTiles({ ontologyId, period, toVerifyActive, onToVerify }: AnswersTilesProps) {
-  const { from, to } = period;
+  const { from, to, timeZone } = period;
   const [summary, setSummary] = useState<AnswersSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -28,7 +28,7 @@ export function AnswersTiles({ ontologyId, period, toVerifyActive, onToVerify }:
     let cancelled = false;
     setSummary(null);
     setError(null);
-    getAnswersSummary(ontologyId, { from, to })
+    getAnswersSummary(ontologyId, { from, to, timeZone })
       .then((res) => {
         if (!cancelled) setSummary(res);
       })
@@ -38,7 +38,7 @@ export function AnswersTiles({ ontologyId, period, toVerifyActive, onToVerify }:
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, from, to, period.error, attempt]);
+  }, [ontologyId, from, to, timeZone, period.error, attempt]);
 
   if (period.error) return null;
   if (error) return <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />;

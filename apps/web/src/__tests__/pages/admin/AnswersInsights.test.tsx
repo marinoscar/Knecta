@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
@@ -30,6 +30,8 @@ vi.mock('../../../components/answers/RatingsPerWeekChart', () => ({
 import { exportOntologyAnswers, getAnswerInsights } from '../../../services/answers';
 import { getOntologies } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
+import { useFixedZone } from '../../utils/zone';
+import { setPreferredTimeZone } from '../../../ui/timeZone';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
 
@@ -43,6 +45,7 @@ const TOTALS: AnswerInsights['totals'] = {
 };
 const insights = ({ totals, ...over }: Partial<Omit<AnswerInsights, 'totals'>> & { totals?: Partial<AnswerInsights['totals']> } = {}): AnswerInsights => ({
   period: { from: '2026-11-26T12:00:00Z', to: '2026-12-26T12:00:00Z' },
+  timeZone: 'UTC',
   truncated: false,
   totals: { ...TOTALS, ...totals },
   outcomes: { answer: 370, clarification: 14, cannot_answer: 19, error: 6, stopped: 3 },
@@ -212,9 +215,16 @@ describe('insightsView', () => {
 });
 
 describe('the Insights tab', () => {
+  it('asks again when the display zone changes', async () => {
+    await show(insights(), '?ontology=o1&tab=insights&from=2026-12-01&to=2026-12-20');
+    act(() => setPreferredTimeZone('Asia/Kolkata'));
+    await waitFor(() => expect(getAnswerInsights).toHaveBeenLastCalledWith('o1', { from: '2026-12-01', to: '2026-12-20', timeZone: 'Asia/Kolkata' }));
+    act(() => setPreferredTimeZone(null));
+  });
+
   it('asks for the ontology and period of the address', async () => {
     await show(insights(), '?ontology=o1&tab=insights&from=2026-12-01&to=2026-12-20');
-    expect(getAnswerInsights).toHaveBeenCalledWith('o1', { from: '2026-12-01', to: '2026-12-20' });
+    expect(getAnswerInsights).toHaveBeenCalledWith('o1', { from: '2026-12-01', to: '2026-12-20', timeZone: 'UTC' });
     expect(screen.getByRole('tabpanel', { name: 'Insights' })).toBeInTheDocument();
   });
 
@@ -344,7 +354,7 @@ describe('the Insights tab', () => {
     expect(screen.getAllByRole('menuitem')).toHaveLength(2);
     expect(screen.getByRole('menuitem', { name: /^Excel/ })).toHaveTextContent('The 412 answers of the period');
     await user.click(screen.getByRole('menuitem', { name: /^CSV/ }));
-    expect(exportOntologyAnswers).toHaveBeenCalledWith('o1', { from: '2026-12-01', to: '2026-12-20' }, 'csv');
+    expect(exportOntologyAnswers).toHaveBeenCalledWith('o1', { from: '2026-12-01', to: '2026-12-20', timeZone: 'UTC' }, 'csv');
     await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'answers.csv'));
   });
 
@@ -369,19 +379,19 @@ describe('the Insights tab', () => {
     expect(await screen.findByText('No answers in this period')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show all time' }));
     expect(await screen.findByText('No answers yet')).toBeInTheDocument();
-    expect(getAnswerInsights).toHaveBeenLastCalledWith('o1', { from: undefined, to: undefined });
+    expect(getAnswerInsights).toHaveBeenLastCalledWith('o1', { from: undefined, to: undefined, timeZone: 'UTC' });
   });
 
   it.each(['period=all', 'period=custom'])('sends no dates, which asks for all time, for %s', async (period) => {
     await show(insights({ period: { from: '2026-09-02T15:00:00Z', to: '2026-12-26T12:00:00Z' } }), `?ontology=o1&tab=insights&${period}`);
-    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: undefined });
+    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: undefined, timeZone: 'UTC' });
     // The header has the days the API counted: from the first answer
     expect(screen.getByText(/2 Sep 2026 to 26 Dec 2026|Sep 2, 2026 to Dec 26, 2026/)).toBeInTheDocument();
   });
 
   it('sends the last day alone when only To is set, and shows the days counted', async () => {
     await show(insights({ period: { from: '2026-09-02T15:00:00Z', to: '2026-12-21T00:00:00Z' } }), '?ontology=o1&tab=insights&period=custom&to=2026-12-20');
-    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: '2026-12-20' });
+    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: '2026-12-20', timeZone: 'UTC' });
     expect(screen.getByText(/2 Sep 2026 to 20 Dec 2026|Sep 2, 2026 to Dec 20, 2026/)).toBeInTheDocument();
   });
 
@@ -406,5 +416,13 @@ describe('the Insights tab', () => {
     for (const file of ['InsightsTab.tsx', 'RatingsPerWeekChart.tsx', 'insightsView.ts']) {
       expect(readFileSync(resolve(process.cwd(), 'src/components/answers', file), 'utf8').replace(/#\d+\)/g, '')).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     }
+  });
+});
+
+describe('insights weeks, west of UTC', () => {
+  useFixedZone();
+
+  it('labels a week by its Monday, not converted', () => {
+    expect(weekText('2026-12-21')).toBe('Dec 21');
   });
 });

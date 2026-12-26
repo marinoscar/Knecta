@@ -40,6 +40,7 @@ export {
   formatDayMonth,
   formatDayTime,
   formatFileDay,
+  formatMonth,
   formatOffset,
   formatRelative,
   formatTime,

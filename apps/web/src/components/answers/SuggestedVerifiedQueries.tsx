@@ -12,10 +12,9 @@ import { Link as RouterLink } from 'react-router-dom';
 import { usePermissions } from '../../hooks/usePermissions';
 import { dismissQuerySuggestion, listDismissedSuggestions, listQuerySuggestions, restoreQuerySuggestion } from '../../services/answers';
 import type { DismissedSuggestion, QuerySuggestion } from '../../types/answers';
-import { EmptyState, ErrorBanner, ListSkeleton, useConfirm } from '../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton, useConfirm, RelativeTime, DateTime } from '../../ui';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { TOUCH_BUTTON } from './FilterButton';
-import { dayText } from './format';
 import { Pager } from './Pager';
 import { answerPath, type AnswerLinkState } from './paths';
 import { Count, pageOf } from './QuestionGroups';
@@ -59,12 +58,18 @@ function Figures({ row }: { row: QuerySuggestion }) {
           the same query {number(dominant)} of {number(total)} {total === 1 ? 'time' : 'times'}
         </span>
       )}
-      <span>last asked {dayText(row.lastAskedAt)}</span>
+      <span>
+        last asked <RelativeTime value={row.lastAskedAt} />
+      </span>
     </Typography>
   );
 }
 
-const dismissedText = ({ dismissedBy, dismissedAt }: DismissedSuggestion) => `Dismissed ${dismissedBy ? `by ${dismissedBy} ` : ''}on ${dayText(dismissedAt)}`;
+const dismissedText = ({ dismissedBy, dismissedAt }: DismissedSuggestion) => (
+  <>
+    Dismissed {dismissedBy ? `by ${dismissedBy} ` : ''}on <DateTime value={dismissedAt} format="date" />
+  </>
+);
 
 export interface SuggestedVerifiedQueriesProps {
   ontologyId: string;

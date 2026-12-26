@@ -1,4 +1,5 @@
 import { StateGraph, START, END } from '@langchain/langgraph';
+import type { TodayKind } from '../prompts/output-rules.prompt';
 import { DataAgentState, type DataAgentStateType } from '../state';
 import {
   createDataPathNodes,
@@ -73,8 +74,10 @@ export interface SubRunDeps {
     userId: string;
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
-    /** The UTC date of the run (#855). */
+    /** The date of the run (#855), in the asker's zone (#1160). */
     today?: string;
+    todayKind?: TodayKind;
+    todayZone?: string;
   };
   /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
@@ -260,6 +263,8 @@ export async function runSubQuestion(
         userPreferences: deps.run.userPreferences,
         clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
         ...(deps.run.today ? { today: deps.run.today } : {}),
+        ...(deps.run.todayKind ? { todayKind: deps.run.todayKind } : {}),
+        ...(deps.run.todayZone ? { todayZone: deps.run.todayZone } : {}),
       };
       // What `invoke` does, with the state after each node kept: a run stopped while the checks ran still has its rows
       for await (const state of await graph.stream(input, { streamMode: 'values', ...(deps.signal ? { signal: deps.signal } : {}) })) {

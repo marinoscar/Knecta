@@ -3,7 +3,7 @@ import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { datasetSourceLine } from '../utils/dataset-queries';
-import { todaySection } from './output-rules.prompt';
+import { todaySection, type TodayKind } from './output-rules.prompt';
 
 /** One join edge as an ordered line: tables, ON condition, relationship name, direction and context. */
 export function formatJoinEdge(e: JoinTreeEdge, index: number, indent: string): string {
@@ -148,8 +148,9 @@ export function buildSqlBuilderPrompt(
   semanticContext: SemanticContext | null = null,
   /** The SQL dialect per step, when the steps run on connections with different ones (#649). */
   stepDialects: Readonly<Record<number, string>> | null = null,
-  /** The UTC date of the run (#855). */
+  /** The date of the run (#855), in the asker's zone (#1160). */
   today?: string,
+  todayKind?: TodayKind,
 ): string {
   const dialect = stepDialects ? 'the SQL dialect named for each step' : databaseType;
   // Metrics whose datasets are all in the join plan, plus the model context
@@ -243,5 +244,5 @@ ${planWarnings}${buildStepValuesSection(plan, sqlSteps)}${buildFanOutPatternSect
    - For steps without a requested chart, set \`chart\` to null.${webSearchEnabled ? `
 
 ## Web Search
-Note: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This SQL generation phase does not have direct web search access. Use only the YAML schemas and joins provided above.` : ''}${today ? `\n${todaySection(today)}` : ''}`;
+Note: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This SQL generation phase does not have direct web search access. Use only the YAML schemas and joins provided above.` : ''}${today ? `\n${todaySection(today, todayKind)}` : ''}`;
 }

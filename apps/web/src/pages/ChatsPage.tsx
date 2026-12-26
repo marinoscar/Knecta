@@ -5,8 +5,22 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { getDataChats } from '../services/api';
 import type { DataChat, LastAnswer } from '../types';
 import { chatOutcome } from '../utils/chatOutcome';
-import { formatRelativeTime } from '../utils/formatRelativeTime';
-import { EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, ResponsiveList, type Column } from '../ui';
+import {
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  NO_DATE,
+  PageContainer,
+  PageHeader,
+  RelativeTime,
+  ResponsiveList,
+  addDays,
+  formatMonth,
+  getDisplayTimeZone,
+  useDisplayTimeZone,
+  zonedDateKey,
+  type Column,
+} from '../ui';
 
 /** Chats per page; "Load more" appends the next page. */
 export const CHATS_PAGE_SIZE = 30;
@@ -33,34 +47,26 @@ export interface ChatDayGroup {
   chats: DataChat[];
 }
 
-function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
 /**
- * Groups chats (newest first) by the day they were last updated: "Today",
- * "Yesterday", "Earlier this month", then one group per month ("November",
- * with the year when it is not this year). Order within a group is kept.
+ * Groups chats (newest first) by the calendar day, in the display zone, they
+ * were last updated: "Today", "Yesterday", "Earlier this month", then one group
+ * per month ("November", with the year when it is not this year). Order within
+ * a group is kept.
  */
-export function groupChatsByDay(chats: DataChat[], now: Date = new Date()): ChatDayGroup[] {
-  const today = startOfDay(now);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+export function groupChatsByDay(chats: DataChat[], now: Date = new Date(), timeZone: string = getDisplayTimeZone()): ChatDayGroup[] {
+  const today = zonedDateKey(now, timeZone)!;
+  const yesterday = addDays(today, -1);
+  const monthStart = `${today.slice(0, 7)}-01`;
   const groups: ChatDayGroup[] = [];
   const byLabel = new Map<string, ChatDayGroup>();
   for (const chat of chats) {
-    const at = new Date(chat.updatedAt);
+    const day = zonedDateKey(chat.updatedAt, timeZone);
     let label: string;
-    if (at >= today) label = 'Today';
-    else if (at >= yesterday) label = 'Yesterday';
-    else if (at >= monthStart) label = 'Earlier this month';
-    else {
-      label = new Intl.DateTimeFormat('en-GB', {
-        month: 'long',
-        ...(at.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
-      }).format(at);
-    }
+    if (day === null) label = NO_DATE;
+    else if (day >= today) label = 'Today';
+    else if (day >= yesterday) label = 'Yesterday';
+    else if (day >= monthStart) label = 'Earlier this month';
+    else label = formatMonth(day, { year: day.slice(0, 4) !== today.slice(0, 4) });
     let group = byLabel.get(label);
     if (!group) {
       group = { label, chats: [] };
@@ -70,21 +76,6 @@ export function groupChatsByDay(chats: DataChat[], now: Date = new Date()): Chat
     group.chats.push(chat);
   }
   return groups;
-}
-
-/** When a chat was last updated: relative today, "Yesterday", then the date ("12 Dec"). */
-function updatedLabel(iso: string, now: Date = new Date()): string {
-  const at = new Date(iso);
-  const today = startOfDay(now);
-  if (at >= today) return formatRelativeTime(iso);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (at >= yesterday) return 'Yesterday';
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    ...(at.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
-  }).format(at);
 }
 
 function modeLabel(last: LastAnswer | null | undefined): string | null {
@@ -152,7 +143,7 @@ const COLUMNS: Column<DataChat>[] = [
     align: 'right',
     render: (chat) => (
       <Box component="span" sx={{ color: 'text.secondary' }}>
-        {updatedLabel(chat.updatedAt)}
+        <RelativeTime value={chat.updatedAt} interactive={false} />
       </Box>
     ),
   },
@@ -188,7 +179,7 @@ function ChatCard({ chat }: { chat: DataChat }) {
       <Typography variant="body2" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mt: 0.5 }}>
         <Outcome chat={chat} />
         <Box component="span" sx={{ color: 'text.secondary', flexShrink: 0 }}>
-          {updatedLabel(chat.updatedAt)}
+          <RelativeTime value={chat.updatedAt} interactive={false} />
         </Box>
       </Typography>
     </Paper>
@@ -203,6 +194,7 @@ const chipSx = { minHeight: { xs: 44, sm: 36 }, borderRadius: { xs: 22, sm: 18 }
  */
 export function ChatsPage({ ontologies }: ChatsPageProps) {
   const navigate = useNavigate();
+  const timeZone = useDisplayTimeZone();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [ontologyId, setOntologyId] = useState<string | null>(null);
@@ -307,7 +299,7 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
       />
     );
   } else {
-    const groups = groupChatsByDay(chats);
+    const groups = groupChatsByDay(chats, new Date(), timeZone);
     body = (
       <Stack spacing={3} aria-busy={isLoading}>
         {groups.map((group) => {
