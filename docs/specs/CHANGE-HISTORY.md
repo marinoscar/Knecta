@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`); no write records a version yet. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -341,7 +341,9 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
 }
 ```
 
-`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. Errors: 404, 400. 120 per user per minute. Not audited.
+`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version (`null` without one). `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
+
+A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline.
 
 `type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
 
@@ -351,17 +353,26 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
 
 ### `GET H/{version}`
 
-The item above plus `previousVersion`, `elements: [{ lineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after }]` (query `page`, `pageSize` 50, at most 200; changed before affected), `usedBy` per element `{ verifiedQueries, concepts, metrics }` (counts; `null` when not known), and `restorableWhole`. 404 `HISTORY_VERSION_NOT_FOUND`. With `detailOmitted`, `elements` is computed from the two full copies.
+The item above plus `previousVersion` (`null` for the oldest one), `restorableWhole` (false for the current version) and the elements as a paged list: `items: [{ lineageId, parentLineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after, usedBy }]`, `total`, `page`, `pageSize` (50, at most 200), `totalPages`. Changed elements come before affected ones, then by kind and key.
+
+- `before` and `after` are `{ fragment, row }`, `null` for an added or a removed element.
+- A **context part** has `text`, cut at 20,000 characters (`null` when it is not stored), `textLength` and `textTruncated`.
+- `usedBy` is `{ verifiedQueries, concepts, metrics }`: how many use the element **today**, by its present name. Active verified queries only. For a metric: what reads the fields it reads, since a query or a concept names no metric. `null` when it is not known, never 0: a relationship, a removed element, an expression or a query that cannot be read and may name it. In a business layer only a concept has a number: `concepts`, the other concepts that name it.
+- With `detailOmitted`, the elements are computed from the two full copies. 409 `HISTORY_UNREADABLE` when one cannot be read back.
+
+404 `HISTORY_VERSION_NOT_FOUND`. 120 per user per minute.
 
 ### `GET H/compare?from=&to=&page=&pageSize=`
 
-Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answer: `{ from, to, counts, elements: [...] (same shape, paged), }`. 60 per user per minute. 409 `HISTORY_UNREADABLE`.
+Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answer: `{ from, to, counts, items, total, page, pageSize, totalPages }`, with elements of the shape above. `from` may be the newer one: the answer then reads backwards. 60 per user per minute. 409 `HISTORY_UNREADABLE`.
 
 ### `GET H/elements/{lineageId}`
 
-One element through time: `{ lineageId, kind, key, currentVersion, exists, entries: [{ version, action, createdAt, actor, key, previousKey, change, fields, after }] }`, newest first, paged. 404 `HISTORY_ELEMENT_NOT_FOUND`.
+One element through time: `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items: [{ version, action, createdAt, actor, key, previousKey, change, fields, after }] }`, newest first, paged as the elements of a version. 404 `HISTORY_ELEMENT_NOT_FOUND`, 409 `HISTORY_UNREADABLE`. 120 per user per minute.
 
-`GET /semantic-models/{id}/elements/{elementId}/history` and `GET /ontologies/{id}/business/concepts/{name}/history` answer the same, for the element panel and the concept drawer.
+An element that was there when history starts has one entry more, the last, with `change: "unchanged"`. `omittedVersions` names the versions with `detailOmitted` (newest 100): the element can have changed in them.
+
+`GET /semantic-models/{id}/elements/{elementId}/history` and `GET /ontologies/{id}/business/concepts/{name}/history` answer the same, for the element panel and the concept drawer. A name or an id that is gone still finds the element that had it last.
 
 ### `POST H/{version}/elements/{lineageId}/restore`
 

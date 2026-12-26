@@ -1523,13 +1523,16 @@ ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
 
 ## Change History Tests (epic #1146)
 
-The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. It runs only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. CI runs it in part 1 of the "Semantic Model and Ontology Integration" job.
+The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. It runs only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/change-history-reads.pg.integration.spec.ts` (#1166) reads the history of a model and of a business layer through the services of the read routes: filters, pages, comparison, one element through time, what uses an element, and limits on time for 5,500 changed elements and 10,000 versions. It runs only with `CHANGE_HISTORY_READS_IT_DATABASE`, which may name the same database. CI runs both in part 1 of the "Semantic Model and Ontology Integration" job.
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`.
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
-CHANGE_HISTORY_IT_DATABASE=change_history POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 'change-history\.pg'
+CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history \
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js -w 1 'change-history(-reads)?\.pg'
 ```
 
 ## Test Configuration

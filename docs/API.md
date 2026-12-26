@@ -3152,6 +3152,64 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 
 Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 400 invalid body; 422 `DOMAINS_INVALID` with `details.problems` (`[{ pointer, message }]`, for example `/domains/1/name` or `/assignments/employee`), or `OSSIE_SCHEMA_INVALID` when the document would no longer match the schema (`PUT`); 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`); 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` (`suggest`). Audit entries hold ids and counts only.
 
+#### Change history (CH.5)
+
+What changed in a semantic model or in the business layer of an ontology, who did it and when. Design and field meanings: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#api). `H` is one of:
+
+- `/semantic-models/:id/history` (`semantic_models:read`)
+- `/ontologies/:id/business/history` (`ontologies:read`)
+
+Both have the same routes and answers. A personal access token is accepted. Nothing is audited, and no element text is logged.
+
+| Route | Answer |
+|---|---|
+| `GET H` | The versions, newest first |
+| `GET H/authors` | `{ items: [{ id, displayName }] }`, the people who made a version |
+| `GET H/:version` | One version with the elements it changed |
+| `GET H/compare?from=&to=` | The elements that differ between two versions |
+| `GET H/elements/:lineageId` | One element through time |
+| `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
+| `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
+
+**`GET H`** takes `page` (1), `pageSize` (25, at most 100), `userId`, `type` (`edit`, `review`, `import`, `generation`, `check`, `restore`, `pinned`), `from` and `to` (ISO 8601 with a time zone, `to` exclusive) and `q` (1-200 characters, part of the name of a changed element; request logs show `q=[redacted]`):
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "version": 48, "action": "element_edited", "createdAt": "2026-12-26T15:14:00.000Z",
+        "actor": { "id": "8d0c...", "displayName": "Javier Castillo" },
+        "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 0 } },
+        "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression"] }],
+        "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null,
+        "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
+      }
+    ],
+    "total": 1, "page": 1, "pageSize": 25, "totalPages": 1,
+    "currentVersion": 48, "historyStartsAt": "2026-12-26T15:14:00.000Z", "retentionDays": 365
+  }
+}
+```
+
+`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`).
+
+**`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
+
+```json
+{
+  "lineageId": "5b1e...", "parentLineageId": null, "elementId": "c07a...", "kind": "metric",
+  "key": "net_revenue", "previousKey": null, "change": "changed", "fields": ["expression"], "affectedOnly": false,
+  "before": { "fragment": { "name": "net_revenue" }, "row": { "reviewStatus": "accepted" } },
+  "after": { "fragment": { "name": "net_revenue" }, "row": { "reviewStatus": "accepted" } },
+  "usedBy": { "verifiedQueries": 2, "concepts": 1, "metrics": 0 }
+}
+```
+
+`usedBy` counts what uses the element today; `null` means not known. **`GET H/compare`** answers `{ from, to, counts, items, total, page, pageSize, totalPages }` with the same elements. The three routes for one element answer `{ lineageId, kind, key, currentVersion, exists, omittedVersions, items, … }`, one item per version that changed it.
+
+Errors: 404 for an unknown model or ontology, `HISTORY_VERSION_NOT_FOUND` (`details.version`) and `HISTORY_ELEMENT_NOT_FOUND`; 409 `HISTORY_UNREADABLE` when a version cannot be read back exactly; 400 for an invalid parameter; 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` above 120 requests per user per minute (`compare` 60), each kind of route counted on its own.
+
 #### Generation context size
 
 The generation context of a semantic model has no length limit and is never cut.
@@ -3891,6 +3949,10 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`; a domain write without the layer version
+
+#### Business layer change history
+
+`GET /ontologies/:id/business/history` and the routes under it: see [Change history](#change-history-ch5).
 
 #### Business layer domains (SMQ.20)
 
@@ -6293,6 +6355,9 @@ The common codes; routes with their own codes list them in their sections.
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
+| `HISTORY_VERSION_NOT_FOUND` | 404 | The change history does not have this version: never recorded, or removed by retention |
+| `HISTORY_ELEMENT_NOT_FOUND` | 404 | The change history does not have this element |
+| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
@@ -6349,7 +6414,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
