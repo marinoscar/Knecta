@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 
-import { CompareView, ElementHistoryView, HistoryProblem, VersionView, modelHistoryPaths, useElementPlace, type ElementHistoryPlace } from '../components/history';
+import { CompareView, ElementHistoryView, HistoryProblem, RestoreElementButton, RestoreEntryButton, VersionView, modelHistoryPaths, useElementPlace, useRestore, type ElementHistoryPlace } from '../components/history';
 import { useHistoryRead } from '../components/history/useHistoryRead';
 import { usePermissions } from '../hooks/usePermissions';
 import { getSemanticModel } from '../services/api';
@@ -32,22 +32,37 @@ function useModel() {
       cancelled = true;
     };
   }, [id]);
-  return { id, subject, paths, name };
+  const { hasPermission } = usePermissions();
+  const canWrite = hasPermission('semantic_models:write');
+  const restore = useRestore({ subject, paths, canWrite, canWriteOntologies: hasPermission('ontologies:write') });
+  return { subject, paths, name, canWrite, restore };
 }
 
 /** `/semantic-models/:id/history/:version` */
 export function SemanticModelVersionPage() {
-  const { subject, paths, name } = useModel();
+  const { subject, paths, name, canWrite, restore } = useModel();
   const version = versionIn(useParams<{ version: string }>().version);
   const [place, setPlace] = useElementPlace();
-  const { hasPermission } = usePermissions();
   return (
     <PageContainer width="wide">
+      {restore.notice}
       {version === null ? (
         <EmptyState title="There is no such version" action={{ key: 'list', label: 'Open the history', to: paths.list }} />
       ) : (
-        <VersionView subject={subject} subjectName={name} version={version} paths={paths} place={place} onPlace={setPlace} canWrite={hasPermission('semantic_models:write')} />
+        <VersionView
+          subject={subject}
+          subjectName={name}
+          version={version}
+          paths={paths}
+          place={place}
+          onPlace={setPlace}
+          canWrite={canWrite}
+          actions={(v) => [restore.wholeAction(v)]}
+          renderElementAction={(element, v) => <RestoreElementButton key={element.lineageId} element={element} version={v} restore={restore} />}
+          reloadKey={restore.reloadKey}
+        />
       )}
+      {restore.dialog}
     </PageContainer>
   );
 }
@@ -67,7 +82,7 @@ export function SemanticModelComparePage() {
 
 /** `/semantic-models/:id/history/elements/:lineageId?version=&page=` */
 export function SemanticModelElementHistoryPage() {
-  const { subject, paths, name } = useModel();
+  const { subject, paths, name, restore } = useModel();
   const { lineageId = '' } = useParams<{ lineageId: string }>();
   const [params, setParams] = useSearchParams();
   const place: ElementHistoryPlace = { page: versionIn(params.get('page')) ?? 1, version: versionIn(params.get('version')) };
@@ -88,7 +103,19 @@ export function SemanticModelElementHistoryPage() {
   );
   return (
     <PageContainer width="wide">
-      <ElementHistoryView subject={subject} subjectName={name} lineageId={lineageId} paths={paths} place={place} onPlace={onPlace} />
+      {restore.notice}
+      <ElementHistoryView
+        subject={subject}
+        subjectName={name}
+        lineageId={lineageId}
+        paths={paths}
+        place={place}
+        onPlace={onPlace}
+        renderEntryAction={(entry, timeline) => <RestoreEntryButton entry={entry} timeline={timeline} restore={restore} />}
+        canRestore={restore.canRestore}
+        reloadKey={restore.reloadKey}
+      />
+      {restore.dialog}
     </PageContainer>
   );
 }

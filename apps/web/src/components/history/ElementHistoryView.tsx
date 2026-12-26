@@ -2,7 +2,8 @@
  * One element through time (#1174; docs/specs/CHANGE-HISTORY.md, "The history
  * of one element"): its versions, newest first, beside a comparison of one of
  * them with the element as it is now. Below `md` the comparison opens as a
- * sheet. For either layer. Restoring comes in through `renderEntryAction`.
+ * sheet. For either layer. Restoring comes in through `renderEntryAction`
+ * (`useRestore`).
  */
 import CloseIcon from '@mui/icons-material/Close';
 import { Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, Link, Paper, Typography } from '@mui/material';
@@ -17,6 +18,7 @@ import { fieldDiffs } from './elementFields';
 import { capitalised, displayNameOf, entrySentence } from './elementText';
 import { HistoryProblem } from './HistoryProblem';
 import type { HistoryPaths } from './historyPaths';
+import { canRestoreEntry } from './restoreText';
 import { useHistoryRead } from './useHistoryRead';
 import { SUBJECT_NOUN, actorName, kindNoun, num } from './versionSentence';
 
@@ -35,6 +37,10 @@ export interface ElementHistoryViewProps {
   onPlace: (place: Partial<ElementHistoryPlace>) => void;
   /** More actions of one version of the element. */
   renderEntryAction?: (entry: HistoryTimelineEntry, timeline: HistoryTimeline) => ReactNode;
+  /** Entries can be restored here: the comparison then says what a restore does with its lines. */
+  canRestore?: boolean;
+  /** Another one reads the element again. */
+  reloadKey?: number;
 }
 
 interface Read {
@@ -68,7 +74,7 @@ function OmittedNote({ timeline, paths }: { timeline: HistoryTimeline; paths: Hi
   );
 }
 
-export function ElementHistoryView({ subject, subjectName, lineageId, paths, place, onPlace, renderEntryAction }: ElementHistoryViewProps) {
+export function ElementHistoryView({ subject, subjectName, lineageId, paths, place, onPlace, renderEntryAction, canRestore = false, reloadKey }: ElementHistoryViewProps) {
   const { layer, id } = subject;
   const { page, version } = place;
   const { isDesktop, isPhone } = useBreakpoint();
@@ -82,7 +88,7 @@ export function ElementHistoryView({ subject, subjectName, lineageId, paths, pla
     ]);
     return { timeline, newest: (first ?? timeline).items[0] };
   }, [layer, id, lineageId, page]);
-  const { data, loading, error, reload } = useHistoryRead(`${layer} ${id} ${lineageId}`, read);
+  const { data, loading, error, reload } = useHistoryRead(`${layer} ${id} ${lineageId}`, read, reloadKey);
 
   const back = { to: paths.list, label: 'History' };
   if (!data) {
@@ -108,6 +114,7 @@ export function ElementHistoryView({ subject, subjectName, lineageId, paths, pla
   const current = nowKnown && exists ? newest.after : null;
 
   const someLines = chosen !== undefined && fieldDiffs(kind, current, chosen.after).some((d) => d.form === 'text' || d.form === 'list');
+  const restorable = canRestore && chosen !== undefined && canRestoreEntry(chosen, timeline);
   const comparison = chosen && (
     <>
       {(current || chosen.after) && (
@@ -115,11 +122,14 @@ export function ElementHistoryView({ subject, subjectName, lineageId, paths, pla
       )}
       <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
         {current && chosen.after
-          ? someLines && `Red lines, marked −, are how it is now. Green lines, marked +, are how it was in version ${chosen.version}.`
+          ? someLines &&
+            (restorable
+              ? `Red lines, marked −, are how it is now: a restore takes them away. Green lines, marked +, are how it was in version ${chosen.version}: a restore brings them back.`
+              : `Red lines, marked −, are how it is now. Green lines, marked +, are how it was in version ${chosen.version}.`)
           : current
             ? `The ${noun} was not there in version ${chosen.version}. The lines marked − are how it is now.`
             : chosen.after
-              ? `The ${noun} is not there now. The lines marked + are how it was in version ${chosen.version}.`
+              ? `The ${noun} is not there now. The lines marked + are how it was in version ${chosen.version}${restorable ? ': a restore brings them back' : ''}.`
               : `The ${noun} was not there in version ${chosen.version}, and is not there now.`}
       </Typography>
     </>
