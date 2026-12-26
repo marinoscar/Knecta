@@ -135,7 +135,7 @@ export default function OntologyDetailPage() {
   const checkUp = doctor.overview?.live ?? null;
   const doctorMarks = [checkUp && 'check-up running', breaking > 0 && plural(breaking, 'breaking finding')].filter(Boolean);
 
-  /** Raised by every read and every change, so an answer that began before a newer one never undoes it. */
+  /** Raised by every read and every change, and when the page goes, so a late answer never undoes a newer one. */
   const readSeq = useRef(0);
   /** The ontology the page has shown as `deleting`: a 404 on it is the end of the deletion (#751). */
   const seenDeleting = useRef<{ id: string; name: string } | null>(null);
@@ -180,6 +180,9 @@ export default function OntologyDetailPage() {
     };
 
     void fetchOntology();
+    return () => {
+      readSeq.current += 1;
+    };
     // `leaveIfDeleted` changes only with `id`; a new `navigate` must not load the page again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
