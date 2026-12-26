@@ -346,6 +346,33 @@ export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult 
   }
 }
 
+/**
+ * A statement with its parsed form (#1053): for a reader that needs the
+ * structure `analyzeSql` flattens. `trace` names the base table (`tableKey`)
+ * and column behind a column reference of one SELECT of the statement; its
+ * table is null when it cannot be told. `isJoin` tells whether an equality
+ * node of the statement was read as a join condition.
+ */
+export interface StatementOutline {
+  analysis: SqlAnalysis;
+  root: any;
+  trace: (select: any, columnRef: any) => { table: string | null; column: string } | null;
+  isJoin: (node: any) => boolean;
+}
+
+/** The outline of a statement; null exactly when `analyzeSql` does not parse it. */
+export function outlineSql(sql: string, dialect: SqlDialect): StatementOutline | null {
+  const statement = readStatement(sql, dialect);
+  if (statement.state !== 'agreed') return null;
+  try {
+    const analyzer = new Analyzer(getParser(), SQL_PARSER_GRAMMARS[dialect][0], statement.commas);
+    const analysis = analyzer.run(statement.root);
+    return { analysis, root: statement.root, trace: (select, ref) => analyzer.traceIn(select, ref), isJoin: (node) => analyzer.joinConditions.has(node) };
+  } catch {
+    return null;
+  }
+}
+
 // ─── Analyzer ───
 
 /** A column traced to a base table. */
@@ -388,7 +415,7 @@ interface Resolved {
   column: string;
 }
 
-const COMPARISON_OPERATORS = new Set([
+export const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
   '=', '!=', '<>', '<', '>', '<=', '>=', 'LIKE', 'NOT LIKE', 'ILIKE', 'NOT ILIKE', 'IN', 'NOT IN',
   'BETWEEN', 'NOT BETWEEN', 'IS', 'IS NOT', 'REGEXP', 'RLIKE', 'SIMILAR TO', 'NOT SIMILAR TO',
 ]);
@@ -457,6 +484,10 @@ class Analyzer {
   private hasAggregate = false;
   /** FULL JOINs without a condition read so far. */
   private readonly conditionless = new Set<any>();
+  /** The scope of each SELECT read, for `traceIn`. */
+  private readonly scopes = new Map<any, Scope>();
+  /** The equalities read as join conditions. */
+  readonly joinConditions = new Set<any>();
 
   constructor(
     private readonly parser: Parser,
@@ -479,6 +510,13 @@ class Analyzer {
       hasAggregate: this.hasAggregate,
       limit: this.limitOf(root),
     };
+  }
+
+  /** The base table and column behind a reference in a SELECT that `run` read; null for `*` or another SELECT. */
+  traceIn(select: any, ref: any): { table: string | null; column: string } | null {
+    const scope = this.scopes.get(select);
+    const resolved = scope ? this.resolve(ref, scope) : null;
+    return resolved && { table: resolved.trace?.table ?? null, column: resolved.trace?.column ?? resolved.column };
   }
 
   // ─── Statements ───
@@ -504,6 +542,7 @@ class Analyzer {
 
   private visitSelect(ast: any, parent: Scope | null): { info: DerivedInfo; scope: Scope } {
     const scope: Scope = { sources: [], ctes: new Map(parent?.ctes ?? []), parent };
+    this.scopes.set(ast, scope);
 
     // CTEs: each sees the CTEs before it
     for (const cte of Array.isArray(ast.with) ? ast.with : ast.with?.value ?? []) {
@@ -650,6 +689,7 @@ class Analyzer {
             continue;
           }
           pairs.push({ left: l, right: r });
+          this.joinConditions.add(c);
           if (implicit) consumed.add(c);
           // Record the columns of the join condition
           this.walk(c, scope);

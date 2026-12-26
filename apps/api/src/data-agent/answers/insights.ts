@@ -213,7 +213,7 @@ function missingConceptNames(cannotAnswer: Record<string, unknown>): string[] {
  * database error, so only a known code is returned; a sentence is told by
  * the fields stored with it.
  */
-function reasonCode(cannotAnswer: Record<string, unknown>): string {
+export function reasonCode(cannotAnswer: Record<string, unknown>): string {
   const reason = text(cannotAnswer.reason);
   if (reason && KNOWN_CODES.has(reason)) return reason;
   if (Array.isArray(cannotAnswer.missingJoins)) return 'no_join_path';
