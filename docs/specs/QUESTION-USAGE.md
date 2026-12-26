@@ -507,7 +507,7 @@ Then a line with the days the period covers, and:
 5. **Why an answer has no complete pattern:** each gap sentence with its count.
 6. **Download:** CSV or JSON lines. It sits beside block 5 on a desktop.
 
-![What is used with "Never used" selected (sample data)](../ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
+![What is used with "Never used" selected, the line on the fields that are not counted and the note that the list is cut (sample data)](../ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
 
 States: skeleton, error with retry, and "No answers recorded in this period" with the line "Older answers appear after **Rebuild usage** in Settings.", with buttons to show all time or open Settings. With the usage switch off the tab is not shown; a 404 from the routes goes back to the Answers tab and reads the switches again, so the Questions tab goes away.
 

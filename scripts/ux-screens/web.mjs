@@ -2849,23 +2849,23 @@ const usageSummary = () => ({
   answers: 412, dataAnswers: 372,
   patterns: { complete: 268, partial: 98, none: 12, distinct: 190 },
   repeated: { answers: 247, patterns: 54 },
-  gaps: [['no_model_metric', 46], ['extra_calculation', 21], ['adapted_metric', 19], ['several_statements', 17], ['grain_untyped', 14], ['filter_after_aggregation', 9], ['deep_research', 8], ['no_sql', 6]].map(([code, answers]) => ({ code, answers })),
+  gaps: [['no_model_metric', 46], ['extra_calculation', 21], ['adapted_metric', 19], ['several_statements', 17], ['grain_untyped', 14], ['filter_after_aggregation', 9], ['deep_research', 8], ['repeated_dataset', 7], ['no_sql', 6]].map(([code, answers]) => ({ code, answers })),
   nearVerified: { matched: 58, high: 47, medium: 96, low: 0, none: 171 },
   byTier: [['simple', 236, 2_265_600, 940, 5200], ['analytical', 134, 4_824_000, 1204, 11800], ['information', 30, 201_000, 61, 3900], [null, 12, 84_600, 40, 2400]]
     .map(([tier, answers, tokensTotal, llmCalls, medianDurationMs]) => ({ tier, answers, tokensTotal, answersWithTokens: answers, llmCalls, medianDurationMs })),
   periodKinds: [{ kind: 'stated', answers: 231 }, { kind: 'none', answers: 142 }, { kind: 'recency', answers: 39 }],
 });
 const USAGE_GROUPS = [
-  ['net_sales_revenue by product.category, per month', 'What was net sales revenue by product category each month this year?', 24, 9, 11, 1, 11200, 14],
-  ['net_sales_revenue by customer.region, per quarter', 'Show net sales revenue by customer region for each quarter of 2026', 19, 8, 8, 0, 12400, 60 * 3],
+  ['net_sales_revenue by productcategory.name, per month', 'What was net sales revenue by product category each month this year?', 24, 9, 11, 1, 11200, 14],
+  ['net_sales_revenue by salesterritory.group, per quarter', 'Show net sales revenue by sales region for each quarter of 2026', 19, 8, 8, 0, 12400, 60 * 3],
   ['average_order_value by salesterritory.name', 'What is the average order value in each sales territory?', 16, 7, 6, 1, 9700, 60 * 47],
-  ['estimated_gross_margin_rate by product.category, filtered by customer.region', 'What is the gross margin by product category in Europe?', 14, 5, 3, 3, 21900, 60 * 70],
-  ['rows of product and salesorderdetail by product.productline, per month', 'How many units did we sell per product line each month?', 12, 6, 2, 2, 28300, 60 * 49, ['no_model_metric']],
-  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 11, 4, 5, 0, 13600, 60 * 95],
-  ['rows of productreview by product.productline', 'How many reviews did each product line get?', 9, 4, 0, 1, 16800, 60 * 120, ['no_model_metric']],
+  ['estimated_gross_margin_rate by productcategory.name, filtered by salesterritory.group', 'What is the gross margin by product category in Europe?', 14, 5, 3, 3, 21900, 60 * 70],
+  ['rows of product, salesorderdetail and salesorderheader by product.productline, per month', 'How many units did we sell per product line each month?', 12, 6, 2, 2, 28300, 60 * 49, ['no_model_metric']],
+  ['on_time_shipment_rate by salesterritory.name, per month, with salesorderdetail', 'For orders with items, what share shipped on time in each territory, month by month?', 11, 4, 5, 0, 13600, 60 * 95],
+  ['rows of product and productreview by product.productline', 'How many reviews did each product line get?', 9, 4, 0, 1, 16800, 60 * 120, ['no_model_metric']],
   ['quota_attainment_rate by salesperson_quota_performance.quota_start_date', 'How close were we to the sales quota in each period?', 8, 3, 4, 0, 10900, 60 * 168],
-  ['net_sales_revenue and a changed metric by salesperson.name', 'Compare net sales revenue and commission by salesperson', 7, 3, 1, 1, 24700, 60 * 190, ['adapted_metric']],
-  ['average_order_value by customer.customer_type, per quarter', null, 6, 2, 0, 0, null, 60 * 24 * 21],
+  ['net_sales_revenue and a changed metric by salesperson.businessentityid', 'Compare net sales revenue and commission by salesperson', 7, 3, 1, 1, 24700, 60 * 190, ['adapted_metric']],
+  ['average_order_value by salesorderheader.onlineorderflag, per quarter', null, 6, 2, 0, 0, null, 60 * 24 * 21],
 ].map(([label, question, answers, people, helpful, notRight, tokensPerAnswer, minutes, gaps = []], i) => ({
   patternKey: String(i).padStart(64, '0'), label, patternStatus: gaps.length ? 'partial' : 'complete', gaps,
   pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
@@ -2873,10 +2873,12 @@ const USAGE_GROUPS = [
   example: question ? { messageId: `am-${i + 1}`, question } : null,
 }));
 const USAGE_ELEMENTS = {
-  metric: { modelTotal: 12, usedInModel: 10, untracked: 0, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_sold', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['active_customers', 'verbatim', 9, 4, 7], ['return_rate', 'verbatim', 6, 3, 9], ['average_discount_rate', 'verbatim', 4, 2, 12]] },
+  metric: { modelTotal: 12, usedInModel: 10, untracked: 0, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_per_order', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['online_sales_share', 'verbatim', 9, 4, 7], ['positive_review_rate', 'verbatim', 6, 3, 9], ['discount_rate', 'verbatim', 4, 2, 12]] },
+  // `untracked`: fields that are calculated or share a column, so no answer can be said to use them (#1079).
+  field: { modelTotal: 2614, usedInModel: 96, untracked: 38, total: 131, items: [['salesorderheader.orderdate', 'time', 268, 14, 0], ['productcategory.name', 'group_by', 112, 12, 0], ['salesterritory.name', 'group_by', 97, 11, 0], ['salesorderdetail.orderqty', 'other', 88, 10, 0], ['salesorderdetail.unitprice', 'other', 86, 10, 0], ['salesterritory.group', 'filter', 61, 9, 1], ['product.productline', 'group_by', 44, 8, 2], ['salesorderheader.onlineorderflag', 'group_by', 19, 6, 3], ['salesorderheader.onlineorderflag', 'filter', 12, 4, 5], ['product.standardcost', 'other', 37, 9, 2]] },
 };
 const USAGE_UNUSED_FIELDS = Object.entries({
-  countryregioncurrency: 'modifieddate', currencyrate: 'averagerate currencyratedate endofdayrate fromcurrencycode modifieddate tocurrencycode', customer: 'accountnumber modifieddate rowguid',
+  countryregioncurrency: 'modifieddate', currencyrate: 'averagerate currencyratedate endofdayrate fromcurrencycode modifieddate tocurrencycode', productcategory: 'modifieddate rowguid',
   product: 'class color daystomanufacture discontinueddate finishedgoodsflag makeflag modifieddate reorderpoint rowguid safetystocklevel sellenddate size style weight',
   productreview: 'comments emailaddress modifieddate reviewername', salesorderdetail: 'carriertrackingnumber modifieddate rowguid specialofferid',
   salesorderheader: 'accountnumber billtoaddressid comment creditcardapprovalcode creditcardid currencyrateid modifieddate purchaseordernumber revisionnumber rowguid shipmethodid shiptoaddressid taxamt',
@@ -2887,17 +2889,17 @@ function usagePatterns(q) {
   return { items: [...USAGE_GROUPS].sort((a, b) => by(b) - by(a)), total: 190, page: Number(q.get('page') ?? 1), pageSize: 10, totalPages: 19 };
 }
 function usageElements(q) {
-  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, untracked: 0, truncated: true };
-  const { items, total, ...counts } = USAGE_ELEMENTS.metric;
-  return { ...counts, total, page: 1, pageSize: 10, totalPages: 2, items: items.map(([name, role, answers, people, days]) => ({ name, role, answers, people, lastUsedAt: ago(60 * 24 * days + 30) })) };
+  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, untracked: 38, truncated: true };
+  const { items, total, ...counts } = USAGE_ELEMENTS[q.get('kind')] ?? USAGE_ELEMENTS.metric;
+  return { ...counts, total, page: 1, pageSize: 10, totalPages: Math.ceil(total / 10), truncated: false, items: items.map(([name, role, answers, people, days]) => ({ name, role, answers, people, lastUsedAt: ago(60 * 24 * days + 30) })) };
 }
 // QU.8 (#1059): the suggestions of the Questions tab, one of them dismissed, and a running rebuild on Settings.
 const QUERY_SUGGESTIONS = [
   ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 14, 5, 7, 14, 14, 4, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
-  ['net_sales_revenue by product.category, per month, filtered by customer.region', 'What was net sales revenue by product category per month in Europe?', 6, 4, 5, 6, 6, 1, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
+  ['net_sales_revenue by productcategory.name, per month, filtered by salesterritory.group', 'What was net sales revenue by product category per month in Europe?', 6, 4, 5, 6, 6, 1, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
   ['units_per_order by product.productline, per quarter', 'How many units are in an average order for each product line, per quarter?', 7, 3, 3, 5, 7, 8, ['asked_often', 'rated_helpful', 'several_people']],
   ['freight_to_sales_ratio by salesterritory.countryregioncode', 'How much of our sales goes to freight in each country?', 4, 2, 2, 4, 4, 15, ['rated_helpful', 'same_query_every_time']],
-  ['discount_rate by product.category', 'What discount do we give on each product category?', 3, 2, 1, 2, 3, 22, ['rated_helpful']],
+  ['discount_rate by productcategory.name', 'What discount do we give on each product category?', 3, 2, 1, 2, 3, 22, ['rated_helpful']],
 ].map(([label, question, answers, people, helpful, dominant, total, days, reasons], i) => ({
   patternKey: String(i + 100).padStart(64, '0'), label, pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
   answers, people, helpful, notRight: 0, sqlAgreement: { dominant, total }, lastAskedAt: ago(60 * 24 * days), answer: { messageId: `am-${i + 1}`, question }, reasons,

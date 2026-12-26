@@ -47,7 +47,7 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 
 **What is now possible.** With the Answers page an administrator reads each question and its answer, filters by outcome, rating, mode, model and whether it is verified, and saves a good answer as a verified query. Insights shows helpful rate, ratings per week, reasons for "not right", quality by dataset and by model, and what could not be answered ([ANSWERS.md](../specs/ANSWERS.md)). AI usage records the tokens of each model call, by person, feature and model, and can cap a person's tokens per day ([AI-USAGE.md](../specs/AI-USAGE.md)).
 
-**What is still not.** Nobody can yet say which questions users repeat per ontology, or which metrics, dimensions, concepts and joins carry the work. There are no top questions, no grouping of similar questions and no list of definitions nobody uses. Free-text search over questions is out of scope for Answers. A rating still changes nothing in the agent: only a verified query does, as an example in a prompt.
+**What was missing before epic #1051.** Nobody could say which questions users repeat per ontology, or which metrics, dimensions, concepts and joins carry the work. The Questions tab of Answers now shows this: repeated questions grouped, and what is used and never used ([QUESTION-USAGE.md](../specs/QUESTION-USAGE.md)). Free-text search over questions is out of scope for Answers. A rating still changes nothing in the agent: only a verified query does, as an example in a prompt.
 
 **Repeated work.** The same question can produce different SQL on different days. Every answer pays several model calls, also when the same question was answered and approved before.
 
