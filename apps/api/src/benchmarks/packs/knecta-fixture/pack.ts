@@ -24,17 +24,17 @@ import { buildOsiModel } from './osi-model';
 
 export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
   key: 'knecta-fixture',
-  version: 4,
+  version: 5,
   title: 'Knecta fixture',
   description:
     'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model. ' +
-    'Questions cover single tables, joins up to four tables, metrics, literal filters, time, fan-out, ambiguous joins, follow-ups, ' +
+    'Questions cover single tables, joins up to four tables, metrics, literal filters, time, fan-out, ambiguous joins, follow-ups, chains of follow-ups in one chat, ' +
     'empty results, information questions, questions the data cannot answer, and research questions one query cannot answer ' +
     '(with a curated business layer).',
   schemaName: FIXTURE_SCHEMA,
   counts: {
-    questions: 101,
-    categories: 13,
+    questions: 121,
+    categories: 14,
     verifiedQueries: 8,
     valuePhrases: 16,
     tables: 13,
@@ -44,6 +44,15 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
     metrics: 7,
   },
   changelog: [
+    {
+      version: 5,
+      date: '2026-12-26',
+      changes:
+        'Follow-up chains (CTX.2): category follow_up_chain for a follow-up whose parent is itself a follow-up, and 20 questions in 5 chains of 3 to 6 questions in one chat ' +
+        '(5 first questions in filter_literal, join_3_4 and time, 5 follow_up, 10 follow_up_chain): refinements that keep a filter, a topic switch and a return to an earlier result, ' +
+        'a new topic that does not inherit a filter, a reference to the top row of the previous result, and six refinements in a row. ' +
+        'A chain holds at most 6 questions; follow_up stays one step after a first question. Existing questions, data, model and grading unchanged.',
+    },
     {
       version: 4,
       date: '2026-12-21',
@@ -75,7 +84,7 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
         'First versioned release: the fixture, gold model, 83 questions and 8 verified examples of the command-line benchmark (DA2.1 to DA3.6), plus 16 labelled value phrases.',
     },
   ],
-  fingerprint: 'sha256:96fd62bb298852ce832854dd485f8ad6a01872a685cfbc1a46c0bb8f765a8f1b',
+  fingerprint: 'sha256:71410b8d18f7960ce2d6295022b9fd8e9cba0543bb9b9909875aecf94d16659c',
   dir: __dirname,
   files: {
     schema: 'schema.sql',

@@ -206,7 +206,7 @@ Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [review
   <sub>A scorecard, and a comparison with a baseline. Sample data, not a published result.</sub>
 </p>
 
-- **Built-in suites**: a fixture suite of 101 questions, a larger scale suite over 121 tables and a two-source suite for answers that span two databases.
+- **Built-in suites**: a fixture suite of 121 questions, a larger scale suite over 121 tables and a two-source suite for answers that span two databases.
 - **Deterministic grading.** Result rows and joins are compared with reference answers. No model judges a model.
 - A **schema-only control arm** shows what the ontology adds, and you can **compare with a baseline**.
 - **Component checks** run with no chat-model spend.

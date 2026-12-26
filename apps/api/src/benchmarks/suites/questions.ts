@@ -22,7 +22,10 @@ export const CATEGORIES = [
   'time',
   'fan_out',
   'ambiguous_join',
+  /** A follow-up one step after a question that is not itself a follow-up. */
   'follow_up',
+  /** CTX.2 (#1104): a follow-up whose parent is itself a follow-up (third and later questions of a chat). */
+  'follow_up_chain',
   'cannot_answer',
   /** DA3.2 (#169): the first query returns no rows; a wrong literal or a genuinely empty slice. */
   'empty_result',
@@ -40,6 +43,9 @@ export const CATEGORIES = [
   'research',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
+
+/** CTX.2 (#1104): the most questions one chat of a suite holds, the first one included. */
+export const MAX_CHAIN_QUESTIONS = 6;
 
 /**
  * `partial` (DA4.17, research only): the question can be answered only in
@@ -106,6 +112,8 @@ export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
 
   const problems: string[] = [];
   const seen = new Set<string>();
+  /** Position of each valid question in its chat: 1 for a question that follows none. */
+  const chainPosition = new Map<string, number>();
   const questions = parsed.data.questions as BenchmarkQuestion[];
 
   for (const q of questions) {
@@ -158,9 +166,29 @@ export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
     if (q.category === 'follow_up' && !q.followUpOf) {
       problems.push(`${q.id}: category follow_up requires followUpOf`);
     }
-    if (q.followUpOf) {
-      if (!seen.has(q.followUpOf)) problems.push(`${q.id}: followUpOf ${q.followUpOf} must be an earlier question`);
+    if (q.category === 'follow_up_chain' && !q.followUpOf) {
+      problems.push(`${q.id}: category follow_up_chain requires followUpOf`);
     }
+    let position = 1;
+    if (q.followUpOf) {
+      const parentPosition = chainPosition.get(q.followUpOf);
+      if (!seen.has(q.followUpOf) || parentPosition === undefined) {
+        problems.push(`${q.id}: followUpOf ${q.followUpOf} must be an earlier question`);
+      } else {
+        position = parentPosition + 1;
+        // One step after a first question is follow_up; any later step is follow_up_chain.
+        if (q.category === 'follow_up' && parentPosition > 1) {
+          problems.push(`${q.id}: its parent ${q.followUpOf} is itself a follow-up, so the category must be follow_up_chain`);
+        }
+        if (q.category === 'follow_up_chain' && parentPosition === 1) {
+          problems.push(`${q.id}: category follow_up_chain requires a parent that is itself a follow-up (${q.followUpOf} is not); use follow_up`);
+        }
+        if (position > MAX_CHAIN_QUESTIONS) {
+          problems.push(`${q.id}: a chain holds at most ${MAX_CHAIN_QUESTIONS} questions (this is number ${position})`);
+        }
+      }
+    }
+    if (!seen.has(q.id)) chainPosition.set(q.id, position);
     seen.add(q.id);
   }
 

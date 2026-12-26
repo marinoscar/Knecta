@@ -74,6 +74,26 @@ describe('trial order', () => {
     }
   });
 
+  it('runs a chain deeper than two in order and contiguous for every arm and attempt (CTX.2, #1104)', () => {
+    const six = ['q1', 'f1', 'f2', 'f3', 'f4', 'f5'];
+    const three = ['q2', 'f6', 'f7'];
+    const chainOf = (ids: string[]) => ids.map((id, i) => Q(id, i === 0 ? undefined : ids[i - 1]));
+    const questions = [...chainOf(six), ...chainOf(three), Q('q3'), Q('q4')];
+    for (const seed of [1, 7, 42, 99, 1234]) {
+      const plan = planTrialOrder(questions, ARMS, 3, seed);
+      expect(plan).toHaveLength(questions.length * ARMS.length * 3);
+      for (const chain of [six, three]) {
+        for (const arm of ARMS) {
+          for (const attempt of [1, 2, 3]) {
+            const own = plan.filter((t) => t.armRef === arm.ref && t.trialIndex === attempt && chain.includes(t.questionId));
+            expect(own.map((t) => t.questionId)).toEqual(chain);
+            expect(own.map((t) => t.slot)).toEqual(chain.map((_, i) => own[0].slot + i));
+          }
+        }
+      }
+    }
+  });
+
   it('runs attempt 1 of every question before attempt 2', () => {
     const plan = planTrialOrder(QUESTIONS, ARMS, 2, 5);
     const lastFirst = Math.max(...plan.filter((t) => t.trialIndex === 1).map((t) => t.slot));

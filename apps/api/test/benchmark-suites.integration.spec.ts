@@ -129,7 +129,7 @@ describe('Benchmark suites API (Integration)', () => {
       .get(`${base}/knecta-fixture/questions`)
       .set(authHeader(admin.accessToken))
       .expect(200);
-    expect(res.body.data.total).toBe(101);
+    expect(res.body.data.total).toBe(121);
     expect(res.body.data.questions.find((q: any) => q.referenceSql)).toBeDefined();
   });
 
