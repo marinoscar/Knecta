@@ -5169,12 +5169,12 @@ Built-in suites with their install and state, then (BM.20) ontology suites. `kin
   "data": [
     {
       "key": "knecta-fixture",
-      "version": 1,
+      "version": 5,
       "title": "Knecta fixture",
       "description": "...",
       "kind": "built_in",
-      "counts": { "questions": 83, "categories": 12, "verifiedQueries": 8, "tables": 13, "rows": 3700, "datasets": 13, "relationships": 18, "metrics": 7, "valuePhrases": 16 },
-      "changelog": [{ "version": 1, "date": "2026-12-21", "changes": "..." }],
+      "counts": { "questions": 121, "categories": 14, "verifiedQueries": 8, "tables": 13, "rows": 3700, "datasets": 13, "relationships": 18, "metrics": 7, "valuePhrases": 16 },
+      "changelog": [{ "version": 5, "date": "2026-12-26", "changes": "..." }],
       "install": null,
       "state": "not_installed"
     },
