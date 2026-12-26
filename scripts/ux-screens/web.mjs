@@ -24,6 +24,7 @@ import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
@@ -1895,12 +1896,6 @@ const users = [
   fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { dailyTokenCap: 2_000_000, lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
-/** One person's budget today, with a cap of their own or none (#995). */
-const tokenBudget = (limit, used) => ({
-  limit, source: limit === null ? 'none' : 'user', used, remaining: limit === null ? null : Math.max(0, limit - used),
-  resetsAt: new Date(new Date(now).setUTCHours(24, 0, 0, 0)).toISOString(), warnAtPercent: 80,
-  state: limit === null ? 'none' : used >= limit ? 'reached' : used >= limit * 0.8 ? 'warning' : 'ok',
-});
 // #477: password sign-in is switched in Administration by the first administrator.
 const AUTH_STATUS = {
   methods: {
@@ -2759,7 +2754,10 @@ const openDiagnosticsMenu = async (p) => {
 };
 
 /** The response for one request, or `undefined` for the generic fallback. */
+const AI_USAGE = aiUsageFixtures(now);
 function respond(method, path) {
+  const aiUsage = method === 'GET' ? AI_USAGE.respond(path) : undefined;
+  if (aiUsage !== undefined) return aiUsage;
   const bench = BENCH.respond(method, path);
   if (bench !== undefined) return bench;
   const doctor = DOCTOR.respondNever(method, path);
@@ -2800,7 +2798,6 @@ function respond(method, path) {
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
-    [/^\/ai-usage\/users\/([^/]+)\/budget$/, (m) => tokenBudget(users.find((u) => u.id === m[1])?.dailyTokenCap ?? null, 1_640_000)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
@@ -3683,7 +3680,7 @@ const SHOTS = [
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -3719,6 +3716,10 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // AIU.9 (#996): Administration > AI usage, its export menu and the page of one person.
+  { name: 'admin-ai-usage', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  { name: 'admin-ai-usage-export', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { const more = p.getByRole('button', { name: 'More', exact: true }); if (await more.isVisible()) { await more.click(); await p.getByRole('menuitem', { name: 'Export' }).click(); } else { await p.getByRole('button', { name: 'Export' }).click(); } await p.getByRole('menuitemradio', { name: /^Daily totals per person/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-ai-usage-person', path: '/admin/settings/ai-usage/users/u-6', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
   // Token budgets (#995, mock 05 of docs/ux/mocks/ai-usage).
   { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
