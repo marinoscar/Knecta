@@ -14,3 +14,9 @@ export function usageDaysError(text: string): string | null {
   const n = Number(text);
   return text.trim() !== '' && Number.isInteger(n) && n >= 30 && n <= 3650 ? null : 'A whole number from 30 to 3650';
 }
+
+/** Whether `next` days keep less than `current` days do; 0 keeps everything. */
+export function shortensHistory(current: number, next: number): boolean {
+  const kept = (days: number) => (days === 0 ? Infinity : days);
+  return kept(next) < kept(current);
+}
