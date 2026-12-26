@@ -257,14 +257,14 @@ function section(title: string): void {
 function printTotals(figures: UsageFigures): void {
   const { totals } = figures;
   section(`${figures.from} to ${figures.to} (UTC days)`);
-  row('Total', `${count(totals.totalTokens)} tokens in ${count(totals.calls)} model calls`);
+  row('Total', `${count(totals.totalTokens)} tokens in ${count(totals.calls)} model ${totals.calls === 1 ? 'call' : 'calls'}`);
   row('Input', count(totals.inputTokens));
   row('Cached input', count(totals.cachedInputTokens));
   row('Output', count(totals.outputTokens));
   row('Reasoning', count(totals.reasoningTokens));
   row('Embeddings', count(totals.embeddingTokens));
   row('Period before', `${count(figures.previousTotalTokens)} tokens`);
-  if (figures.historyStartsOn) output.dim(`Usage before ${figures.historyStartsOn} is no longer kept.`);
+  if (figures.historyStartsOn) output.dim(`No usage is recorded before ${figures.historyStartsOn}.`);
 }
 
 function printFeatures(title: string, features: UsageFigures['byFeature']): void {

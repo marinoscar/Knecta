@@ -21,7 +21,7 @@ jest.unstable_mockModule('../../src/lib/auth-store.js', () => ({
 jest.unstable_mockModule('../../src/lib/device-flow.js', () => ({ refreshAccessToken: () => undefined }));
 
 const { setColorEnabled } = await import('../../src/utils/brand.js');
-const { registerAiUsageCommands } = await import('../../src/commands/ai-usage.js');
+const { DETAILS, FEATURES, FORMATS, registerAiUsageCommands } = await import('../../src/commands/ai-usage.js');
 
 const LUCIA = '11111111-1111-1111-1111-111111111111';
 const MATEO = '22222222-2222-2222-2222-222222222222';
@@ -175,14 +175,14 @@ describe('app ai-usage', () => {
       expect(text).toContain('Not counted toward caps: Benchmarks');
       expect(text).toContain('Provider test');
       expect(text).not.toContain('Verified queries');
-      expect(text).not.toContain('no longer kept');
+      expect(text).not.toContain('No usage is recorded');
     });
 
     it('prints "No daily limit" for a person without a cap', async () => {
       routes['/ai-usage/me'] = () => ({ body: { ...figures, historyStartsOn: '2026-12-01', budget: noCap } });
       await run('me');
       expect(stdout()).toMatch(/Today +No daily limit \(12,345 tokens today\)/);
-      expect(stdout()).toContain('Usage before 2026-12-01 is no longer kept.');
+      expect(stdout()).toContain('No usage is recorded before 2026-12-01.');
     });
 
     it('sends the period and prints the data unchanged with --json', async () => {
@@ -226,6 +226,12 @@ describe('app ai-usage', () => {
       expect(text).toMatch(/mateo@example.com +120 +1,000,000 +7 +No limit/);
       expect(text).toMatch(/No person +120 +1,000,000 +- +-/);
       expect(text).toContain('The first 3 of 60');
+    });
+
+    it('prints one model call in the singular', async () => {
+      routes['/ai-usage/me'] = () => ({ body: { ...figures, totals: { ...totals, calls: 1 }, budget } });
+      await run('me');
+      expect(stdout()).toMatch(/tokens in 1 model call\n/);
     });
 
     it('prints an empty period', async () => {
@@ -386,6 +392,17 @@ describe('app ai-usage', () => {
       refuse(502, undefined);
       expect(await failing('me')).toContain('Failed to read your AI usage (HTTP 502)');
     });
+  });
+
+  it('has the feature codes, details and formats of the API', () => {
+    const api = join(cwd, '../../apps/api/src/ai-usage');
+    const codes = (file: string, list: RegExp): string[] => {
+      const [, body] = list.exec(readFileSync(join(api, file), 'utf-8')) ?? [];
+      return [...(body ?? '').matchAll(/'(\w+)'/g)].map(([, code]) => code);
+    };
+    expect(Object.keys(FEATURES)).toEqual(codes('ai-usage-features.ts', /AI_FEATURES = \[([^\]]+)\]/));
+    expect(DETAILS).toEqual(codes('dto/ai-usage-query.dto.ts', /AI_USAGE_EXPORT_DETAILS = \[([^\]]+)\]/));
+    expect(FORMATS).toEqual(codes('dto/ai-usage-query.dto.ts', /AI_USAGE_EXPORT_FORMATS = \[([^\]]+)\]/));
   });
 
   it('names the three commands in the help', () => {
