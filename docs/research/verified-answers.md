@@ -1,6 +1,6 @@
 # Verified answers and usage analytics: answering repeated questions from approved patterns
 
-This is a research record (issue #1033). It asks whether Knecta should count what people ask about each ontology, and answer a repeated question from a pattern that a person approved: compiled to SQL in code and run on live data. It says what other products do, what published evidence supports the idea and what speaks against it, what Knecta already has, and how the feature could be built. It is a record, not a specification: how the Data Agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md), and everything proposed here is a proposal, not a filed issue. The pattern, the compiler and the new analytics are not built. It builds on epic #971 "Answers" ([ANSWERS.md](../specs/ANSWERS.md)) and on [the ontology landscape record](ontology-landscape-2026-12.md), which already covers NVIDIA Auto Ontology in depth.
+This is a research record (issue #1033). It asks whether Knecta should count what people ask about each ontology, and answer a repeated question from a pattern that a person approved: compiled to SQL in code and run on live data. It says what other products do, what published evidence supports the idea and what speaks against it, what Knecta already has, and how the feature could be built. It is a record, not a specification: how the Data Agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md), and everything proposed here is a proposal, not a filed issue. The pattern, the compiler and the new analytics are not built. It builds on epic #971 "Answers" ([ANSWERS.md](../specs/ANSWERS.md)) and on [the ontology landscape record](ontology-landscape-2026-12.md), which already covers one open-source ontology generator in depth.
 
 **Status note (2026-12-26).** The record was first written at `00263f4`, before Answers (#971, PR #1006) and AI usage (#984, PR #1018) merged. It was updated after those merges.
 
@@ -29,17 +29,19 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 **What was read.**
 
 - Knecta code and specs: the paths in section 6, re-read at `89088ff`. Each path was checked to exist there.
-- Read in full: the NVIDIA Auto Ontology README; Cube's documentation files from its GitHub repository (branch `master`, `docs-mintlify/`); dbt's documentation files from the `docs.getdbt.com` repository and the MetricFlow README; the Apache Ossie Wide Table Query Interface draft.
+- Read in full: the README of an open-source ontology generator; documentation files of an open-source semantic layer, from its source repository; documentation files and the README of an open-source metric layer; the Apache Ossie Wide Table Query Interface draft.
 - Everything else from the web was read **mostly as search summaries**, not as full pages. Treat those statements as leads to confirm before relying on them.
 
 **What was not done.**
 
 - No product was run. No question was asked of any of them.
 - Vendor figures are not verified. They are marked "vendor" in section 5.
-- The `pondhouse-data.com` review of NVIDIA Auto Ontology could not be reached. The `cube.dev` and `docs.getdbt.com` sites could not be reached either, so the same documentation was read from the GitHub repositories.
+- A third-party review of the open-source ontology generator could not be reached. The documentation sites of the semantic layer and the metric layer could not be reached either, so the same documentation was read from their source repositories.
 - The share of repeated questions in any Knecta deployment is unknown.
 - Effort is not estimated.
 - No Knecta benchmark was run.
+
+**Names.** Product and company names, and links to their pages, are left out of this record on purpose. Findings are described by kind of product, with a letter where there are several of one kind: warehouse agents A and B are data agents built into two cloud data warehouses; semantic layer A and metric layer B are two open-source projects whose vendors also appear in section 5. The web sources were read on 2026-12-25 and 2026-12-26.
 
 ## 3. The problem
 
@@ -53,46 +55,46 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 
 | Product | Sees what is asked | Suggests from use | A person approves | Reuses an approved answer |
 |---|---|---|---|---|
-| Snowflake Cortex Analyst | Monitoring tables of questions | Suggests verified queries | Yes | Verified query repository |
-| Databricks Genie | Monitoring tab | Not found | Yes | Trusted assets, labelled "Trusted" |
-| TextQL | Observability tab | Suggests ontology changes | Yes | Governed metrics compiled to SQL |
-| Power BI Copilot | Not read | Not read | Yes | "Verified answers" |
-| Google BigQuery and Looker agents | Not read | Not read | Yes | "Verified queries" |
-| Cube | Query History (commercial) | Not read | Yes | "Certified queries" as examples |
-| NVIDIA Auto Ontology | "Analytics" screen, not described | Not found | Experts certify | No answer cache |
-| Vanna, WrenAI, Dataherald | Not per ontology | No | Varies | Question and SQL pairs as examples |
+| Warehouse agent A | Monitoring tables of questions | Suggests verified queries | Yes | A store of approved queries |
+| Warehouse agent B | Monitoring screen | Not found | Yes | Approved example queries and SQL functions, with a trust label |
+| An ontology-based data agent | Observability screen | Suggests ontology changes | Yes | Governed metrics compiled to SQL |
+| A business intelligence tool | Not read | Not read | Yes | Approved answers, also called "verified answers" |
+| A cloud provider's data agents | Not read | Not read | Yes | Verified queries |
+| Semantic layer A (open source) | Query history screen (commercial) | Not read | Yes | Approved queries as examples |
+| An open-source ontology generator | An analytics screen, not described | Not found | Experts certify | No answer cache |
+| Three open-source text-to-SQL projects | Not per ontology | No | Varies | Question and SQL pairs as examples |
 
-**Snowflake Cortex Analyst** keeps monitoring tables of the questions asked and a verified query repository (reference 2). It suggests up to 10 new verified queries from frequent questions and query history. Each must be novel. A person accepts, edits or dismisses it; none is applied automatically (reference 1).
+**Warehouse agent A** keeps monitoring tables of the questions asked and a store of approved queries (reference 1). It suggests up to 10 new verified queries from frequent questions and query history. Each must be novel. A person accepts, edits or dismisses it; none is applied automatically (reference 1).
 
-**Databricks Genie** has a Monitoring tab with all questions, ratings and review requests, filters and a weekly digest (reference 6). Feedback alone does not change the agent: a person saves the corrected SQL as an instruction. Trusted assets are parameterised example queries and Unity Catalog SQL functions (references 7, 8). An answer is labelled "Trusted" only when the exact parameterised query is used. A community write-up says a different parameter value keeps the label; this is anecdotal (reference 11). Benchmarks hold up to 500 questions, some suggested from context (reference 9). Usage mined to suggest trusted assets was not found.
+**Warehouse agent B** has a monitoring screen with all questions, ratings and review requests, filters and a weekly digest (reference 1). Feedback alone does not change the agent: a person saves the corrected SQL as an instruction. Its approved assets are parameterised example queries and SQL functions registered in the warehouse's catalog (reference 1). An answer is labelled as trusted only when the exact parameterised query is used. A community write-up says a different parameter value keeps the label; this is anecdotal (reference 3). Its evaluation sets hold up to 500 questions, some suggested from context (reference 1). Usage mined to suggest approved assets was not found.
 
-**TextQL** has an Observability tab: users, connector activity, signals per thread, an ontology health score and evaluation sets (references 12, 13). It suggests ontology changes from usage and an administrator approves them. Governed metrics and joins live in `.tql` ontology files that compile to SQL (reference 14). These are vendor pages, not verified.
+**An ontology-based data agent** has an observability screen: users, connector activity, signals per thread, an ontology health score and evaluation sets (reference 4). It suggests ontology changes from usage and an administrator approves them. Governed metrics and joins live in the product's own ontology files that compile to SQL (reference 4). These are vendor pages, not verified.
 
-**Power BI Copilot** has "verified answers": human-approved responses triggered by matching phrases (reference 15). **Google's** BigQuery and Looker data agents have "verified queries", earlier called "golden queries" (reference 16). **Cube** has "certified queries" used as trusted examples (reference 17).
+**A business intelligence tool** has human-approved responses triggered by matching phrases, which it calls "verified answers" (reference 5). **A cloud provider's** data agents, over its warehouse and its business intelligence tool, have "verified queries" (reference 5). **Semantic layer A** has approved queries used as trusted examples (reference 6).
 
-**NVIDIA Auto Ontology** builds from schemas, keys, sampled values and query history. Experts certify. The model writes the SQL through retrieve, run_sql and submit tools. It imports and exports Ossie and stores in PostgreSQL with pgvector. There is no answer cache. An "analytics" screen is listed in the README but not described. Query history is an input at build time only (reference 18, and the landscape record).
+**An open-source ontology generator** builds from schemas, keys, sampled values and query history. Experts certify. The model writes the SQL through retrieval, query-running and submit tools. It imports and exports Ossie and stores in PostgreSQL with pgvector. There is no answer cache. An "analytics" screen is listed in its README but not described. Query history is an input at build time only (reference 7, and the landscape record).
 
-**Open source text-to-SQL.** Vanna stores question and SQL pairs and can add successful pairs automatically; sources disagree on whether its repository was archived in March 2026, and this was not checked. WrenAI keeps confirmed pairs in a versioned `queries.yml` with a memory index, Apache-2.0 (reference 19). Dataherald uses golden SQL and is reported inactive since July 2024 (references 20, 21). None offers usage analytics per ontology. Adding pairs automatically, without a person, is the opposite of Knecta's rule.
+**Open source text-to-SQL.** One project stores question and SQL pairs and can add successful pairs automatically; sources disagree on whether its repository was archived in March 2026, and this was not checked. A second keeps confirmed pairs in a versioned file with a memory index, under an Apache-2.0 licence (reference 8). A third uses reference SQL pairs and is reported inactive since July 2024 (reference 8). None offers usage analytics per ontology. Adding pairs automatically, without a person, is the opposite of Knecta's rule.
 
 ### 4.1 How semantic layers express and reuse a query
 
-**Cube** (reference 22) takes a structured JSON query: measures, dimensions, time dimensions with a date range and a granularity, filters with member, operator and values, order and limit.
+**Semantic layer A** (reference 6) takes a structured JSON query: measures, dimensions, time dimensions with a date range and a granularity, filters with member, operator and values, order and limit.
 
-- Every result is cached until a refresh key changes: by default 10 seconds, and 2 minutes on Snowflake, Databricks, BigQuery and others.
-- Pre-aggregations (rollups) are built by a refresh worker and stored as Parquet in Cube Store.
+- Every result is cached until a refresh condition changes: by default 10 seconds, and 2 minutes on several cloud warehouses.
+- Pre-aggregations (rollups) are built by a refresh worker and stored as Parquet in the layer's own store.
 - A rollup matches only if it holds every member; leaf measures must be additive (count, sum, min, max, approximate distinct count; not average or exact distinct count); no measure may be multiplied by a one-to-many join; the granularity must divide evenly. The first match wins.
-- Query History is commercial only. Cube's agent and MCP server run SQL against governed views rather than the JSON query.
+- Its query history screen is commercial only. Its agent and MCP server run SQL against governed views rather than the JSON query.
 
-**dbt MetricFlow** (reference 23) takes metrics, `group_by` (such as `metric_time__month`), `where`, `order_by` and `limit`, and compiles them through a dataflow plan to engine SQL. No model call is described.
+**Metric layer B** (reference 9) takes metrics, a group-by (with a time grain), a filter, an order and a limit, and compiles them through a dataflow plan to engine SQL. No model call is described.
 
 - Metric types are simple, ratio, cumulative, derived and conversion. Joins follow entity types; fan-out joins are not allowed; at most two hops.
 - Saved queries are YAML with query parameters, exported as a table or view.
-- The result cache relies on the warehouse's own cache. The declarative cache builds a table from a saved query and is invalidated when upstream data is newer. The documentation states that cached data skips row-level access controls. Caching needs a paid tier.
-- Apache-2.0, Python, and needs a dbt project.
+- The result cache relies on the warehouse's own cache. A second, declared cache builds a table from a saved query and is invalidated when upstream data is newer. The documentation states that cached data skips row-level access controls. Caching needs a paid tier.
+- Open source (Apache-2.0), and needs a project in its own format.
 
-**Warehouses** express metric queries in SQL: Snowflake with `SEMANTIC_VIEW(... METRICS ... DIMENSIONS ...)` or `AGG(metric)` (reference 3), Databricks with `MEASURE(metric)` and `GROUP BY` (reference 10).
+**Warehouses** express metric queries in SQL: one with a dedicated clause that lists metrics and dimensions, or with an aggregate function over a metric name; another with an aggregate function over a metric name and an ordinary `GROUP BY` (reference 1).
 
-**Published patterns.** AWS describes parameterised SQL templates filled from the question and executed directly, and argues that a cached answer goes stale while cached SQL does not (reference 27). A survey summarises a LinkedIn-style knowledge graph that links example queries to execution traces (reference 31). Papers separate model planning from deterministic compilation (reference 29). Work on semantic caching warns that similarity alone is not enough for reuse: permissions, filters and freshness matter (references 28, 30).
+**Published patterns.** A cloud provider describes parameterised SQL templates filled from the question and executed directly, and argues that a cached answer goes stale while cached SQL does not (reference 13). A survey summarises a large company's knowledge graph that links example queries to execution traces (reference 16). Papers separate model planning from deterministic compilation (reference 14). Work on semantic caching warns that similarity alone is not enough for reuse: permissions, filters and freshness matter (references 13, 15).
 
 ### 4.2 The common pattern
 
@@ -107,24 +109,24 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 
 | Source | What was measured | Result | Run by |
 |---|---|---|---|
-| Cube semantic-layer benchmark report (reference 32) | Raw schema against a 4 KB written description of the semantic layer | Baseline about 46 to 51% correct; the description added 17 to 23 points (p < 0.002) and mattered more than which frontier model was used | Vendor |
-| AtScale (reference 33) | Seven models, 410 BIRD-Interact business questions | 21.5 to 36.1% without a layer, 44.6 to 62.2% with: 20 to 31 points, more than switching models | Vendor |
-| Cloud Summit 2026 paper (reference 34) | With and without a semantic layer | 15.0 to 18.3 points; weaker models gain more | Academic |
-| dbt Labs benchmark, April 2026, as summarised by a third-party wiki (reference 36) | 11 questions, each run 20 times | Once all questions were modelled: 98.2% through the semantic layer against 90.0% writing SQL. On the original schema: 72.7% against 64.5% | Vendor; small sample |
-| Snowflake engineering posts (references 4, 5) | Against single-shot generation, and with a proper semantic model across four datasets | About 2x more accurate; about 20% better | Vendor; verified queries not isolated |
+| Benchmark report by the vendor of semantic layer A (reference 17) | Raw schema against a 4 KB written description of the semantic layer | Baseline about 46 to 51% correct; the description added 17 to 23 points (p < 0.002) and mattered more than which frontier model was used | Vendor |
+| Another semantic-layer vendor (reference 18) | Seven models, 410 business questions from a public interactive text-to-SQL benchmark | 21.5 to 36.1% without a layer, 44.6 to 62.2% with: 20 to 31 points, more than switching models | Vendor |
+| 2026 conference paper (reference 19) | With and without a semantic layer | 15.0 to 18.3 points; weaker models gain more | Academic |
+| Benchmark by the vendor of metric layer B, April 2026, as summarised by a third-party wiki (reference 21) | 11 questions, each run 20 times | Once all questions were modelled: 98.2% through the semantic layer against 90.0% writing SQL. On the original schema: 72.7% against 64.5% | Vendor; small sample |
+| Engineering posts by the vendor of warehouse agent A (reference 2) | Against single-shot generation, and with a proper semantic model across four datasets | About 2x more accurate; about 20% better | Vendor; verified queries not isolated |
 
-The dbt Labs figures are the only direct comparison found of "compile from metrics" with "the model writes SQL".
+The figures for metric layer B are the only direct comparison found of "compile from metrics" with "the model writes SQL".
 
-Practitioners report that the same question giving different numbers is a core trust problem, and that fixed definitions are the usual fix (references 41, 42). Agreement across repeated runs is used as a confidence signal, but it costs a full generation each time (reference 43). One experiment concluded that question and answer pairs are the durable record of expected business behaviour, while a semantic layer is cheap to regenerate (reference 39).
+Practitioners report that the same question giving different numbers is a core trust problem, and that fixed definitions are the usual fix (reference 24). Agreement across repeated runs is used as a confidence signal, but it costs a full generation each time (reference 25). One experiment concluded that question and answer pairs are the durable record of expected business behaviour, while a semantic layer is cheap to regenerate (reference 22).
 
 **Against, and limits.**
 
 | Point | Detail | Kind |
 |---|---|---|
-| Coverage shrinks | In one benchmark, as summarised by Atlan (reference 37), questions that needed joins beyond the modelled tables scored 0% through the layer against 70 to 100% for plain text-to-SQL. The layer refused; it did not answer wrongly | Measured, read second hand |
+| Coverage shrinks | In one benchmark, as summarised in a vendor post (reference 22), questions that needed joins beyond the modelled tables scored 0% through the layer against 70 to 100% for plain text-to-SQL. The layer refused; it did not answer wrongly | Measured, read second hand |
 | Long tail | Exploratory questions are not modelled | Opinion |
-| Maintenance | A semantic layer is a burden to keep. A rebuttal says the layer makes the burden visible rather than creating it (reference 40) | Opinion |
-| Tuning to an evaluation set | It can raise scores and hurt unseen questions (reference 38) | Paper |
+| Maintenance | A semantic layer is a burden to keep. A rebuttal says the layer makes the burden visible rather than creating it (reference 22) | Opinion |
+| Tuning to an evaluation set | It can raise scores and hurt unseen questions (reference 23) | Paper |
 | Complex analysis | Multi-step analysis still fails | Reported |
 
 **Not found.**
@@ -183,7 +185,7 @@ This is why the work is an extension and not a new system. Knecta now records wh
 | The metric builder is small | It joins by the shortest path with inner joins, not through the join path resolver, and quotes identifiers with double quotes only, like the other builders |
 | Fields have no additivity | No measure flag and no additive marker |
 | Verified queries are plain | No parameters and no usage counter |
-| No cache | No result, answer or context-pack cache was found; no Redis, queue or distributed cache |
+| No cache | No result, answer or context-pack cache was found; no cache server, queue or distributed cache |
 
 ## 7. The proposal
 
@@ -244,7 +246,7 @@ It cannot express a calculation that no metric defines, a list of rows, multi-st
 
 ### 7.3 The standard
 
-The base is the **Apache Ossie Wide Table Query Interface**, `core-spec/wide_table_semantics.md`: a draft, `0.3.0.dev0`, Layer 3 (references 25, 26).
+The base is the **Apache Ossie Wide Table Query Interface**, `core-spec/wide_table_semantics.md`: a draft, `0.3.0.dev0`, Layer 3 (references 11, 12).
 
 - A JSON object with optional `dimensions`, `metrics` and `filters`.
 - References are `dataset.field`, `dataset.metric` or a model-scoped metric.
@@ -267,13 +269,13 @@ Its example:
 | Filter is a string | A structured filter, written out as the Ossie string on export |
 | No order or limit | Order and limit |
 
-Cube's time dimension and structured filter are the reference for those shapes. The format should stay internal until the draft settles.
+The time dimension and structured filter of semantic layer A (4.1) are the reference for those shapes. The format should stay internal until the draft settles.
 
 | Alternative | Why it is not the base |
 |---|---|
-| Cube query | One product's format; Knecta does not run Cube |
-| MetricFlow query | Tied to dbt's model and a dbt project |
-| Snowflake `SEMANTIC_VIEW`, Databricks `MEASURE` | One warehouse each, and written as SQL |
+| The JSON query of semantic layer A | One product's format; Knecta does not run that layer |
+| The query of metric layer B | Tied to that product's model and project format |
+| The two warehouses' SQL forms for metric queries (4.1) | One warehouse each, and written as SQL |
 
 ### 7.4 How an answer is produced
 
@@ -320,7 +322,7 @@ Epic #971 records the reason: "One mistaken thumbs up must not teach the agent a
 - Compiled SQL is stored nowhere.
 - Nothing goes into the business ontology document or Neo4j.
 
-A verified query keeps its real SQL in the connection's dialect (for example Snowflake SQL) as the reference a person approved. At save time and at each re-validation, the compiled pattern and the approved SQL are both run and their rows compared. A mismatch leaves the query SQL-only, or disables the pattern.
+A verified query keeps its real SQL in the connection's dialect as the reference a person approved. At save time and at each re-validation, the compiled pattern and the approved SQL are both run and their rows compared. A mismatch leaves the query SQL-only, or disables the pattern.
 
 | Form of verified query | Use |
 |---|---|
@@ -374,9 +376,9 @@ No new administration card and no new navigation entry.
 ### 7.10 What is not proposed
 
 - **A result cache.** A warehouse with its own result cache can already serve identical SQL from it (not checked for each warehouse Knecta connects to). Add a short-lived cache later only if needed.
-- **DuckDB or Parquet rollups.** Possible later, with Cube's additive-only matching rules. They need a refresh job and a freshness rule.
+- **DuckDB or Parquet rollups.** Possible later, with additive-only matching rules like those of semantic layer A (4.1). They need a refresh job and a freshness rule.
 - A separate knowledge graph.
-- Embedding MetricFlow or Cube.
+- Embedding metric layer B or semantic layer A.
 - Automatic verified queries.
 - A form for building patterns.
 
@@ -410,7 +412,7 @@ The size of the saving depends on the share of repeated questions. That is still
 | Changing what the simple tier's model emits | It changes an existing prompt: a separate, later decision with its own switch |
 | A clean-looking wrong answer is harder to spot than today's caveated one | Shadow mode first; the chip shows what was bound; thumbs down disables |
 | Question embeddings are sensitive, like question text | Same access and retention rules; never logged |
-| Reuse that ignores access rules | Every hit runs on the same connection with the same checks. dbt documents this caveat for its own cache (reference 23) |
+| Reuse that ignores access rules | Every hit runs on the same connection with the same checks. Metric layer B documents this caveat for its own cache (reference 9) |
 | The draft standard changes | Keep the format internal and versioned |
 | A business rule is missed. A rule such as "exclude test accounts" is free text on a concept; a compiled query skips it unless it is also in a metric formula or a filter, and a "verified" answer would suggest it was applied | Allow a pattern only when every rule of the concepts it touches is expressed in a metric or filter definition, confirmed by the person who approves it; otherwise the query stays SQL-only. Or first give rules a structured, enforceable form. A prerequisite to decide before the compiler |
 | More blocks on the on-read scan make Insights slow | Build new blocks on the usage table, not on message metadata |
@@ -445,67 +447,49 @@ Steps 1 to 3 change no answer and are worth building regardless. Step 6 is decid
 
 ## 12. References
 
-Unless "read in full" is stated, a web reference was read as a search summary.
+The web sources were read on 2026-12-25 and 2026-12-26. Unless "read in full" is stated, a web reference was read as a search summary. Product, company and product-repository pages are listed by kind, without names or links.
 
 **Products**
 
-1. Snowflake, verified query suggestions, `https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst/verified-query-suggestions`.
-2. Snowflake, verified query repository, `https://docs.snowflake.com/user-guide/snowflake-cortex/cortex-analyst/verified-query-repository`.
-3. Snowflake, querying semantic views, `https://docs.snowflake.com/en/user-guide/views-semantic/querying`.
-4. Snowflake engineering, Cortex Analyst behind the scenes, `https://www.snowflake.com/en/engineering-blog/snowflake-cortex-analyst-behind-the-scenes/`.
-5. Snowflake engineering, agentic semantic model for text-to-SQL, `https://www.snowflake.com/en/blog/engineering/agentic-semantic-model-text-to-sql/`.
-6. Databricks, monitoring a Genie agent, `https://docs.databricks.com/aws/en/genie-agents/monitor.md`.
-7. Databricks, trusted assets, `https://docs.databricks.com/aws/en/genie/trusted-assets`.
-8. Databricks, tuning quality, `https://docs.databricks.com/aws/en/genie-agents/tune-quality`.
-9. Databricks, Genie benchmarks, `https://docs.databricks.com/en/genie/benchmarks`.
-10. Databricks, querying metric views, `https://docs.databricks.com/gcp/en/business-semantics/metric-views/query`.
-11. Community write-up on Genie for business users (parameter swap), `https://answers.databricks.com/we-turned-200-business-users-into-analysts-ai-bi-genie-wCzoHFMv2uo`.
-12. TextQL observability, `https://www.textql.com/products/observability`.
-13. TextQL observability launch, `https://textql.com/blog/observability-launch`.
-14. TextQL ontology file reference, `https://docs.textql.com/core/ontology/tql-reference`.
-15. Power BI, Copilot verified answers, `https://learn.microsoft.com/power-bi/create-reports/copilot-prepare-data-ai-verified-answers`.
-16. Google Cloud, conversational analytics in BigQuery, `https://docs.cloud.google.com/gemini/data-agents/conversational-analytics/bigquery`.
-17. Cube, certified queries, `https://docs.cube.dev/admin/ai/certified-queries`.
+1. Documentation of the data agents of two cloud data warehouses (query suggestions and the store of approved queries, monitoring, approved assets, quality tuning, evaluation sets, SQL for metric queries).
+2. Engineering posts by the vendor of warehouse agent A.
+3. A community write-up about warehouse agent B.
+4. Vendor pages of an ontology-based data agent: product page, announcement and ontology file reference.
+5. Documentation of the approved answers of a business intelligence tool, and of a cloud provider's data agent.
 
 **Open source**
 
-18. NVIDIA Auto Ontology, `https://github.com/NVIDIA/auto-ontology/blob/main/README.md` (read in full).
-19. WrenAI, `https://github.com/Canner/WrenAI`.
-20. Comparison of Wren AI, DB-GPT, Vanna and Dataherald, `https://menuagentic.com/blogs/wren-ai-vs-db-gpt-vs-vanna-vs-dataherald/`.
-21. Dissecting open source NL2SQL, `https://sudiptapathak.com/blog/dissecting-open-source-nl2sql/`.
-22. Cube, `https://github.com/cube-js/cube`; documentation read in full, each under `https://github.com/cube-js/cube/blob/master/`: `docs-mintlify/docs/pre-aggregations/index.mdx`, `docs-mintlify/docs/pre-aggregations/matching-pre-aggregations.mdx`, `docs-mintlify/reference/core-data-apis/rest-api/query-format.mdx`, `docs-mintlify/docs/integrations/mcp-server.mdx`.
-23. dbt MetricFlow, `https://github.com/dbt-labs/metricflow`; dbt documentation read in full, each under `https://github.com/dbt-labs/docs.getdbt.com/blob/current/website/docs/docs/`: `build/saved-queries.md`, `use-dbt-semantic-layer/sl-cache.md`, `build/join-logic.md`, `build/metricflow-commands.md`, `build/metrics-overview.md`.
+6. Documentation and repository of semantic layer A: pre-aggregations, rollup matching, query format and MCP server read in full; the page on approved queries as a search summary.
+7. README of an open-source ontology generator (read in full).
+8. The repository of one of the three open-source text-to-SQL projects, and two third-party comparisons of such projects.
+9. Documentation and repository of metric layer B: saved queries, caching, join logic, commands and metric types read in full.
 
 **Standards**
 
-24. Apache Ossie, `https://github.com/apache/ossie`.
-25. Wide Table Query Interface draft, `https://github.com/apache/ossie/blob/main/core-spec/wide_table_semantics.md` (read in full).
-26. Ossie specification layers, `https://github.com/apache/ossie/blob/main/core-spec/spec_layers.md`.
+10. Apache Ossie, `https://github.com/apache/ossie`.
+11. Wide Table Query Interface draft, `https://github.com/apache/ossie/blob/main/core-spec/wide_table_semantics.md` (read in full).
+12. Ossie specification layers, `https://github.com/apache/ossie/blob/main/core-spec/spec_layers.md`.
 
 **Patterns and papers**
 
-27. AWS, parameterised query templates, `https://aws.amazon.com/blogs/architecture/reducing-text2sql-latency-with-parameterized-query-templates/`.
-28. AWS, self-correcting text-to-SQL with semantic caching, `https://aws.amazon.com/blogs/machine-learning/build-a-self-correcting-text-to-sql-agent-with-semantic-caching-on-amazon-bedrock/`.
-29. "Bounded Semantic Planning and Deterministic Compilation for Reliable Enterprise Text-to-SQL", `https://arxiv.org/pdf/2608.16663`.
-30. "Semantic Caching and Intent-Driven Context Optimization", `https://arxiv.org/html/2601.11687v1`.
-31. Survey (source of the LinkedIn knowledge graph note), `https://arxiv.org/pdf/2611.00171`.
+13. Architecture posts by a cloud provider on parameterised query templates and on semantic caching.
+14. "Bounded Semantic Planning and Deterministic Compilation for Reliable Enterprise Text-to-SQL", `https://arxiv.org/pdf/2608.16663`.
+15. "Semantic Caching and Intent-Driven Context Optimization", `https://arxiv.org/html/2601.11687v1`.
+16. A survey (source of the note on a knowledge graph of queries and traces), `https://arxiv.org/pdf/2611.00171`.
 
 **Evidence**
 
-32. Cube semantic layer benchmark report, `https://github.com/cubedevinc/semantic-layer-benchmark/blob/master/REPORT.md`.
-33. AtScale, semantic layer and text-to-SQL accuracy, `https://www.atscale.com/blog/semantic-layer-text-to-sql-accuracy/`.
-34. Cloud Summit 2026 paper, `https://www.computer.org/csdl/proceedings-article/cloud-summit/2026/819500a248/2izmtoL5H1e`.
-35. Paired benchmark across three frontier models, `https://arxiv.org/pdf/2604.25149` (listed for follow-up; no figure from it is used here).
-36. Summary of the dbt Labs benchmark, `https://github.com/hong-chu/dbt-semantic-wiki/blob/main/sources/03-ai-mcp-benchmark-sl-vs-text2sql.md`.
+17. Benchmark report by the vendor of semantic layer A.
+18. Post on text-to-SQL accuracy by another semantic-layer vendor.
+19. A 2026 conference paper, with and without a semantic layer, `https://www.computer.org/csdl/proceedings-article/cloud-summit/2026/819500a248/2izmtoL5H1e`.
+20. Paired benchmark across three frontier models, `https://arxiv.org/pdf/2604.25149` (listed for follow-up; no figure from it is used here).
+21. A third-party summary of the benchmark by the vendor of metric layer B.
 
 **Critiques and practice**
 
-37. Atlan, semantic layer for text-to-SQL, `https://atlan.com/know/ai-agent/semantic-layer/semantic-layer-for-text-to-sql/`.
-38. Paper on tuning against evaluation sets, `https://arxiv.org/pdf/2606.31041`.
-39. MotherDuck, AI writes the semantic layer, `https://motherduck.com/blog/AI-writes-the-semantic-layer/`.
-40. Coginiti, semantic layers and agents, `https://coginiti.co/blog/semantic-layers-agents-fud/`.
-41. Connecting an AI agent to a data warehouse, `https://dev.to/maxbonnard/how-to-connect-an-ai-agent-to-your-data-warehouse-ack`.
-42. Testing a text-to-SQL agent, `https://agentic-analytics.io/blog/how-to-test-a-text-to-sql-agent/`.
-43. Execution-consistency convergence, `https://arxiv.org/pdf/2607.03991`.
+22. Vendor posts on the limits and upkeep of semantic layers, and on AI writing them.
+23. Paper on tuning against evaluation sets, `https://arxiv.org/pdf/2606.31041`.
+24. Two practitioner posts on connecting an agent to a warehouse and on testing a text-to-SQL agent.
+25. Execution-consistency convergence, `https://arxiv.org/pdf/2607.03991`.
 
 **Knecta**: `docs/specs/ANSWERS.md`, `docs/specs/AI-USAGE.md`, `docs/specs/DATA_AGENT.md`, `docs/specs/BENCHMARKS.md`, `docs/research/ontology-landscape-2026-12.md`, `AGENTS.md` (Data Agent rules); issues #971, #984 and #1033; PRs #1006 and #1018.
