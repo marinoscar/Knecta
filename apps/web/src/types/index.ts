@@ -115,6 +115,8 @@ export interface SystemSettings {
   apiDocs?: ApiDocsSystemSettings;
   /** Token budgets and the retention of AI usage (epic #984); the API fills defaults. */
   aiUsage?: AiUsageSystemSettings;
+  /** How long change history is kept (epic #1146); the API fills defaults. */
+  changeHistory?: ChangeHistorySystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -133,6 +135,14 @@ export interface AiUsageSystemSettings {
   warnAtPercent: number;
   /** Days usage is kept; 0 keeps everything. */
   retentionDays: number;
+}
+
+/** Change history of semantic models and business ontologies (epic #1146). */
+export interface ChangeHistorySystemSettings {
+  /** Days a version is kept; 0 keeps everything. */
+  retentionDays: number;
+  /** A full copy every this many versions. */
+  fullCopyEvery: number;
 }
 
 /** The value index (DA2.14): distinct values of low-cardinality text columns. */
