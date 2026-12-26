@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, field-test.mjs, lib/, e2e/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, change-history-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, field-test.mjs, lib/, e2e/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -316,6 +316,9 @@ KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs
 
 # Build an ontology of a given size with the real services and stub embeddings against the epic #690 limits (needs apps/api built, a throwaway PostgreSQL database and Neo4j; exit 1 on a miss; not run in CI: too slow; `docs/TESTING.md`, "Ontology Build Scale Check")
 node scripts/ontology-build-scale-check.mjs --tables 500 --yes-throwaway-database   # --fields, --embedding-delay-ms, --extra-checks
+
+# Measure change history on a large semantic model against the limits of its spec (needs apps/api built and a throwaway PostgreSQL database; exit 1 on a miss; not run in CI; `docs/TESTING.md`, "Change history scale check")
+node scripts/change-history-scale-check.mjs --yes-throwaway-database   # --datasets, --fields, --versions, --repeats
 
 # Ask a set of questions to a running Knecta and record how each was answered; a person grades them (spends model tokens; needs a PAT with data_agent:read, write and delete; without --yes nothing runs; exit 0 all answered, 1 not all, 2 nothing run; `docs/TESTING.md`, "Data Agent Field Test")
 KNECTA_URL=https://... KNECTA_PAT=pat_... node scripts/field-test.mjs --ontology <id> --yes   # --group F, --question C3, --parallel 3, --out <dir>, --keep-answers

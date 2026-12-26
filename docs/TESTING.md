@@ -1548,6 +1548,41 @@ CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=chang
   npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?)\.pg'
 ```
 
+### Change history scale check
+
+`scripts/change-history-scale-check.mjs` (#1178) measures change history on a large semantic model against the limits of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#limits). Run it after a change to `apps/api/src/change-history/`.
+
+It drives the API's own services from `apps/api/dist`, so a time is that of the service call, without HTTP. It calls no model. It needs:
+
+- `apps/api` built (`cd apps/api && npm run build`).
+- A **throwaway** PostgreSQL database with the migrations applied (`POSTGRES_HOST` and `POSTGRES_DB` must be set; there is no default). No Neo4j.
+
+```bash
+export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale
+node scripts/change-history-scale-check.mjs --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--datasets N` | Datasets of the generated semantic model (default 500) |
+| `--fields N` | Fields per dataset (default 10). At most 5,000 fields in all: a version with more lists none, which is quicker |
+| `--versions N` | Versions of the model whose list is read (default 10,000) |
+| `--repeats N` | Times each bulk write and each read is measured (default 5) |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+| Measured, at the median | Limit |
+|---|---|
+| Extra time of accepting every field in one write, just after a full copy; each version is checked to list them all | 1.5 s |
+| Extra time of reviewing one element, at every distance from a full copy; also with a bulk accept since the full copy | 1.5 s |
+| Rebuild of the version farthest from its full copy (24 change sets, no full copy between), checked against its hash; also with a bulk accept on the way | 2 s |
+| Version list: first and last page, by kind of change, by element name | 500 ms |
+
+The extra time is the difference between the same write on two equal models that take turns. For one of them the recorder only takes the lock and runs the write. The report gives the median and the range of each measure, and says when PostgreSQL runs with `fsync` off.
+
+Exit codes: 0 every target met, 1 a target missed or not measured, 2 not run or not cleaned up, 130 interrupted. The script removes the rows it created, also after a failure or Ctrl-C. It takes about two minutes.
+
+It is **not run in CI**: a time measured on a shared runner proves nothing. The pure parts are in `scripts/lib/change-history-scale.mjs`, tested by `npm run test:scripts`, which CI runs. That a version stores the same rows as Prisma would is a test of `test/change-history.pg.integration.spec.ts`. The last results are in the spec.
+
 ## Test Configuration
 
 ### Backend Configuration

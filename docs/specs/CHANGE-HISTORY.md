@@ -602,9 +602,22 @@ No migration script. The first read or write of an existing model or layer store
 | `GET H` with 10,000 versions | at most 500 ms |
 | Stored size | change sets plus compressed full copies; shown on the admin card |
 
-**Measured** (#1164, dev container, PostgreSQL 16, about 100 datasets and 5,000 fields, median of 5): reviewing one element takes 0.98 s instead of 0.15 s; accepting all 5,006 fields 1.2 s instead of 0.4 s (above the listing limit); accepting 4,906 fields, all listed, 3.3 s instead of 0.4 s. That last one is over the 1.5 s above: only a write that lists nearly 5,000 elements at once is. The first write of an older model also stores its baseline: 0.2 to 0.6 s more.
+`scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss ([`TESTING.md`](../TESTING.md#change-history-scale-check)).
 
-`scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss.
+**Measured** (#1178, on 2026-12-26: 4 cores with other work running, PostgreSQL 16 with `fsync` off, 500 datasets and 5,000 fields, two runs). Service calls, without HTTP; the median of each run:
+
+| Measure | Result | Limit |
+|---|---|---|
+| Accept 5,000 fields in one write, all listed: extra time | 0.94 and 1.10 s (0.3 s without history) | 1.5 s |
+| Review one element: extra time | 0.84 and 0.63 s | 1.5 s |
+| The same, with an accept of 5,000 fields since the last full copy: extra time | 1.06 and 0.91 s | 1.5 s |
+| Rebuild of a version 24 versions after its full copy | 0.15 and 0.12 s; with an accept of 5,000 fields on the way 0.39 and 0.30 s | 2 s |
+| Version list with 10,000 versions: first page, last page, by kind of change | 7 to 10 ms | 500 ms |
+| Version list with 10,000 versions, by element name | 107 and 96 ms | 500 ms |
+
+Before #1178 the accept added 2.5 to 2.8 s. Prisma's `createMany` took 1.4 s of that; the items of a version are now stored with one JSON parameter for up to 1,000 rows, in the same transaction.
+
+**Not covered by the limit:** many such writes in a row. Each write first rebuilds the state from the last full copy, so every write of 5,000 elements since then adds 0.1 to 0.2 s to the next one. After four of them an accept added 1.5 s, after eight 2.4 s, until the next full copy (25 versions at most). The first write of an older model also stores its baseline: 0.2 to 0.6 s more (#1164).
 
 **First read** (#1166, same kind of machine, two runs, the second beside other tests): the baseline is made and listed in 1.6 to 2.2 s for a model of 500 datasets and 5,000 fields without element rows, and in 0.9 to 1.4 s for a layer of 5,000 concepts, each with a mapping and a relationship.
 
