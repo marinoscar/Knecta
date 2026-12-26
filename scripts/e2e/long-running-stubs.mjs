@@ -191,6 +191,8 @@ function answerChat(body, research, unexpected) {
     let value;
     let gate = `llm:${name}`;
     if (name === 'describe_dataset') value = describeAnswer(prompt);
+    // Keep every candidate; the null fields are how OpenAI says "nothing" (#946)
+    else if (name === 'generate_relationships') value = { selected_candidate_ids: [...new Set(prompt.match(/\bc\d+\b/g) ?? [])], proposed_relationships: null, model_ai_context: null };
     else if ('subQuestions' in properties || 'decision' in properties || 'route' in properties || ('sql' in properties && 'datasetsUsed' in properties)) {
       value = researchAnswer(properties, messages, research);
       gate = 'subQuestions' in properties ? 'llm:brief' : 'decision' in properties ? 'llm:reflect' : 'llm:sql';
@@ -207,11 +209,6 @@ function answerChat(body, research, unexpected) {
       : { gate: 'llm:scope', toolCalls: concepts.map((c) => ({ name: 'get_concept', args: { name: c } })) };
   }
   if (system.includes('You write the final report of a research run')) return { gate: 'llm:report', content: reportText(system) };
-  // The API's plain-text retry when the structured request cannot be built: keep every candidate
-  if (prompt.includes('selected_candidate_ids')) {
-    const ids = [...new Set(prompt.match(/\bc\d+\b/g) ?? [])];
-    return { gate: 'llm:generate_relationships', content: JSON.stringify({ selected_candidate_ids: ids, proposed_relationships: [], model_ai_context: null }) };
-  }
   return { gate: 'llm:text', content: 'OK' };
 }
 
