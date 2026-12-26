@@ -11,6 +11,7 @@ A cross-platform CLI for managing the Knecta development environment and interac
 - **Authentication** - Login via device authorization flow (like GitHub CLI)
 - **API Commands** - Manage users, allowlist, and settings
 - **AI usage** - See and download the tokens used
+- **Change history** - Read what changed in a semantic model or a business layer
 - **Storage** - Upload, download, and manage cloud storage objects
 - **Folder Sync** - Synchronize local folders to cloud storage with change detection
 - **Interactive Mode** - Menu-driven interface for easy navigation
@@ -474,6 +475,46 @@ app ai-usage export --detail calls --from 2026-12-01 --to 2026-12-31 --out decem
 Daily AI budget reached (2,000,000 of 2,000,000 tokens).
 You can try again at 12:00 AM UTC, in 2 h 14 min.
 ```
+
+### Change history
+
+What changed in a semantic model, or in the business layer of an ontology, who changed it and when (`docs/specs/CHANGE-HISTORY.md`). Read-only: restore and pin are done in the web app. Log in first with `app auth login`; the API routes accept a personal access token, the CLI does not take one.
+
+| Command | Description |
+|---------|-------------|
+| `app history list` | The versions, newest first: time, person, action, elements, and marks such as "Current" or "Before import" |
+| `app history show <version>` | One version: the elements it changed, the elements it only affected, which parts of them changed, and what uses them |
+
+**Options**
+
+| Option | Commands | Meaning and default |
+|--------|----------|---------------------|
+| `--model <id>` | both | A semantic model. Needs `semantic_models:read` |
+| `--ontology <id>` | both | The business layer of an ontology. Needs `ontologies:read` |
+| `--limit <n>` | `list` | How many versions to list, 1 to 1,000. Default 25 |
+| `--json` | both | Print JSON. For `show` it also has each element before and after |
+
+Give exactly one of `--model` and `--ontology`. An empty id is an error, so an unset variable never reads something else.
+
+```bash
+# The last 25 versions of a semantic model
+app history list --model <id>
+
+# What version 48 changed
+app history show 48 --model <id>
+
+# The last 100 versions of a business layer, as JSON
+app history list --ontology <id> --limit 100 --json > history.json
+```
+
+- **Times** are in UTC and say so. In `--json` they are ISO 8601, as the API gives them.
+- **"No person"** means that no person is recorded: Knecta made the version (a baseline, for example), or the account was deleted since.
+- **"Unrecorded change before"** means that something changed before that version without being recorded.
+- **"Not known"** under "Used by" means that Knecta could not tell. It never means "nothing".
+- **Large versions.** `show` includes at most 2,000 elements and says when there are more; with `--json` that warning goes to stderr.
+- **`--json` can hold your definitions**: descriptions, expressions and dataset queries. Treat the file as you treat the model.
+
+**Exit codes.** 0 done, 2 a wrong option or an error of the API (not signed in, no permission, unknown version). Errors go to stderr.
 
 ## Configuration
 
