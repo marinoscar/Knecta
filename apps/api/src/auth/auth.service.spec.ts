@@ -609,6 +609,28 @@ describe('AuthService', () => {
       expect(result.profileImageUrl).toBe('https://custom.com/photo.jpg');
     });
 
+    it('should return the saved time zone, or null when none or not a zone (TZ.1)', async () => {
+      const base = {
+        id: 'user-1',
+        email: 'ana.garcia@example.com',
+        displayName: null,
+        providerDisplayName: null,
+        profileImageUrl: null,
+        providerProfileImageUrl: null,
+        isActive: true,
+        userRoles: [],
+      };
+      const zoneFor = async (userSettings: unknown) => {
+        mockPrisma.user.findUnique.mockResolvedValue({ ...base, userSettings } as any);
+        return (await service.getCurrentUser('user-1')).timeZone;
+      };
+
+      expect(await zoneFor({ value: { timeZone: 'Asia/Kolkata' } })).toBe('Asia/Kolkata');
+      expect(await zoneFor({ value: { timeZone: '+02:00' } })).toBeNull();
+      expect(await zoneFor({ value: { theme: 'dark' } })).toBeNull();
+      expect(await zoneFor(null)).toBeNull();
+    });
+
     it('should set isSuperAdmin only for the active Admin whose email is INITIAL_ADMIN_EMAIL (#477)', async () => {
       const base = {
         id: 'user-1',

@@ -65,6 +65,7 @@ export const CurrentUserSchema = component(
     displayName: z.string().nullable().describe('Display name (computed from override or provider)'),
     profileImageUrl: z.string().nullable().describe('Profile image URL (computed from override or provider)'),
     isActive: z.boolean().describe('Whether the user account is active'),
+    timeZone: z.string().nullable().describe('The saved IANA time zone id or "UTC"; null when not chosen'),
     roles: z.array(UserRoleSchema).describe('User roles'),
     permissions: z.array(z.string()).describe('User permissions (aggregated from roles)'),
     signInMethods: z.array(LinkedSignInMethodSchema).describe('Linked sign-in methods (AUTH.6)'),

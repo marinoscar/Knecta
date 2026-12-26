@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, mockAdminUser } from '../../utils/test-utils';
 import { UserProfileCard } from '../../../components/user/UserProfileCard';
+import { formatDate, setPreferredTimeZone } from '../../../ui';
 
 // Mock useNavigate from react-router-dom
 const mockNavigate = vi.fn();
@@ -46,7 +47,7 @@ describe('UserProfileCard', () => {
       render(<UserProfileCard />);
 
       expect(screen.getByText('Member since')).toBeInTheDocument();
-      const expectedDate = new Date(mockUser.createdAt).toLocaleDateString();
+      const expectedDate = formatDate(mockUser.createdAt);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
   });
@@ -389,12 +390,19 @@ describe('UserProfileCard', () => {
       });
 
       expect(screen.getByText('Member since')).toBeInTheDocument();
-      const expectedDate = testDate.toLocaleDateString();
+      const expectedDate = formatDate(testDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
 
+    it('dates it on the calendar of the profile zone', () => {
+      setPreferredTimeZone('Asia/Tokyo');
+      render(<UserProfileCard />, { wrapperOptions: { user: { ...mockUser, createdAt: '2023-01-15T20:00:00Z' } } });
+      expect(screen.getByText('Jan 16, 2023')).toBeInTheDocument();
+      act(() => setPreferredTimeZone(null));
+    });
+
     it('should display recent member date', () => {
-      const recentDate = new Date();
+      const recentDate = new Date('2026-12-26T12:00:00Z');
       render(<UserProfileCard />, {
         wrapperOptions: {
           user: {
@@ -404,7 +412,7 @@ describe('UserProfileCard', () => {
         },
       });
 
-      const expectedDate = recentDate.toLocaleDateString();
+      const expectedDate = formatDate(recentDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
 
@@ -419,7 +427,7 @@ describe('UserProfileCard', () => {
         },
       });
 
-      const expectedDate = oldDate.toLocaleDateString();
+      const expectedDate = formatDate(oldDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
   });

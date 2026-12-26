@@ -7,6 +7,7 @@
 //
 // The downloads are attachments, not the `{ data }` envelope: `downloadAttachment` reads
 // the raw response with the web token (refreshed once on a 401).
+import { dayRangeInstants, getDisplayTimeZone, toValidDate } from '../ui/timeZone';
 import { api } from './api';
 import { errorFromResponse, fetchWithSession, readBody } from './http';
 import type {
@@ -95,19 +96,13 @@ export async function downloadAttachment(
 export function filterParams(filters: DiagnosticsFilters): URLSearchParams {
   const params = new URLSearchParams();
   // The API takes instants with a time zone: `from` included, `to` excluded.
-  // A day picked in the browser is the whole local day, so `to` is the start of the next one.
+  // A day is the whole day of the display zone, so `to` is the start of the next one.
   // A `from` that already is an instant (the start of the Answers history) is sent as it is.
-  if (filters.from) {
-    const from = new Date(filters.from.includes('T') ? filters.from : `${filters.from}T00:00:00`);
-    if (!Number.isNaN(from.getTime())) params.set('from', from.toISOString());
-  }
-  if (filters.to) {
-    const to = new Date(`${filters.to}T00:00:00`);
-    if (!Number.isNaN(to.getTime())) {
-      to.setDate(to.getDate() + 1);
-      params.set('to', to.toISOString());
-    }
-  }
+  const instant = filters.from?.includes('T') ? filters.from : null;
+  const days = dayRangeInstants({ from: instant ? null : filters.from, to: filters.to }, filters.timeZone ?? getDisplayTimeZone());
+  const from = instant ? toValidDate(instant)?.toISOString() : days.from;
+  if (from) params.set('from', from);
+  if (days.to) params.set('to', days.to);
   if (filters.outcome) params.set('outcome', filters.outcome);
   if (filters.mode) params.set('mode', filters.mode);
   if (filters.rating) params.set('rating', filters.rating);

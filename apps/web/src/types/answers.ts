@@ -129,7 +129,7 @@ export interface AnswersSummary {
   toVerify: number;
 }
 
-/** The filters of the list and of its spreadsheet. Dates are local days, `YYYY-MM-DD`, both included. */
+/** The filters of the list and of its spreadsheet. Dates are days of `timeZone`, `YYYY-MM-DD`, both included. */
 export interface AnswersFilters extends DiagnosticsFilters {
   verified?: 'yes' | 'no';
   /** Whether the answer can be saved as a verified query; `no` keeps answers of outcome `answer` that cannot. */
@@ -146,6 +146,8 @@ export type AnswersFile = DiagnosticsFile;
 export interface AnswerInsights {
   /** `to` is exclusive. */
   period: { from: string; to: string };
+  /** The zone the weeks of `weekly` are cut in. */
+  timeZone: string;
   /** More answers matched than are read: the figures are of the newest. */
   truncated: boolean;
   totals: {
@@ -170,7 +172,7 @@ export interface AnswerInsights {
 }
 
 export interface InsightsWeek {
-  /** The Monday (UTC), `YYYY-MM-DD`. */
+  /** The Monday of the week in `AnswerInsights.timeZone`, `YYYY-MM-DD`. */
   weekStart: string;
   helpful: number;
   notRight: number;

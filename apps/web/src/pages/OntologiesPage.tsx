@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Typography,
@@ -50,13 +50,13 @@ import {
   ResponsiveList,
   statusLabel,
   type Column,
+  RelativeTime,
 } from '../ui';
 import { getOntology } from '../services/api';
 import type { Ontology, OntologyStatus } from '../types';
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
 
-const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
 
 /** Its first build is running: nothing to count or to offer in the Data Agent yet. */
 const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 'create';
@@ -67,7 +67,7 @@ const noGraphYet = (o: Ontology) => o.status !== 'ready';
 const countOf = (o: Ontology, count: number) => (noGraphYet(o) ? '–' : formatCount(count));
 
 /** A cell that wraps between words, so the build progress fits beside the other columns. */
-const wrapped = (text: string, minWidth: number) => <Box sx={{ minWidth, whiteSpace: 'normal' }}>{text}</Box>;
+const wrapped = (text: ReactNode, minWidth: number) => <Box sx={{ minWidth, whiteSpace: 'normal' }}>{text}</Box>;
 
 export default function OntologiesPage() {
   const navigate = useNavigate();
@@ -271,7 +271,7 @@ export default function OntologiesPage() {
     { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
     { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
     { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: availability },
-    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(formatDate(o.createdAt), 90) },
+    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(<RelativeTime value={o.createdAt} interactive={false} />, 90) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
 
@@ -303,7 +303,7 @@ export default function OntologiesPage() {
             {!noGraphYet(o) && ` · ${formatCount(o.nodeCount)} nodes · ${formatCount(o.relationshipCount)} relationships`}
           </Typography>
           <Typography variant="caption" color="text.secondary" component="p">
-            {formatDate(o.createdAt)}
+            <RelativeTime value={o.createdAt} interactive={false} />
           </Typography>
         </CardContent>
       </CardActionArea>

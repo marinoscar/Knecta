@@ -22,7 +22,7 @@ import { ResearchBudgetStopError } from './budget';
 import { ConceptFactsUnavailableError, createConceptFactsReader, type ConceptFacts, type ConceptFactsReader } from './concept-facts';
 import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
 import { placeholderToNull } from '../utils/placeholder-text';
-import { utcDay } from '../prompts/output-rules.prompt';
+import { type TodayKind, utcDay } from '../prompts/output-rules.prompt';
 import type { FieldTimeRange } from '../../../ontologies/value-index/value-index.types';
 import {
   NO_PERIOD_ASSUMPTION,
@@ -211,8 +211,9 @@ export interface ResearchScopeInput {
   chosenHow?: ClarificationChoiceHow;
   /** The options the clarifications of this chain already put to the user (#961): the same readings are not asked again. */
   shownOptions?: ResearchAlternative[];
-  /** The UTC date of the run (#855). */
+  /** The date of the run (#855), in the asker's zone (#1160). */
   today?: string;
+  todayKind?: TodayKind;
   /** "Answer now" / Stop: the run's time is up: ends exploration. The calls themselves end through the tracer (#847). */
   signal?: AbortSignal;
 }
@@ -731,6 +732,7 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
       maxConceptToolCalls: budget.max,
       maxSubQuestions: limits.maxSubQuestions,
       ...(input.today ? { today: input.today } : {}),
+      ...(input.todayKind ? { todayKind: input.todayKind } : {}),
     };
 
     // 1. The model expands: bounded tool loop.

@@ -212,6 +212,7 @@ describe('Data Agent Answers (Integration)', () => {
       const insights = (await get(`${base()}/insights?from=2026-01-01T00:00:00Z&to=2026-01-05T00:00:00Z`).expect(200)).body.data;
       expect(insights).toEqual({
         period: { from: '2026-01-01T00:00:00.000Z', to: '2026-01-05T00:00:00.000Z' },
+        timeZone: 'UTC',
         truncated: false,
         totals: {
           answers: 2,
@@ -456,6 +457,8 @@ describe('Data Agent Answers (Integration)', () => {
       `${base()}/summary?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
       `${base()}/insights?from=2026-01-01`,
       `${base()}/insights?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
+      `${base()}/insights?timeZone=Mars/Olympus`,
+      `${base()}/insights?timeZone=%2B02:00`,
       `${base()}/insights?allTime=yes`,
       `${base()}/insights?allTime=1`,
       `${base()}/insights?allTime=true&from=2026-01-01T00:00:00Z`,

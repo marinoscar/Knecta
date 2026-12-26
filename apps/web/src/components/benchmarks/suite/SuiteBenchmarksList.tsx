@@ -1,14 +1,15 @@
 // "Benchmarks on this suite" (issue #251, docs/specs/BENCHMARKS.md §5): each
 // benchmark run on the suite with the semantics it ran on (factory,
 // modified or generated), its status, top accuracy and start time.
+import type { ReactNode } from 'react';
 import { Box, Link, Paper, Stack, Typography } from '@mui/material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import type { BenchmarkListItem } from '../../../types/benchmarks';
-import { ResponsiveList, StatusChip, type Column } from '../../../ui';
+import { ResponsiveList, StatusChip, type Column, RelativeTime, toValidDate } from '../../../ui';
 import { benchmarkStatusChip } from '../BenchmarksTable';
 import { benchmarkPath } from '../paths';
-import { formatInterval, formatShare, formatStarted } from '../format';
+import { formatInterval, formatShare } from '../format';
 
 /** The semantics a benchmark ran on, as a chip: Factory, Modified, Generated (BM.19), or Not recorded. */
 export function SemanticsChip({ state }: { state: BenchmarkListItem['semanticsState'] }) {
@@ -27,8 +28,9 @@ function accuracy(b: BenchmarkListItem): string {
   return interval ? `${share} (${interval})` : share;
 }
 
-function started(b: BenchmarkListItem): string {
-  return formatStarted(b.startedAt) ?? (b.status === 'queued' ? 'Not started' : '—');
+function started(b: BenchmarkListItem): ReactNode {
+  if (toValidDate(b.startedAt)) return <RelativeTime value={b.startedAt} interactive={false} />;
+  return b.status === 'queued' ? 'Not started' : '—';
 }
 
 export interface SuiteBenchmarksListProps {

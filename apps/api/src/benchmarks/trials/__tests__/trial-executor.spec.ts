@@ -511,18 +511,18 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
     });
     const call = agentService.executeAgent.mock.calls[0];
     expect(call[7]).toBe(false);
-    expect(call[8]).toEqual({ mode: 'deep_research' });
+    expect(call[8]).toEqual({ mode: 'deep_research', todayZone: 'UTC' });
     expect(result.grade.verdict).toBe('pass');
     const data = savedData(prisma);
     expect(data.finalSql).toBe(sql);
     expect(data.resultSummary.research).toEqual(expect.objectContaining({ subQuestions: 1, findings: 1 }));
   });
 
-  it('keeps the standard call for a standard arm (no options argument)', async () => {
+  it('keeps the standard call for a standard arm (no options but the UTC day)', async () => {
     const { executor, dataAgentService, agentService } = setup({ agent: (emit) => answerEvents(emit) });
     await executor.run(trial(), { ...ctx(), arm: { ...ARM, agentMode: 'standard' } });
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
-    expect(agentService.executeAgent.mock.calls[0]).toHaveLength(8);
+    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ todayZone: 'UTC' });
   });
 });
 

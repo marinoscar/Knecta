@@ -2,7 +2,7 @@
  * The Schedule section of the Doctor tab and "Next check-up" on the verdict
  * card (OD.13).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -10,8 +10,7 @@ import { useLocation } from 'react-router-dom';
 import { server } from '../../../mocks/server';
 import { render } from '../../../utils/test-utils';
 import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
-import { ConfirmProvider } from '../../../../ui';
-import { formatWhen } from '../../../../components/ontologies/doctor/doctorTime';
+import { ConfirmProvider, formatDayTime, setPreferredTimeZone } from '../../../../ui';
 import type { DoctorOverview, DoctorSchedule } from '../../../../services/ontologyDoctor';
 import { overview } from './fixtures';
 
@@ -36,9 +35,11 @@ const schedule = (over: Partial<DoctorSchedule> = {}): DoctorSchedule => ({
   onChangeEnabled: true,
   emailEnabled: false,
   emailAvailable: false,
-  quickTimeUtc: '06:00',
+  quickTime: '06:00',
+  quickTimeZone: 'UTC',
   fullWeekday: 0,
-  fullTimeUtc: '02:00',
+  fullTime: '02:00',
+  fullTimeZone: 'UTC',
   nextQuickAt: NEXT_QUICK,
   nextFullAt: null,
   ...over,
@@ -112,7 +113,7 @@ describe('the Schedule section', () => {
   it('shows the next quick check-up in local and UTC time', async () => {
     renderTab();
     await section();
-    expect(quick()).toHaveAccessibleDescription(new RegExp(`Next: ${formatWhen(NEXT_QUICK)} \\(06:00 UTC\\)\\.`));
+    expect(quick()).toHaveAccessibleDescription(new RegExp(`Next: ${formatDayTime(NEXT_QUICK)} \\(06:00 UTC\\)\\.`));
   });
 
   it('says why there is no next time when the API gives none', async () => {
@@ -134,7 +135,7 @@ describe('the Schedule section', () => {
     stored = schedule({ fullEnabled: true, nextFullAt: NEXT_FULL });
     renderTab();
     await section();
-    expect(full()).toHaveAccessibleDescription(new RegExp(`Next: ${formatWhen(NEXT_FULL)} \\(02:00 UTC\\)\\.`));
+    expect(full()).toHaveAccessibleDescription(new RegExp(`Next: ${formatDayTime(NEXT_FULL)} \\(02:00 UTC\\)\\.`));
   });
 
   it('shows the next full examination once its switch is saved', async () => {
@@ -277,12 +278,50 @@ describe('the Schedule section', () => {
   });
 });
 
+describe('the times of the schedule, for the reader', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // Saturday, 2026-12-26.
+    vi.setSystemTime(new Date('2026-12-26T18:00:00Z'));
+    stored = schedule({ quickTimeZone: 'America/Mexico_City', fullTimeZone: 'Europe/Madrid' });
+  });
+  afterEach(() => {
+    setPreferredTimeZone(null);
+    vi.useRealTimers();
+  });
+
+  it('in Mexico City: their clock, the zone of a schedule that differs, and UTC', async () => {
+    setPreferredTimeZone('America/Mexico_City');
+    renderTab();
+    await section();
+    expect(screen.getByRole('switch', { name: 'Quick check-up, every day at 06:00 (your time)' })).toHaveAccessibleDescription(
+      /^12:00 UTC\. /,
+    );
+    // Sunday 02:00 in Madrid is Saturday evening in Mexico City.
+    expect(screen.getByRole('switch', { name: 'Full examination, every Saturday at 19:00 (your time)' })).toHaveAccessibleDescription(
+      /^Schedule zone: Europe\/Madrid\. Sunday 01:00 UTC\. /,
+    );
+  });
+
+  it('in Madrid: the same runs on their clock', async () => {
+    setPreferredTimeZone('Europe/Madrid');
+    renderTab();
+    await section();
+    expect(screen.getByRole('switch', { name: 'Quick check-up, every day at 13:00 (your time)' })).toHaveAccessibleDescription(
+      /^Schedule zone: America\/Mexico_City\. 12:00 UTC\. /,
+    );
+    expect(screen.getByRole('switch', { name: 'Full examination, every Sunday at 02:00 (your time)' })).toHaveAccessibleDescription(
+      /^Sunday 01:00 UTC\. /,
+    );
+  });
+});
+
 describe('Next check-up on the verdict card', () => {
   it('links to the Schedule section', async () => {
     state = overview({ nextRunAt: NEXT_QUICK });
     const { user } = renderTab('/ontologies/onto-1?section=doctor');
     const card = await screen.findByRole('region', { name: 'Verdict' });
-    await user.click(within(card).getByRole('link', { name: `Next check-up ${formatWhen(NEXT_QUICK)}` }));
+    await user.click(within(card).getByRole('link', { name: `Next check-up ${formatDayTime(NEXT_QUICK)}` }));
     expect(await section()).toBeInTheDocument();
     expect(new URLSearchParams(screen.getByTestId('address').textContent!).get('view')).toBe('schedule');
   });

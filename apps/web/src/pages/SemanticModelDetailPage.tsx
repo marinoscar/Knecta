@@ -83,7 +83,7 @@ import { editDatasetLink, useRegenerationLink } from '../components/semantic-mod
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
-import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip } from '../ui';
+import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip, DateTime, useDisplayTimeZone } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
@@ -221,8 +221,8 @@ function OverviewTab({ model }: { model: SemanticModel }) {
         <Typography variant="subtitle2" color="text.secondary" gutterBottom>
           Timestamps
         </Typography>
-        <Typography variant="body2">Created: {new Date(model.createdAt).toLocaleString()}</Typography>
-        <Typography variant="body2">Updated: {new Date(model.updatedAt).toLocaleString()}</Typography>
+        <Typography variant="body2">Created: <DateTime value={model.createdAt} /></Typography>
+        <Typography variant="body2">Updated: <DateTime value={model.updatedAt} /></Typography>
         <Typography variant="body2">Version: {model.modelVersion}</Typography>
       </CardContent>
     </Card>
@@ -230,6 +230,8 @@ function OverviewTab({ model }: { model: SemanticModel }) {
 }
 
 export default function SemanticModelDetailPage() {
+  // The deletion or run lines below hold times in the display zone
+  useDisplayTimeZone();
   const { id, tab: tabSegment } = useParams<{ id: string; tab?: string }>();
   const tab = asTab(tabSegment);
   const navigate = useNavigate();

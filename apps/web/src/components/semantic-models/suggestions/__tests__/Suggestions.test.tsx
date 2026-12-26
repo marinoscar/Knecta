@@ -262,7 +262,7 @@ describe('field suggestions (SMS.3)', () => {
     // Read mode first: the text and who saved and edited it
     expect(await within(dialog).findByText(/Retail sales warehouse/)).toBeInTheDocument();
     expect(within(dialog).getByText('Saved by María López')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Edited by Javier Castillo · 18 Dec 2026/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Edited by Javier Castillo · Dec 18, 2026/)).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
     expect(within(dialog).getByRole('radio', { name: /Use for this request only/ })).toBeChecked();

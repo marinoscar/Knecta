@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { ChatSidebar } from '../../../components/data-agent/ChatSidebar';
 import type { DataChat, LastAnswer } from '../../../types';
+import { setPreferredTimeZone } from '../../../ui';
 
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
 
@@ -46,6 +47,38 @@ describe('ChatSidebar', () => {
     vi.clearAllMocks();
     onDeleteChat.mockResolvedValue(undefined);
     onRenameChat.mockResolvedValue(undefined);
+  });
+
+  describe('date groups in the display zone', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      setPreferredTimeZone(null);
+    });
+
+    const show = (now: string, zone: string, ...times: string[]) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      setPreferredTimeZone(zone);
+      renderSidebar(times.map((t) => makeChat(t, t, 'Sales', t)));
+      return screen.getAllByRole('heading', { level: 2 }).map((h) => [h.textContent, h.parentElement!.textContent]);
+    };
+
+    it('turns over at midnight of the zone', () => {
+      const [before, after] = ['2026-12-25T18:29:00Z', '2026-12-25T18:30:00Z'];
+      expect(show('2026-12-26T06:00:00Z', 'Asia/Kolkata', after, before)).toEqual([
+        ['Today', expect.stringContaining(after)],
+        ['Yesterday', expect.stringContaining(before)],
+      ]);
+    });
+
+    it('counts calendar days across a clock change', () => {
+      // New York, 2 November 2026, 00:30 EST: 1 November had 25 hours.
+      const [yesterday, week] = ['2026-11-01T04:00:00Z', '2026-11-01T03:59:00Z'];
+      expect(show('2026-11-02T05:30:00Z', 'America/New_York', yesterday, week)).toEqual([
+        ['Yesterday', expect.stringContaining(yesterday)],
+        ['Previous 7 Days', expect.stringContaining(week)],
+      ]);
+    });
   });
 
   describe('Rendering', () => {

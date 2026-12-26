@@ -8,6 +8,7 @@ import {
   openSyncDatabase,
 } from '../lib/sync-database.js';
 import { SyncEngine, isSyncFolder } from '../lib/sync-engine.js';
+import { formatCliTime, localTimeOptions } from '../utils/time.js';
 
 /**
  * Format file size in human readable format
@@ -24,7 +25,8 @@ function formatSize(bytes: number): string {
  */
 function formatTime(timestamp: number): string {
   if (timestamp === 0) return 'Never';
-  return new Date(timestamp).toLocaleString();
+  // Local state: the machine's zone, no server call
+  return formatCliTime(timestamp, localTimeOptions());
 }
 
 /**

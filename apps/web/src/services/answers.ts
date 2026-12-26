@@ -1,6 +1,7 @@
 // API functions of Answers (epic #971, docs/specs/ANSWERS.md, "Routes").
 // All need `data_agent:diagnostics`; one answer that has feedback or a review also
 // opens with `ontologies:write`.
+import { getDisplayTimeZone } from '../ui/timeZone';
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
 import { hasErrorCode } from './errorCodes';
@@ -39,6 +40,12 @@ function answersParams(filters: AnswersFilters): URLSearchParams {
   return params;
 }
 
+/** The days of a period and the zone they are of. */
+type Period = Pick<AnswersFilters, 'from' | 'to' | 'timeZone'>;
+
+/** The period alone: the figures take no filter of the list. */
+const periodQuery = ({ from, to, timeZone }: Period): URLSearchParams => filterParams({ from, to, timeZone });
+
 const withQuery = (path: string, params: URLSearchParams): string => {
   const qs = params.toString();
   return qs ? `${path}?${qs}` : path;
@@ -53,8 +60,8 @@ export function getOntologyAnswers(ontologyId: string, query: AnswersFilters & {
 }
 
 /** The counts of a period. */
-export function getAnswersSummary(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswersSummary> {
-  return api.get<AnswersSummary>(withQuery(`/ontologies/${enc(ontologyId)}/answers/summary`, filterParams({ from: period.from, to: period.to })));
+export function getAnswersSummary(ontologyId: string, period: Period = {}): Promise<AnswersSummary> {
+  return api.get<AnswersSummary>(withQuery(`/ontologies/${enc(ontologyId)}/answers/summary`, periodQuery(period)));
 }
 
 /** Every answer in the history, of every ontology, as a spreadsheet, at most `ANSWERS_EXPORT_MAX`. */
@@ -66,9 +73,11 @@ export function exportAllAnswers(format: AnswersExportFormat): Promise<AnswersFi
 }
 
 /** The figures of the Insights tab, for a period. Without a first day it asks for all time, up to `to` if set, as the list does: the route's own default is 30 days. */
-export function getAnswerInsights(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswerInsights> {
-  const params = filterParams({ from: period.from, to: period.to });
+export function getAnswerInsights(ontologyId: string, period: Period = {}): Promise<AnswerInsights> {
+  const params = periodQuery(period);
   if (!params.has('from')) params.set('allTime', 'true');
+  // The zone the weeks are cut in.
+  params.set('timeZone', period.timeZone ?? getDisplayTimeZone());
   return api.get<AnswerInsights>(withQuery(`/ontologies/${enc(ontologyId)}/answers/insights`, params));
 }
 
@@ -90,7 +99,7 @@ export function exportOntologyAnswers(ontologyId: string, filters: AnswersFilter
 // ─── Question usage (epic #1051, docs/specs/QUESTION-USAGE.md, "Routes") ─────
 // Every route answers 404 while `dataAgent.usage.enabled` or Answers is off.
 
-type UsagePeriod = Pick<AnswersFilters, 'from' | 'to'>;
+type UsagePeriod = Period;
 
 /** The most answers one usage file holds. */
 export const USAGE_EXPORT_MAX = 50_000;
@@ -99,7 +108,7 @@ export const USAGE_EXPORT_MAX = 50_000;
 const USAGE_START = '1970-01-01T00:00:00.000Z';
 
 function usageParams(period: UsagePeriod): URLSearchParams {
-  const params = filterParams({ from: period.from, to: period.to });
+  const params = periodQuery(period);
   if (!params.has('from')) params.set('from', USAGE_START);
   return params;
 }

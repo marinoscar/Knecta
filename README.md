@@ -219,13 +219,21 @@ Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [review
 
 ### Time zones
 
-**Planned, not built yet.** All dates are stored in UTC. Each person chooses a time zone and reads times in it. An administrator sets a schedule as a clock time in a time zone.
+All dates are stored in UTC. Each person reads them in their own time zone.
+
+- **Choose your zone** under Settings → Profile. Until you do, Knecta uses your browser's.
+- **Exact times:** point at a time, or tap it on a phone, to see it with UTC.
+- **Date filters** are cut at your midnight, and the Data Agent counts "today" on your day.
+- **Schedules** are set as a clock time in a time zone, so 06:00 stays 06:00 when the clocks change.
+- **Files and the API** stay in UTC. AI usage and daily token caps count UTC days.
 
 <p align="center">
-  <a href="docs/specs/TIME-ZONES.md"><img src="docs/ux/mocks/time-zones/01-profile-time-zone-dark.png" alt="Design mock of choosing a time zone in the profile" width="49%"></a>
-  <a href="docs/specs/TIME-ZONES.md"><img src="docs/ux/mocks/time-zones/03-schedule-time-zone-dark.png" alt="Design mock of a check-up schedule shown with a time zone" width="49%"></a>
+  <a href="docs/specs/TIME-ZONES.md"><img src="docs/ux/screenshots/web-settings-profile-desktop-dark.png" alt="The Profile page: the time zone search, a preview in local and UTC time, and where the zone is used" width="49%"></a>
+  <a href="docs/specs/TIME-ZONES.md"><img src="docs/ux/screenshots/web-admin-ontology-doctor-desktop-dark.png" alt="The Ontology Doctor settings: each check-up schedule with its clock time, time zone, UTC time and next run" width="49%"></a>
   <br>
-  <sub>Design mocks with sample data.</sub>
+  <a href="docs/specs/TIME-ZONES.md"><img src="docs/ux/screenshots/web-list-time-tooltip-desktop-dark.png" alt="The Users list with a tooltip on one time, showing the local time and the UTC time" width="49%"></a>
+  <br>
+  <sub>Screenshots with sample data.</sub>
 </p>
 
 Details: [the change history specification](docs/specs/CHANGE-HISTORY.md) and [the time zones specification](docs/specs/TIME-ZONES.md).
@@ -413,7 +421,7 @@ cd apps/web && npm test
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md), [Question usage](docs/specs/QUESTION-USAGE.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
-- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history (planned)](docs/specs/CHANGE-HISTORY.md), [Time zones (planned)](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
+- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history (planned)](docs/specs/CHANGE-HISTORY.md), [Time zones](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
 **Guides**
 

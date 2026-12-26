@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Box, ButtonBase, Popover, Stack, Typography } from '@mui/material';
 import type { LLMProviderInfo, LlmProviderTestChecks as TestChecks, LlmTestCheckStatus } from '../../types';
-import { StatusChip, type KnownStatus } from '../../ui';
+import { StatusChip, type KnownStatus, RelativeTime } from '../../ui';
 
 const CHECKS: { key: keyof TestChecks; label: string; whenFailed?: string }[] = [
   { key: 'connection', label: 'Connection' },
@@ -94,7 +94,7 @@ export function LlmProviderLastTest({ provider }: { provider: LLMProviderInfo })
           {provider.lastTestMessage ? `: ${provider.lastTestMessage}` : ''}
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          {new Date(provider.lastTestedAt).toLocaleString()}
+          <RelativeTime value={provider.lastTestedAt} />
         </Typography>
         <LlmProviderTestChecks checks={provider.lastTestChecks} />
       </Popover>

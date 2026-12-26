@@ -1,10 +1,17 @@
 /**
  * The check-up switches of an ontology and when its next check-up is
- * (OD.13, #581). The times are system settings, the same for every ontology;
- * the switches are one row per ontology, and a missing row means the defaults.
+ * (OD.13, #581), and the schedule itself for administrators (TZ.8, #1158). The
+ * times are system settings, the same for every ontology; the switches are one row per ontology, and a missing row means the defaults.
  */
 import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
+import {
+  doctorClockSchedule,
+  isDefaultDoctorSchedule,
+  withDoctorUtcTimes,
+  type DoctorScheduleSettings,
+  type OntologyDoctorSettings,
+} from '../../common/schemas/settings.schema';
+import { scheduleSlot, utcClock, type ClockSchedule } from '../../common/time/schedule-slot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
@@ -27,14 +34,46 @@ export const SWITCH_COLUMNS = { quickEnabled: true, fullEnabled: true, onChangeE
 export interface DoctorScheduleView extends DoctorScheduleSwitches {
   /** Whether this deployment can send an email. When false, `emailEnabled` is stored and has no effect. */
   emailAvailable: boolean;
-  quickTimeUtc: string;
-  /** 0 is Sunday. */
+  quickTime: string;
+  quickTimeZone: string;
+  /** 0 is Sunday; a weekday in `fullTimeZone`. */
   fullWeekday: number;
+  fullTime: string;
+  fullTimeZone: string;
+  /** Deprecated: the UTC clock of the next slot. */
+  quickTimeUtc: string;
+  /** Deprecated. */
   fullTimeUtc: string;
   /** Null when no quick check-up is scheduled. */
   nextQuickAt: string | null;
   /** Null when no full examination is scheduled. */
   nextFullAt: string | null;
+}
+
+/** One of the two schedules as an administrator sees it. */
+export interface DoctorGlobalScheduleEntry {
+  time: string;
+  timeZone: string;
+  source: 'default' | 'set';
+  /** Null when no change is recorded or the account is gone. Never an email address. */
+  changedBy: { id: string; displayName: string | null } | null;
+  changedAt: string | null;
+  nextRunAt: string;
+  /** The UTC clock of `nextRunAt`. */
+  utcTime: string;
+}
+
+export interface DoctorGlobalScheduleView {
+  enabled: boolean;
+  quick: DoctorGlobalScheduleEntry;
+  full: DoctorGlobalScheduleEntry & { weekday: number; utcWeekday: number };
+}
+
+export interface DoctorSchedulePreview {
+  nextRunAt: string;
+  utcTime: string;
+  utcWeekday: number;
+  adjusted: 'none' | 'skipped' | 'repeated';
 }
 
 @Injectable()
@@ -49,12 +88,19 @@ export class DoctorScheduleService {
   async getSchedule(ontologyId: string): Promise<DoctorScheduleView> {
     const switches = await this.switchesOf(ontologyId);
     const settings = (await this.systemSettings.getSettings()).ontologyDoctor;
-    const { quickTimeUtc, fullWeekday, fullTimeUtc } = settings.schedule;
+    const { quickTime, quickTimeZone, fullWeekday, fullTime, fullTimeZone, quickTimeUtc, fullTimeUtc } = withDoctorUtcTimes(
+      settings.schedule,
+      this.clock(),
+    );
     return {
       ...switches,
       emailAvailable: this.alerts.emailAvailable(),
-      quickTimeUtc,
+      quickTime,
+      quickTimeZone,
       fullWeekday,
+      fullTime,
+      fullTimeZone,
+      quickTimeUtc,
       fullTimeUtc,
       ...(await this.nextRuns(ontologyId, switches, settings)),
     };
@@ -84,6 +130,52 @@ export class DoctorScheduleService {
       ]);
     }
     return this.getSchedule(ontologyId);
+  }
+
+  /** The two schedules and their next slots, whatever the ontologies' switches say. */
+  async getGlobalSchedule(): Promise<DoctorGlobalScheduleView> {
+    const { schedule } = (await this.systemSettings.getSettings()).ontologyDoctor;
+    const ids = [schedule.quickChangedByUserId, schedule.fullChangedByUserId].filter((id): id is string => !!id);
+    const users = ids.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, displayName: true, providerDisplayName: true },
+        })
+      : [];
+    const now = this.clock();
+    const entry = (tier: DoctorTier) => this.globalEntry(schedule, tier, users, now);
+    const full = entry('full');
+    return {
+      enabled: schedule.enabled,
+      quick: entry('quick'),
+      full: { ...full, weekday: schedule.fullWeekday, utcWeekday: new Date(full.nextRunAt).getUTCDay() },
+    };
+  }
+
+  /** When a schedule that is not saved yet would run next. */
+  preview(schedule: ClockSchedule): DoctorSchedulePreview {
+    const { next, adjusted } = scheduleSlot(schedule, this.clock());
+    return { nextRunAt: next.toISOString(), utcTime: utcClock(next), utcWeekday: next.getUTCDay(), adjusted };
+  }
+
+  private globalEntry(
+    schedule: DoctorScheduleSettings,
+    tier: DoctorTier,
+    users: { id: string; displayName: string | null; providerDisplayName: string | null }[],
+    now: Date,
+  ): DoctorGlobalScheduleEntry {
+    const clockSchedule = doctorClockSchedule(schedule, tier);
+    const { next } = scheduleSlot(clockSchedule, now);
+    const user = users.find((u) => u.id === schedule[`${tier}ChangedByUserId`]);
+    return {
+      time: clockSchedule.time,
+      timeZone: clockSchedule.timeZone,
+      source: isDefaultDoctorSchedule(schedule, tier) ? 'default' : 'set',
+      changedBy: user ? { id: user.id, displayName: user.displayName ?? user.providerDisplayName } : null,
+      changedAt: schedule[`${tier}ChangedAt`] ?? null,
+      nextRunAt: next.toISOString(),
+      utcTime: utcClock(next),
+    };
   }
 
   /** The next scheduled check-up of either tier. */

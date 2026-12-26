@@ -701,7 +701,7 @@ sx={{
 - **Button** before the avatar: outlined pill, "3 running"; below `sm` the icon and the number only, 44 px high. Its accessible name is "3 running, show work in progress". Hidden while nothing runs, also when something finished today; it stays while the panel is open, so the last job ends in front of the person.
 - **Panel:** a popover (400 px) under the button; below `sm` a full-width bottom sheet. It is a `dialog` named "Work in progress" that holds lists of links, not a `menu`: its rows have several lines and two headed lists. Tab moves through it; Escape or Close gives the focus back to the button.
 - **A running job:** what it does, the percentage, what it works on, a thin bar and the step line ("Step 2 of 6 · Describe tables and fields").
-- **Finished today:** what ended since midnight on the person's own clock, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
+- **Finished today:** what ended since the start of today in the person's time zone, last ended first: an icon, the outcome and the name, and the time; or, for work that ended short, the next action ("Try again", "Continue", "See why").
 - **Every row is one link**, at least 44 px high, to the page that shows the job. The action is part of that link and starts nothing by itself.
 - **Reading it** (`hooks/useMyJobs.ts`): `usePolling` every 5 s while something runs or the panel is open, else every 60 s, and not in a hidden tab. It also asks when the panel opens and when a request answers 202, or 201 outside the Data Agent (`services/workStarted.ts`, called by the API client), so the button appears as soon as a page starts work.
 - **Failures are quiet.** The header never shows an error and keeps the last count. After 3 failed polls the open panel shows the connection notice (§9.9). Job types that the API could not read give one line at the foot: "Some work could not be listed right now."
@@ -779,7 +779,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
-| Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
+| Account | Profile | Your display name, picture and time zone. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
 | Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
@@ -1054,6 +1054,10 @@ export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
 export { YamlCodeEditor, type YamlLineMark } from './YamlCodeEditor';
 export { SqlCodeEditor, type SqlLineMark } from './SqlCodeEditor';
+// Dates and times (§8.14): the formatters of './time', the zone store and math of './timeZone'
+export { DateTime } from './DateTime';
+export { RelativeTime } from './RelativeTime';
+export { TimeZoneNote } from './TimeZoneNote';
 ```
 
 ### 8.1 `PageContainer`
@@ -1247,6 +1251,17 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 ### 8.13 `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice`
 
 The progress of work that runs in the background: its card, its compact list form and the amber "Connection lost." notice. Rules in [§9.9](#99-long-running-work).
+
+### 8.14 Dates and times: `ui/time.ts`, `DateTime`, `RelativeTime`, `TimeZoneNote`
+
+**Every date the web app shows goes through `ui/time.ts`**, in the display zone: the profile time zone, else the browser's (`TimeZoneSync` feeds it from the signed-in user). No component calls `toLocale*`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat` or the local getters and setters of a `Date`; `src/__tests__/architecture/date-formatting.test.ts` fails when one does. Formats, `formatRelative` cases and zone math: [`specs/TIME-ZONES.md`, "The shared time module"](specs/TIME-ZONES.md#the-shared-time-module).
+
+- **A moment in a list or card:** `<RelativeTime value prefix? />` ("5 min ago", "yesterday 17:40"). **A fixed date:** `<DateTime value format="dateTime"|"date"|"time" />`. **A next or planned moment:** `format="dayTime"` ("tomorrow 06:00").
+- Both show the local and UTC time in a tooltip on hover, focus and tap. Inside a link or a button pass `interactive={false}`: the two lines are then the `title`.
+- **A string built outside React** (a chart label, a file name) uses a formatter (`formatFileDay` for a file name), and the component that shows it calls `useDisplayTimeZone()`.
+- **A calendar day** (`YYYY-MM-DD`, such as a UTC usage day) is written with `formatCalendarDay`, which never converts it. Dates that are values of warehouse data are not converted either.
+- **Over a list of times:** `<TimeZoneNote />` names the zone and links to the profile.
+- Durations and countdowns are not dates and keep their own helpers.
 
 ---
 
@@ -1598,7 +1613,7 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 
 - **Search** ("Search your chats"): asks the API 300 ms after the last key and matches chat names.
 - **Chips** (`aria-pressed`): "All", one per ontology (6, the rest under "More"), and a "Deep research" chip that keeps the chats whose last answer is Deep research. Below `md` the chips scroll sideways in their own row.
-- **Day groups** by last update: Today, Yesterday, Earlier this month, then one per month.
+- **Day groups** by last update, as calendar days of the person's time zone: Today, Yesterday, Earlier this month, then one per month.
 - **Rows:** title, ontology, mode, outcome and time; a table from `md` up, link cards below (`ResponsiveList`).
 - **Load more:** 30 chats a page; the button appends the next page.
 - **States:** list skeleton on first load; `ErrorBanner` with Retry (rows already shown stay); "No chat matches" with "Clear filters"; "No chats yet" with "Ask your first question".
@@ -1644,7 +1659,7 @@ Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question
 
 | Block, top to bottom | What it shows | Data |
 |---|---|---|
-| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the local hour |
+| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the hour in their time zone |
 | Composer | `AskComposer` `hero` (§9.6a), focused on load. The chosen ontology is remembered in this browser; else `defaultOntologyId`, else the first offered | `ontologies` (only ready ones that are available in the Data Agent) |
 | Mode hint | One line about the selected mode, only when the mode control is shown | Built into the composer |
 | Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |
@@ -2594,7 +2609,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-acknowledged` | `/ontologies/o-1?section=doctor` (the Acknowledged group, open) | desktop, phone | light, dark |
 | `ontology-doctor-acknowledge` | `/ontologies/o-1?section=doctor&finding=f-1` (the dialog to acknowledge a finding) | desktop, phone | light, dark |
 | `ontology-doctor-finding-acknowledged` | `/ontologies/o-1?section=doctor&finding=f-2` (a finding that is acknowledged) | desktop, phone | dark |
-| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
+| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Mexico City time) | desktop, phone | light, dark |
 | `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
@@ -2631,7 +2646,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
-| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
+| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Mexico City time) | desktop, phone | light, dark |
 | `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
 | `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no&savable=yes` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
