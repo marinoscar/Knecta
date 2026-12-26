@@ -14,7 +14,8 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './specs',
-  testMatch: 'long-running.spec.ts',
+  // The script's `--suite` runs another spec on the same stack (#1060)
+  testMatch: process.env.E2E_SPEC || 'long-running.spec.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,
