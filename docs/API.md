@@ -5524,7 +5524,7 @@ The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage
 
 | Field | Description |
 |-------|-------------|
-| `historyStartsOn` | The first day still kept, when `from` is before it; else `null` |
+| `historyStartsOn` | The day of the oldest recorded usage, when `from` is before it; else `null` |
 | `totals` | Calls and tokens. The five token types never overlap, and their sum is `totalTokens`, here and in every item |
 | `previousTotalTokens` | The period of the same length right before `from`, with the same filters |
 | `byDay` | Every day of the period, days without usage included |
