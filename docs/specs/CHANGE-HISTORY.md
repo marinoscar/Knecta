@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model records a version ([#1164](https://github.com/marinoscar/knecta/issues/1164)). No screen or route shows them yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress, **nothing to see yet**. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. No screen or route shows them yet. This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -205,7 +205,7 @@ interface ElementSide {
 - `domains` is `{ domains, assignments: [{ dataset, domain, reason? }] }`: the stored domain list as it is, and one assignment per dataset that has one, sorted by dataset. The fragment of a dataset never has its domain. An assignment follows its dataset, so renaming or removing a dataset is not a change of the domains.
 - A document with a definition always has a `model` and a `domains` item, so a change of them is always `changed`.
 - `context` is one item per part: `{ kind, title, blob }`, where `blob` is the sha256 of the text. Its key is the title, or `Text` without one.
-- A business `concept` is the concept document without `relationships`, plus `origin` and `reviewStatus`.
+- A business `concept` is the concept document without `relationships`, plus `origin` and `reviewStatus`. Its `concept_relationship` items have the relationship's name as key and the concept as parent; its `mapping` has the concept's name as key and holds the whole concept mapping. The business `root` is the ontology document without `concepts`. The order lists are `concepts` and `relationships:<concept lineage id>`.
 
 **Order.** A state also has the order of each list: `datasets`, `relationships`, `metrics`, `context`, and for each dataset `fields:<lineage id>` and `metrics:<lineage id>` (metrics can be stored in a dataset). The lists hold lineage ids, so a rename does not change them. A list that the document does not have is absent, an empty one is `[]`. A change of position is in `list_order` and in the hash, but is no changed element.
 
@@ -268,9 +268,19 @@ The state is read whole before and after, so every transaction that records has 
 
 An integration test calls every writing route once and asserts exactly one new version per version bump, and that the rebuilt state equals the stored state.
 
+For the business layer, `test/architecture/business-history.spec.ts` checks that only the write service writes its four tables, in one method, and that its one caller records right after.
+
 ### Business layer
 
 `BusinessOntologyService.write` records after `apply`, in the same transaction (F13). The state before is the layer it already loaded. The state after is read only for the concepts named by the layer diff (added, changed, removed, renamed), so a large layer is not read twice. A dry run records nothing. `WriteOptions` gains `history: { action, fileName?, restoredFromVersion?, reason? }`. The version number is the new layer version. A layer with no record yet starts at version 1 with a normal version; a layer that exists without history gets a `baseline` first.
+
+The code is `change-history/business-history.ts`:
+
+- **Lineage is computed, not looked up.** The lineage of a concept is its row id, which a rename keeps. That of a relationship or a mapping comes from the concept's id and the relationship's name, because their rows are written anew (F14). So the earlier state is never read back. A concept that is added again under the name of a deleted one gets the row id of the deleted one back, and with it its whole history. After a version with `detail_omitted`, which lists no removals, it is a new concept.
+- **A renamed relationship** is a removed and an added one: nothing in the document says that it is the same.
+- **`ensureBusinessHistory(tx, ontologyId)`** stores the `baseline` of a layer without history, outside a write. It takes the same lock as a write and does nothing for a layer with history, an ontology without a layer, or one that is missing or `deleting`.
+- **Reading a state back:** `businessDocumentsOf(state)` gives the Ossie documents, `conceptFromState(state, lineageId)` one concept with its mapping, origin and review status. `seed_description_hash` is not in a state.
+- A large layer is hashed, compared and packed in slices, so it does not hold the main thread. On a layer of 3,000 concepts and 9,000 relationships, one edit took 0.5 to 0.6 s instead of 0.3 to 0.4 s, the import of the new layer 1.2 to 1.6 s instead of 0.7 s, and an import that changes every concept 6.8 to 7.2 s instead of 4.7 to 5.4 s (2026-12-26, a shared machine with 4 cores).
 
 ### Action codes
 
