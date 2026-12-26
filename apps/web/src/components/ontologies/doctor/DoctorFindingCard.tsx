@@ -5,7 +5,7 @@ import { StatusChip } from '../../../ui';
 import { DoctorConnectionLine } from './DoctorConnectionLine';
 import { DoctorFindingMarks } from './DoctorFindingMarks';
 import { DoctorTreatmentButton, type DoctorTreatmentHandlers } from './DoctorTreatmentButton';
-import { formatDay } from './doctorTime';
+import { formatDayMonth, useDisplayTimeZone } from '../../../ui';
 import { doctorPath } from './treatmentLinks';
 import { useFindingConnection } from './useFindingConnection';
 import { LAYER_LABEL, affectsText, findingText, joinNames, plural, treatmentText } from './findingText';
@@ -18,6 +18,7 @@ export interface DoctorFindingCardProps extends DoctorTreatmentHandlers {
 
 /** One finding: what happened, what it affects, and the recommended treatment with one action. */
 export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }: DoctorFindingCardProps) {
+  const timeZone = useDisplayTimeZone();
   const { title, sentence } = findingText(finding);
   const connection = useFindingConnection(finding, handlers.context);
   const others = finding.concepts.filter((c) => c !== groupConcept);
@@ -43,7 +44,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
         <DoctorConnectionLine connection={connection} />
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: '80ch', overflowWrap: 'anywhere' }}>
           {sentence}
-          {finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}
+          {finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDayMonth(finding.carriedFromCheckedAt, undefined, { timeZone })}.` : ''}
         </Typography>
         <Typography variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
           <Box component="span" sx={{ color: 'text.secondary' }}>

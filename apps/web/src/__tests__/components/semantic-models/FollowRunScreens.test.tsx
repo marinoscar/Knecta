@@ -292,7 +292,7 @@ describe('one view of a run (#822)', () => {
       expect(within(section).getByRole('button', { name: 'Stop the run' })).toBeInTheDocument();
       seen.push(section.textContent!);
       // The chip and the times by the server, once
-      expect(screen.getAllByText(/^Started by María López at /)).toHaveLength(1);
+      expect(screen.getAllByText(/^Started by María López at/)).toHaveLength(1);
       expect(screen.getByText(/^Started by /)).toHaveTextContent(/ · Running for /);
       unmount();
     }

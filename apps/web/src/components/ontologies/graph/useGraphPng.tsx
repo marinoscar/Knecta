@@ -16,6 +16,7 @@ import { GraphPngDialog, SMALL_TEXT_NOTICE } from './GraphPngDialog';
 import type { GraphPngChoice } from './GraphPngDialog';
 import { MIN_FILE_TEXT_PX, estimateScale, measureWholeGraph, pngFileName, renderGraphPng, snapshotGraph } from './graphPng';
 import type { GraphPngPainter, ModelBox, PngViewSlug } from './graphPng';
+import { formatDate } from '../../../ui/time';
 
 export const DOWNLOAD_PNG_LABEL = 'Download PNG';
 export const FALLBACK_4K_WARNING = 'The file was saved in 4K: this browser could not make it in 8K.';
@@ -106,7 +107,6 @@ export function useGraphPng(options: GraphPngOptions): { action: ToolbarAction; 
       await new Promise((resolve) => setTimeout(resolve, PAINT_DELAY_MS));
       const painting = await preparing;
       const date = new Date();
-      const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(date);
       const file = await renderGraphPng({
         ...choice,
         snapshot,
@@ -114,7 +114,7 @@ export function useGraphPng(options: GraphPngOptions): { action: ToolbarAction; 
         theme,
         legend,
         title: ontologyName,
-        subtitle: `${viewLabel} \u00b7 ${day}`,
+        subtitle: `${viewLabel} \u00b7 ${formatDate(date)}`,
         painter: painting?.painter,
       });
       if (!mounted.current) return;

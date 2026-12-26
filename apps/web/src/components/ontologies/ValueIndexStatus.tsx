@@ -11,8 +11,7 @@ import type { OntologyValueIndexStatus } from '../../types';
 import { joinNames } from './doctor/findingText';
 import { refreshErrorText, refreshLine, refreshPercent, VALUES_CONNECTION_LOST } from './valueRefreshText';
 import { POLL_MS, usePolling } from '../../hooks/usePolling';
-import { ConnectionNotice, JobStatusCompact } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { ConnectionNotice, JobStatusCompact, formatDateTime, formatRelative, useDisplayTimeZone } from '../../ui';
 
 /** How often it asks while nothing runs: a build or another person may start a refresh. */
 export const IDLE_POLL_MS = 15_000;
@@ -81,7 +80,7 @@ export function connectionProblems(status: OntologyValueIndexStatus, connectionO
 function label(status: OntologyValueIndexStatus): string {
   if (!status.enabled) return 'Values: off';
   if (!status.lastRefreshedAt) return 'Values: not indexed';
-  return `Values: ${status.fieldsIndexed} ${status.fieldsIndexed === 1 ? 'field' : 'fields'} · ${formatRelativeTime(status.lastRefreshedAt)}`;
+  return `Values: ${status.fieldsIndexed} ${status.fieldsIndexed === 1 ? 'field' : 'fields'} · ${formatRelative(status.lastRefreshedAt)}`;
 }
 
 function tooltip(status: OntologyValueIndexStatus): string {
@@ -89,13 +88,15 @@ function tooltip(status: OntologyValueIndexStatus): string {
   return (
     'Stored values of low-cardinality text columns, so a filter such as "California" uses the value the column holds. ' +
     `${status.fieldsIndexed} fields indexed, ${status.fieldsSkipped} skipped, ${status.valuesStored} values` +
-    (status.lastRefreshedAt ? `, last refreshed ${new Date(status.lastRefreshedAt).toLocaleString()}.` : '.')
+    (status.lastRefreshedAt ? `, last refreshed ${formatDateTime(status.lastRefreshedAt)}.` : '.')
   );
 }
 
 export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, connectionOf, onConnectionsNeeded }: ValueIndexStatusProps) {
   const [status, setStatus] = useState<OntologyValueIndexStatus | null>(null);
   const [starting, setStarting] = useState(false);
+  // The chip and its tooltip are strings in the display zone
+  useDisplayTimeZone();
   const refreshRef = useRef<HTMLDivElement>(null);
   /** Raised by every read and change, so an answer that began before a newer one is dropped. */
   const request = useRef(0);

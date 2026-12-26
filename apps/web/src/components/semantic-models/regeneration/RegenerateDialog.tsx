@@ -25,7 +25,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useBreakpoint } from '../../../ui';
+import { useBreakpoint, useDisplayTimeZone } from '../../../ui';
 import {
   regenerationErrorMessage,
   type OutstandingFailedTable,
@@ -86,6 +86,8 @@ const CONFIRM_LABEL: Record<RegenerationScope, string> = {
 };
 
 export function RegenerateDialog({ modelId, target, failedTables = [], sources, onClose, onConfirm }: RegenerateDialogProps) {
+  // The context summary holds a date in the display zone
+  useDisplayTimeZone();
   const { isPhone } = useBreakpoint();
   const info = useModelContextInfo();
   const [ctx, setCtx] = useState<GenerationContext | null>(null);

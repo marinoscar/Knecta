@@ -23,6 +23,7 @@ import { graphFontFamily } from './graphStyle';
 import { fontOf, paintSwatch, paintText, swatchWidth } from './graphPaint';
 import type { Ctx } from './graphPaint';
 import { fileStem } from '../business/conceptDetailModel';
+import { formatFileDay } from '../../../ui/time';
 
 export type PngSize = '4k' | '8k';
 /** The whole diagram, or the area on screen now. */
@@ -104,10 +105,9 @@ export interface GraphPngResult {
   height: number;
 }
 
-/** `<ontology>_<view>_<yyyy-mm-dd>_<4k|8k>.png`, with the local date. */
+/** `<ontology>_<view>_<yyyy-mm-dd>_<4k|8k>.png`, with the date of the display zone. */
 export function pngFileName(ontologyName: string, view: PngViewSlug, size: PngSize, date = new Date()): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${fileStem(ontologyName)}_${view}_${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}_${size}.png`;
+  return `${fileStem(ontologyName)}_${view}_${formatFileDay(date)}_${size}.png`;
 }
 
 // --- Size of the file --------------------------------------------------------

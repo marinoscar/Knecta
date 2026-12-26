@@ -35,7 +35,7 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
     expect(await screen.findByText('Generating this semantic model')).toBeInTheDocument();
     expect(screen.getByText('Generating')).toBeInTheDocument();
-    expect(screen.getByText(/^Started by /)).toHaveTextContent(/^Started by María López at 21 December, \d\d:14 · Running for \d/);
+    expect(screen.getByText(/^Started by /)).toHaveTextContent(/^Started by María López at Dec 21, 2026, \d\d:14 · Running for \d/);
     expect(screen.getByRole('button', { name: 'Stop the run' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start again' })).not.toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     serveRun(stoppedRun('cancelled'));
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
     expect(await screen.findByText('The run was cancelled')).toBeInTheDocument();
-    expect(screen.getByText(/ · stopped at /)).toBeInTheDocument();
+    expect(screen.getByText(/· stopped at/)).toBeInTheDocument();
     expect(screen.queryByText('This run was cancelled')).not.toBeInTheDocument();
   });
 

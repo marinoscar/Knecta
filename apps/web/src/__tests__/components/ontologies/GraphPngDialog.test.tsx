@@ -74,7 +74,7 @@ describe('Download PNG dialog', () => {
     expect(longEdges()).toEqual([7680]);
     const texts = textsOf(canvas.made[0].ctx).map((t) => t.text);
     expect(texts[0]).toBe('Ontology');
-    expect(texts[1]).toMatch(/^Physical view \u00b7 \d{1,2} \w+ \d{4}$/);
+    expect(texts[1]).toMatch(/^Physical view \u00b7 \w{3} \d{1,2}, \d{4}$/);
     expect(texts.length).toBeGreaterThan(2);
   });
 

@@ -5,6 +5,8 @@ import type { Ontology, OntologyDeletion, OntologyDeletionErrorCode, OntologyDel
 import type { JobProgressStep } from '../../../types/jobProgress';
 import { CATCHES_UP } from '../../../ui';
 import { formatCount } from '../build/buildText';
+import { formatDayMonth, formatTime } from '../../../ui/time';
+import { zonedDateKey } from '../../../ui/timeZone';
 
 // ─── State ───────────────────────────────────────────────────────────────────
 
@@ -97,9 +99,8 @@ export function startedText(deletion: Pick<OntologyDeletion, 'startedAt' | 'star
   const at = new Date(deletion.startedAt);
   const by = deletion.startedBy?.displayName ? ` by ${deletion.startedBy.displayName}` : '';
   if (Number.isNaN(at.getTime())) return `Started${by}`;
-  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const day = at.toDateString() === now.toDateString() ? '' : ` on ${at.toLocaleDateString()}`;
-  return `Started${by}${day} at ${time}`;
+  const day = zonedDateKey(at) === zonedDateKey(now) ? '' : ` on ${formatDayMonth(at, now)}`;
+  return `Started${by}${day} at ${formatTime(at)}`;
 }
 
 /** The end, for the person who was looking. */
