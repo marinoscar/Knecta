@@ -41,6 +41,7 @@ const WORDS: Record<string, JobWords> = {
   rebuild: { running: 'Rebuilding an ontology', done: 'Ontology rebuilt', noun: 'Rebuild' },
   retry: { running: 'Building an ontology', done: 'Ontology built', noun: 'Build' },
   ontology_deletion: { running: 'Deleting an ontology', done: 'Ontology deleted', noun: 'Deletion' },
+  usage_rebuild: { running: 'Rebuilding usage', done: 'Usage rebuilt', noun: 'Usage rebuild' },
   value_refresh: { running: 'Indexing values', done: 'Values indexed', noun: 'Indexing of values' },
   check_up_quick: { running: 'Checking an ontology', done: 'Check-up finished', noun: 'Check-up' },
   check_up_full: { running: 'Examining an ontology', done: 'Examination finished', noun: 'Examination' },
@@ -75,6 +76,7 @@ function stepTitle(job: MyJob): string | null {
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);
   if (type === 'data_import_run') return importStepTitle(key);
+  if (type === 'usage_rebuild') return 'Reading the stored answers';
   if (type === 'sample_data') return sampleStepTitle(key);
   if (type.startsWith('benchmark_')) return suiteStepTitle(key, progress);
   if (progress.kind === 'suggest_synonyms') return synonymStepTitle(progress);

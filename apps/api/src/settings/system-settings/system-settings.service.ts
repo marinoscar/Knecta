@@ -140,6 +140,11 @@ export class SystemSettingsService {
     return ((await this.readStoredValue()) as any)?.dataAgent?.diagnostics?.retentionDays;
   }
 
+  /** `dataAgent.usage.retentionDays` as stored (#1055), unresolved for the same reason. */
+  async getStoredUsageRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.dataAgent?.usage?.retentionDays;
+  }
+
   /** `semanticModel.traces.retentionDays` as stored (#741), unresolved for the same reason. */
   async getStoredSemanticModelTraceRetentionDays(): Promise<unknown> {
     return ((await this.readStoredValue()) as any)?.semanticModel?.traces?.retentionDays;

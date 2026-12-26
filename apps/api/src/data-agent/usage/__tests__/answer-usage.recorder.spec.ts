@@ -99,8 +99,7 @@ describe('AnswerUsageRecorder', () => {
   });
 
   it('recordStored throws what fails, for the rebuild', async () => {
-    facts.factsOf.mockRejectedValue(new RangeError('down'));
-    await expect(recorder.recordStored(ended())).rejects.toThrow('down');
-    expect(save).not.toHaveBeenCalled();
+    save.mockRejectedValueOnce(new RangeError('down'));
+    await expect(recorder.recordStored(ended(), null, null)).rejects.toThrow('down');
   });
 });
