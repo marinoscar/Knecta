@@ -150,6 +150,26 @@ describe('Verified queries (Integration)', () => {
       expect(context.prismaMock.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
 
+    it('returns 409 ANSWER_ALREADY_VERIFIED for a second save from one answer, with the id of the first (#1062)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const sourceMessageId = '77777777-7777-4777-8777-777777777777';
+      context.prismaMock.dataChatMessage.findFirst.mockResolvedValue({ id: sourceMessageId });
+      const save = () => request(server()).post(base).set(authHeader(contributor.accessToken)).send({ ...body, sourceMessageId });
+
+      // An active one saved from this answer exists
+      const res = await save().expect(409);
+      expect(res.body).toMatchObject({ code: 'ANSWER_ALREADY_VERIFIED', message: expect.any(String), details: { verifiedQueryId: queryId } });
+      expect(context.prismaMock.dataAgentVerifiedQuery.findFirst.mock.calls[0][0].where).toEqual({ ontologyId, sourceMessageId, status: 'active' });
+      expect(context.prismaMock.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
+      expect(dryRunSpy).not.toHaveBeenCalled();
+      expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'verified_query.created' }) });
+
+      // None, or only a disabled one: the save goes through
+      context.prismaMock.dataAgentVerifiedQuery.findFirst.mockResolvedValue(null);
+      await save().expect(201);
+      expect(context.prismaMock.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({ sourceMessageId, status: 'active' });
+    });
+
     it('validates the body', async () => {
       const contributor = await createMockContributorUser(context);
       await request(server()).post(base).set(authHeader(contributor.accessToken)).send({ question: 'x' }).expect(400);

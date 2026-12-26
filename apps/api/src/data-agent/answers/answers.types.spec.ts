@@ -191,4 +191,20 @@ describe('canSaveVerified', () => {
       expect(complete(metadata)).toEqual({ allowed: false, reason: 'no_sql', sql: null });
     }
   });
+
+  it('already_verified while an active verified query was saved from the answer, before any other reason (#1062)', () => {
+    const no = { allowed: false, reason: 'already_verified', sql: null };
+    expect(canSaveVerified({ status: 'complete', metadata: { toolCalls } }, true)).toEqual(no);
+    for (const message of [
+      { status: 'failed', metadata: { toolCalls } },
+      { status: 'complete', metadata: { toolCalls, verificationReport: { status: 'failed' } } },
+      { status: 'complete', metadata: { toolCalls, crossSource: { queries: 2 } } },
+      { status: 'complete', metadata: null },
+    ]) {
+      expect(canSaveVerified(message, true)).toEqual(no);
+    }
+    // Not said: the answer is judged as before, also when it used a verified query
+    expect(canSaveVerified({ status: 'complete', metadata: { toolCalls, usedVerifiedQuery: true } }, false)).toEqual({ allowed: true, reason: null, sql: 'SELECT 1' });
+    expect(canSaveVerified({ status: 'complete', metadata: { toolCalls } })).toEqual({ allowed: true, reason: null, sql: 'SELECT 1' });
+  });
 });
