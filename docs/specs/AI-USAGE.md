@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), and AI usage in a person's Settings (#997). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
