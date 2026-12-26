@@ -5,6 +5,7 @@
  */
 import type { BulkSynonymItem, BulkSynonymsJob } from '../../../services/semanticModelBulkSynonyms';
 import { isSynonymJobLive } from '../../../services/semanticModelBulkSynonyms';
+import { BUDGET_STOP_STATUS, BUDGET_STOP_TEXT, isBudgetStop } from '../../ai-usage/budgetText';
 import type { JobProgressStep, JobProgressView } from '../../../types/jobProgress';
 import type { ProgressStep } from '../../../ui';
 import { fieldValues, findField } from './datasetDocument';
@@ -114,6 +115,7 @@ export function currentStep({ steps, stepIndex }: JobProgressView): string {
 export const fieldTotal = ({ steps }: JobProgressView): number | null => steps.find((s) => s.key === 'ask_model')?.total ?? null;
 
 const FAILURE: Record<string, string> = {
+  TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_TEXT,
   suggestions_failed: 'The AI model could not suggest synonyms for any batch.',
   llm_timeout: 'The AI model took too long for every batch.',
   context_exceeds_model_window: 'The context does not fit the AI model. Shorten the context, or ask an administrator for a model that reads more.',
@@ -121,12 +123,15 @@ const FAILURE: Record<string, string> = {
 };
 export const failureText = (errorCode: string | null): string => FAILURE[errorCode ?? ''] ?? 'Something went wrong while Knecta worked on these suggestions.';
 
+/** It ended at the person's daily AI budget (#998): a card says so, with the retry. */
+export const stoppedAtBudget = ({ progress }: BulkSynonymsJob): boolean => progress.status === 'failed' && isBudgetStop(progress.errorCode);
+
 /** Why a job that ended early has only a part, or nothing; null for one that completed. */
 export function endedEarlyText(job: BulkSynonymsJob): string | null {
   const { status, errorCode } = job.progress;
   if (status !== 'failed' && status !== 'cancelled') return null;
-  const reason = status === 'cancelled' ? 'You stopped this request.' : failureText(errorCode);
-  if (!job.result?.items.length) return `${reason} ${status === 'cancelled' ? 'No field was answered before that.' : 'Nothing was changed. Try again.'}`;
+  const reason = status === 'cancelled' ? 'You stopped this request.' : isBudgetStop(errorCode) ? BUDGET_STOP_STATUS : failureText(errorCode);
+  if (!job.result?.items.length) return `${reason} ${status === 'cancelled' ? 'No field was answered before that.' : `Nothing was changed.${isBudgetStop(errorCode) ? '' : ' Try again.'}`}`;
   const missing = notAsked(job);
   const rest = missing > 0 ? ` ${plural(missing, 'field was', 'fields were')} not asked about: save these first, then ask again for the rest.` : '';
   return `${reason} The suggestions made before that are below.${rest}`;

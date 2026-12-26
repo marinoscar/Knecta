@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), and AI usage in a person's Settings (#997). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -132,6 +132,13 @@ In the web: `AiUsageSettingsPage.tsx` (#997), from the parts in `apps/web/src/co
 | AI clients (MCP) | The tool answers with the error `budget_exceeded` and the time the count starts again |
 
 A person without a cap sees none of this.
+
+In the web app (`useAiBudget`, `apps/web/src/hooks/useAiBudget.ts`):
+
+- The budget is read when a page with a question box opens, when an answer ends, after a refusal, and once when the count starts again. It is not polled. When it cannot be read, nothing is shown or switched off.
+- The notice is `AiBudgetNotice` (`apps/web/src/components/ai-usage/`). It is on the chat, Home and the first-run view, and links to **Settings, AI usage**. A closed warning comes back on the next UTC day.
+- At the cap the follow-up and starter questions are off too. A refused question goes back into the question box, with no error message.
+- The cards of a semantic model run, of synonym suggestions and of an ontology build say "Stopped" and why, in the warning tone. Their retry button is off, with the reason beside it, until the budget is open again.
 
 ## How usage is counted
 
