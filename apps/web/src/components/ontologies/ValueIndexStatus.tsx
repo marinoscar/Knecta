@@ -98,7 +98,7 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
   // The chip and its tooltip are strings in the display zone
   useDisplayTimeZone();
   const refreshRef = useRef<HTMLDivElement>(null);
-  /** Raised by every read and change, so an answer that began before a newer one is dropped. */
+  /** Raised by every read and change, and when this goes, so an answer that comes too late is dropped. */
   const request = useRef(0);
 
   /** Rejects when it failed; the last status stays on screen. */
@@ -112,6 +112,9 @@ export function ValueIndexStatus({ ontologyId, canRefresh, reloadKey, onError, c
   useEffect(() => setStatus(null), [ontologyId]);
   useEffect(() => {
     load().catch(() => undefined);
+    return () => {
+      request.current += 1;
+    };
   }, [load, reloadKey]);
 
   const running = isRefreshing(status);

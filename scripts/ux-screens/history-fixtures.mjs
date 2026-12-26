@@ -1,0 +1,61 @@
+// Fixtures of the change history (epic #1146, #1173) for web.mjs.
+//
+// The versions of mock 01 (docs/ux/mocks/change-history/) on the model m-1.
+// Shapes follow apps/web/src/services/changeHistory.ts: codes, names and counts
+// only, as the API returns. The people and names are invented.
+const PEOPLE = [
+  { id: 'u-andres', displayName: 'Andrés Morales' },
+  { id: 'u-javier', displayName: 'Javier Castillo' },
+  { id: 'u-lucia', displayName: 'Lucía Fernández' },
+  { id: 'u-maria', displayName: 'María López' },
+];
+const [ANDRES, JAVIER, LUCIA, MARIA] = PEOPLE;
+const DAY = 60 * 24;
+
+const of = (c) => ({ added: 0, changed: 0, removed: 0, affected: 0, ...c });
+const label = (kind, key, ...fields) => ({ kind, key, fields });
+
+export function historyFixtures({ ago, me, model }) {
+  const version = (number, minutes, actor, action, v) => {
+    const counts = Object.fromEntries(Object.entries(v.counts ?? {}).map(([kind, c]) => [kind, of(c)]));
+    return {
+      version: number, action, createdAt: ago(minutes), actor, labels: [], reason: null, fileName: null, restoredFromVersion: null,
+      current: false, pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
+      ...v, counts, elementCount: Object.values(counts).reduce((n, c) => n + c.added + c.changed + c.removed, 0),
+    };
+  };
+
+  const versions = [
+    version(48, 180, JAVIER, 'element_edited', { current: true, labels: [label('metric', 'net_revenue', 'expression', 'description')], counts: { metric: { changed: 1, affected: 1 } } }),
+    version(47, DAY + 40, LUCIA, 'imported', { fileName: 'sales-model.yaml', labels: [label('dataset', 'returns'), label('metric', 'return_rate'), label('field', 'returns.reason')], counts: { dataset: { added: 1 }, metric: { added: 2 }, field: { added: 9, changed: 28, removed: 2 } } }),
+    version(46, DAY + 440, MARIA, 'bulk_reviewed', { marks: ['before_import'], labels: [label('field', 'orders.channel', 'review_status'), label('field', 'orders.status', 'review_status'), label('field', 'orders.total_amount', 'review_status')], counts: { field: { changed: 6 } } }),
+    version(45, DAY * 4, MARIA, 'regenerated', { labels: [label('dataset', 'customers', 'description')], counts: { dataset: { changed: 1 }, field: { changed: 8 } } }),
+    version(44, DAY * 6, ANDRES, 'element_edited', {
+      pin: { name: 'Before year-end remodel', by: ANDRES, at: ago(DAY * 5) }, labels: [label('metric', 'net_revenue', 'expression'), label('field', 'orders.total_amount', 'name')],
+      counts: { metric: { changed: 3 }, field: { changed: 1 } },
+    }),
+    version(43, DAY * 7, ANDRES, 'element_added', { marks: ['ontology_build'], labels: [label('relationship', 'orders_to_stores')], counts: { relationship: { added: 1 } } }),
+    version(42, DAY * 8, MARIA, 'restored', { restoredFromVersion: 38, reason: 'Finance still reports this one', labels: [label('metric', 'average_order_value', 'expression')], counts: { metric: { changed: 1 } } }),
+    version(41, DAY * 11, null, 'maintenance', { labels: [label('field', 'orders.ordered_at', 'dimension')], counts: { field: { changed: 1 } }, untrackedBefore: true }),
+  ];
+
+  const page = (q) => {
+    const search = (q.get('q') ?? '').toLowerCase();
+    const items = versions.filter((v) => (!q.get('userId') || v.actor?.id === q.get('userId')) && v.labels.some((l) => l.key.toLowerCase().includes(search)) && !(q.get('type') === 'check'));
+    const all = items.length === versions.length;
+    return { items, total: all ? 48 : items.length, page: 1, pageSize: 8, totalPages: all ? 6 : 1, currentVersion: 48, historyStartsAt: ago(DAY * 54), retentionDays: 365 };
+  };
+
+  /** The model at version 48, its history, and a person with a time zone in the profile. */
+  return {
+    respond: (method, path) => {
+      const [route, query] = path.split('?');
+      if (method !== 'GET') return undefined;
+      if (/\/auth\/me$/.test(route)) return { ...me, timeZone: 'America/Mexico_City' };
+      if (/\/semantic-models\/m-1$/.test(route)) return { ...model(), modelVersion: 48 };
+      if (/\/semantic-models\/m-1\/history\/authors$/.test(route)) return { items: PEOPLE };
+      if (/\/semantic-models\/m-1\/history$/.test(route)) return page(new URLSearchParams(query));
+      return undefined;
+    },
+  };
+}

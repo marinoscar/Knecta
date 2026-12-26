@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)), and a whole model ([#1168](https://github.com/marinoscar/knecta/issues/1168)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)). Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)). Administrators have a settings page ([#1172](https://github.com/marinoscar/knecta/issues/1172)); the other screens are not built yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)), and a whole model ([#1168](https://github.com/marinoscar/knecta/issues/1168)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)). Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -683,6 +683,13 @@ Route `/semantic-models/{id}/history`, a tab after Metrics.
 ![Mock of the History tab of a semantic model with filters and a list of versions with what changed, who, when and how many elements](../ux/mocks/change-history/01-history-tab-dark.png)
 
 *The version list: filters for person, kind of change, period and element; chips "Current", "Before import", "Pinned" and "Ontology built"; "Compare two versions"; the time zone line.*
+
+**Built** (#1173, `apps/web/src/components/history/`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "History tab"):
+
+- `semantic_models:read` is enough. The list shows no action of its own.
+- The filters and the page are in the address: `who` (person id), `change` (type), `period` (`30`, `365` or `all`; without it the last 90 days), `find` (part of an element's name) and `page`. A period starts at midnight in the person's time zone.
+- The list names an element that was renamed by its new name only, and a review without its decision: the list route returns codes and names, and the version page has the detail.
+- "Compare two versions" and "View" come with the version page: `HistoryList` has the places for them (`tools`, `renderAction`).
 
 ### 2. One version
 
