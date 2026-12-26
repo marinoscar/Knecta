@@ -94,7 +94,7 @@ interface DeriveInput {
 }
 ```
 
-- **Model facts** are those of the model at the time of recording or rebuild, read through `SemanticModelSourcesService`. `columns` holds the fields whose expression is one bare column; `timeFields` those with `dimension.is_time`.
+- **Model facts** (`usage/usage-model-facts.ts`) are those of the model at the time of recording or rebuild, with its sources read by the helpers of `semantic-models/sources/`. `columns` holds the fields whose expression is one bare column; of several fields on one column, the one named like it, else the first. `timeFields` holds those with `dimension.is_time`.
 - **Evidence** (`metadata.evidence`) gives metrics, datasets, joins, concepts and filters (column and operator). Its `columns` are `dataset.column`; they are turned into `dataset.field` with `columns`. A column with no field stays as written and gives `unmapped_column`.
 - **Never copied:** `filters[].value`, `timeWindow`, a definition, a rule, an expression. A filter of `declared` evidence has no column and is left out.
 - **Group-by and time grain** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
@@ -202,7 +202,11 @@ It is called at the three places an answer can end:
 | `LiveAnswersService.end` | Interrupted or abandoned answers |
 | `LiveAnswersService.requestStop` | An answer stopped before any process started on it |
 
-It returns at once when `dataAgent.usage.enabled` is off or the chat is a benchmark chat. The model facts are cached per ontology for 5 minutes; if a read fails it goes on with null. The agent (`data-agent/agent/`) does not know it is recorded.
+It records the metadata as stored, so a rebuild of the same message gives the same record. It returns at once when the chat is a benchmark chat or `dataAgent.usage.enabled` is off; when the settings cannot be read it records nothing and logs the warning. The model facts are kept in memory for 5 minutes, for at most 50 ontologies, and read again at once when the model's version changed. If the question or the model cannot be read it goes on with null.
+
+An API process that is told to stop does not wait for records under way. Those answers are recorded by a rebuild.
+
+`AnswerUsageRecorder.recordStored(answer)` is the same for one stored message, for the rebuild: it returns whether a record was written and throws when a read or the write fails, also when the model cannot be read. The agent (`data-agent/agent/`) does not know it is recorded.
 
 `saveAnswerUsage(tx, ids, usage)` (`usage/answer-usage.store.ts`) upserts by `message_id` and replaces the elements in one transaction. Only this file writes the two tables. It writes nothing for an ontology in status `deleting` (checked inside the transaction).
 
@@ -384,7 +388,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 | on | off | yes | no (404) |
 | off | either | no | no (404) |
 
-Recording depends on the usage switch only. Turning it off keeps the stored records. `GET /api/data-agent/features` reports `usage: { enabled }`, true when both switches are on; #1054 adds it, and the web hides the tab on it.
+Recording depends on the usage switch only. Turning it off keeps the stored records. `GET /api/data-agent/features` reports `usage: { enabled }`, true when both switches are on, and the web hides the tab on it.
 
 **Retention.** A daily job deletes, in batches, records whose `answered_at` is older than `retentionDays`; their elements go with them. It also deletes finished rebuild rows older than 30 days. Dismissals are not deleted by age.
 
