@@ -37,6 +37,9 @@ describe('Change history routes (Integration)', () => {
       base: `/api/semantic-models/${id}/history`,
       byName: `/api/semantic-models/${id}/elements/${lineageId}/history`,
       permission: 'semantic_models:read',
+      write: 'semantic_models:write',
+      target: { targetType: 'semantic_model', action: 'semantic_model.version' },
+      deleting: 'SEMANTIC_MODEL_DELETING',
       subject: { semanticModelId: id },
       ensure: ensureModelHistory as jest.Mock,
       exists: (version: number, status = 'ready') => db.semanticModel.findUnique.mockResolvedValue({ modelVersion: version, status, model: {}, sources: [] }),
@@ -47,6 +50,9 @@ describe('Change history routes (Integration)', () => {
       base: `/api/ontologies/${id}/business/history`,
       byName: `/api/ontologies/${id}/business/concepts/Client/history`,
       permission: 'ontologies:read',
+      write: 'ontologies:write',
+      target: { targetType: 'ontology', action: 'ontology.business_version' },
+      deleting: 'ONTOLOGY_DELETING',
       subject: { ontologyId: id },
       ensure: ensureBusinessHistory as jest.Mock,
       exists: (version: number, status = 'ready') => db.ontology.findUnique.mockResolvedValue({ status, businessModel: version ? { version } : null }),
@@ -196,6 +202,127 @@ describe('Change history routes (Integration)', () => {
       await get(`${base}/1`).expect(200);
       headers = authHeader((await createMockContributorUser(context)).accessToken);
       await get(base).expect(200);
+    });
+  });
+
+  describe.each(layers)('pins of a $name (CH.9, #1170)', ({ base, permission, write, subject, target, deleting, ensure, exists }) => {
+    const pin = `${base}/1/pin`;
+    const send = (method: 'put' | 'delete', path: string, body?: object, as = headers) => request(context.app.getHttpServer())[method](path).set(as).send(body);
+    const audited = () => db.auditEvent.create.mock.calls.map(([{ data }]: any) => data);
+    let me: string;
+
+    /** Two versions; the second has no full copy. */
+    async function recorded() {
+      exists(2);
+      const tables = historyTables(db, subject);
+      const document = salesDocument();
+      const stored: Stored = { document, rows: rowsFor(document), parts: [] };
+      const before = read(stored);
+      const next = copy(stored) as Stored;
+      next.document.semantic_model[0].metrics[0].description = 'Without refunds';
+      await tables.record(before, null);
+      await tables.record(read(next, before), before);
+      expect(tables.versions[1].snapshot).toBeNull();
+      return tables;
+    }
+
+    beforeEach(async () => {
+      const person = await createMockContributorUser(context);
+      [me, headers] = [person.id, authHeader(person.accessToken)];
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+    });
+
+    it('needs a sign-in and the permission to write, which the one to read does not give', async () => {
+      const tables = await recorded();
+      await request(context.app.getHttpServer()).put(pin).send({ name: 'Before the audit' }).expect(401);
+      await request(context.app.getHttpServer()).delete(pin).expect(401);
+      const user: any = await db.user.findUnique({ where: { id: me } });
+      for (const { role } of user.userRoles) role.rolePermissions = role.rolePermissions.filter((rp: any) => rp.permission.name !== write);
+      await send('put', pin, { name: 'Before the audit' }).expect(403);
+      await send('delete', pin).expect(403);
+      expect(user.userRoles.flatMap((r: any) => r.role.rolePermissions).map((rp: any) => rp.permission.name)).toContain(permission);
+      await get(base).expect(200);
+      expect(tables.versions[0].pinnedAt).toBeNull();
+      expect(db.changeVersion.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('names a version, names it anew and takes the name away', async () => {
+      const tables = await recorded();
+      const path = `${base}/2/pin`;
+      const { data } = (await send('put', path, { name: '  Before the audit ' }).expect(200)).body;
+      expect(data).toEqual({ version: 2, pin: { name: 'Before the audit', by: { id: me, displayName: 'Lucía Herrera' }, at: expect.any(String) } });
+      // Its full copy, which it did not have
+      expect(tables.versions[1].snapshot).not.toBeNull();
+      expect((await get(`${base}/2`).expect(200)).body.data.pin).toEqual(data.pin);
+
+      expect((await send('put', path, { name: 'Audit 2026' }).expect(200)).body.data.pin.name).toBe('Audit 2026');
+      expect(tables.versions.map((v) => v.pinName)).toEqual([null, 'Audit 2026']);
+
+      expect((await send('delete', path).expect(204)).text).toBe('');
+      expect(tables.versions[1]).toMatchObject({ pinName: null, pinnedAt: null, pinnedByUserId: null });
+      await send('delete', path).expect(204);
+      const event = (what: string) => ({ actorUserId: me, action: `${target.action}_${what}`, targetType: target.targetType, targetId: id, meta: { version: 2 } });
+      // Nothing for the second time
+      expect(audited()).toEqual([event('pinned'), event('pinned'), event('unpinned')]);
+      // Each in its transaction, with the first version made when there is none
+      expect(ensure).toHaveBeenCalledTimes(4);
+      expect(db.$transaction).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      ['no text', { name: ' \n ' }],
+      ['more than 120 characters', { name: 'a'.repeat(121) }],
+      ['a line break', { name: 'Before\nthe audit' }],
+      ['a NUL', { name: 'Before\u0000the audit' }],
+      ['half of a pair', { name: 'Audit \ud83d' }],
+    ])('refuses a name with %s', async (_, body) => {
+      await recorded();
+      expect((await send('put', pin, body).expect(422)).body.code).toBe('PIN_NAME_INVALID');
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('takes 120 characters, and refuses a body or a version that is none', async () => {
+      await recorded();
+      await send('put', pin, { name: ` ${'\u{1f4cc}'.repeat(120)} ` }).expect(200);
+      for (const body of [{}, { name: 7 }, { name: 'a', at: 'now' }]) await send('put', pin, body).expect(400);
+      for (const method of ['put', 'delete'] as const) await send(method, `${base}/latest/pin`, { name: 'a' }).expect(400);
+    });
+
+    it('answers 404 for a version or a subject that is not there', async () => {
+      await recorded();
+      for (const method of ['put', 'delete'] as const) {
+        expect((await send(method, `${base}/3/pin`, { name: 'a' }).expect(404)).body).toMatchObject({ code: 'HISTORY_VERSION_NOT_FOUND', details: { version: 3 } });
+      }
+      db.$queryRaw.mockResolvedValue([]);
+      for (const method of ['put', 'delete'] as const) await send(method, pin, { name: 'a' }).expect(404);
+      expect(audited()).toEqual([]);
+    });
+
+    it('answers 409 for a version that cannot be read back, and for a subject that is being deleted', async () => {
+      const tables = await recorded();
+      tables.versions[1].stateHash = 'sha256:other';
+      expect((await send('put', `${base}/2/pin`, { name: 'a' }).expect(409)).body.code).toBe('HISTORY_UNREADABLE');
+      expect(tables.versions[1]).toMatchObject({ snapshot: null, pinnedAt: null });
+      db.$queryRaw.mockResolvedValue([{ status: 'deleting' }]);
+      for (const method of ['put', 'delete'] as const) expect((await send(method, pin, { name: 'a' }).expect(409)).body.code).toBe(deleting);
+      expect(audited()).toEqual([]);
+    });
+
+    it('logs and audits no name', async () => {
+      await recorded();
+      const logged: unknown[] = [];
+      const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((method) =>
+        jest.spyOn(Logger.prototype, method).mockImplementation((...args: unknown[]) => void logged.push(args)),
+      );
+      try {
+        await send('put', pin, { name: 'SECRET pin' }).expect(200);
+        await send('put', pin, { name: `SECRET ${'a'.repeat(120)}` }).expect(422);
+        await send('delete', pin).expect(204);
+      } finally {
+        spies.forEach((s) => s.mockRestore());
+      }
+      expect(requestLog.length).toBeGreaterThan(0);
+      expect(JSON.stringify([logged, requestLog, audited()])).not.toContain('SECRET');
     });
   });
 
