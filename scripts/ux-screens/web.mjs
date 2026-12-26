@@ -387,6 +387,68 @@ const sm647Map = async (p, vp) => {
   await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(500);
 };
+// #958: a new model from a file. Sources by name (dwh_ventas, not on any connection), by connection (operaciones) and over two databases.
+const SM958_TEXT = ['version: 0.1.1', 'semantic_model:', '  - name: Ventas y compras', '    datasets:', ...[['pedidos', 'dwh_ventas.SALES.PEDIDOS'], ['promociones', 'dwh_ventas.SALES.PROMOCIONES'], ['ordenes_compra', 'erp.public.ordenes_compra'], ['tiendas', 'ventas.comercial.tiendas'], ['inventario', 'inventario.public.existencias']].flatMap(([name, source]) => [`      - name: ${name}`, `        source: ${source}`])].join('\n');
+const SM958_UNMAPPED = {
+  status: 422,
+  json: { code: 'IMPORT_SOURCE_UNMAPPED', message: 'The document names sources that have no connection yet', details: { unmapped: [], unnamed: [], names: [
+    { name: 'dwh_ventas', databases: ['dwh_ventas'], datasets: ['pedidos', 'promociones'] },
+    { name: 'operaciones', databases: ['erp'], datasets: ['ordenes_compra'] },
+    { name: 'servidor-central', databases: ['ventas', 'inventario'], datasets: ['tiendas', 'inventario'] },
+  ] } },
+};
+const SM958_RESULT = {
+  dryRun: true, valid: true, problems: [], fixedIssues: [], counts: { dataset: 5, field: 48, relationship: 4, metric: 6 },
+  warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source', message: 'Dataset promociones: source ANALYTICS.SALES.PROMOCIONES was not found on the connection', element: { kind: 'dataset', key: 'promociones' } }],
+  sources: { status: 'checked', checked: 5, missing: [{ dataset: 'promociones', source: 'ANALYTICS.SALES.PROMOCIONES', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  modelSources: [
+    { key: 'dwh-ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+    { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' },
+    { key: 'servidor-central', connectionId: 'w-6', connectionName: 'Servidor Central', dbType: 'postgresql', databaseName: null },
+  ],
+  sourceMapping: [['pedidos', 'dwh-ventas'], ['promociones', 'dwh-ventas'], ['ordenes_compra', 'operaciones'], ['tiendas', 'servidor-central'], ['inventario', 'servidor-central']].map(([dataset, sourceKey]) => ({ dataset, sourceKey })),
+  databasesChanged: [{ from: 'dwh_ventas', to: 'ANALYTICS', datasets: 2 }],
+  normalization: null, specVersion: '0.1.1', lossy: [], suggestedName: 'Ventas y compras', semanticModel: null,
+};
+/** Without the source of ordenes_compra, and with two datasets of one name. */
+const SM958_BROKEN_TEXT = SM958_TEXT.replace('\n        source: erp.public.ordenes_compra', '').replace('name: tiendas', 'name: inventario');
+const SM958_INVALID = {
+  ...SM958_RESULT, valid: false, counts: null, warnings: [], databasesChanged: [], modelSources: [], sourceMapping: [], sources: { status: 'skipped', checked: 0, missing: [], unchecked: [] },
+  problems: [
+    { source: 'ossie', severity: 'error', pointer: '/semantic_model/0/datasets/2', message: "must have required property 'source'", element: { kind: 'dataset', key: 'ordenes_compra' } },
+    { source: 'knecta', severity: 'error', code: 'DUPLICATE_NAME', pointer: '/semantic_model/0/datasets/4/name', message: 'Two datasets are named inventario', element: { kind: 'dataset', key: 'inventario' } },
+  ],
+};
+/** Each dry run gets the next of `answers`; every picture starts again. */
+const sm958Shot = (name, answers, after, text = SM958_TEXT) => {
+  let sent = 0;
+  return {
+    name, path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    mock: (method, p) => (method === 'POST' && /\/semantic-models\/import$/.test(p) ? answers[Math.min(sent++, answers.length - 1)] : undefined),
+    action: async (p, vp) => {
+      sent = 0;
+      await headerAction(p, vp, 'From a file');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(text);
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await after(p);
+      await p.waitForTimeout(500);
+    },
+  };
+};
+const sm958Answer = async (p) => {
+  const step = p.getByRole('region', { name: 'Which connection is each source?' });
+  await step.getByRole('combobox', { name: 'Connection for dwh_ventas' }).click();
+  await p.getByRole('option', { name: /Ventas Warehouse/ }).click();
+  await step.getByRole('combobox', { name: 'Database for dwh_ventas' }).click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+};
+const sm958Preview = async (p) => {
+  await sm958Answer(p);
+  await p.getByRole('button', { name: 'Dry run' }).click();
+  await p.getByTestId('new-model-preview').waitFor();
+};
 /** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
 const SMA5_DEPENDENTS = [
   { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
@@ -1941,7 +2003,7 @@ const systemSettings = {
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000,
-      investigation: { mode: 'pipeline', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
+      investigation: { mode: 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
@@ -2789,6 +2851,7 @@ function respond(method, path) {
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/jobs\/mine$/, () => ({ items: [], unavailable: [] })],
+    [/^\/ai-usage\/me\/budget$/, () => aiBudget('none')],
     // Mock 10's deployment: password and Google on, Microsoft not configured.
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
     [/^\/admin\/auth-status$/, () => AUTH_STATUS],
@@ -2938,12 +3001,22 @@ const MY_JOBS = {
   unavailable: [],
 };
 const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
+// #998: a person's daily AI budget; the count starts again in 2 h 14 min.
+const aiBudget = (state) => ({
+  ...(state === 'none' ? { limit: null, source: 'none', used: 0, remaining: null } : { limit: 2_000_000, source: 'default', used: state === 'reached' ? 2_003_412 : 1_724_180, remaining: state === 'reached' ? 0 : 275_820 }),
+  resetsAt: new Date(Date.now() + (2 * 60 + 14) * 60_000).toISOString(),
+  warnAtPercent: 80,
+  state,
+});
+const budgetRespond = (state) => (method, path) => (/\/ai-usage\/me\/budget$/.test(path) ? aiBudget(state) : undefined);
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
+  // #998: the daily AI budget is used up
+  { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -2967,6 +3040,11 @@ const SHOTS = [
       await p.waitForTimeout(400);
     },
   },
+  // #958: "From a file" of the list: the sources to answer, a valid dry run, a document with problems; and the empty list with both ways to start.
+  sm958Shot('semantic-model-from-file-sources', [SM958_UNMAPPED], sm958Answer),
+  sm958Shot('semantic-model-from-file-checked', [SM958_UNMAPPED, { status: 200, json: { data: SM958_RESULT } }], sm958Preview),
+  sm958Shot('semantic-model-from-file-problems', [{ status: 200, json: { data: SM958_INVALID } }], (p) => p.getByRole('list', { name: 'Import problems' }).waitFor(), SM958_BROKEN_TEXT),
+  { name: 'semantic-models-empty', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/semantic-models(\/runs)?(\?|$)/.test(path) ? page([]) : undefined) },
   // #768: the same dialog after the dry run of an Ossie 0.3 document: the version read and what will be left out
   {
     name: 'semantic-model-import-ossie-03', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
@@ -3505,6 +3583,9 @@ const SHOTS = [
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  // #998: near the daily AI budget, and at it
+  { name: 'chat-budget-warning', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
+  { name: 'chat-budget-reached', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
@@ -3714,6 +3795,8 @@ const SHOTS = [
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).
+  { name: 'settings-ai-usage', path: '/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true, respond: AI_USAGE.respondMine(1_620_000, 2_000_000) },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   // AIU.9 (#996): Administration > AI usage, its export menu and the page of one person.

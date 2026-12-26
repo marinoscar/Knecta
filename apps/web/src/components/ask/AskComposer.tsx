@@ -40,7 +40,8 @@ export interface AskComposerProps {
   /** Controlled when given, else internal state. */
   value?: string;
   onChange?: (v: string) => void;
-  onSubmit: (q: AskSubmission) => void | Promise<void>;
+  /** `false`: the question was not taken, so its text and mode stay in the box. */
+  onSubmit: (q: AskSubmission) => void | false | Promise<void | false>;
   /** Offered scopes. */
   ontologies: { id: string; name: string }[];
   ontologyId: string | null;
@@ -162,11 +163,12 @@ export function AskComposer({
     const q: AskSubmission = { text: text.trim(), ontologyId, mode: effectiveMode };
     setError(null);
     try {
-      const result = onSubmit(q);
+      let result = onSubmit(q);
       if (isPromiseLike(result)) {
         setPending(true);
-        await result;
+        result = await result;
       }
+      if (result === false) return;
       if (!isControlled) setInternalValue('');
       setMode('standard');
     } catch (err) {

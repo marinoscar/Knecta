@@ -38,11 +38,12 @@ import { CreateRunDto } from './dto/create-run.dto';
 import { ValidateModelDto } from './dto/validate-model.dto';
 import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
-import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
+import { ImportModelDto, ImportNewModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+import { ModelFromFileService } from './interchange/model-from-file.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
-import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
+import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, NewModelFromFileSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 
@@ -58,6 +59,7 @@ export class SemanticModelsController {
   constructor(
     private readonly service: SemanticModelsService,
     private readonly interchange: SemanticModelInterchangeService,
+    private readonly fromFile: ModelFromFileService,
   ) {}
 
   @Get()
@@ -358,6 +360,51 @@ export class SemanticModelsController {
       res.header('X-Ossie-Lossy-Datasets', out.crossSourceQueryDatasets.map((name) => encodeURIComponent(name)).join(','));
     }
     res.send(out.body);
+  }
+
+  @Post('import')
+  @RequestBudget()
+  @ApiTag('MODEL_DOCUMENTS')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ] })
+  @ApiOperation({
+    summary: 'Create a semantic model from an Ossie document',
+    description:
+      'Makes a new model from a file, without a generation run. The document is checked as in an import that replaces a model: the structural ' +
+      'validator, the pinned Ossie schema of its version (0.1.1, or 0.3.0.dev0, read in the 0.1.1 shape; `lossy` lists what is left out) and the ' +
+      'rules of query datasets. `sourceMap` says which connection and database each source of the document is, by its source_key, else by the ' +
+      'database its `source` names (letter case ignored; a name the document does not use is ignored); `defaultSource` is for datasets that name ' +
+      'neither. Without it they go to the only source, when there is one. A `database` of null keeps the databases the document names; another ' +
+      'database than the one a table dataset names is written into its `source` (`databasesChanged`), and a dataset query is never rewritten. ' +
+      'Equal targets become one source of the model, which keeps the source key of the document where it can. Every table is looked up in the ' +
+      'catalog: a missing one is a warning (SOURCE_NOT_FOUND), and one that a dataset query reads is a problem (QUERY_TABLE_NOT_FOUND). ' +
+      'Nothing runs on the warehouse and no AI model is called. `dryRun` answers the same and writes nothing. Pointers go into the document as ' +
+      'given. The elements start as imported, needs_review and not_checked. Audited as semantic_model.created_from_file (ids and counts).',
+  })
+  @ApiData(NewModelFromFileSchema, { status: 200, description: 'Dry run: what would be created, or the problems. Nothing is written' })
+  @ApiData(NewModelFromFileSchema, { status: 201, description: 'The model was created' })
+  @ApiResponse({ status: 400, description: 'Invalid request body, more than 100 entries in `sourceMap` or more than 20 connections' })
+  @ApiResponse({ status: 404, description: 'A connection does not exist' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name, compared trimmed and without case; on a dry run too' })
+  @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (neither 0.1.1 nor 0.3.0.dev0); ' +
+      'IMPORT_INVALID, not on a dry run (details.problems = [{ source, severity, pointer, message, code?, element? }]). On a dry run too: ' +
+      'IMPORT_SOURCE_UNMAPPED (details = { unmapped: [{ dataset, source }], names: [{ name, databases, datasets }], unnamed: [dataset] }: ' +
+      '`names` are the source names of the document without a connection, `source` is empty for a query dataset); ' +
+      'SOURCE_SEVERAL_DATABASES (details = { name, databases }: the name covers several databases, so it takes a `database` of null); ' +
+      'SOURCE_NOT_DISCOVERABLE (details = { connectionId, reason: not_tested|no_discovery })',
+  })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing was created' })
+  async createFromFile(
+    @Body() dto: ImportNewModelDto,
+    @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    const result = await this.fromFile.create(dto, userId);
+    res.status(result.dryRun ? HttpStatus.OK : HttpStatus.CREATED);
+    return result;
   }
 
   @Post(':id/import')

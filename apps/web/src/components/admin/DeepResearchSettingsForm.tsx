@@ -133,7 +133,7 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
       </Typography>
       <Alert severity="info" sx={{ mb: 2 }}>
         A Deep research answer takes minutes rather than seconds and spends several times the tokens of a Standard
-        answer. It has not yet been measured by a benchmark.
+        answer. It has been tried on a set of field questions, but not yet measured by a benchmark.
       </Alert>
 
       <Typography variant="subtitle2" component="h3" sx={{ mt: 3 }}>

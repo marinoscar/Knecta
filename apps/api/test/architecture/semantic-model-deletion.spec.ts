@@ -55,6 +55,7 @@ const EXCEPTIONS: Record<string, string> = {
   'connections/connection-removal.ts': 'deletes ended runs only',
   'semantic-models/agent/nodes/persist-model.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',
+  'semantic-models/interchange/model-from-file.service.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion',
   'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',

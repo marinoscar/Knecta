@@ -8,6 +8,7 @@
  * nowhere else. Nothing here caches, logs or remembers an answer.
  */
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import type { CreateElementResult, Fragment } from './semanticModelAuthoring';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
 
@@ -223,7 +224,7 @@ export function queryDraftErrorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error && err.message ? err.message : 'The AI could not be asked';
   const size = contextSizeMessage(err);
   if (size) return size;
-  if (err.status === 429) return tooMany(err, 'requests to the AI');
+  if (isTooManyRequests(err)) return tooMany(err, 'requests to the AI');
   if (err.code === 'QUERY_DRAFT_DISABLED') return 'Ask AI is switched off for queries.';
   if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so a query cannot be drafted.';
   if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Ask again to retry.';

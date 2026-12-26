@@ -79,8 +79,8 @@ import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
 import { gotNoAnswer } from '../../../services/http';
 import { fieldValues, findField } from './datasetDocument';
 import { CodeText } from './ReviewParts';
-import { SynonymJobCard } from './SynonymJobCard';
-import { endedEarlyText, failedWithNothing, fieldTotal, isWorthShowing, plural } from './synonymJob';
+import { SynonymBudgetStopCard, SynonymJobCard } from './SynonymJobCard';
+import { endedEarlyText, failedWithNothing, fieldTotal, isWorthShowing, plural, stoppedAtBudget } from './synonymJob';
 import type { SynonymJobs } from './useSynonymJob';
 
 const num = (n: number) => n.toLocaleString('en-US');
@@ -181,6 +181,8 @@ export function BulkSynonymsDialog({
   const job = shownId !== null && jobs.job?.jobId === shownId ? jobs.job : null;
   const running = !waiting && job !== null && jobs.live;
   const failedEmpty = job !== null && failedWithNothing(job);
+  /** Its card says why it ended and has the retry. */
+  const budgetStop = !waiting && !running && job !== null && stoppedAtBudget(job);
   const result = waiting || running || failedEmpty ? null : (job?.result ?? null);
   const mode = waiting || !job ? wanted : job.mode;
 
@@ -366,7 +368,7 @@ export function BulkSynonymsDialog({
           </ToggleButton>
         </ToggleButtonGroup>
         {contextControl}
-        {result && !loadError && (
+        {result && !loadError && !budgetStop && (
           <Button onClick={() => void request(mode)} disabled={busy} sx={{ minHeight: 44 }}>
             Ask again
           </Button>
@@ -756,7 +758,8 @@ export function BulkSynonymsDialog({
           <>
             <Box sx={{ mb: 2 }}>{header}</Box>
             {loadError && retryAlert('error', loadError.message, loadError.retry)}
-            {!loadError && endedEarly && (failedEmpty ? retryAlert('error', endedEarly, () => void request(mode)) : retryAlert(job?.progress.status === 'failed' ? 'warning' : 'info', endedEarly))}
+            {!loadError && budgetStop && <SynonymBudgetStopCard job={job} onRetry={() => void request(mode)} />}
+            {!loadError && !budgetStop && endedEarly && (failedEmpty ? retryAlert('error', endedEarly, () => void request(mode)) : retryAlert(job?.progress.status === 'failed' ? 'warning' : 'info', endedEarly))}
             {!loadError && !waiting && !job && retryAlert('info', 'These suggestions are no longer kept. Ask again for new ones.', () => void request(wanted))}
             {waiting ? loadingBody : resultsBody}
           </>

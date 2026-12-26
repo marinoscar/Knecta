@@ -1,5 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { MAX_RUN_CONNECTIONS } from '../sources/run-selection';
+import { newModelNameSchema } from './create-run.dto';
 import { MAX_IMPORT_DOCUMENT_CHARS } from '../interchange/import-document';
 
 /**
@@ -32,3 +34,37 @@ export const validateStoredModelSchema = z.object({
 });
 
 export class ValidateStoredModelDto extends createZodDto(validateStoredModelSchema) {}
+
+/** A connection and one of its databases; null keeps the databases the document names. */
+const sourceTarget = z.object({
+  connectionId: z.string().uuid(),
+  database: z.string().min(1).max(255).nullable(),
+});
+
+/** `POST /api/semantic-models/import` (#958): a new semantic model from a document. */
+export const importNewModelSchema = z
+  .object({
+    /** The name of the model: one no semantic model has. */
+    name: newModelNameSchema,
+    /** Ossie 0.1.1 or 0.3.0.dev0 document (its `version` says which): YAML or JSON text, or a JSON object. */
+    document,
+    /** How to read text: `json` is strict JSON; `yaml` (default) reads YAML and JSON. */
+    format: z.enum(['yaml', 'json']).optional(),
+    dryRun: z.boolean().optional().default(false),
+    /** Where each database or `source_key` of the document is. A name the document does not use is ignored. */
+    sourceMap: z
+      .record(z.string().min(1).max(255), sourceTarget)
+      .refine((map) => Object.keys(map).length <= 100, 'At most 100 entries')
+      .refine((map) => new Set(Object.keys(map).map((name) => name.trim().toLowerCase())).size === Object.keys(map).length, 'A name is listed twice (letter case is ignored)')
+      .optional(),
+    /** Where the datasets are that name neither a source key nor a database. */
+    defaultSource: sourceTarget.optional(),
+  })
+  .superRefine(({ sourceMap = {}, defaultSource }, ctx) => {
+    const targets = [...Object.values(sourceMap), ...(defaultSource ? [defaultSource] : [])];
+    if (new Set(targets.map((t) => t.connectionId.toLowerCase())).size > MAX_RUN_CONNECTIONS) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceMap'], message: `At most ${MAX_RUN_CONNECTIONS} connections` });
+    }
+  });
+
+export class ImportNewModelDto extends createZodDto(importNewModelSchema) {}

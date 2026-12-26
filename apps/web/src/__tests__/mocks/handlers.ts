@@ -605,4 +605,11 @@ metrics:
 
   // The header's "Work in progress" (#830): nothing runs
   http.get(`${API_BASE}/jobs/mine`, () => HttpResponse.json({ data: { items: [], unavailable: [] } })),
+
+  // The person's daily AI budget (#998): no cap
+  http.get(`${API_BASE}/ai-usage/me/budget`, () =>
+    HttpResponse.json({
+      data: { limit: null, source: 'none', used: 0, remaining: null, resetsAt: new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString(), warnAtPercent: 80, state: 'none' },
+    }),
+  ),
 ];
