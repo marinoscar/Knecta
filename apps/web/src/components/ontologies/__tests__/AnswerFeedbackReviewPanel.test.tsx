@@ -13,6 +13,7 @@ const item = {
   chatId: 'c-1',
   question: 'Overdue work orders by region',
   sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region',
+  canSaveVerified: { allowed: true, reason: null, sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region' },
   evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: null, grain: null, verification: 'passed', findings: [] },
   user: { id: 'u-2', displayName: 'María López' },
   rating: 'down',
@@ -54,11 +55,31 @@ describe('AnswerFeedbackReviewPanel', () => {
     for (const link of links) expect(link).toHaveAttribute('href', '/ontologies/ont-1/answers/m-1');
   });
 
-  it('offers no "Save as verified query" for an answer without SQL', async () => {
-    useQueue([{ ...item, sql: null }]);
+  // #1017: a Deep research report has SQL too, but only that of one sub-question
+  it.each([
+    ['no_sql', null],
+    ['no_sql', item.sql],
+    ['verification_failed', item.sql],
+    ['cross_connection', item.sql],
+    ['not_finished', item.sql],
+  ] as const)('offers no "Save as verified query" when the API says %s (SQL: %s)', async (reason, sql) => {
+    useQueue([{ ...item, sql, canSaveVerified: { allowed: false, reason, sql: null } }]);
     render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
     await screen.findAllByText('Overdue work orders by region');
     expect(screen.queryByRole('button', { name: /save as verified query/i })).not.toBeInTheDocument();
+    // The rest of the item stays
+    expect(screen.getAllByRole('link', { name: 'Open the answer' }).length).toBeGreaterThan(0);
+    if (sql) expect(screen.getAllByText(sql).length).toBeGreaterThan(0);
+  });
+
+  it('starts the verified query from the SQL that may be saved, not from the displayed one (#1017)', async () => {
+    useQueue([{ ...item, canSaveVerified: { allowed: true, reason: null, sql: 'SELECT region FROM assets' } }]);
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    expect(screen.getAllByText(item.sql!).length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    expect(within(await screen.findByRole('dialog')).getByLabelText(/^sql/i)).toHaveValue('SELECT region FROM assets');
   });
 
   it('shows an empty state', async () => {
