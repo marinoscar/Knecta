@@ -45,7 +45,7 @@ It lives in a new **Questions** tab of [Answers](ANSWERS.md). Code: `apps/api/sr
 | `duration_ms`, `llm_calls`, `tokens_total` | int, null | From metadata. A token total of 0 is stored as null |
 | `evidence_source` | text, null | `parsed_sql` or `declared` |
 | `statement_count` | int | Statements that make the answer: `executedQueries` of kind `answer` or `combine` without an error. Older answers: the number of `evidence.queries` |
-| `sql_fingerprint` | text, null | sha256 hex of the final SQL (`finalSql(metadata)`) apart from its values: `normalizeSql`, with quoted units of time and date formats kept, so `date_part('month', d)` and `date_part('dow', d)` differ (`usage/named-units.ts`) |
+| `sql_fingerprint` | text, null | sha256 hex of the final SQL (`finalSql(metadata)`) without its values: [which literals count](#the-sql-fingerprint) |
 | `pattern` | jsonb, null | See [The pattern](#the-pattern) |
 | `pattern_key` | text, null | sha256 hex of the canonical pattern |
 | `pattern_status` | text | `complete`, `partial` or `none` |
@@ -89,27 +89,64 @@ interface DeriveInput {
     columns: ReadonlyMap<string, string>;  // 'dataset.column' (lower case) to 'dataset.field'
     timeFields: ReadonlySet<string>;       // 'dataset.field'
     pairedRelationships: ReadonlySet<string>;  // of a pair of datasets that has several
+    metricDatasets: ReadonlyMap<string, readonly string[]>;  // datasets each metric formula names
   } | null;                                // null: the model could not be read
 }
 ```
 
-- **Model facts** (`usage/usage-model-facts.ts`) are those of the model at the time of recording or rebuild, with its sources read by the helpers of `semantic-models/sources/`. `columns` holds the fields whose expression is one bare column; of several fields on one column, the one named like it, else the first. `timeFields` holds those with `dimension.is_time`. `pairedRelationships` holds the relationships whose two datasets another relationship also joins, in either direction.
+- **Model facts** (`usage/usage-model-facts.ts`) are those of the model at the time of recording or rebuild, with its sources read by the helpers of `semantic-models/sources/`. `columns` holds the fields whose expression is one bare column; of several fields on one column, the one named like it, else the first. `timeFields` holds those with `dimension.is_time`. `pairedRelationships` holds the relationships whose two datasets another relationship also joins, in either direction. `metricDatasets` serves the label.
 - **Evidence** (`metadata.evidence`) gives metrics, datasets, joins, concepts and filters (column and operator). Its `columns` are `dataset.column`; they are turned into `dataset.field` with `columns`. A column with no field stays as written and gives `unmapped_column`.
 - **Relationships** are the declared relationships of the evidence joins, by name.
 - **Metrics.** The formulas are compared with the SQL (`usage/extra-calculation.ts`), the longest first: a shorter formula counts only if it still occurs in what is left. So a metric that occurs only inside another, such as the revenue in an average order value, is not recorded. A metric counts as applied as defined only when its formula is in the SQL and each column that can be traced comes from the dataset the metric names; aliases, subqueries and CTEs are followed (`usage/column-places.ts`). The evidence ignores the dataset, so a usage record can say less than the evidence of the same answer.
 - **Never copied:** `filters[].value`, `timeWindow`, a definition, a rule, an expression. A filter of `declared` evidence has no column and is left out.
-- **Group-by and time grain** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
-- **A CTE or subquery.** The keys are read from the one `SELECT` that groups, when every `SELECT` outside it only passes its rows on. Otherwise (several levels of aggregation, `UNION`, `ROLLUP`, a calculation in a window) the gap is `unmapped_column`: never a silently empty group-by.
-- **A computed key** other than a time step, such as `LOWER(status)`, keeps the field in `groupBy` and gives `unmapped_column`.
-- **Conditions.** A filter says something of a column when the condition reads the column itself: bare, in a cast (not to a time of day), in `LOWER`, `UPPER` or `TRIM`, or as `DATE(d)`, `TO_DATE(d)`, `date_trunc`, `EXTRACT(year ...)`, `YEAR(d)` or `date_part('year', d)`. Any other condition gives `sql_not_parsed`: another function or calculation, `NOT`, an `OR` between columns, an open-ended `OR` on one column (`x < 1 OR x > 9`), an `OR` inside an `AND` without brackets, `IN (SELECT ...)`, another comparison with a subquery, a comparison of two columns that is not a join condition, or `DATEPART(year, d)` with an unquoted unit.
-- **Rows cut before the calculation** give `sql_not_parsed`: `LIMIT`, `OFFSET`, `TOP` or `FETCH` in any `SELECT` but the outermost, and `DISTINCT ON` or `TABLESAMPLE` anywhere.
-- **A dataset read twice.** When the final SQL reads a table (by its name without schema) or a CTE more than once, which of the two a column is of cannot be told: `repeated_dataset`.
-- **An extra calculation.** The formulas of the metrics applied as defined are taken out of the select lists. What is left may only name columns and shape the result (`ROUND`, `COALESCE`, a cast). An aggregate, a window, arithmetic, a `CASE` or a function not known to be harmless gives `extra_calculation`. A formula with several aggregates counts as one metric. The words of a formula over another dataset's columns are not the metric, so they count as a calculation. Literals of a formula count: another status in its `CASE` is another calculation.
-- **Outside the pattern**, like a filter value: `ORDER BY`, a limit on the final result, and whether a join is `LEFT` or `INNER`. Two answers that differ only in these have the same key.
-- **Time.** A group-by key that is a time field, or one filtered by a range, gives `time.field`. The range operators are `=`, `<`, `<=`, `>`, `>=`, `BETWEEN` and `IN`. A grouped one wins over a filtered one, then the first by name. The grouped time key is in `time`, not in `groupBy`. Range conditions on `time.field` are the period and are left out of `filters`. A condition on another date field, or with any other operator (`IS NULL`, `!=`), stays in `filters` and names no period.
-- **Grain** comes from the group-by expression: a `date_trunc` unit (`year`, `quarter`, `month`, `week`, `day`, `hour`) or `raw` for the bare column. Grouped but not recognised: `null` and `grain_untyped`. Only filtered: `null`, with no gap.
+- **Group-by, grain and conditions** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
 - **With `model: null`** the gaps are `time_fields_unknown` and `sql_not_parsed` (group-by not read), `time` is null and column names stay as evidence writes them.
 - **Metadata that cannot be read** gives status `none`, with gap `unreadable` when the outcome is `answer`.
+
+**The readers list what they accept.** Anything else in a statement, also what a later grammar adds, makes the pattern `partial`.
+
+### Metrics
+
+- A metric counts as applied as defined only when its formula is in the SQL **as written, literals included**, over columns of the datasets it names, none calculated in a subquery or CTE (`usage/extra-calculation.ts`, `usage/column-places.ts`). `a / NULLIF(b, 0)` is the same metric as `a / b`.
+- The evidence compares neither literals nor datasets, so a usage record can say less, or for a zero guard more, than the evidence of the same answer.
+- Formulas are matched the longest first. A metric that occurs only inside another, such as the revenue in an average order value, is not recorded.
+- **An extra calculation.** The applied formulas are taken out of the select lists. What is left may hold columns and literals, in functions that only shape a value (rounding, casts, `COALESCE`, `NULLIF`, date and text functions), with casts and aliases. Anything else gives `extra_calculation`: another function, an aggregate, a window, arithmetic, `DIV`, `MOD`, a bit operator, a minus sign on a metric, a comparison, `IN`, `BETWEEN`, `IS NULL`, a boolean cast, a `CASE`, a subquery, or `DISTINCT` without a metric.
+
+### Group-by, time and grain
+
+- **A CTE or subquery.** The keys are read from the one `SELECT` that groups, when every `SELECT` outside it only passes its rows on. Otherwise (several levels of aggregation, `UNION`, `ROLLUP`, a calculation in a window) the gap is `unmapped_column`: never a silently empty group-by.
+- **A computed key** other than a time step, such as `LOWER(status)`, gives `unmapped_column`.
+- **Time.** A group-by key that is a time field, or one filtered by a range, gives `time.field`. The range operators are `=`, `<`, `<=`, `>`, `>=`, `BETWEEN` and `IN`. A grouped one wins over a filtered one, then the first by name. The grouped time key is in `time`, not in `groupBy`. Range conditions on `time.field` are the period and are left out of `filters`. A condition on another date field, or with `!=`, `NOT IN`, `NOT BETWEEN`, `IS NULL` or `IS NOT NULL`, stays in `filters` and names no period.
+- **Grain** comes from the group-by expression. Grouped but not recognised (also a month, quarter or weekday without its year): `null` and `grain_untyped`. Only filtered: `null`, with no gap.
+
+| Grain | Read from |
+|---|---|
+| `raw` | The column itself |
+| any step | `date_trunc` with that unit (`year`, `quarter`, `month`, `week`, `day`, `hour`) |
+| `year` | `EXTRACT(YEAR ...)`, `YEAR(d)`, `date_part('year', d)` |
+| `day` | `d::date`, `CAST(d AS date)`, `DATE(d)`, `TO_DATE(d)` |
+| `month` | `TO_CHAR(d, 'YYYY-MM')`, `DATE_FORMAT` or `strftime` with `'%Y-%m'`, `DATE_FORMAT` or `FORMAT` with `'yyyy-MM'`; or the year and the month of one date as two keys |
+| `quarter` | The year and the quarter of one date as two keys |
+
+### Conditions
+
+A filter says something of a column when the condition compares the column itself with a value: bare (also with `COLLATE`), in a cast (not to a time of day or a boolean), in `LOWER`, `UPPER` or `TRIM`, or as `DATE(d)`, `TO_DATE(d)`, `date_trunc`, `EXTRACT(year ...)`, `YEAR(d)` or `date_part('year', d)`. A condition without a column is accepted only when it is always true (`TRUE`, `1 = 1`).
+
+`sql_not_parsed` is given for:
+
+| What | Examples |
+|---|---|
+| Another condition | Another function or calculation, `NOT`, `IS TRUE`, `IN (SELECT ...)` or another comparison with a subquery, two columns that are not a join condition, `DATEPART(year, d)` with an unquoted unit |
+| Some uses of `OR` | Between columns, open-ended on one column (`x < 1 OR x > 9`), inside an `AND` without brackets |
+| A date compared as text | `LIKE` on a time field |
+| A column that is another value, anywhere | `AT TIME ZONE`, an array element, a struct or JSON field |
+| A join | `RIGHT`, `FULL` or any join other than plain, `INNER`, `LEFT` and `CROSS`; a `LEFT JOIN` whose `ON` holds a condition that is not the join |
+| Another part of a statement | `PIVOT`, `UNPIVOT`, `FOR SYSTEM_TIME`, a table hint other than `NOLOCK` |
+| Rows cut before the calculation | `LIMIT`, `OFFSET`, `TOP` or `FETCH` in any `SELECT` but the outermost; `DISTINCT ON` or `TABLESAMPLE` anywhere |
+
+When the final SQL reads a table (by its name without schema) or a CTE more than once, which of the two a column is of cannot be told: `repeated_dataset`.
+
+**Outside the pattern**, like a filter value: `ORDER BY`, the limit of the final result, and whether a join is `LEFT` or `INNER`. Two answers that differ only in these have the same key.
 
 ### Shape (v1)
 
@@ -121,7 +158,7 @@ All arrays are sorted and have no duplicates.
   metrics: string[],          // metrics applied as defined, by name
   adaptedMetrics: string[],   // metrics computed differently, by evidence fingerprint
   groupBy: string[],          // 'dataset.field'
-  filters: Array<{ field: string; op: string }>,   // op as evidence writes it
+  filters: Array<{ field: string; op: string }>,   // op as evidence writes it, `<>` as `!=`
   time: { field: string; grain: string | null } | null,
   datasets: string[],
   relationships: string[],    // declared relationships joined through, by name
@@ -134,8 +171,17 @@ All arrays are sorted and have no duplicates.
 **No false "same question".**
 
 - A `complete` pattern says what was computed. It has no `sqlFingerprint`. Its key is the same whatever the wording, period or filter values. A question with a period and one with none differ (`time`).
-- A `partial` pattern does not say it all. It also holds `sqlFingerprint`: the sha256 hex of **all** the statements that make the answer (those `statement_count` counts, taken from `executedQueries`, or from `evidence.queries` on older answers), each apart from its values (as for the `sql_fingerprint` column: quoted units and date formats count), in order, joined with a newline. So its key equals only that of an answer with the same statements apart from values, and two answers across connections with the same generic combine query do not share one. Repeats among partial patterns are under-counted, never over-counted. The record's own `sql_fingerprint` column is the final SQL only.
+- A `partial` pattern does not say it all. It also holds `sqlFingerprint`: the sha256 hex of **all** the statements that make the answer (those `statement_count` counts, taken from `executedQueries`, or from `evidence.queries` on older answers), each without its values ([below](#the-sql-fingerprint)), in order, joined with a newline. So its key equals only that of an answer with the same statements apart from values, and two answers across connections with the same generic combine query do not share one. Repeats among partial patterns are under-counted, never over-counted. The record's own `sql_fingerprint` column is the final SQL only.
 - A partial pattern of an answer with no such statement has a null `pattern_key` and is in no group.
+
+### The SQL fingerprint
+
+A hash of SQL without the values of its conditions (`usage/named-units.ts`). Some literals are part of the calculation and do count:
+
+- those inside an aggregate or `FILTER`, so `SUM(CASE WHEN status = 'shipped' ...)` differs from the same with `'returned'`;
+- interval text, units of time and date formats;
+- JSON keys;
+- the literals of `LAG`, `LEAD`, `NTILE` and `NTH_VALUE`.
 
 ### Pattern status
 
@@ -157,13 +203,13 @@ The sentences have no full stop, as list rows.
 |---|---|---|
 | `no_sql` | No statement ran | "No query was kept with the answer" |
 | `several_statements` | More than one statement makes the answer | "The answer needed more than one query" |
-| `sql_not_parsed` | Evidence is `declared`, the group-by or a condition could not be read, or rows are cut before the calculation | "The query could not be read in full" |
-| `no_model_metric` | No metric applied as defined. Also when a formula reads a column of the same name in another dataset, or one renamed to it | "The calculation is not a metric of the semantic model" |
-| `adapted_metric` | A metric was computed differently. Also when a formula over another dataset's columns is named as the metric | "A metric was changed for the answer" |
-| `extra_calculation` | The final SQL calculates something the metrics applied as defined do not explain, or it cannot be told. A formula over another dataset's columns beside such a metric is one. Not set without such a metric: `no_model_metric` says it | "It calculates more than the metrics of the semantic model" |
+| `sql_not_parsed` | Evidence is `declared`, or the statement holds something the readers do not accept ([Conditions](#conditions)) | "The query could not be read in full" |
+| `no_model_metric` | No metric applied as defined. Also when a formula differs only in a literal, reads another dataset's column, or reads a column calculated under the same name | "The calculation is not a metric of the semantic model" |
+| `adapted_metric` | A metric was computed differently, also in one of those ways under the metric's name | "A metric was changed for the answer" |
+| `extra_calculation` | The final SQL calculates something the applied metrics do not explain, or it cannot be told. Not set without an applied metric: `no_model_metric` says it | "It calculates more than the metrics of the semantic model" |
 | `undeclared_join` | A join is not a declared relationship | "It joins data in a way the model does not declare" |
 | `repeated_dataset` | The final SQL reads a table or a CTE more than once | "It reads the same dataset more than once" |
-| `unmapped_column` | A column or group-by key cannot be traced to a field, a key is computed from one, or a column of a metric formula cannot be traced and more than one dataset read has that name | "It uses a column that is not a field of the model" |
+| `unmapped_column` | A column or group-by key cannot be traced to a field, or a key is computed from one. Also when a column of a metric formula cannot be traced and several datasets read have that name, or the name stands for different columns | "It uses a column that is not a field of the model" |
 | `grain_untyped` | A grouped date has no recognised grain | "The time step (day, month, year) could not be read" |
 | `filter_after_aggregation` | A filter applies to a total | "It filters on a calculated result" |
 | `several_connections` | `metadata.crossSource` | "It combines more than one connection" |
@@ -201,12 +247,15 @@ The sentences of statuses, gaps, roles and suggestion reasons live in one web fi
 
 A pattern is `partial` more often than a reader would expect, so that different questions do not share one.
 
-- "March 2024" filtered as a year and a month is partial. So is any answer that reads a table twice.
+- **Partial by design:** "March 2024" filtered as a year and a month, a table read twice, a `COALESCE` key, unqualified keys over a join, `GROUP BY ALL`, `CONVERT(date, d)`.
 - A metric whose expression names no dataset is partial when several datasets read have its column, else it is accepted.
-- One alias standing for different datasets in different parts of a statement gives partial where a column cannot be told from it.
+- A bracketed `OR` before `AND` in the `WHERE` of a statement with a `JOIN` is not read by the shared SQL reader: partial.
+
+A pattern can also say less than the difference between two answers:
+
+- A `LEFT` and an `INNER` join can give different numbers, also with `COUNT(*)`, and still share a pattern.
 - Of two relationships declared on the same columns, the evidence names the first.
 - Two datasets over the same table cannot be told apart.
-- A bracketed `OR` before `AND` in the `WHERE` of a statement with a `JOIN` is not read by the shared SQL reader: partial.
 
 ## Recording
 
@@ -322,7 +371,7 @@ Query: `status=complete|partial`, `sort=answers|people|tokens` (default `answers
   example: { messageId, question: string | null } | null }   // no question when the chat has no user message before the answer
 ```
 
-`label` is built in code by `patternLabel(pattern, pairedRelationships)`: the metric names (a changed metric is "a changed metric"; with none, "rows of" the datasets), then "by ...", "per month" (the grain) and "filtered by ...". "through <relationship>" comes last, only when the model has several relationships between that pair of datasets (when the model cannot be read, none is named). A date with no grain reads "over" its field, and one grouped as it is reads like any other key. For example: `net_sales_revenue by product.category, per month, filtered by customer.region`.
+`label` is built in code by `patternLabel(pattern, facts)`: the metric names (a changed metric is "a changed metric"; with none, "rows of" the datasets), then "by ...", "per month" (the grain) and "filtered by ...". A complete pattern over several datasets then adds "with <dataset>" for each dataset that no metric, key, date or filter names (none when a metric's datasets cannot be told). "through <relationship>" comes last, only when the model has several relationships between that pair of datasets. When the model cannot be read, neither is added. A date with no grain reads "over" its field, and one grouped as it is reads like any other key. For example: `net_sales_revenue by product.category, per month, filtered by customer.region`.
 
 `example` is the latest answer of the group whose message still exists **and is inside the Answers history window** (`dataAgent.diagnostics.retentionDays`; an answer a review keeps is exempt). So it is never an answer whose page would answer `ANSWER_OUTSIDE_HISTORY`. The counts are not limited by the window. The route is audited because it returns question text.
 
@@ -371,7 +420,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 2. It has an `answer` as above.
 3. It has at least 2 answers, or at least 1 rated helpful.
 4. "Not right" answers are fewer than helpful ones, or both are zero.
-5. No verified query covers it: no active verified query was saved from one of its answers, none of its answers used a verified query that is still active, and no active verified query has its dominant fingerprint. A disabled verified query covers nothing.
+5. No verified query covers it: no active verified query was saved from one of its answers, none of its answers used a verified query that is still active, and no active verified query has its dominant fingerprint. A disabled verified query covers nothing. Since literals of a calculation count in the fingerprint, a query that sums the shipped orders does not cover the same sum of the returned ones.
 6. It is not dismissed.
 
 **Order:** more helpful answers, then more people, then more answers, then the latest, then the pattern key. No model ranks anything.

@@ -4680,7 +4680,7 @@ All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 4
 | `byTier` | `{ tier, answers, tokensTotal, answersWithTokens, llmCalls, medianDurationMs }`, all records; `tier` is null when none was recorded |
 | `periodKinds` | `{ kind, answers }`, all records; `kind` is null when the question could not be read |
 
-**Patterns.** One item per group of answers that computed the same, whatever the wording, the dates or the filter values. `pattern` includes `relationships`, the declared relationships joined through; `label` ends with "through <relationship>" only when the model has several between those two datasets ([shape and limits](specs/QUESTION-USAGE.md#shape-v1)). `status` is `complete` or `partial`; `sort` is `answers` (default), `people` or `tokens` (the total of the group), descending. 50 per page, at most 100.
+**Patterns.** One item per group of answers that computed the same, whatever the wording, the dates or the filter values. `pattern` includes `relationships`, the declared relationships joined through; `label` of a complete pattern over several datasets adds "with <dataset>" for a dataset that no metric, key, date or filter names, and ends with "through <relationship>" only when the model has several between those two datasets ([shape and limits](specs/QUESTION-USAGE.md#shape-v1)). `sqlFingerprints` counts the different queries of the group by their [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint). `status` is `complete` or `partial`; `sort` is `answers` (default), `people` or `tokens` (the total of the group), descending. 50 per page, at most 100.
 
 ```json
 {
@@ -4828,7 +4828,7 @@ The order of checks and the period are those of [Question usage](#question-usage
 ```
 
 - `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
-- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query apart from its values (quoted units of time and date formats count).
+- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query by its [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint): the values of conditions do not count, the literals of a calculation do.
 - `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
 
 **Dismissed.** `{ patternKey, label, dismissedBy, dismissedAt }`, latest first, 20 per page, at most 50. `label` is null when no usage record has the key any more. `dismissedBy` is a display name, never an email, or null.
