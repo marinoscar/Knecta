@@ -23,6 +23,8 @@ export interface StatementSpelling {
   sql: string;
   /** Quoted names that are not their unquoted form (`"Color"`), sorted: the parser does not keep the quotes of every name. */
   quoted: string[];
+  /** Which use of each such name is the quoted one: `Color#2`, in reading order. */
+  places: string[];
 }
 
 export function withoutChosenNames(sql: string): StatementSpelling | null {
@@ -59,10 +61,11 @@ function rename(sql: string): StatementSpelling | null {
     }
     const renamer = new Renamer();
     renamer.select(root, null, new Map(), true);
+    if (readsAWordAsAName(sql, renamer)) return null;
     const written = getParser().sqlify(root, { database });
     const after = wordsOf(written);
     if (!after || !keepsEveryWord(before, after, renamer.left)) return null;
-    return { sql: written, quoted: quotedNames(sql, renamer.chosen) };
+    return { sql: written, ...quotedNames(sql, renamer) };
   }
   return null;
 }
@@ -74,6 +77,8 @@ const stop = (): never => {
 
 const lower = (name: string | null | undefined): string | null => (typeof name === 'string' ? name.toLowerCase() : null);
 const list = (value: any): any[] => (Array.isArray(value) ? value : []);
+/** A total or a window: what is calculated over rows. */
+const overRows = (node: any): boolean => node?.type === 'aggr_func' || node?.type === 'window_func' || isWritten(node?.over);
 const columnOf = (ref: any): string | null => lower(ident(ref.column));
 
 interface Scope {
@@ -87,6 +92,11 @@ class Renamer {
   readonly chosen = new Set<string>();
   /** Words the renamed statement may lack, in lower case. */
   readonly left = new Set<string>();
+  /** The names given to FROM items and to result columns, once each time, in lower case. */
+  readonly itemNames: string[] = [];
+  readonly outputNames: string[] = [];
+  /** Result names that something read. */
+  readonly referenced = new Set<string>();
   private count = 0;
 
   /** `ctes` holds the CTEs the SELECT can read, by name in lower case. */
@@ -119,7 +129,10 @@ class Renamer {
         if (scope.items.has(called)) stop();
         scope.items.set(called, given);
       }
-      if (alias) this.forget(alias);
+      if (alias) {
+        this.forget(alias);
+        this.itemNames.push(alias.toLowerCase());
+      }
       if (table) {
         // `product.color` loses the word `product`
         this.left.add(table.toLowerCase());
@@ -158,9 +171,19 @@ class Renamer {
     const own = nodesOf(Object.values(select), isColumnRef, true);
     const references = new Set(aliasRefs(select));
     const inOrder = new Set(nodesOf([select.orderby], isColumnRef, true));
+    const groupKeys = list(select.groupby?.columns ?? select.groupby);
+    const orderKeys = new Set(list(select.orderby).map((o) => o?.expr));
+    /** References inside a calculation over rows: such a name can also be a column of a table. */
+    const calculated = new Set(nodesOf(nodesOf([select.having, select.qualify, select.orderby], overRows, true), isColumnRef, true));
+    const inQualify = new Set(nodesOf([select.qualify], isColumnRef, true));
+    const inGroupBy = new Set(nodesOf([select.groupby], isColumnRef, true));
+    const inHaving = new Set(nodesOf([select.having], isColumnRef, true));
+    const exprOf = new Map(named.map((c) => [lower(ident(c.as))!, c.expr]));
+    const namesIn = (nodes: any[]): Set<string | null> => new Set(nodesOf(nodes, isColumnRef, true).map(columnOf));
 
     for (const column of named) {
       const name = lower(ident(column.as))!;
+      this.outputNames.push(name);
       const inside = new Set(nodesOf([column.expr], isColumnRef, true));
       // `color AS color`: the name and the column are one thing
       const itself = isColumnRef(column.expr) && columnOf(column.expr) === name;
@@ -171,11 +194,32 @@ class Renamer {
       if (!itself && real.length > 0 && mine.some((ref) => !inOrder.has(ref))) stop();
       // Another item may read the name (`a + 1 AS b, b * 2`): without it, `b` would be a column
       if (final && !itself && real.some((ref) => !inside.has(ref) && !ident(ref.table))) stop();
+      if (!itself) {
+        for (const ref of mine) {
+          // Without the tables, a name can be a column of one. It is the result column only where a column could not stand:
+          if (calculated.has(ref) || inQualify.has(ref)) stop();
+          // ORDER BY reads a name alone as the result, and a name in an expression as a column
+          if (inOrder.has(ref) && !orderKeys.has(ref)) stop();
+          if (inGroupBy.has(ref)) {
+            // No one groups by a total: the name is a column of the table
+            if (!groupKeys.includes(ref) || nodesOf([column.expr], overRows).length > 0 || inside.size === 0) stop();
+            // Grouped by a column of that name, the result expression would need another key to stand on
+            const others = groupKeys.filter((key) => key !== ref).map((key) => (references.has(key) ? exprOf.get(columnOf(key)!) : key));
+            const covered = namesIn(others);
+            if ([...namesIn([column.expr])].some((n) => covered.has(n))) stop();
+          }
+          // HAVING: a column would have to be a key, and a key of that name is the case above
+          if (inHaving.has(ref) && real.length > 0) stop();
+        }
+      }
       for (const ref of mine) {
         for (const key of Object.keys(ref)) delete ref[key];
         Object.assign(ref, structuredClone(column.expr));
       }
-      if (mine.length > 0) this.left.add(name);
+      if (mine.length > 0) {
+        this.left.add(name);
+        this.referenced.add(name);
+      }
     }
     // `GROUP BY 1` names a result column too; after a set operation the number is of the whole result
     if (!select._next && !isWritten(select.set_op)) {
@@ -263,11 +307,78 @@ function keepsEveryWord(before: Map<string, number>, after: Map<string, number>,
   return true;
 }
 
-/** A name in double quotes with an upper-case letter is another name than the same without quotes. */
-function quotedNames(sql: string, chosen: ReadonlySet<string>): string[] {
-  const names = tokenizeSql(sql, RULES)
-    .filter((t) => t.type === 'quoted_identifier' && t.value.startsWith('"'))
-    .map((t) => t.value.slice(1, -1))
-    .filter((name) => name !== name.toLowerCase() && !chosen.has(name));
-  return [...new Set(names)].sort();
+/**
+ * Words of SQL that a grammar which does not know them reads as the name of
+ * what stands before them: `product CROSS JOIN …` as a table called `cross`,
+ * `color ISNULL` as a column called `isnull`. The list cannot be whole, so it
+ * is only one of the checks of `readsAWordAsAName`.
+ */
+const WORDS = new Set(
+  (
+    'cross natural semi anti asof positional inner left right full outer lateral join straight_join apply global any all ' +
+    'on using where group having qualify window order limit offset fetch union intersect except minus for with ' +
+    'tablesample sample pivot unpivot match_recognize final only partition connect start prior at before changes ' +
+    'isnull notnull is not null and or in like ilike rlike regexp between similar escape collate over filter within ' +
+    'ignore respect nulls first last asc desc rows range groups preceding following unbounded current row ' +
+    'select from as by case when then else end distinct exists true false unknown into values table set'
+  ).split(' '),
+);
+
+/**
+ * Whether a name the grammar read may be a word of the statement instead (#1094).
+ * A name given with `AS` is a name. One given without it is trusted only for a
+ * FROM item, when it is no word of SQL, and when it either qualifies a column
+ * or is not followed by `JOIN` or a bracket: `product p JOIN …`.
+ */
+function readsAWordAsAName(sql: string, renamer: Renamer): boolean {
+  const tokens = tokenizeSql(sql, RULES).filter((t) => t.type !== 'comment');
+  const nameAt = (i: number): string | null => {
+    const t = tokens[i];
+    return t?.type === 'word' ? t.value.toLowerCase() : t?.type === 'quoted_identifier' ? t.value.slice(1, -1).toLowerCase() : null;
+  };
+  const isWord = (i: number, word: string): boolean => tokens[i]?.type === 'word' && tokens[i].value.toUpperCase() === word;
+  const places = (name: string): number[] => tokens.flatMap((_t, i) => (nameAt(i) === name ? [i] : []));
+  const given = (name: string): number => places(name).filter((i) => isWord(i - 1, 'AS')).length;
+  const times = (names: string[], name: string): number => names.filter((n) => n === name).length;
+
+  for (const name of new Set([...renamer.outputNames, ...renamer.itemNames])) {
+    const outputs = times(renamer.outputNames, name);
+    if (given(name) >= outputs + times(renamer.itemNames, name)) continue;
+    // A result column named without AS: `color isnull`, or whatever else may follow an expression
+    if (outputs > 0) return true;
+    const bare = places(name).filter((i) => tokens[i].type === 'word' && !isWord(i - 1, 'AS') && tokens[i + 1]?.type !== 'dot');
+    if (bare.length > 0 && WORDS.has(name)) return true;
+    const qualifies = places(name).some((i) => tokens[i + 1]?.type === 'dot');
+    if (!qualifies && bare.some((i) => isWord(i + 1, 'JOIN') || tokens[i + 1]?.type === 'open_paren')) return true;
+  }
+  return false;
+}
+
+/**
+ * A name in double quotes with an upper-case letter is another name than the
+ * same without quotes. `places` says which use of the name is quoted (`Color#2`:
+ * the second), since `"Color" … color` and `color … "Color"` are two statements.
+ * Not counted: a name where it is given with AS or qualifies a column, and a
+ * result name that is read again, whose uses cannot be told from a column's.
+ */
+function quotedNames(sql: string, renamer: Renamer): Pick<StatementSpelling, 'quoted' | 'places'> {
+  const tokens = tokenizeSql(sql, RULES).filter((t) => t.type !== 'comment');
+  const chosen = new Set([...renamer.chosen].map((name) => name.toLowerCase()));
+  const seen = new Map<string, number>();
+  const quoted = new Set<string>();
+  const places: string[] = [];
+  tokens.forEach((token, i) => {
+    if (token.type !== 'word' && token.type !== 'quoted_identifier') return;
+    const text = token.type === 'word' ? token.value : token.value.slice(1, -1);
+    const name = text.toLowerCase();
+    if (renamer.referenced.has(name)) return;
+    const before = tokens[i - 1];
+    if (chosen.has(name) && ((before?.type === 'word' && before.value.toUpperCase() === 'AS') || tokens[i + 1]?.type === 'dot')) return;
+    const at = (seen.get(name) ?? 0) + 1;
+    seen.set(name, at);
+    if (token.type !== 'quoted_identifier' || !token.value.startsWith('"') || text === name) return;
+    quoted.add(text);
+    places.push(`${text}#${at}`);
+  });
+  return { quoted: [...quoted].sort(), places };
 }

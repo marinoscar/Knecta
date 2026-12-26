@@ -140,7 +140,7 @@ function comparable(sql: string): string {
   if (!renamed) return valueless(sql);
   const text = valueless(renamed.sql);
   // The line break keeps the quoted names apart from the statement
-  return text && renamed.quoted.length > 0 ? `${text}\n${JSON.stringify(renamed.quoted)}` : text;
+  return text && renamed.places.length > 0 ? `${text}\n${JSON.stringify(renamed.places)}` : text;
 }
 
 const valueless = (sql: string): string => normalizeSql(withNamedUnits(sql));
