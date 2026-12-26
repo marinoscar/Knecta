@@ -4,6 +4,7 @@ import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
 import { GLYPHS, c } from '../utils/brand.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, localTimeOptions, timeZoneLabel, type CliTimeOptions } from '../utils/time.js';
 
 /**
  * `app doctor …`: the Ontology Doctor from the command line (OD.15, #583;
@@ -195,13 +196,6 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
 
-/** The time as the API gave it, to the minute, in UTC: the same on every machine. */
-function when(iso: string | null | undefined): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-}
-
 function duration(ms: number | null | undefined): string {
   if (ms == null) return '-';
   if (ms < 1000) return '<1s';
@@ -360,11 +354,11 @@ function printLayers(layers: DoctorLayer[]): void {
 }
 
 /** Verdict, counts, times and layers of a completed run. */
-function printExamined(run: DoctorRunSummary): void {
+function printExamined(run: DoctorRunSummary, time: CliTimeOptions): void {
   output.keyValue('Verdict', verdictText(run.verdict));
   output.keyValue('Findings', countsText(run.counts));
   output.keyValue('Concepts', `${run.affectedConcepts} affected`);
-  output.keyValue('Checked', `${when(run.finishedAt)} (${tierText(run.tier).toLowerCase()}, ${duration(run.durationMs)})`);
+  output.keyValue('Checked', `${formatCliTime(run.finishedAt, time)} (${tierText(run.tier).toLowerCase()}, ${duration(run.durationMs)})`);
   output.keyValue('Run', run.id);
   printLayers(run.layers);
   const notice = inconclusiveNotice(run);
@@ -601,7 +595,12 @@ function meaningsOf(f: DoctorFinding): string[] {
 }
 
 /** The findings of one severity as a table; `total` is the API's count, so what is left out is said. */
-export function printFindings(severity: string, findings: DoctorFinding[], total: number): void {
+export function printFindings(
+  severity: string,
+  findings: DoctorFinding[],
+  total: number,
+  time: CliTimeOptions = localTimeOptions()
+): void {
   output.header(`${words(severity)} findings`);
   const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, rerunCannotHelp(f) ? 'by hand' : f.treatment.action]);
   const columns = ['CODE', 'SUBJECT', 'TREATMENT'];
@@ -620,7 +619,7 @@ export function printFindings(severity: string, findings: DoctorFinding[], total
   if (carried.length > 0) {
     const one = carried.length === 1;
     const subject = carried.length === findings.length ? (one ? 'This one is' : 'These are') : `${carried.length} of these ${one ? 'is' : 'are'}`;
-    meanings.push(`${subject} from the full examination of ${when(carried[0].carriedFromCheckedAt)}. The next full examination tests ${one ? 'it' : 'them'} again.`);
+    meanings.push(`${subject} from the full examination of ${formatCliTime(carried[0].carriedFromCheckedAt, time)}. The next full examination tests ${one ? 'it' : 'them'} again.`);
   }
   if (meanings.length === 0) return;
   output.blank();
@@ -628,10 +627,10 @@ export function printFindings(severity: string, findings: DoctorFinding[], total
 }
 
 /** An ended run: the verdict with its counts and layers, or why there is none. */
-export function printRunResult(run: DoctorRunSummary): void {
+export function printRunResult(run: DoctorRunSummary, time: CliTimeOptions = localTimeOptions()): void {
   if (run.status === 'completed') {
     output.header(`${tierText(run.tier)} ${GLYPHS.dot} result`);
-    printExamined(run);
+    printExamined(run, time);
     return;
   }
   output.blank();
@@ -697,13 +696,14 @@ export async function runDoctor(options: RunOptions): Promise<{ runId: string; r
     if (notice) output.warnStderr(notice);
     return { runId, run, exitCode };
   }
-  printRunResult(run);
+  const time = await cliTimeOptions();
+  printRunResult(run, time);
   if (run.status === 'completed') {
     // What can make the run exit 1 is named.
     for (const severity of options.failOn === 'degraded' ? FAIL_ON_LEVELS : (['breaking'] as const)) {
       if (run.counts[severity] === 0) continue;
       try {
-        printFindings(severity, await readFindings(ontology, runId, severity), run.counts[severity]);
+        printFindings(severity, await readFindings(ontology, runId, severity), run.counts[severity], time);
       } catch (error) {
         // The verdict is known, so the exit code stands; only the list is missing.
         output.warnStderr(`Could not list the ${severity} findings: ${(error as Error).message}`);
@@ -717,22 +717,22 @@ export async function runDoctor(options: RunOptions): Promise<{ runId: string; r
 
 // ─── status ──────────────────────────────────────────────────────────────────
 
-export function printStatus(overview: DoctorOverview): void {
+export function printStatus(overview: DoctorOverview, time: CliTimeOptions = localTimeOptions()): void {
   output.header('Ontology Doctor');
   if (!overview.enabled) output.warn('The Ontology Doctor is switched off.');
   const { latest, live, previousFailure } = overview;
-  if (latest) printExamined(latest);
+  if (latest) printExamined(latest, time);
   else output.info('No completed check-up yet. Start one with: app doctor run --ontology <id> --wait');
   output.blank();
-  output.keyValue('Next', overview.nextRunAt ? when(overview.nextRunAt) : 'not scheduled');
+  output.keyValue('Next', overview.nextRunAt ? formatCliTime(overview.nextRunAt, time) : 'not scheduled');
   if (live) {
-    const details = [progressText(live.progress) || words(live.status), live.startedAt ? `since ${when(live.startedAt)}` : ''];
+    const details = [progressText(live.progress) || words(live.status), live.startedAt ? `since ${formatCliTime(live.startedAt, time)}` : ''];
     output.keyValue('Now', `${tierText(live.tier)} ${live.runId} ${GLYPHS.dot} ${details.filter(Boolean).join(` ${GLYPHS.dot} `)}`);
   }
   if (previousFailure) {
     output.blank();
     output.warn(
-      `Warning: the last run failed (${when(previousFailure.finishedAt)}): ${failureReason(previousFailure.errorCode)}.` +
+      `Warning: the last run failed (${formatCliTime(previousFailure.finishedAt, time)}): ${failureReason(previousFailure.errorCode)}.` +
         (latest ? ' The verdict above is older.' : '')
     );
   }
@@ -741,21 +741,26 @@ export function printStatus(overview: DoctorOverview): void {
 export async function showStatus(options: { ontology: string; json?: boolean }): Promise<DoctorOverview> {
   const overview = await call<DoctorOverview>(base(options.ontology), 'Failed to read the Doctor');
   if (options.json) console.log(JSON.stringify(overview, null, 2));
-  else printStatus(overview);
+  else printStatus(overview, await cliTimeOptions());
   return overview;
 }
 
 // ─── history ─────────────────────────────────────────────────────────────────
 
-export function printHistory(runs: DoctorRunSummary[], total: number): void {
+export function printHistory(
+  runs: DoctorRunSummary[],
+  total: number,
+  time: CliTimeOptions = localTimeOptions()
+): void {
   output.header('Check-ups');
   if (runs.length === 0) {
     output.info('No check-ups yet. Start one with: app doctor run --ontology <id> --wait');
     return;
   }
-  const widths = [36, 5, 12, 10, 15, 8, 8, 12, 20, 8];
+  const created = `CREATED (${timeZoneLabel(time)})`;
+  const widths = [36, 5, 12, 10, 15, 8, 8, 12, Math.max(20, created.length), 8];
   output.tableHeader(
-    ['RUN', 'TIER', 'TRIGGER', 'STATUS', 'VERDICT', 'BREAKING', 'DEGRADED', 'INCONCLUSIVE', 'CREATED', 'DURATION'],
+    ['RUN', 'TIER', 'TRIGGER', 'STATUS', 'VERDICT', 'BREAKING', 'DEGRADED', 'INCONCLUSIVE', created, 'DURATION'],
     widths
   );
   for (const run of runs) {
@@ -771,7 +776,7 @@ export function printHistory(runs: DoctorRunSummary[], total: number): void {
         count(run.counts?.breaking),
         count(run.counts?.degraded),
         count(run.counts?.inconclusive),
-        when(run.createdAt),
+        formatCliTime(run.createdAt, { ...time, label: false }),
         duration(run.durationMs),
       ],
       widths
@@ -793,7 +798,7 @@ export async function listHistory(options: { ontology: string; limit?: number; j
   }
   const history = { items: items.slice(0, limit), total };
   if (options.json) console.log(JSON.stringify(history, null, 2));
-  else printHistory(history.items, total);
+  else printHistory(history.items, total, await cliTimeOptions());
   return history;
 }
 

@@ -20,7 +20,7 @@ jest.unstable_mockModule('../../src/lib/config-store.js', () => ({
   setAppUrl: () => undefined,
 }));
 jest.unstable_mockModule('../../src/lib/device-flow.js', () => ({ loginWithDeviceFlow: () => undefined }));
-jest.unstable_mockModule('../../src/lib/api-client.js', () => ({ getCurrentUser: () => undefined }));
+jest.unstable_mockModule('../../src/lib/api-client.js', () => ({ apiRequest: () => undefined, getCurrentUser: () => undefined }));
 jest.unstable_mockModule('../../src/utils/output.js', () => ({
   info: write,
   success: write,
