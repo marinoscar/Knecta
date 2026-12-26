@@ -4680,7 +4680,7 @@ All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 4
 | `byTier` | `{ tier, answers, tokensTotal, answersWithTokens, llmCalls, medianDurationMs }`, all records; `tier` is null when none was recorded |
 | `periodKinds` | `{ kind, answers }`, all records; `kind` is null when the question could not be read |
 
-**Patterns.** One item per group of answers that computed the same, whatever the wording, the dates or the filter values. `status` is `complete` or `partial`; `sort` is `answers` (default), `people` or `tokens` (the total of the group), descending. 50 per page, at most 100.
+**Patterns.** One item per group of answers that computed the same, whatever the wording, the dates or the filter values. `pattern` includes `relationships`, the declared relationships joined through; `label` of a complete pattern over several datasets adds "with <dataset>" for a dataset that no metric, key, date or filter names, and ends with "through <relationship>" only when the model has several between those two datasets ([shape and limits](specs/QUESTION-USAGE.md#shape-v1)). `sqlFingerprints` counts the different queries of the group by their [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint). `status` is `complete` or `partial`; `sort` is `answers` (default), `people` or `tokens` (the total of the group), descending. 50 per page, at most 100.
 
 ```json
 {
@@ -4695,7 +4695,8 @@ All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 4
           "groupBy": ["customers.region"],
           "filters": [{ "field": "orders.status", "op": "=" }],
           "time": { "field": "orders.order_date", "grain": "month" },
-          "datasets": ["customers", "order_items", "orders"]
+          "datasets": ["customers", "order_items", "orders"],
+          "relationships": ["order_items_to_orders", "orders_to_customers"]
         },
         "patternStatus": "complete",
         "gaps": [],
@@ -4729,7 +4730,8 @@ All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 4
 
 - `used=true` (default): `{ name, role?, answers, people, lastUsedAt }`, one per name and role, most answers first. A field is `dataset.field`.
 - `used=false`: `{ name }` of the elements of the current model that no answer of the period used, in any role. For fields, the first 2,000 by name; `truncated` is then true and `total` counts the cut list.
-- `modelTotal` and `usedInModel`: the elements of that kind in the current model, and how many an answer of the period used. Both are null, and `used=false` has no items, when the model cannot be read.
+- `untracked`: fields of the current model whose use cannot be told (calculated, or a second field on a column), 0 for the other kinds. They are in neither count nor the unused list.
+- `modelTotal` and `usedInModel`: the other elements of that kind in the current model, and how many an answer of the period used. Both are null, and `used=false` has no items, when the model cannot be read.
 
 **Export.** `format` is `csv` (default; UTF-8 with a byte order mark, CRLF, text never read as a formula) or `jsonl`. An attachment with `Cache-Control: no-store`, one row per answer, newest first, at most 50,000: when more match, `X-Usage-Truncated` is `true`. The columns are those of the [usage record](specs/QUESTION-USAGE.md#the-usage-record) except `id`, in snake case. `pattern` is JSON text; gap codes are joined with `;` in CSV and a list in JSON lines. No question, SQL, value, name of a person or email.
 
@@ -4804,7 +4806,8 @@ The order of checks and the period are those of [Question usage](#question-usage
           "groupBy": ["customers.region"],
           "filters": [{ "field": "orders.status", "op": "=" }],
           "time": { "field": "orders.order_date", "grain": "month" },
-          "datasets": ["customers", "order_items", "orders"]
+          "datasets": ["customers", "order_items", "orders"],
+          "relationships": ["order_items_to_orders", "orders_to_customers"]
         },
         "answers": 12,
         "people": 4,
@@ -4825,7 +4828,7 @@ The order of checks and the period are those of [Question usage](#question-usage
 ```
 
 - `answer` is the answer to open: the latest helpful one with the most common query that can be saved, else the latest that can. It exists, is inside the [history window](#history-window) or kept by a review, and passes the same check as `canSaveVerified`. Its `question` is null when the chat has no user message before it.
-- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query apart from its literals.
+- `sqlAgreement`: `total` answers whose query is known, `dominant` of them with the most common query by its [SQL fingerprint](specs/QUESTION-USAGE.md#the-sql-fingerprint): the values of conditions do not count, the literals of a calculation do.
 - `reasons`: any of `asked_often`, `rated_helpful`, `same_query_every_time`, `several_people`, possibly none.
 
 **Dismissed.** `{ patternKey, label, dismissedBy, dismissedAt }`, latest first, 20 per page, at most 50. `label` is null when no usage record has the key any more. `dismissedBy` is a display name, never an email, or null.

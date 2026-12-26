@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePolling } from '../../hooks/usePolling';
 import { cancelUsageRebuild, getUsageRebuild, startUsageRebuild } from '../../services/answers';
-import { hasErrorCode } from '../../services/errorCodes';
+import { hasErrorCode, hasErrorStatus } from '../../services/errorCodes';
 import type { UsageRebuild } from '../../types/answers';
 import { isJobLive } from '../../types/jobProgress';
+import { REBUILD_TEXT } from './rebuildText';
 
 export interface UsageRebuilds {
   /** Null without one, or before it was read. */
@@ -26,7 +27,9 @@ export interface UsageRebuilds {
   reload: () => void;
 }
 
-const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+/** The routes are off, or the ontology is gone: "no such rebuild" has a code, which `getUsageRebuild` reads as null. */
+const isOff = (err: unknown) => hasErrorStatus(err, 404);
+const messageOf = (err: unknown, fallback: string) => (isOff(err) ? REBUILD_TEXT.off : err instanceof Error && err.message ? err.message : fallback);
 
 /** `ontologyId` null: none is chosen, or the routes are off. */
 export function useUsageRebuild(ontologyId: string | null): UsageRebuilds {
@@ -61,8 +64,17 @@ export function useUsageRebuild(ontologyId: string | null): UsageRebuilds {
     async () => {
       if (ontologyId === null || jobId === undefined) return;
       const mine = round.current;
-      const next = await getUsageRebuild(ontologyId, jobId);
-      if (mine === round.current) setJob(next);
+      try {
+        const next = await getUsageRebuild(ontologyId, jobId);
+        if (mine === round.current) setJob(next);
+      } catch (err) {
+        if (!isOff(err)) throw err;
+        // Nothing left to follow: without a job the polling stops.
+        if (mine === round.current) {
+          setJob(null);
+          setError(messageOf(err, ''));
+        }
+      }
     },
     { active: live },
   );
@@ -76,7 +88,9 @@ export function useUsageRebuild(ontologyId: string | null): UsageRebuilds {
       const next = await request();
       if (mine === round.current) setJob(next);
     } catch (err) {
-      if (mine === round.current) setError(messageOf(err, fallback));
+      if (mine !== round.current) return;
+      if (isOff(err)) setJob(null);
+      setError(messageOf(err, fallback));
     } finally {
       if (mine === round.current) setBusy(false);
     }

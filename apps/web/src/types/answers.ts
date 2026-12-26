@@ -217,6 +217,8 @@ export interface UsagePattern {
   filters: Array<{ field: string; op: string }>;
   time: { field: string; grain: string | null } | null;
   datasets: string[];
+  /** The declared relationships the datasets are joined through, by name; empty without a join. */
+  relationships: string[];
   sqlFingerprint?: string;
 }
 
@@ -285,6 +287,8 @@ export interface UsageElementsResponse extends UsagePage<UsageElementItem> {
   modelTotal: number | null;
   /** How many of them an answer of the period used. */
   usedInModel: number | null;
+  /** Fields whose use cannot be told (calculated, or a second one on the same column): in neither `modelTotal` nor the unused list. 0 for the other kinds. */
+  untracked: number;
   /** The list of unused fields was cut. */
   truncated?: boolean;
 }

@@ -184,7 +184,7 @@ function DownloadCard({ available }: { available: boolean }) {
   );
 }
 
-export function AnswersSettingsTab({ onSwitchesSaved }: Pick<AnswersTabProps, 'onSwitchesSaved'>) {
+export function AnswersSettingsTab({ onSwitchesChanged }: Pick<AnswersTabProps, 'onSwitchesChanged'>) {
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission('system_settings:write');
   const { settings, error, isSaving, updateSettings, refresh } = useSystemSettings();
@@ -258,7 +258,7 @@ export function AnswersSettingsTab({ onSwitchesSaved }: Pick<AnswersTabProps, 'o
       await updateSettings({ dataAgent } as Partial<SystemSettings>);
       setDraft({});
       succeed('Settings saved');
-      onSwitchesSaved?.();
+      onSwitchesChanged?.();
     } catch (err) {
       fail(err, 'Failed to save');
     }

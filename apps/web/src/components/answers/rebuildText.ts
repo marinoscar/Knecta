@@ -10,6 +10,7 @@ export const REBUILD_TEXT = {
   body: 'Reads the stored answers of one ontology again and adds the usage records that are missing, for example those from before recording was on. It asks no AI model.',
   skipped: 'Skipped answers already have an up-to-date record, are older than usage is kept, or could not be saved.',
   leave: 'You can leave this page: the work goes on.',
+  off: 'Question usage or Answers was turned off, or this ontology was deleted. Reload the page to see what is on.',
   connectionLost: `This does not stop the rebuild. ${CATCHES_UP}`,
 };
 

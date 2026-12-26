@@ -24,6 +24,7 @@ const DATASETS = NAMES.map((name) => ({
 const RELATIONSHIPS = [
   { relationshipName: 'items_order', fromDataset: 'order_items', toDataset: 'orders', fromColumns: ['order_id'], toColumns: ['id'] },
   { relationshipName: 'order_customer', fromDataset: 'orders', toDataset: 'customers', fromColumns: ['customer_id'], toColumns: ['id'] },
+  { relationshipName: 'order_bill_to', fromDataset: 'orders', toDataset: 'customers', fromColumns: ['bill_to_id'], toColumns: ['id'] },
 ];
 
 const METRICS = [{ name: 'revenue', expression: 'SUM(order_items.amount)' }];
@@ -34,11 +35,13 @@ export const MODEL: UsageModelFacts = {
   columns: new Map(
     [
       'order_items.amount', 'order_items.order_id', 'order_items.quantity',
-      'orders.id', 'orders.customer_id', 'orders.status', 'orders.channel', 'orders.order_date', 'orders.ship_date',
+      'orders.id', 'orders.customer_id', 'orders.bill_to_id', 'orders.status', 'orders.channel', 'orders.order_date', 'orders.ship_date',
       'customers.id', 'customers.region', 'customers.segment',
     ].map((c) => [c, c]),
   ),
   timeFields: new Set(['orders.order_date', 'orders.ship_date']),
+  pairedRelationships: new Set(['order_customer', 'order_bill_to']),
+  metricDatasets: new Map([['revenue', ['order_items']]]),
 };
 
 export const FROM =
@@ -59,6 +62,8 @@ export interface AnswerOptions {
   metrics?: Array<{ name: string; expression: string }>;
   /** What the plan declares: all the evidence has for SQL it cannot parse. */
   datasetsUsed?: string[];
+  /** Default `postgresql`. */
+  databaseType?: string;
 }
 
 /** The metadata of an answer that ran these statements, evidence included. */
@@ -106,7 +111,7 @@ export function answerMetadata(statements: string | string[], options: AnswerOpt
     verificationReport: null,
     joinPlan: null,
     caveats: [],
-    databaseType: 'postgresql',
+    databaseType: options.databaseType ?? 'postgresql',
   });
   return {
     routing: { tier: 'simple' },
@@ -123,4 +128,7 @@ export const derive = (metadata: unknown, input: Partial<DeriveInput> = {}) =>
   deriveAnswerUsage({ metadata, status: 'complete', question: 'revenue by region per month in 2024', model: MODEL, ...input });
 
 export const answer = (sql: string | string[] = baseSql(), options: AnswerOptions = {}, input: Partial<DeriveInput> = {}) =>
-  derive(answerMetadata(sql, options), input);
+  derive(answerMetadata(sql, options), {
+    ...(options.databaseType ? { model: { ...MODEL, databaseTypes: { common: options.databaseType, bySourceKey: {} } } } : {}),
+    ...input,
+  });

@@ -125,6 +125,7 @@ export class AnswerUsageController {
     description:
       'used=true (default): one row per name and role, most answers first. used=false: the names in the current model that no answer of the period used, in any role; ' +
       `for fields the first ${UNUSED_FIELDS_MAX} by name (\`truncated\`). modelTotal and usedInModel are null, and the list of unused names is empty, when the model cannot be read. ` +
+      'A field whose use is not recorded (a calculated one, or a second field on the same column) is in neither count nor list: `untracked` says how many there are. ' +
       PAGE_NOTE +
       PERIOD_NOTE +
       readNote('Not audited.'),

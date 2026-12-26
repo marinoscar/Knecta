@@ -21,6 +21,7 @@ const GAP_TEXT = {
   adapted_metric: 'A metric was changed for the answer',
   extra_calculation: 'It calculates more than the metrics of the semantic model',
   undeclared_join: 'It joins data in a way the model does not declare',
+  repeated_dataset: 'It reads the same dataset more than once',
   unmapped_column: 'It uses a column that is not a field of the model',
   grain_untyped: 'The time step (day, month, year) could not be read',
   filter_after_aggregation: 'It filters on a calculated result',

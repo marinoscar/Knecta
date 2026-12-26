@@ -20,7 +20,7 @@ import { dismissQuerySuggestion, listDismissedSuggestions, listQuerySuggestions,
 
 const suggestion = (over: Partial<QuerySuggestion> = {}): QuerySuggestion => ({
   patternKey: 'k1', label: 'net_sales by category, per month',
-  pattern: { v: 1, metrics: ['net_sales'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'] },
+  pattern: { v: 1, metrics: ['net_sales'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'], relationships: [] },
   answers: 1240, people: 5, helpful: 7, notRight: 0, sqlAgreement: { dominant: 5, total: 7 }, lastAskedAt: '2026-12-22T12:00:00Z',
   answer: { messageId: 'm/1', question: 'What were net sales by category?' }, reasons: ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time'], ...over,
 });
