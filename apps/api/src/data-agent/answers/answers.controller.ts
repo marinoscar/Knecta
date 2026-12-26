@@ -13,18 +13,23 @@ import { ApiData } from '../../openapi/response-schema';
 import { ApiDiagnosticsFilters } from '../diagnostics/admin-diagnostics.controller';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
 import { countDiagnosticsDownload } from '../diagnostics/diagnostics-http';
-import { AnswerDetailSchema, AnswersSummarySchema, AnswerSummaryPageSchema } from './answers.responses';
+import { AnswerDetailSchema, AnswersInsightsSchema, AnswersSummarySchema, AnswerSummaryPageSchema } from './answers.responses';
 import { AnswersService } from './answers.service';
 import {
   ANSWERS_MAX_PAGE_SIZE,
   ANSWERS_PAGE_SIZE,
   ANSWERS_VERIFIED,
+  AnswersInsightsQueryDto,
   AnswersListQueryDto,
   AnswersSummaryQueryDto,
+  INSIGHTS_DEFAULT_DAYS,
 } from './dto/answers-query.dto';
+import { INSIGHTS_MAX_ANSWERS } from './insights';
 
 /** Lists, and summaries, per user per minute (counted separately). */
 export const ANSWERS_READ_RATE_LIMIT = 120;
+/** Insights reads per user per minute. */
+export const ANSWERS_INSIGHTS_RATE_LIMIT = 30;
 /** Answers opened per user per minute. */
 export const ANSWER_VIEW_RATE_LIMIT = 20;
 export const ANSWERS_RATE_WINDOW_MS = 60 * 1000;
@@ -32,21 +37,22 @@ export const ANSWERS_RATE_WINDOW_MS = 60 * 1000;
 const TOO_MANY = 'Too many requests for answers; try again later';
 
 /**
- * Answers (ANS.2, #973; docs/specs/ANSWERS.md): what people asked on one
- * ontology, for an administrator. The list and the summary need
- * `data_agent:diagnostics` and answer 404 while
+ * Answers (ANS.2, #973; Insights: ANS.7, #978; docs/specs/ANSWERS.md): what people asked on one
+ * ontology, for an administrator. The list, the summary and
+ * Insights need `data_agent:diagnostics` and answer 404 while
  * `dataAgent.diagnostics.enabled` is off. One answer is also open to a
  * reviewer, so `AnswersService.getAnswer` checks its access. Never a benchmark
  * trial chat. Not reachable through MCP.
  *
- * `summary` is declared before `:messageId` so that the static path is the
- * one matched.
+ * `summary` and `insights` are declared before `:messageId` so that the static
+ * path is the one matched.
  */
 @ApiTag('ANSWERS')
 @Controller('ontologies/:id/answers')
 export class AnswersController {
   readonly listLimiter = new InMemoryRateLimiter(ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
   readonly summaryLimiter = new InMemoryRateLimiter(ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
+  readonly insightsLimiter = new InMemoryRateLimiter(ANSWERS_INSIGHTS_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
   readonly viewLimiter = new InMemoryRateLimiter(ANSWER_VIEW_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
 
   constructor(private readonly service: AnswersService) {}
@@ -112,6 +118,36 @@ export class AnswersController {
   ) {
     countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
     return this.service.summary(id, query);
+  }
+
+  @Get('insights')
+  @UseGuards(DiagnosticsEnabledGuard)
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @ApiOperation({
+    summary: 'Get the quality, speed and use of the answers on an ontology',
+    description:
+      'Figures of the finished answers created from `from` (inclusive) to `to` (exclusive): totals, outcomes, ratings per week, reasons, ' +
+      'by dataset, by AI model, and what could not be answered. Counts only, no rate; what was not recorded is left out of medians and averages. ' +
+      `Without \`to\` the period ends now, without \`from\` it starts ${INSIGHTS_DEFAULT_DAYS} days before its end. ` +
+      `At most the newest ${INSIGHTS_MAX_ANSWERS} answers are read (\`truncated\`). Benchmark trial chats are excluded. ` +
+      `404 while dataAgent.diagnostics.enabled is off. ${ANSWERS_INSIGHTS_RATE_LIMIT} per user per minute. Not audited.`,
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'from', required: false, type: String, format: 'date-time' })
+  @ApiQuery({ name: 'to', required: false, type: String, format: 'date-time' })
+  @ApiData(AnswersInsightsSchema, { description: 'The figures' })
+  @ApiResponse({ status: 400, description: 'A time is not valid' })
+  @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or Answers is switched off' })
+  @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
+  async insights(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: AnswersInsightsQueryDto,
+    @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    countDiagnosticsDownload(this.insightsLimiter, userId, res, TOO_MANY);
+    return this.service.insights(id, query);
   }
 
   @Get(':messageId')

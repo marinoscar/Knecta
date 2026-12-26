@@ -2,6 +2,7 @@ import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
 import { AnswersService } from './answers.service';
 import { answersListQuerySchema } from './dto/answers-query.dto';
+import { INSIGHTS_MAX_ANSWERS } from './insights';
 
 /**
  * ANS.2 (#973): the Answers service over a mocked database. What the SQL
@@ -119,6 +120,7 @@ describe('AnswersService', () => {
     reviewRequested: false,
     reviewStatus: 'none',
     createdAt: at(7),
+    updatedAt: at(7),
     user: { displayName: 'Ana', providerDisplayName: null },
     ...over,
   });
@@ -226,6 +228,81 @@ describe('AnswersService', () => {
         cannotAnswer: 0,
         toVerify: 0,
       });
+    });
+  });
+
+  describe('insights', () => {
+    const answer = (messageId: string, over: Record<string, unknown> = {}) => ({
+      messageId,
+      userId: 'u1',
+      createdAt: at(1),
+      status: 'complete',
+      hasError: false,
+      cannotAnswer: null,
+      evidenceDatasets: ['orders'],
+      provider: null,
+      model: null,
+      durationMs: null,
+      tokensTotal: null,
+      usedVerifiedQuery: false,
+      ...over,
+    });
+    const model = (document: unknown) => prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY, semanticModel: { model: document } });
+
+    beforeEach(() => {
+      model({ semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }, { name: 'stores' }] }] });
+    });
+
+    it('puts the ratings and the verified state on each answer, and writes no audit row', async () => {
+      rows = [answer('saved'), answer('used', { usedVerifiedQuery: true }), answer('open'), answer('mixed'), answer('none')];
+      feedback = [
+        ...['saved', 'used', 'open'].map((id) => rating(id, 'up')),
+        // Newest change first, of the same instant: the first is the one the list shows
+        rating('mixed', 'down', { reason: 'wrong_number', reviewStatus: 'open', updatedAt: at(9) }),
+        rating('mixed', 'down', { reason: 'other', updatedAt: at(9) }),
+        rating('mixed', 'up', { updatedAt: at(8) }),
+        rating('elsewhere', 'up'),
+      ];
+      verifiedRows = [
+        { sql: 'SELECT 1 FROM shop.orders', sourceMessageId: 'saved' },
+        { sql: 'SELECT 1 FROM shop.orders JOIN stores ON true', sourceMessageId: null },
+      ];
+      const { totals, reasons, datasets } = await service.insights(ONTOLOGY, {});
+      expect(totals).toMatchObject({ answers: 5, rated: 4, helpful: 3, notRight: 1, openReviews: 1, toVerify: 1, verifiedQueries: 2 });
+      expect(reasons[0]).toEqual({ reason: 'wrong_number', count: 1 });
+      expect(datasets).toEqual([{ dataset: 'orders', answers: 5, rated: 4, helpful: 3, verifiedQueries: 2 }]);
+      expect(prisma.dataAgentVerifiedQuery.findMany.mock.calls[0][0].where).toEqual({ ontologyId: ONTOLOGY, status: 'active' });
+      expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it.each([[null], [{}], ['not a document'], [{ semantic_model: [{ datasets: [] }] }]])(
+      'gives no verified queries per dataset when the model is %j',
+      async (document) => {
+        model(document);
+        rows = [answer('a')];
+        expect((await service.insights(ONTOLOGY, {})).datasets).toEqual([expect.objectContaining({ dataset: 'orders', verifiedQueries: null })]);
+      },
+    );
+
+    it('reads at most the newest 50,000 answers and says when there are more', async () => {
+      rows = Array.from({ length: INSIGHTS_MAX_ANSWERS + 1 }, (_, i) => answer(`m${i}`));
+      const cut = await service.insights(ONTOLOGY, {});
+      expect(cut).toMatchObject({ truncated: true, totals: { answers: INSIGHTS_MAX_ANSWERS } });
+      expect(prisma.$queryRaw.mock.calls[0][0].values.at(-1)).toBe(INSIGHTS_MAX_ANSWERS + 1);
+      rows.pop();
+      expect(await service.insights(ONTOLOGY, {})).toMatchObject({ truncated: false, totals: { answers: INSIGHTS_MAX_ANSWERS } });
+    });
+
+    it('gives an empty period for a from in the future', async () => {
+      rows = [];
+      const from = new Date(Date.now() + 86_400_000);
+      expect((await service.insights(ONTOLOGY, { from })).period).toEqual({ from: from.toISOString(), to: from.toISOString() });
+    });
+
+    it('404 for an unknown ontology, before anything is read', async () => {
+      prisma.ontology.findUnique.mockResolvedValue(null);
+      await expect(service.insights(ONTOLOGY, {})).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
     });
   });
 

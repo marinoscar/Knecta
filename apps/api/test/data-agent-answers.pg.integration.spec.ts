@@ -2,7 +2,8 @@
  * ANS.2 (#973) against a real PostgreSQL: the raw SQL of the Answers list and
  * summary (the `verified` and `model` filters, paging, exclusions, what a row
  * reads out of the metadata), `toVerify` against the list, and one answer for
- * an administrator and a reviewer.
+ * an administrator and a reviewer. And Insights (ANS.7, #978): its SQL, the
+ * exclusions, the bounds of the period and every count.
  *
  * Opt-in: runs only when ANSWERS_IT_DATABASE names a database with all
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
@@ -18,7 +19,7 @@ import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AnswersService } from '../src/data-agent/answers/answers.service';
-import { answersListQuerySchema } from '../src/data-agent/answers/dto/answers-query.dto';
+import { answersInsightsQuerySchema, answersListQuerySchema } from '../src/data-agent/answers/dto/answers-query.dto';
 import { DiagnosticsExportService } from '../src/data-agent/diagnostics/diagnostics-export.service';
 import { DiagnosticsService } from '../src/data-agent/diagnostics/diagnostics.service';
 import { VerifiedQueryAnswersService } from '../src/ontologies/verified-queries/verified-query-answers.service';
@@ -272,6 +273,144 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       expect(answers).toBe((await list(period)).total);
     }
     expect(await service.summary(ontologyB, {})).toMatchObject({ answers: 1, helpful: 1, toVerify: 0 });
+  });
+
+  describe('Insights', () => {
+    const ontologyC = randomUUID();
+    const chat3 = randomUUID();
+    const chat4 = randomUUID();
+    const benchC = randomUUID();
+    const insightsId: Record<string, string> = {};
+    const insights = (q: Record<string, unknown> = {}, ontologyId = ontologyC) => service.insights(ontologyId, answersInsightsQuerySchema.parse(q));
+    const JANUARY = { from: '2026-01-05T00:00:00Z', to: '2026-01-26T00:00:00Z' };
+
+    async function answer(name: string, chatId: string, createdAt: string, metadata: any, status = 'complete') {
+      insightsId[name] = randomUUID();
+      await prisma.dataChatMessage.create({
+        data: { id: insightsId[name], chatId, role: 'assistant', status, content: `answer ${name}`, metadata, createdAt: new Date(createdAt) },
+      });
+    }
+    const rate = (name: string, chatId: string, userId: string, rating: 'up' | 'down', over: Record<string, unknown> = {}) =>
+      prisma.dataAgentAnswerFeedback.create({
+        data: { messageId: insightsId[name], chatId, ontologyId: ontologyC, userId, rating, comment: 'planted-comment', ...over },
+      });
+
+    beforeAll(async () => {
+      const model = await prisma.semanticModel.create({
+        data: {
+          name: `ans978-${run}`,
+          connectionId,
+          databaseName: 'db',
+          model: { semantic_model: [{ name: 'shop', datasets: [{ name: 'orders', source: 'db.shop.orders' }, { name: 'stores', source: 'db.shop.stores' }] }] },
+          sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } },
+        },
+      });
+      await prisma.ontology.create({ data: { id: ontologyC, name: `ans978-${run}`, semanticModelId: model.id } });
+      for (const [chatId, ownerId, bench] of [[chat3, owner1, null], [chat4, owner2, null], [benchC, owner1, benchmarkId]] as Array<[string, string, string | null]>) {
+        await prisma.dataChat.create({ data: { id: chatId, name: 'ans978', ontologyId: ontologyC, ownerId, benchmarkId: bench } });
+      }
+      const read = (...datasets: string[]) => ({ evidence: { datasets } });
+      await answer('early', chat3, '2026-01-04T23:59:59.999Z', recorded('gpt-5.5', read('orders')));
+      await answer('first', chat3, '2026-01-05T00:00:00.000Z', recorded('gpt-5.5', { ...read('orders', 'stores'), durationMs: 1000 }));
+      await answer('saved', chat3, '2026-01-06T10:00:00Z', recorded('gpt-5.5', { ...read('orders'), durationMs: 3000, tokensUsed: { total: 240 } }));
+      await answer('used', chat4, '2026-01-20T10:00:00Z', recorded('model-b', { ...read('orders', 'gone'), durationMs: 5000, verifiedQueryUsed: { id: 'x' } }));
+      await answer('concept', chat3, '2026-01-20T11:00:00Z', { cannotAnswer: { reason: 'no_data_yet', missingConcepts: ['Returns'] } });
+      await answer('concept2', chat4, '2026-01-20T12:00:00Z', { cannotAnswer: { reason: 'no_data_yet', missingConcepts: ['returns'] } });
+      await answer('sentence', chat4, '2026-01-20T13:00:00Z', { cannotAnswer: { reason: 'planted-sql SELECT 1' }, durationMs: 'soon', evidence: { datasets: 'orders' } });
+      await answer('bare', chat4, '2026-01-21T10:00:00Z', Prisma.DbNull);
+      await answer('failed', chat4, '2026-01-21T11:00:00Z', { error: 'planning_failed', tokensUsed: { total: 0 } }, 'failed');
+      await answer('errored', chat4, '2026-01-25T23:59:59.999Z', { error: 'execution_failed', cannotAnswer: null });
+      await answer('late', chat4, '2026-01-26T00:00:00.000Z', recorded('gpt-5.5', read('orders')));
+      await answer('writing', chat3, '2026-01-20T10:00:00Z', recorded('gpt-5.5', read('orders')), 'generating');
+      await answer('bench', benchC, '2026-01-20T10:00:00Z', recorded('gpt-5.5', read('orders')));
+
+      await rate('first', chat3, owner1, 'up');
+      await rate('saved', chat3, owner1, 'up');
+      await rate('used', chat4, owner1, 'down', { reason: 'other', updatedAt: at(30) });
+      await rate('used', chat4, owner2, 'down', { reason: 'wrong_data', updatedAt: at(40), reviewStatus: 'open' });
+      await rate('used', chat4, admin, 'up', { updatedAt: at(50) });
+      for (const name of ['early', 'late', 'writing', 'bench']) await rate(name, name === 'late' ? chat4 : name === 'bench' ? benchC : chat3, owner1, 'up');
+
+      for (const [name, sql, status] of [
+        ['saved', 'SELECT count(*) FROM shop.orders', 'active'],
+        [null, 'SELECT 1 FROM shop.orders o JOIN shop.stores s ON s.id = o.store_id', 'active'],
+        ['first', 'SELECT count(*) FROM shop.orders', 'disabled'],
+      ] as Array<[string | null, string, 'active' | 'disabled']>) {
+        await prisma.dataAgentVerifiedQuery.create({
+          data: { ontologyId: ontologyC, question: 'planted-question', sql, status, sourceMessageId: name && insightsId[name], createdByUserId: admin },
+        });
+      }
+    });
+
+    it('counts the finished answers of the period, never a benchmark chat or an answer still being written', async () => {
+      const result = await insights(JANUARY);
+      expect(result).toEqual({
+        period: { from: '2026-01-05T00:00:00.000Z', to: '2026-01-26T00:00:00.000Z' },
+        truncated: false,
+        totals: {
+          answers: 9,
+          rated: 3,
+          helpful: 2,
+          notRight: 1,
+          openReviews: 1,
+          // `first`: its verified query is disabled
+          toVerify: 1,
+          verifiedQueries: 2,
+          medianDurationMs: 3000,
+          tokensPerAnswer: 160,
+          tokensTotal: 480,
+        },
+        outcomes: { answer: 4, clarification: 0, cannot_answer: 3, error: 2, stopped: 0 },
+        weekly: [
+          { weekStart: '2026-01-05', helpful: 2, notRight: 0 },
+          { weekStart: '2026-01-12', helpful: 0, notRight: 0 },
+          { weekStart: '2026-01-19', helpful: 0, notRight: 1 },
+        ],
+        reasons: [
+          { reason: 'wrong_data', count: 1 },
+          ...['wrong_number', 'misunderstood', 'incomplete', 'other'].map((reason) => ({ reason, count: 0 })),
+        ],
+        datasets: [
+          { dataset: 'orders', answers: 3, rated: 3, helpful: 2, verifiedQueries: 2 },
+          { dataset: 'gone', answers: 1, rated: 1, helpful: 0, verifiedQueries: null },
+          { dataset: 'stores', answers: 1, rated: 1, helpful: 1, verifiedQueries: 1 },
+        ],
+        models: [
+          { provider: null, model: null, answers: 6, rated: 0, helpful: 0, medianDurationMs: null, tokensPerAnswer: null },
+          { provider: 'openai', model: 'gpt-5.5', answers: 2, rated: 2, helpful: 2, medianDurationMs: 2000, tokensPerAnswer: 180 },
+          { provider: 'openai', model: 'model-b', answers: 1, rated: 1, helpful: 0, medianDurationMs: 5000, tokensPerAnswer: 120 },
+        ],
+        cannotAnswer: [
+          { topic: expect.stringMatching(/^returns$/i), kind: 'concept', questions: 2, people: 2 },
+          { topic: 'other', kind: 'reason', questions: 1, people: 1 },
+        ],
+      });
+      expect(JSON.stringify(result)).not.toContain('planted');
+    });
+
+    it('has the counts of the summary for any period, `from` inclusive and `to` exclusive', async () => {
+      for (const period of [JANUARY, { from: '2026-01-04T00:00:00Z', to: '2026-01-27T00:00:00Z' }, { from: '2026-01-26T00:00:00Z', to: '2026-01-26T00:00:00.001Z' }]) {
+        const { totals, outcomes } = await insights(period);
+        const { cannotAnswer, ...counts } = await service.summary(ontologyC, answersInsightsQuerySchema.parse(period));
+        expect(totals).toMatchObject(counts);
+        expect(outcomes.cannot_answer).toBe(cannotAnswer);
+      }
+      expect((await insights({ from: '2026-01-04T00:00:00Z', to: '2026-01-27T00:00:00Z' })).totals.answers).toBe(11);
+    });
+
+    it('is empty for a period without answers, and stays within its ontology', async () => {
+      const empty = await insights({ from: '2025-01-06T00:00:00Z', to: '2025-01-13T00:00:00Z' });
+      expect(empty.totals).toMatchObject({ answers: 0, rated: 0, medianDurationMs: null, tokensPerAnswer: null, tokensTotal: 0, verifiedQueries: 2 });
+      expect(empty).toMatchObject({ weekly: [{ weekStart: '2025-01-06', helpful: 0, notRight: 0 }], datasets: [], models: [], cannotAnswer: [] });
+      expect((await insights({ from: '2026-01-01T00:00:00Z', to: '2026-01-02T00:00:00Z' }, ontologyB)).totals).toMatchObject({ answers: 1, verifiedQueries: 1 });
+    });
+
+    it('writes no audit row', async () => {
+      const count = () => prisma.auditEvent.count({ where: { targetId: ontologyC } });
+      expect(await count()).toBe(0);
+      await insights(JANUARY);
+      expect(await count()).toBe(0);
+    });
   });
 
   const user = (permissions: string[]) => ({ id: admin, email: 'x@example.test', roles: [], permissions, isActive: true });
