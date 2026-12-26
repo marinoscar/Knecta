@@ -28,8 +28,8 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../components/data-agent/ChatView', async () => {
   const { ShowChatListButton } = await import('../../components/data-agent/ChatHeader');
   return {
-    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef, diagnosticsEnabled, onToggleInsightsPanel }: ChatViewStubProps) => (
-      <div data-testid="chat-view" data-diagnostics={String(Boolean(diagnosticsEnabled))}>
+    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef, diagnosticsEnabled, feedbackEnabled, onToggleInsightsPanel }: ChatViewStubProps) => (
+      <div data-testid="chat-view" data-diagnostics={String(Boolean(diagnosticsEnabled))} data-feedback={String(feedbackEnabled)}>
         {chatListCollapsed && onShowChatList && (
           <ShowChatListButton ref={showChatListButtonRef} onClick={onShowChatList} />
         )}
@@ -59,6 +59,7 @@ interface ChatViewStubProps {
   onShowChatList?: () => void;
   showChatListButtonRef?: Ref<HTMLButtonElement>;
   diagnosticsEnabled?: boolean;
+  feedbackEnabled?: boolean;
   onToggleInsightsPanel?: () => void;
 }
 
@@ -201,5 +202,19 @@ describe('DataAgentPage and the diagnostics switch', () => {
       expect(await screen.findByTestId('panel')).toHaveTextContent(expected);
       view.unmount();
     }
+  });
+});
+
+describe('DataAgentPage and the feedback switch (#980)', () => {
+  it.each([
+    ['off', { feedback: { enabled: false } }, 'false'],
+    ['on', { feedback: { enabled: true } }, 'true'],
+    ['absent (an older API)', {}, 'true'],
+  ])('passes on that it is %s', async (_name, feedback, expected) => {
+    // Diagnostics on tells that the features have loaded.
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({ ...features({ enabled: true }), ...feedback });
+    renderAt('/agent/chat-1');
+    await waitFor(() => expect(chatView()).toHaveAttribute('data-diagnostics', 'true'));
+    expect(chatView()).toHaveAttribute('data-feedback', expected);
   });
 });

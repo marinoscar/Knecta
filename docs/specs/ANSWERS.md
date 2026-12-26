@@ -1,6 +1,6 @@
 # Answers
 
-**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)) and the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)). The rest is planned. The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
+**Status:** In progress. Epic [#971](https://github.com/marinoscar/knecta/issues/971). Built: the list, summary and one-answer routes (ANS.2, [#973](https://github.com/marinoscar/knecta/issues/973)), the Excel and CSV download routes (ANS.3, [#974](https://github.com/marinoscar/knecta/issues/974)), the feedback switch and history window (ANS.4, [#975](https://github.com/marinoscar/knecta/issues/975)), the Insights route (ANS.7, [#978](https://github.com/marinoscar/knecta/issues/978)), the Answers list (ANS.5, [#976](https://github.com/marinoscar/knecta/issues/976)), the page of one answer (ANS.6, [#977](https://github.com/marinoscar/knecta/issues/977)), the Insights tab (ANS.8, [#979](https://github.com/marinoscar/knecta/issues/979)) and the Settings tab with the feedback switch in chats (ANS.9, [#980](https://github.com/marinoscar/knecta/issues/980)). The diagnostics downloads are in [`DATA_AGENT.md`](DATA_AGENT.md#17-diagnostics) §17 and the Review tab in ["Answer feedback and audit"](DATA_AGENT.md#answer-feedback-and-audit-da418-351).
 
 The images are design mocks with invented people, questions and figures ([about the mocks](../ux/mocks/answers/README.md)), except those of Insights, which are screenshots of the product with sample data.
 
@@ -155,13 +155,23 @@ States: a skeleton while loading; an error with retry; "No answers in this perio
 
 ![Settings with the two switches, the history length and the download of the whole history](../ux/mocks/answers/06-settings-dark.png)
 
-- **Answers for administrators:** on or off.
-- **Feedback in chats:** on or off.
-- **History:** 30, 90 or 180 days, 1 year, Keep everything, or another number of days. A shorter history asks for confirmation.
-- **Download the data:** Excel or CSV for every ontology.
+The tab is shown with `system_settings:read`. Without `system_settings:write` it says it is read-only, its controls are disabled and there is no Save button. It reads and writes the system settings, not the Answers routes, so it works while Answers is off.
+
+- **Answers for administrators** (`dataAgent.diagnostics.enabled`): on or off.
+- **Feedback in chats** (`dataAgent.feedback.enabled`): on or off.
+- **History** (`dataAgent.diagnostics.retentionDays`): 30, 90 or 180 days, 1 year, Keep everything, or **Other** with a number of days (0, or 7 to 3650).
+- **Download the data:** Excel or CSV for every ontology, at most the newest 10,000 answers. The card says how many answers the file holds, or that it was cut. It is hidden without `data_agent:diagnostics`, and disabled while Answers is off.
 - **Always recorded:** each answer stores its duration, tokens, model and outcome as part of the chat. The switches do not change that.
 
-These controls replace the diagnostics settings on the Agent configuration page, which then links here. While Answers is off, the Answers and Insights tabs say so and link to Settings. The ontology's Review tab keeps working.
+**Saving.** One **Save changes** and one **Discard** cover the switches and the history. Only the changed keys are sent. If the settings were changed elsewhere (409), they are read again, the person's edits stay and an error says to review and try again.
+
+**Shorter history.** Saving asks for confirmation only when the days kept go down (Keep everything counts as the longest). It says the technical record of older answers is deleted for good at the next nightly run.
+
+These controls replace the diagnostics settings on the Agent configuration page, which now links here.
+
+**Answers off.** The Answers and Insights tabs say so and link to Settings; their ontology and period pickers are hidden. The page reads this from `GET /api/data-agent/features` (`diagnostics.enabled`), not from a 404: the Answers routes also answer 404 for an unknown ontology. If the features cannot be read, the tab is treated as on and shows its own error. The ontology's Review tab keeps working.
+
+**Feedback off.** The chat reads `feedback.enabled` from the same route. No answer offers Helpful, Not right or Request review. A rating the owner already gave is shown as text, with no buttons.
 
 ## Where each value comes from
 
@@ -223,6 +233,8 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - `verifiedQuery` is the query saved from this answer. A disabled one is returned with `status: "disabled"` and does not count as verified.
 - `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. It is the server form of the web's `savableSqlOf`; the two are kept in step.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
+- 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
+- Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
 
 **Also**
 
@@ -237,13 +249,16 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 | `dataAgent.feedback.enabled` (new, default true) | Off: no feedback buttons in chats, and saving a rating answers 403 `FEEDBACK_DISABLED` | It keeps stored ratings. They stay visible to reviewers and in Answers, and a person can still remove their own |
 | `dataAgent.diagnostics.retentionDays` (existing, default 90; 0 keeps everything; else 7-3650) | Deletes the detailed technical record of older answers, as today, and becomes the **history window** | It never deletes a chat, message, rating or review |
 
-The history window applies to the list, the summary, one answer, both spreadsheet downloads and Insights:
+### History window
 
-- A `from` earlier than the cutoff is moved to the cutoff. The list says so with `historyFrom`.
-- One answer older than the cutoff is 404 `ANSWER_OUTSIDE_HISTORY`.
-- An answer whose review is marked to keep (`keep_traces`) is exempt everywhere: it keeps its technical record and stays in the list, the summary, the downloads and Insights, however old it is.
+The window goes back `dataAgent.diagnostics.retentionDays` days from now (`0`: no window). It applies to the list, the summary, one answer, both spreadsheet downloads and Insights. It hides answers and deletes nothing.
 
-The `/diagnostics` routes do not apply the window.
+- An answer whose review is marked to keep (`keep_traces`) is exempt: it keeps its technical record and stays visible however old it is, when it is inside the period asked for.
+- The list's `historyFrom` is the cutoff when it cuts the period asked for (no `from`, or an earlier one), else null. The summary and the downloads leave out the same answers.
+- One answer older than the cutoff is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers.
+- Insights moves `period.from` to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`); kept answers in the period asked for still count. Ratings per week lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, it asks for the last 30 days.
+
+The `/diagnostics`, answer-feedback and answer-reviews routes have no window, so the review queue can list an answer that Answers no longer opens.
 
 ## The spreadsheet
 

@@ -203,8 +203,11 @@ export const SystemSettingsSchema = component(
         maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       diagnostics: z.object({
-        enabled: z.boolean(),
-        retentionDays: z.number(),
+        enabled: z.boolean().describe('Answers for administrators and the diagnostics downloads.'),
+        retentionDays: z.number().describe('Days the traces are kept and Answers goes back; 0 keeps and shows everything.'),
+      }),
+      feedback: z.object({
+        enabled: z.boolean().describe('Whether an answer can be rated in a chat.'),
       }),
     }),
     benchmarks: z.object({

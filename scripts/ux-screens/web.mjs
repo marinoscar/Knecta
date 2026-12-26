@@ -1942,8 +1942,9 @@ const systemSettings = {
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
-    // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
+    // DIAG.3/DIAG.5 (#517, #519) and ANS.4 (#975): Answers and diagnostics downloads, the history, and feedback in chats
     diagnostics: { enabled: true, retentionDays: 90 },
+    feedback: { enabled: true },
     // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
     // on Agent configuration (#736, #853, #855).
     guards: {
@@ -3788,8 +3789,12 @@ const SHOTS = [
   // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
   { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
-  // DIAG.6 (#520): the diagnostics switch and retention on the Agent configuration page.
-  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
+  { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true },
+  { name: 'admin-answers-shorten', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: '30 days' }).click(); await p.getByRole('button', { name: 'Save changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
+  // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
+  { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
@@ -3903,7 +3908,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

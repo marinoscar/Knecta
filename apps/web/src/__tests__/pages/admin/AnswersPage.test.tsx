@@ -16,12 +16,14 @@ vi.mock('../../../services/answers', () => ({
   getAnswersSummary: vi.fn(),
   exportOntologyAnswers: vi.fn(),
 }));
-vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn() }));
+vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(), getDataAgentFeatures: vi.fn() }));
+// The Settings tab has its own tests.
+vi.mock('../../../components/answers/AnswersSettingsTab', () => ({ AnswersSettingsTab: () => <p>the settings</p> }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 
 import { exportOntologyDiagnostics } from '../../../services/diagnostics';
 import { exportOntologyAnswers, getAnswersSummary, getOntologyAnswers } from '../../../services/answers';
-import { getOntologies, getUsers } from '../../../services/api';
+import { getDataAgentFeatures, getOntologies, getUsers } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
 
 const viewer: MockUser = { ...mockAdminUser, permissions: ['data_agent:diagnostics'] };
@@ -97,8 +99,11 @@ async function choose(user: ReturnType<typeof userEvent.setup>, filter: string, 
   await user.click(await screen.findByRole('menuitem', { name: option }));
 }
 
+const features = (diagnostics?: { enabled: boolean }) => ({ webSearch: { enabled: false }, suggestions: { enabled: true }, ...(diagnostics && { diagnostics }) });
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getDataAgentFeatures).mockResolvedValue(features({ enabled: true }));
   vi.mocked(getOntologies).mockResolvedValue({ items: [{ id: 'o1', name: 'Ventas' }, { id: 'o2', name: 'Vieja', status: 'deleting' }] } as Awaited<ReturnType<typeof getOntologies>>);
   vi.mocked(getUsers).mockResolvedValue({ items: [{ id: JAVIER, displayName: null, providerDisplayName: 'Javier Castillo', email: 'javier@example.com' }] } as unknown as Awaited<ReturnType<typeof getUsers>>);
   vi.mocked(getOntologyAnswers).mockResolvedValue(list());
@@ -115,7 +120,7 @@ describe('the page', () => {
   it('asks for an ontology first, and puts the chosen one in the address', async () => {
     const user = renderPage('');
     expect(screen.getByRole('heading', { level: 1, name: 'Answers' })).toBeInTheDocument();
-    expect(screen.getByText('Choose an ontology')).toBeInTheDocument();
+    expect(await screen.findByText('Choose an ontology')).toBeInTheDocument();
     expect(getOntologyAnswers).not.toHaveBeenCalled();
     const picker = screen.getByRole('combobox', { name: /^Ontology/ });
     await waitFor(() => expect(picker).not.toHaveAttribute('aria-disabled', 'true'));
@@ -133,12 +138,69 @@ describe('the page', () => {
     await screen.findByRole('table');
   });
 
+  it('adds Settings for someone who may read the system settings', async () => {
+    const user = renderPage('?ontology=o1', { user: { ...viewer, permissions: ['data_agent:diagnostics', 'system_settings:read'] } });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Insights', 'Settings']);
+    await user.click(screen.getByRole('tab', { name: 'Settings' }));
+    expect(query()).toEqual({ ontology: 'o1', tab: 'settings' });
+    expect(screen.getByText('the settings')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^Ontology/ })).not.toBeInTheDocument();
+  });
+
+  it('falls back to Answers for a link to Settings without that permission', async () => {
+    renderPage('?ontology=o1&tab=settings');
+    expect(screen.queryByText('the settings')).not.toBeInTheDocument();
+    await screen.findByRole('table');
+  });
+
   it('shows no cost', async () => {
     vi.mocked(getOntologyAnswers).mockResolvedValue(list([{ ...row({ mode: 'deep_research' }), costUsd: 0.42 } as AnswerSummary]));
     renderPage();
     await screen.findByRole('table');
     await screen.findByText('412');
     expect(document.body.textContent).not.toMatch(/cost|\$|usd|0\.42/i);
+  });
+});
+
+describe('while Answers is off', () => {
+  const administrator: MockUser = { ...viewer, permissions: ['data_agent:diagnostics', 'system_settings:read'] };
+
+  it('says so, asks for nothing and links to Settings, which still opens', async () => {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue(features({ enabled: false }));
+    const user = renderPage('?ontology=o1', { user: administrator });
+    await screen.findByText('Answers is off');
+    expect(getOntologyAnswers).not.toHaveBeenCalled();
+    expect(getAnswersSummary).not.toHaveBeenCalled();
+    expect(screen.queryByRole('combobox', { name: /^Ontology/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Open Settings' }));
+    expect(screen.getByText('the settings')).toBeInTheDocument();
+    // Turned on there, the list shows on the way back.
+    vi.mocked(getDataAgentFeatures).mockResolvedValue(features({ enabled: true }));
+    await user.click(screen.getByRole('tab', { name: 'Answers' }));
+    expect(await screen.findByText('Choose an ontology')).toBeInTheDocument();
+  });
+
+  it('has no link for someone who cannot open Settings', async () => {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue(features({ enabled: false }));
+    renderPage();
+    await screen.findByText('Answers is off');
+    expect(screen.queryByRole('link', { name: 'Open Settings' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an API that does not say', () => Promise.resolve(features())],
+    ['a failure to read it', () => Promise.reject(new Error('offline'))],
+  ])('reads %s as on', async (_name, answer) => {
+    vi.mocked(getDataAgentFeatures).mockImplementation(answer);
+    renderPage();
+    await screen.findByRole('table');
+  });
+
+  it('does not take the 404 of an unknown ontology for the switch', async () => {
+    vi.mocked(getOntologyAnswers).mockRejectedValue(new Error('Ontology not found'));
+    renderPage();
+    expect(await screen.findByText('Ontology not found')).toBeInTheDocument();
+    expect(screen.queryByText('Answers is off')).not.toBeInTheDocument();
   });
 });
 
@@ -295,9 +357,9 @@ describe('filters', () => {
   it('asks for nothing while the days are the wrong way round', async () => {
     renderPage('?ontology=o1&from=2026-12-04&to=2026-12-03');
     expect(screen.getByText('On or after the first day')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeDisabled();
     expect(getOntologyAnswers).not.toHaveBeenCalled();
     expect(getAnswersSummary).not.toHaveBeenCalled();
-    expect(button('Download')).toBeDisabled();
   });
 
   it('tells an empty period from filters that match nothing', async () => {

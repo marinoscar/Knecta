@@ -10,14 +10,15 @@ import {
   type RatingScope,
 } from '../diagnostics/admin-diagnostics.sql';
 import type { AnswersFilters } from './dto/answers-query.dto';
+import type { HistoryWindow } from './history-window';
 import type { InsightsAnswerRow } from './insights';
 
 /**
  * The SQL of the Answers list, summary (ANS.2, #973) and Insights (ANS.7, #978), over the scope of
- * the diagnostics list. Every value is a bound parameter. Ratings and verified
- * queries are read through Prisma and arrive as message ids: no raw statement
- * names their tables (`test/architecture/answer-feedback.spec.ts`,
- * `verified-queries.spec.ts`).
+ * the diagnostics list. Every value is a bound parameter. Ratings, reviews and
+ * verified queries are read through Prisma and arrive as message ids: no raw
+ * statement names their tables (`test/architecture/answer-feedback.spec.ts`,
+ * `answer-review.spec.ts`, `verified-queries.spec.ts`).
  */
 
 /** The answer ran the SQL of a verified query. */
@@ -33,6 +34,8 @@ const isVerifiedSql = (verifiedMessageIds: readonly string[]): Prisma.Sql =>
 export interface AnswersScope {
   /** Null means every ontology that is not being deleted. */
   ontologyId: string | null;
+  /** The history window (ANS.4, #975); null when it leaves nothing out of the period. */
+  history: HistoryWindow | null;
   filters?: AnswersFilters;
   /** Every answer of one chat. */
   chatId?: string;
@@ -45,12 +48,22 @@ export interface AnswersScope {
 }
 
 /** `FROM ... WHERE ...` of the finished answers in scope: never a benchmark chat or an answer still being written. */
-export function answersScopeSql({ ontologyId, filters = {}, chatId, messageIds, rating, verifiedMessageIds = [] }: AnswersScope): Prisma.Sql {
+export function answersScopeSql({
+  ontologyId,
+  history,
+  filters = {},
+  chatId,
+  messageIds,
+  rating,
+  verifiedMessageIds = [],
+}: AnswersScope): Prisma.Sql {
   const extra: Prisma.Sql[] = [];
   if (ontologyId === null) {
     // A deletion removes its chats step by step: half of them would be a wrong figure
     extra.push(Prisma.sql`c.ontology_id NOT IN (SELECT o.id FROM ontologies o WHERE o.status = 'deleting')`);
   }
+  // Beside the period of the filters, not in place of its `from`: a kept answer still has to be in the period
+  if (history) extra.push(Prisma.sql`(m.created_at >= ${history.from} OR ${isOneOf(history.keptMessageIds)})`);
   if (messageIds) extra.push(isOneOf(messageIds));
   if (chatId) extra.push(Prisma.sql`m.chat_id = ${chatId}::uuid`);
   if (filters.verified) {

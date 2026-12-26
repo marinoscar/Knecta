@@ -4268,7 +4268,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether the diagnostics downloads are on.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
@@ -4421,9 +4421,20 @@ What people asked on one ontology, how it was answered and rated, and which answ
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
+##### History window
+
+Answers goes back `dataAgent.diagnostics.retentionDays` days (default 90; `0`: no limit). It hides older answers from the routes here (list, summary, one answer, Insights and both spreadsheet downloads) and deletes nothing.
+
+- An answer whose [review](#answer-reviews-diag23) has `keepTraces` is shown however old it is, but only inside the period asked for (`from`, `to`).
+- **List:** `historyFrom` is the cutoff when it cuts the period (no `from`, or an earlier one), else null. The **summary** and the **downloads** leave out the same answers.
+- **One answer:** an older answer that nobody keeps is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers, and is left out of `conversation`.
+- **Insights:** `period.from` is moved to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`). Kept older answers in the period asked for are counted. `weekly` lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, the period asked for is the 30 days before `to`.
+
+The [administrator diagnostics](#administrator-diagnostics-diag4), [answer feedback](#answer-feedback-review-queue-da418) and [answer review](#answer-reviews-diag23) routes have no window, so the review queue can list an answer that these routes no longer open.
+
 ##### List
 
-`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages }`, newest first. `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
+`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages, historyFrom }`, newest first. `historyFrom` is an ISO 8601 time or null (see [History window](#history-window)). `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
 
 Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `rating`, `signal` and `userId` as in [the diagnostics list](#administrator-diagnostics-diag4), plus:
 
@@ -4480,7 +4491,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `ontologies:write` only (reviewer) | an answer with feedback or a review; else 403. `conversation` holds only such answers | the same |
 | neither | 403 | 403 |
 
-404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check).
+404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check). Then, for a caller who may read the answer, 404 `ANSWER_OUTSIDE_HISTORY` when it is older than the [history window](#history-window) and not kept. The order is: permissions, switch, ontology, message, reviewer access, window.
 
 | Field | Meaning |
 |---|---|
@@ -4489,7 +4500,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message |
 | `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
 | `review` | the [answer review](#answer-reviews-diag23), or null |
-| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }` |
+| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
 | `verifiedQuery` | the verified query saved from this answer, or null: `{ id, status, createdAt, createdByUserId, createdByUserName }`. With several, the newest active one, else the newest. `status` can be `disabled`: the answer then does not count as `saved` |
 | `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
 
@@ -4609,9 +4620,11 @@ The chat owner rates a finished assistant message. One feedback per message and 
 
 **Audit** (`targetType: answer_feedback`): `data_agent.feedback_recorded` with `{ feedbackId, chatId, messageId, ontologyId, rating, reviewRequested }`, `data_agent.feedback_removed` with the ids. Never the comment, the question or SQL.
 
+**Switch** (`dataAgent.feedback.enabled`, default on). Off, `PUT` answers 403 `FEEDBACK_DISABLED`. `DELETE` still works, `GET /chats/:id` still returns your `feedback`, and the [review queue](#answer-feedback-review-queue-da418) still lists stored feedback.
+
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the message is a user message
-- 403 Forbidden - Missing `data_agent:write`
+- 403 Forbidden - Missing `data_agent:write`, or (PUT) `FEEDBACK_DISABLED`
 - 404 Not Found - Chat not found or not yours, message not in the chat, or (DELETE) no feedback
 - 409 Conflict - `BENCHMARK_CHAT_NO_FEEDBACK` (benchmark trial chat), `MESSAGE_NOT_FINISHED` (the answer is still being written)
 
@@ -4653,9 +4666,12 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
+| `dataAgent.diagnostics.enabled` | true | boolean | Answers for administrators and the diagnostics downloads. Off, those routes answer 404; a reviewer with `ontologies:write` can still open one answer with feedback or a review |
+| `dataAgent.diagnostics.retentionDays` | 90 | 0, or 7 to 3650 | Days model traces are kept and [Answers](#history-window) goes back; 0 keeps and shows everything |
+| `dataAgent.feedback.enabled` | true | boolean | Off, saving a rating of an answer answers 403 `FEEDBACK_DISABLED`; stored ratings are kept |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
-PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
+PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`, `diagnostics`, `feedback`) field by field, and replaces `phases` as a whole for the provider it is sent for.
 
 #### POST /data-agent/chats/:chatId/messages/:messageId/stream
 Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
@@ -5745,6 +5761,8 @@ The common codes; routes with their own codes list them in their sections.
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
+| `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
+| `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |

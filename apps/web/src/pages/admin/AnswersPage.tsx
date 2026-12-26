@@ -6,18 +6,21 @@
 //
 // Everything chosen lives in the address, so a view can be reloaded and shared.
 import QuestionAnswerOutlinedIcon from '@mui/icons-material/QuestionAnswerOutlined';
+import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import { Box, MenuItem, Tab, Tabs, TextField } from '@mui/material';
 import { useEffect, useState } from 'react';
 
-import { ANSWERS_PATH } from '../../components/answers/paths';
+import { ANSWERS_PATH, ANSWERS_SETTINGS_PATH } from '../../components/answers/paths';
 import { ANSWERS_TABS } from '../../components/answers/tabs';
 import { PERIOD_LABELS, useAnswersAddress } from '../../components/answers/useAnswersAddress';
+import { useAnswersSwitch } from '../../components/answers/useAnswersSwitch';
 import { settingsCard } from '../../components/settings/registry';
 import { SettingsPage } from '../../components/settings/SettingsPage';
 import { ADMIN_SECTIONS } from '../../config/adminSections';
+import { usePermissions } from '../../hooks/usePermissions';
 import { getOntologies } from '../../services/api';
 import type { Ontology } from '../../types';
-import { EmptyState, ErrorBanner } from '../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 /** Below `md` a field is a touch target: at least 44 px tall. */
@@ -25,7 +28,11 @@ const TOUCH_FIELD = { '& .MuiInputBase-root': { minHeight: { xs: 44, md: 0 } } }
 
 export default function AnswersPage() {
   const { params, ontologyId, period, setValues } = useAnswersAddress();
-  const tab = ANSWERS_TABS.find((t) => t.key === params.get('tab')) ?? ANSWERS_TABS[0];
+  const { hasPermission } = usePermissions();
+  const tabs = ANSWERS_TABS.filter((t) => !t.permission || hasPermission(t.permission));
+  const tab = tabs.find((t) => t.key === params.get('tab')) ?? tabs[0];
+  const answersSwitch = useAnswersSwitch(tab.scope === 'ontology');
+  const canOpenSettings = tabs.some((t) => t.key === 'settings');
 
   const [ontologies, setOntologies] = useState<Ontology[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +107,7 @@ export default function AnswersPage() {
   );
 
   return (
-    <SettingsPage card={settingsCard(ADMIN_SECTIONS, ANSWERS_PATH)} back={ADMIN_BACK} width="wide" meta={tab.scope === 'ontology' ? pickers : undefined}>
+    <SettingsPage card={settingsCard(ADMIN_SECTIONS, ANSWERS_PATH)} back={ADMIN_BACK} width="wide" meta={tab.scope === 'ontology' && answersSwitch !== 'off' ? pickers : undefined}>
       <Tabs
         value={tab.key}
         onChange={(_, key: string) => setValues({ tab: key === ANSWERS_TABS[0].key ? null : key })}
@@ -109,13 +116,22 @@ export default function AnswersPage() {
         aria-label="Answers sections"
         sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >
-        {ANSWERS_TABS.map((t) => (
+        {tabs.map((t) => (
           <Tab key={t.key} value={t.key} label={t.label} id={`answers-tab-${t.key}`} aria-controls="answers-tabpanel" />
         ))}
       </Tabs>
       <Box role="tabpanel" id="answers-tabpanel" aria-labelledby={`answers-tab-${tab.key}`}>
         {tab.scope === 'none' ? (
           <tab.Component ontologyId="" ontologyName="" />
+        ) : answersSwitch === 'loading' ? (
+          <ListSkeleton rows={6} />
+        ) : answersSwitch === 'off' ? (
+          <EmptyState
+            Icon={VisibilityOffOutlinedIcon}
+            title="Answers is off"
+            body={`${canOpenSettings ? 'Turn on “Answers for administrators” in Settings' : 'Someone who manages the system settings can turn it on'} to read what people asked. Nothing stored was deleted.`}
+            action={canOpenSettings ? { key: 'settings', label: 'Open Settings', to: ANSWERS_SETTINGS_PATH } : undefined}
+          />
         ) : (
           <>
             <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />

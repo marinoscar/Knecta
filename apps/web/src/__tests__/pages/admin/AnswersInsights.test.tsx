@@ -19,7 +19,7 @@ vi.mock('../../../services/answers', () => ({
   getAnswerInsights: vi.fn(),
   exportOntologyAnswers: vi.fn(),
 }));
-vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(async () => ({ items: [] })) }));
+vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(async () => ({ items: [] })), getDataAgentFeatures: vi.fn(async () => ({ webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: true } })) }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 // The chart draws nothing without a layout; what it is given is checked instead
 vi.mock('../../../components/answers/RatingsPerWeekChart', () => ({

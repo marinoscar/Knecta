@@ -63,6 +63,8 @@ export interface AnswerSummaryPage {
   page: number;
   pageSize: number;
   totalPages: number;
+  /** The history cutoff when it cuts the period (ANS.4, #975); null when nothing is left out. */
+  historyFrom: Date | null;
 }
 
 /** Counts of answers, never of ratings. */

@@ -48,6 +48,10 @@ export const AnswerSummaryPageSchema = component(
   'AnswerSummaryPage',
   z.object({
     ...pageOf(AnswerSummarySchema),
+    historyFrom: dateTime().nullable().describe(
+      'Answers created before this time are left out, unless a review keeps them (`keepTraces`). ' +
+      'Null when the history (`dataAgent.diagnostics.retentionDays`) does not cut the period.',
+    ),
   }),
 );
 
@@ -67,7 +71,7 @@ export const AnswersSummarySchema = component(
 export const AnswersInsightsSchema = component(
   'AnswersInsights',
   z.object({
-    period: z.object({ from: dateTime(), to: dateTime() }).describe('The period that was counted: `from` inclusive, `to` exclusive.'),
+    period: z.object({ from: dateTime(), to: dateTime() }).describe('The period that was counted: `from` inclusive, moved to the start of the history when it was earlier, `to` exclusive. Older answers that a review keeps are counted when they are in the period asked for.'),
     truncated: z.boolean().describe('The period has more answers than are read, and the figures cover the newest.'),
     totals: z.object({
       answers: z.number(),
@@ -88,7 +92,7 @@ export const AnswersInsightsSchema = component(
       weekStart: z.string().describe('The Monday of the ISO week (UTC), as YYYY-MM-DD.'),
       helpful: z.number(),
       notRight: z.number(),
-    })).describe('Oldest first, by the time of the answer; a week with no rated answer has zeros.'),
+    })).describe('Oldest first, by the time of the answer; a week with no rated answer has zeros. Before `period.from` only the weeks of rated answers that a review keeps are listed.'),
     reasons: z.array(z.object({
       reason: z.enum(ANSWER_FEEDBACK_REASONS),
       count: z.number(),
@@ -141,7 +145,7 @@ export const AnswerDetailSchema = component(
       outcome: z.enum(DIAGNOSTIC_OUTCOMES),
       rating: z.enum(ANSWER_FEEDBACK_RATINGS).nullable(),
       current: z.boolean().describe('The answer that was opened.'),
-    })).describe('The finished answers of the chat, oldest first. A reviewer gets only those with feedback or a review.'),
+    })).describe('The finished answers of the chat, oldest first, without those outside the history. A reviewer gets only those with feedback or a review.'),
     verifiedQuery: z.object({
       id: z.string(),
       status: z.enum(['active', 'disabled']),
