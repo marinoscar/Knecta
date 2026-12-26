@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 87 Markdown files (this one not counted); 45 embed images, 377 rows below.
-- 1370 committed files in `docs/ux/screenshots/`, 32 of them (epic #984, AI usage and token budgets) without a row here yet.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none.
+- 87 Markdown files (this one not counted); 45 embed images, 378 rows below.
+- 1374 committed files in `docs/ux/screenshots/`, 32 of them (epic #984, AI usage and token budgets) without a row here yet.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`).
 
 ## Images by document
 
@@ -139,6 +139,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-admin-ai-clients` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-authentication` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-admin-change-history` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-hub` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
@@ -714,6 +715,8 @@ A shot still writes them.
 | `web-admin-authentication` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-authentication-readonly` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-authentication-turn-off` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-change-history` | phone dark | no | added |
+| `web-admin-change-history-shorten` | desktop dark, phone dark | no | added |
 | `web-admin-deep-research` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-hub` | desktop light, phone light | no | regenerated |
 | `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
