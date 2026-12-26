@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
 import { GLYPHS, stripAnsi, visibleLength } from '../utils/brand.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, timeZoneLabel } from '../utils/time.js';
 
 /**
  * `app history …`: the change history of a semantic model or of the business
@@ -27,10 +28,10 @@ const ELEMENT_PAGE = 200;
 // ─── API shapes ──────────────────────────────────────────────────────────────
 
 interface KindCounts {
-  added?: number;
-  changed?: number;
-  removed?: number;
-  affected?: number;
+  added: number;
+  changed: number;
+  removed: number;
+  affected: number;
 }
 
 export interface HistoryVersion {
@@ -38,15 +39,16 @@ export interface HistoryVersion {
   action: string;
   createdAt: string;
   actor: { id: string; displayName: string | null } | null;
-  counts: Record<string, KindCounts> | null;
-  /** At most 3 elements. */
-  labels: Array<{ kind: string; key: string; fields?: string[] }>;
+  counts: Record<string, KindCounts>;
+  /** At most 3 elements; the affected ones when nothing was changed. */
+  labels: Array<{ kind: string; key: string; fields: string[] }>;
+  /** Added, changed and removed elements, without the affected ones. */
   elementCount: number;
   reason: string | null;
   fileName: string | null;
   restoredFromVersion: number | null;
   current: boolean;
-  pin: { name?: string | null } | null;
+  pin: { name: string } | null;
   marks: string[];
   untrackedBefore: boolean;
   detailOmitted: boolean;
@@ -55,9 +57,11 @@ export interface HistoryVersion {
 interface HistoryPage {
   items: HistoryVersion[];
   total: number;
+  /** 0 for an ontology without a business layer. */
   currentVersion: number;
   historyStartsAt: string | null;
-  retentionDays: number | null;
+  /** 0: kept for good. */
+  retentionDays: number;
 }
 
 interface UsedBy {
@@ -73,12 +77,15 @@ interface HistoryElement {
   change: string;
   fields: string[];
   affectedOnly: boolean;
-  usedBy?: UsedBy | null;
+  usedBy: UsedBy;
 }
 
 interface HistoryVersionDetail extends HistoryVersion {
+  /** The nearest older version that is kept. */
   previousVersion: number | null;
+  /** Its elements: the changed ones, then the affected ones. */
   items: HistoryElement[];
+  total: number;
 }
 
 // ─── Options ─────────────────────────────────────────────────────────────────
@@ -127,7 +134,7 @@ export function parseLimit(value: string): number {
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
 async function failure(response: Response, subject: Subject, fallback: string): Promise<Error> {
-  let body: { code?: string; message?: string | string[] } = {};
+  let body: { code?: string; message?: string | string[]; details?: { retryAfterSeconds?: number } } = {};
   try {
     body = ((await response.json()) as typeof body | null) ?? {};
   } catch {
@@ -141,6 +148,10 @@ async function failure(response: Response, subject: Subject, fallback: string): 
   if (response.status === 400 && message?.includes('uuid is expected')) {
     const what = subject.name === 'model' ? 'a semantic model' : 'an ontology';
     return new Error(`"${subject.id}" is not ${what} id. Copy the id from the address of its page`);
+  }
+  const wait = body.details?.retryAfterSeconds;
+  if (response.status === 429 && wait) {
+    return new Error(`Too many requests for the change history. Try again in ${plural(wait, 'second')}${body.code ? ` [${body.code}]` : ''}`);
   }
   const text = message || `${fallback} (HTTP ${response.status})`;
   return new Error(body.code ? `${text} [${body.code}]` : text);
@@ -173,20 +184,14 @@ function words(code: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A time to the minute, in UTC: the same on every machine. */
-function when(iso: string | null | undefined): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? plain(iso) : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-}
-
 /** Who made a version. The API also gives no person for an account that was deleted. */
 function who(version: HistoryVersion): string {
   if (!version.actor) return 'No person';
   return plain(version.actor.displayName ?? '') || 'No name';
 }
 
-const MARKS: Record<string, string> = {
+/** The marks of the API, as the web app names them. */
+export const MARKS: Record<string, string> = {
   before_import: 'Before import',
   before_restore: 'Before restore',
   ontology_build: 'Ontology built',
@@ -197,46 +202,52 @@ function markText(version: HistoryVersion): string {
   const parts: string[] = [];
   if (version.current) parts.push('Current');
   if (version.pin) {
-    const name = plain(version.pin.name ?? '');
+    const name = plain(version.pin.name);
     parts.push(name ? `Pinned: ${name}` : 'Pinned');
   }
-  parts.push(...(version.marks ?? []).map((mark) => MARKS[mark] ?? words(mark)));
+  parts.push(...version.marks.map((mark) => MARKS[mark] ?? words(mark)));
   if (version.untrackedBefore) parts.push('Unrecorded change before');
   return parts.join(', ');
 }
 
 function actionText(version: HistoryVersion): string {
   const from = version.restoredFromVersion;
-  return from === null || from === undefined ? words(version.action) : `${words(version.action)} from version ${from}`;
+  return from === null ? words(version.action) : `${words(version.action)} from version ${from}`;
 }
 
-/** The named elements (the API names at most 3) and how many more there are. */
+/** The named elements and how many more there are. A version that changed none names those it affected, and says so. */
 function labelText(version: HistoryVersion): string {
-  const labels = version.labels ?? [];
-  const more = Math.max(0, version.elementCount - labels.length);
-  if (labels.length === 0) return more === 0 ? '-' : plural(more, 'element');
-  return `${labels.map((label) => plain(label.key)).join(', ')}${more > 0 ? ` and ${count(more)} more` : ''}`;
+  const { labels, elementCount } = version;
+  const affected = Object.values(version.counts).reduce((sum, of) => sum + of.affected, 0);
+  const total = elementCount || affected;
+  if (total === 0) return '-';
+  const more = Math.max(0, total - labels.length);
+  const names = labels.map((label) => plain(label.key)).join(', ');
+  const text = labels.length === 0 ? plural(total, 'element') : `${names}${more > 0 ? ` and ${count(more)} more` : ''}`;
+  return elementCount === 0 ? `${text} (affected)` : text;
 }
 
 /** "metric: 1 changed, 1 affected; field: 2 added", without the zeros. */
 function countsText(counts: HistoryVersion['counts']): string {
-  const kinds = Object.entries(counts ?? {}).flatMap(([kind, of]) => {
-    const parts = (['added', 'changed', 'removed', 'affected'] as const).filter((name) => of[name]).map((name) => `${count(of[name] as number)} ${name}`);
+  const kinds = Object.entries(counts).flatMap(([kind, of]) => {
+    const parts = (['added', 'changed', 'removed', 'affected'] as const).filter((name) => of[name]).map((name) => `${count(of[name])} ${name}`);
     return parts.length === 0 ? [] : [`${words(kind).toLowerCase()}: ${parts.join(', ')}`];
   });
   return kinds.length === 0 ? '-' : kinds.join('; ');
 }
 
-/** What uses an element, without the zeros. A count the API does not know is named, never shown as 0. */
-function usedByText(usedBy: UsedBy | null | undefined): string {
-  if (!usedBy) return 'Not known';
+/** What uses an element today, without the zeros. A count the API does not know is named, never shown as 0. */
+function usedByText(usedBy: UsedBy): string {
   const names = [
     ['metrics', 'metric', 'metrics'],
     ['verifiedQueries', 'verified query', 'verified queries'],
     ['concepts', 'concept', 'concepts'],
   ] as const;
-  const known = names.flatMap(([key, one, many]) => (usedBy[key] ? [plural(usedBy[key], one, many)] : []));
-  const unknown = names.filter(([key]) => usedBy[key] === null || usedBy[key] === undefined);
+  const known = names.flatMap(([key, one, many]) => {
+    const n = usedBy[key];
+    return n ? [plural(n, one, many)] : [];
+  });
+  const unknown = names.filter(([key]) => usedBy[key] === null);
   if (unknown.length === names.length) return 'Not known';
   return [...known, ...unknown.map(([, , many]) => `${many} not known`)].join(', ') || '-';
 }
@@ -273,17 +284,22 @@ export async function listVersions(options: SubjectOptions & { limit?: number; j
   }
 
   output.header(`Change history ${GLYPHS.dot} ${subject.name === 'model' ? 'semantic model' : 'business layer'}`);
-  row('Current version', String(currentVersion ?? '-'));
-  row('Starts', when(historyStartsAt));
-  if (typeof retentionDays === 'number') row('Kept for', retentionDays === 0 ? 'No limit' : plural(retentionDays, 'day'));
+  if (currentVersion === 0) {
+    output.dim('This ontology has no business layer yet.');
+    return;
+  }
+  const time = await cliTimeOptions();
+  row('Current version', String(currentVersion));
+  row('Starts', formatCliTime(historyStartsAt, time));
+  row('Kept for', retentionDays === 0 ? 'No limit' : plural(retentionDays, 'day'));
   output.blank();
   if (items.length === 0) {
     output.dim('No versions are recorded.');
     return;
   }
   table(
-    ['VERSION', 'TIME', 'PERSON', 'ACTION', 'ELEMENTS', 'MARKS'],
-    items.map((v) => [String(v.version), when(v.createdAt), who(v), actionText(v), labelText(v), markText(v)])
+    ['VERSION', `TIME (${timeZoneLabel(time)})`, 'PERSON', 'ACTION', 'ELEMENTS', 'MARKS'],
+    items.map((v) => [String(v.version), formatCliTime(v.createdAt, { ...time, label: false }), who(v), actionText(v), labelText(v), markText(v)])
   );
   if (total > items.length) {
     output.dim(`The newest ${count(items.length)} of ${count(total)} versions.${limit < MAX_LIST ? ' Use --limit to list more.' : ''}`);
@@ -292,19 +308,20 @@ export async function listVersions(options: SubjectOptions & { limit?: number; j
 
 // ─── show ────────────────────────────────────────────────────────────────────
 
-/** One version with all its elements, up to {@link MAX_ELEMENTS}; `more` when it has others. */
-async function readVersion(subject: Subject, version: number): Promise<{ detail: HistoryVersionDetail; more: boolean }> {
+/** One version with its elements, up to {@link MAX_ELEMENTS}; `total` counts them all. */
+async function readVersion(subject: Subject, version: number): Promise<HistoryVersionDetail> {
   let detail: HistoryVersionDetail | undefined;
   const items: HistoryElement[] = [];
-  // The page after the limit is read only to know whether anything was left out.
-  for (let page = 1; ; page += 1) {
+  for (let page = 1; items.length < MAX_ELEMENTS; page += 1) {
     const params = { page: String(page), pageSize: String(ELEMENT_PAGE) };
     const answer = await getData<HistoryVersionDetail>(subject, `/${version}`, params, `Failed to read version ${version}`);
     detail ??= answer;
-    if (items.length >= MAX_ELEMENTS) return { detail: { ...detail, items }, more: answer.items.length > 0 };
     items.push(...answer.items);
-    if (answer.items.length < ELEMENT_PAGE) return { detail: { ...detail, items }, more: false };
+    if (answer.items.length === 0 || items.length >= answer.total) break;
   }
+  // The pages are put together here: the page fields of the first one no longer hold.
+  const { page: _page, pageSize: _pageSize, totalPages: _totalPages, ...rest } = detail as HistoryVersionDetail & Record<string, unknown>;
+  return { ...rest, items };
 }
 
 function printElements(title: string, elements: HistoryElement[]): void {
@@ -317,7 +334,7 @@ function printElements(title: string, elements: HistoryElement[]): void {
       e.affectedOnly ? 'Affected' : words(e.change),
       words(e.kind),
       `${plain(e.key)}${e.previousKey && e.previousKey !== e.key ? ` (was ${plain(e.previousKey)})` : ''}`,
-      (e.fields ?? []).map((field) => words(field).toLowerCase()).join(', ') || '-',
+      e.fields.map((field) => words(field).toLowerCase()).join(', ') || '-',
       usedByText(e.usedBy),
     ])
   );
@@ -325,8 +342,10 @@ function printElements(title: string, elements: HistoryElement[]): void {
 
 export async function showVersion(version: number, options: SubjectOptions & { json?: boolean }): Promise<void> {
   const subject = resolveSubject(options);
-  const { detail, more } = await readVersion(subject, version);
-  const cut = `Only the first ${count(MAX_ELEMENTS)} elements are included. This version has more: open it in the web app to see them all.`;
+  const detail = await readVersion(subject, version);
+  const { items, total } = detail;
+  const more = total > items.length;
+  const cut = `Only the first ${count(items.length)} of ${count(total)} elements are included. Open the version in the web app to see them all.`;
   if (options.json) {
     console.log(JSON.stringify(detail, null, 2));
     if (more) output.warnStderr(cut);
@@ -334,12 +353,12 @@ export async function showVersion(version: number, options: SubjectOptions & { j
   }
 
   output.header(`Version ${detail.version} ${GLYPHS.dot} ${actionText(detail)}`);
-  row('Time', when(detail.createdAt));
+  row('Time', formatCliTime(detail.createdAt, await cliTimeOptions()));
   row('Person', who(detail));
   row('Changes', countsText(detail.counts));
   if (detail.reason) row('Reason', plain(detail.reason));
   if (detail.fileName) row('File', plain(detail.fileName));
-  row('Version before', String(detail.previousVersion ?? '-'));
+  row('Version before', String(detail.previousVersion ?? 'None kept'));
   const marks = markText(detail);
   if (marks) row('Marks', marks);
   if (detail.untrackedBefore) {
@@ -349,10 +368,10 @@ export async function showVersion(version: number, options: SubjectOptions & { j
     output.dim('This version touched too many elements to record one by one. They are worked out from its full copies.');
   }
 
-  printElements('Changed', detail.items.filter((e) => !e.affectedOnly));
-  printElements('Affected, not changed', detail.items.filter((e) => e.affectedOnly));
+  printElements('Changed', items.filter((e) => !e.affectedOnly));
+  printElements('Affected, not changed', items.filter((e) => e.affectedOnly));
   output.blank();
-  if (detail.items.length === 0) output.dim('No elements are recorded for this version.');
+  if (items.length === 0) output.dim('No elements are recorded for this version.');
   else output.dim('Add --json for each element before and after.');
   if (more) output.warn(cut);
 }
@@ -385,7 +404,7 @@ export function registerHistoryCommands(program: Command): void {
     // Usage errors exit 2, as every other error of these commands. Subcommands inherit it.
     .exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2));
 
-  withSubject(cmd.command('list').description('List the versions, newest first, with times in UTC'))
+  withSubject(cmd.command('list').description('List the versions, newest first'))
     .option('--limit <n>', `How many to list, at most ${MAX_LIST}`, '25')
     .action(
       action((options: SubjectOptions & { limit: string; json?: boolean }) =>

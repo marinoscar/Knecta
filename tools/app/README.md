@@ -492,7 +492,7 @@ What changed in a semantic model, or in the business layer of an ontology, who c
 | `--model <id>` | both | A semantic model. Needs `semantic_models:read` |
 | `--ontology <id>` | both | The business layer of an ontology. Needs `ontologies:read` |
 | `--limit <n>` | `list` | How many versions to list, 1 to 1,000. Default 25 |
-| `--json` | both | Print JSON. For `show` it also has each element before and after |
+| `--json` | both | Print JSON. For `show` the elements are in `items`, each with its state before and after |
 
 Give exactly one of `--model` and `--ontology`. An empty id is an error, so an unset variable never reads something else.
 
@@ -507,11 +507,12 @@ app history show 48 --model <id>
 app history list --ontology <id> --limit 100 --json > history.json
 ```
 
-- **Times** are in UTC and say so. In `--json` they are ISO 8601, as the API gives them.
+- **Times** are in the time zone of your profile, with the zone named, or in UTC with the global flag `--utc` (see [Times](#times)). In `--json` they are ISO 8601 in UTC, as the API gives them.
 - **"No person"** means that no person is recorded: Knecta made the version (a baseline, for example), or the account was deleted since.
 - **"Unrecorded change before"** means that something changed before that version without being recorded.
-- **"Not known"** under "Used by" means that Knecta could not tell. It never means "nothing".
-- **Large versions.** `show` includes at most 2,000 elements and says when there are more; with `--json` that warning goes to stderr.
+- **"(affected)"** after an element in the list means that the version changed no element: only the check result of these ones changed.
+- **"Used by"** counts what uses the element today, not at the time of the version. **"Not known"** means that Knecta could not tell. It never means "nothing".
+- **Large versions.** `show` includes at most 2,000 elements and says how many there are in all; with `--json` that warning goes to stderr.
 - **`--json` can hold your definitions**: descriptions, expressions and dataset queries. Treat the file as you treat the model.
 
 **Exit codes.** 0 done, 2 a wrong option or an error of the API (not signed in, no permission, unknown version). Errors go to stderr.

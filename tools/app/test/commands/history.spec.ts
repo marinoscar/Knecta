@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 import { Command } from 'commander';
 
 /**
@@ -19,7 +21,8 @@ jest.unstable_mockModule('../../src/lib/auth-store.js', () => ({
 jest.unstable_mockModule('../../src/lib/device-flow.js', () => ({ refreshAccessToken: () => undefined }));
 
 const { setColorEnabled } = await import('../../src/utils/brand.js');
-const { MAX_ELEMENTS, MAX_LIST, registerHistoryCommands } = await import('../../src/commands/history.js');
+const { resetCliTime, setUtc } = await import('../../src/utils/time.js');
+const { MARKS, MAX_ELEMENTS, MAX_LIST, registerHistoryCommands } = await import('../../src/commands/history.js');
 
 const MODEL = '11111111-1111-1111-1111-111111111111';
 const ONTOLOGY = '22222222-2222-2222-2222-222222222222';
@@ -51,9 +54,19 @@ const imported = {
   labels: ['orders', 'customers', 'orders.total'].map((key) => ({ kind: 'dataset', key, fields: [] })),
   elementCount: 1204,
   current: false,
-  pin: { name: 'Before year end' },
+  pin: { name: 'Before year end', by: null, at: '2026-12-26T16:00:00.000Z' },
   marks: ['before_restore', 'ontology_build'],
   untrackedBefore: true,
+};
+/** Only check statuses changed: the API names the affected elements. */
+const rechecked = {
+  ...edited,
+  version: 45,
+  action: 'metric_checked',
+  counts: { metric: { added: 0, changed: 0, removed: 0, affected: 4 } },
+  labels: ['margin', 'net_revenue', 'orders_count'].map((key) => ({ kind: 'metric', key, fields: ['check_status'] })),
+  elementCount: 0,
+  current: false,
 };
 const baseline = { ...edited, version: 40, action: 'baseline', actor: null, counts: {}, labels: [], elementCount: 0, current: false };
 const restored = { ...edited, version: 46, action: 'restored', restoredFromVersion: 41, current: false };
@@ -71,6 +84,7 @@ const paged = (items: unknown[], total = items.length) => ({
 
 const element = (over: Record<string, unknown> = {}) => ({
   lineageId: '44444444-4444-4444-4444-444444444444',
+  parentLineageId: null,
   elementId: null,
   kind: 'metric',
   key: 'net_revenue',
@@ -88,6 +102,10 @@ const detail = (elements: unknown[], over: Record<string, unknown> = {}) => ({
   previousVersion: 47,
   restorableWhole: false,
   items: elements,
+  total: elements.length,
+  page: 1,
+  pageSize: 200,
+  totalPages: 1,
   ...over,
 });
 
@@ -130,6 +148,9 @@ describe('app history', () => {
   beforeEach(() => {
     setColorEnabled(false);
     signedIn = true;
+    // As with --utc: the times do not depend on the machine, and no call reads the profile.
+    resetCliTime();
+    setUtc(true);
     requests = [];
     methods = [];
     logs = [];
@@ -189,20 +210,22 @@ describe('app history', () => {
 
   describe('list', () => {
     it('prints the versions of a semantic model with UTC times', async () => {
-      routes[MODEL_PATH] = () => ({ body: paged([edited, imported, restored, baseline], 48) });
+      routes[MODEL_PATH] = () => ({ body: paged([edited, imported, restored, rechecked, baseline], 48) });
       await run('list', '--model', MODEL);
       expect(Object.fromEntries(requests[0].searchParams)).toEqual({ page: '1', pageSize: '25' });
       const text = stdout();
       expect(text).toContain('Change history · semantic model');
       expect(text).toMatch(/Starts +2026-11-02 08:00 UTC/);
       expect(text).toMatch(/Kept for +365 days/);
-      expect(text).toMatch(/48 +2026-12-26 15:14 UTC +Javier Castillo +Element edited +net_revenue +Current/);
+      expect(text).toContain('TIME (UTC)');
+      expect(text).toMatch(/48 +2026-12-26 15:14 +Javier Castillo +Element edited +net_revenue +Current/);
       expect(text).toMatch(
-        /47 +2026-12-26 15:14 UTC +No person +Imported +orders, customers, orders\.total and 1,201 more +Pinned: Before year end, Before restore, Ontology built, Unrecorded change before/
+        /47 +2026-12-26 15:14 +No person +Imported +orders, customers, orders\.total and 1,201 more +Pinned: Before year end, Before restore, Ontology built, Unrecorded change before/
       );
       expect(text).toMatch(/46 .*Restored from version 41/);
+      expect(text).toMatch(/45 .*Metric checked +margin, net_revenue, orders_count and 1 more \(affected\)/);
       expect(text).toMatch(/40 .*No person +Baseline +-/);
-      expect(text).toContain('The newest 4 of 48 versions. Use --limit to list more.');
+      expect(text).toContain('The newest 5 of 48 versions. Use --limit to list more.');
       expect(requests).toHaveLength(1);
     });
 
@@ -213,6 +236,13 @@ describe('app history', () => {
       expect(stdout()).toContain('Concept edited');
       expect(stdout()).toMatch(/Kept for +No limit/);
       expect(stdout()).not.toContain('The newest');
+    });
+
+    it('says when an ontology has no business layer', async () => {
+      routes[ONTOLOGY_PATH] = () => ({ body: { ...paged([]), currentVersion: 0, historyStartsAt: null } });
+      await run('list', '--ontology', ONTOLOGY);
+      expect(stdout()).toContain('This ontology has no business layer yet.');
+      expect(stdout()).not.toContain('Current version');
     });
 
     it('says when nothing is recorded', async () => {
@@ -249,7 +279,7 @@ describe('app history', () => {
             element({ previousKey: 'revenue' }),
             element({ kind: 'field', key: 'orders.total', change: 'added', fields: [], usedBy: { verifiedQueries: null, concepts: 1, metrics: 0 } }),
             element({ key: 'orders.note', kind: 'field', change: 'removed', usedBy: { verifiedQueries: 0, concepts: 0, metrics: 0 } }),
-            element({ key: 'margin', affectedOnly: true, fields: ['check_status'], usedBy: null }),
+            element({ key: 'margin', affectedOnly: true, fields: ['check_status'], usedBy: { verifiedQueries: null, concepts: null, metrics: null } }),
           ],
           { reason: 'Refunds were\ncounted twice', fileName: 'sales.yaml' }
         ),
@@ -277,7 +307,7 @@ describe('app history', () => {
       });
       await run('show', '40', '--ontology', ONTOLOGY);
       const text = stdout();
-      expect(text).toMatch(/Person +No person\nChanges +-\nVersion before +-/);
+      expect(text).toMatch(/Person +No person\nChanges +-\nVersion before +None kept/);
       expect(text).toContain('A change made before this version was not recorded');
       expect(text).toContain('too many elements to record one by one');
       expect(text).toContain('No elements are recorded for this version.');
@@ -292,7 +322,8 @@ describe('app history', () => {
 
     const many = (total: number) => (q: URLSearchParams) => {
       const start = (Number(q.get('page')) - 1) * 200;
-      return { body: detail(Array.from({ length: Math.max(0, Math.min(200, total - start)) }, (_, i) => element({ key: `m${start + i}` }))) };
+      const items = Array.from({ length: Math.max(0, Math.min(200, total - start)) }, (_, i) => element({ key: `m${start + i}` }));
+      return { body: detail(items, { total, totalPages: Math.ceil(total / 200) }) };
     };
 
     it('reads every page of elements', async () => {
@@ -301,7 +332,10 @@ describe('app history', () => {
       const printed = JSON.parse(stdout());
       expect(printed.items.map((e: { key: string }) => e.key)).toEqual(Array.from({ length: 450 }, (_, i) => `m${i}`));
       expect(printed.items[0]).toEqual(element({ key: 'm0' }));
-      expect(printed).toMatchObject({ version: 48, previousVersion: 47, restorableWhole: false });
+      expect(printed).toMatchObject({ version: 48, previousVersion: 47, restorableWhole: false, total: 450 });
+      // The pages are one list now.
+      expect(printed).not.toHaveProperty('page');
+      expect(printed).not.toHaveProperty('totalPages');
       expect(requests).toHaveLength(3);
       expect(errs).toEqual([]);
     });
@@ -310,17 +344,44 @@ describe('app history', () => {
       routes[`${MODEL_PATH}/48`] = many(MAX_ELEMENTS);
       await run('show', '48', '--model', MODEL);
       expect(stdout()).toContain('Changed (2,000)');
-      expect(stdout()).not.toContain('has more');
+      expect(stdout()).not.toContain('Only the first');
 
       routes[`${MODEL_PATH}/48`] = many(MAX_ELEMENTS + 1);
       logs = [];
       await run('show', '48', '--model', MODEL);
-      expect(stdout()).toContain('Only the first 2,000 elements are included. This version has more');
+      expect(stdout()).toContain('Only the first 2,000 of 2,001 elements are included.');
 
       logs = [];
       await run('show', '48', '--model', MODEL, '--json');
       expect(JSON.parse(stdout()).items).toHaveLength(MAX_ELEMENTS);
-      expect(errs.join('\n')).toContain('This version has more');
+      expect(errs.join('\n')).toContain('Only the first 2,000 of 2,001');
+    });
+  });
+
+  describe('time zone', () => {
+    beforeEach(() => {
+      resetCliTime();
+      routes['/auth/me'] = () => ({ body: { timeZone: 'America/Mexico_City' } });
+      routes[MODEL_PATH] = () => ({ body: paged([edited]) });
+      routes[`${MODEL_PATH}/48`] = () => ({ body: detail([element()]) });
+    });
+
+    it('prints the times in the zone of the profile, and names it', async () => {
+      await run('list', '--model', MODEL);
+      expect(stdout()).toMatch(/Starts +2026-11-02 02:00 America\/Mexico_City/);
+      expect(stdout()).toContain('TIME (America/Mexico_City)');
+      expect(stdout()).toMatch(/48 +2026-12-26 09:14 +Javier Castillo/);
+      await run('show', '48', '--model', MODEL);
+      expect(stdout()).toMatch(/Time +2026-12-26 09:14 America\/Mexico_City/);
+    });
+
+    it('keeps the times of the API with --json, and does not read the profile', async () => {
+      await run('list', '--model', MODEL, '--json');
+      expect(JSON.parse(stdout())).toMatchObject({ historyStartsAt: '2026-11-02T08:00:00.000Z', items: [{ createdAt: edited.createdAt }] });
+      logs = [];
+      await run('show', '48', '--model', MODEL, '--json');
+      expect(JSON.parse(stdout()).createdAt).toBe(edited.createdAt);
+      expect(requests.map((url) => url.pathname)).not.toContain('/api/auth/me');
     });
   });
 
@@ -334,6 +395,11 @@ describe('app history', () => {
       routes[MODEL_PATH] = () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'Missing permissions: semantic_models:read' } });
       expect(await failing('list', '--model', MODEL, '--json')).toContain('Missing permissions: semantic_models:read');
       expect(logs).toEqual([]);
+      routes[MODEL_PATH] = () => ({
+        status: 429,
+        body: { code: 'TOO_MANY_REQUESTS', message: 'Too many requests for the change history. Try again later.', details: { retryAfterSeconds: 42 } },
+      });
+      expect(await failing('list', '--model', MODEL)).toContain('Try again in 42 seconds [TOO_MANY_REQUESTS]');
     });
 
     it('explains an older API, a malformed id, an answer without a body and a missing sign-in', async () => {
@@ -348,6 +414,17 @@ describe('app history', () => {
       signedIn = false;
       expect(await failing('list', '--model', MODEL)).toContain('app auth login');
     });
+  });
+
+  it('has the fields of the API', () => {
+    const source = (file: string): string => readFileSync(fileURLToPath(new URL(`../../../../apps/api/src/change-history/${file}`, import.meta.url)), 'utf-8');
+    const responses = source('history.responses.ts');
+    const block = (from: string, to: string): string => responses.slice(responses.indexOf(from), responses.indexOf(to));
+    const names = (text: string): string[] => [...text.matchAll(/^ {2,4}(\w+)(?::|,$)/gm)].map(([, name]) => name);
+    expect(names(block('const version = {', 'export const HistoryVersionSchema')).sort()).toEqual(Object.keys(edited).sort());
+    expect(names(block('const HistoryElementSchema', 'export const HistoryVersionDetailSchema')).sort()).toEqual(Object.keys(element()).sort());
+    const [, marks] = /HISTORY_MARKS = \[([^\]]+)\]/.exec(source('history-view.ts')) ?? [];
+    expect([...(marks ?? '').matchAll(/'(\w+)'/g)].map(([, mark]) => mark)).toEqual(Object.keys(MARKS));
   });
 
   it('has only the two reading commands', () => {
