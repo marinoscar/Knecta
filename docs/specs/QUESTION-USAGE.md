@@ -248,7 +248,7 @@ No MCP tool, share view or public route reaches them.
 | `DELETE suggestions/:patternKey/dismissal` | 30 | `data_agent.query_suggestion_restored` |
 | `GET suggestions/dismissed` | 30 | none |
 
-Audit meta holds ids, filters, format, pattern keys and counts only.
+Audit meta holds ids, filters, format, pattern keys and counts only. A dismissal or a restore that changes nothing is not audited.
 
 ### Periods, pages and counting
 
@@ -341,7 +341,7 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 
 `sqlAgreement`: `total` is the answers of the group with a fingerprint, `dominant` those with the most common one (a tie goes to the latest).
 
-`answer` is the answer a reviewer opens: the latest helpful answer with the dominant fingerprint that can be saved, else the latest that can. "Can be saved" is `canSaveVerified` on a message that still exists and is inside the Answers history window. A Deep research answer cannot.
+`answer` is the answer a reviewer opens: the latest helpful answer with the dominant fingerprint that can be saved, else the latest that can. "Can be saved" is `canSaveVerified` on a message that still exists and is inside the Answers history window. A Deep research answer cannot. `question` is null when the chat has no user message before the answer.
 
 **Which groups are suggested.** All of these hold, over the period:
 
@@ -352,7 +352,9 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 5. No verified query covers it: no active verified query was saved from one of its answers, none of its answers used a verified query that is still active, and no active verified query has its dominant fingerprint. A disabled verified query covers nothing.
 6. It is not dismissed.
 
-**Order:** more helpful answers, then more people, then more answers, then the latest. No model ranks anything.
+**Order:** more helpful answers, then more people, then more answers, then the latest, then the pattern key. No model ranks anything.
+
+**How it is computed** (`usage/suggestions.ts`, `rankSuggestions`; `usage/answer-suggestions.service.ts`). Rules 1 and 3 to 6 need the usage records, ratings, verified queries and dismissals only. The SQL of an active verified query is hashed with the function that hashes the SQL of an answer (`sqlFingerprint`). Rule 2 comes last because it reads stored messages: one answer per remaining group first, then more of the groups whose answer cannot be opened or saved, at most 1,000 messages per read, and only the metadata keys `canSaveVerified` uses. So `total` is exact and no group is cut. Patterns and questions are read for the page only. Measured on 50,000 records with their messages (19 KB of metadata each): 0.4 to 0.6 s with 2,568 groups suggested, 0.8 to 0.9 s with 9,698, and 5 s in the worst case, where none of the 50,000 answers can be saved.
 
 **Reasons** (chips; any number, possibly none):
 
@@ -365,13 +367,13 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 
 **Insights is different.** Its `toVerify` ([ANSWERS.md](ANSWERS.md#how-insights-counts)) stays as it is: it counts single helpful answers that are not verified. Suggestions count groups, include repeated questions nobody rated, and leave out those with more bad than good ratings or already covered. The two numbers need not match.
 
-**Dismissal.** Table `data_agent_query_suggestion_dismissals` (ontology cascade, `pattern_key`, `dismissed_by_id` set null, `created_at`; unique per ontology and key). `patternKey` is 64 hex characters, else 400.
+**Dismissal.** Table `data_agent_query_suggestion_dismissals` (ontology cascade, `pattern_key`, `dismissed_by_id` set null, `created_at`; unique per ontology and key). `patternKey` is 64 hex characters in lower case, else 400. Only `AnswerSuggestionsService` writes it, and the deletion of an ontology empties it. A repeated dismissal keeps who did it first and when.
 
 | Route | Answer |
 |---|---|
 | `PUT suggestions/:patternKey/dismissal` | 204, also when already dismissed. Needs `ontologies:write` too. 404 `SUGGESTION_NOT_FOUND` when no record of the ontology has the key. 409 `ONTOLOGY_DELETING` |
 | `DELETE suggestions/:patternKey/dismissal` | 204, also when not dismissed, and after the records are gone. Needs `ontologies:write` too. 409 `ONTOLOGY_DELETING` |
-| `GET suggestions/dismissed?page=` | Paged, 20 per page: `{ patternKey, label: string \| null, dismissedBy: string \| null, dismissedAt }`. `dismissedBy` is a display name, never an email. No question |
+| `GET suggestions/dismissed?page=&pageSize=` | Paged, 20 per page, at most 50: `{ patternKey, label: string \| null, dismissedBy: string \| null, dismissedAt }`. `dismissedBy` is a display name, never an email. No question |
 
 **Nothing here writes a verified query.** The web opens the answer page, where "Save as verified query" exists ([ANSWERS.md](ANSWERS.md#one-answer)). Once saved, rule 5 removes the group.
 
@@ -408,7 +410,7 @@ Recording depends on the usage switch only. Turning it off keeps the stored reco
 
 A question appears in two responses only: `patterns[].example` and a suggestion's `answer`. Both read it from the chat at request time.
 
-Benchmark chats are never recorded, counted, suggested or exported. `apps/api/test/architecture/answer-usage.spec.ts` checks the single writer and that MCP, OAuth and the agent do not import the folder; `diagnostics-not-mcp.spec.ts` covers it too.
+Benchmark chats are never recorded, counted, suggested or exported. `apps/api/test/architecture/answer-usage.spec.ts` checks the single writer of the records and of the dismissals, and that MCP, OAuth and the agent do not import the folder; `diagnostics-not-mcp.spec.ts` covers it too.
 
 ## Screens
 
