@@ -3012,8 +3012,8 @@ const SAMPLE_NAME = 'Adventure Works (sample)';
 const sampleData = (state, over = {}) => ({
   state, complete: false, databaseName: 'knecta_sample_adventureworks',
   sample: {
-    key: 'adventure-works', title: 'Adventure Works', description: 'Sales and product data of a bicycle company, published by Microsoft.', tables: 13, datasets: 14, questions: 40,
-    downloadBytes: 22_400_000, downloadHost: 'raw.githubusercontent.com', sourceUrl: 'https://github.com/microsoft/sql-server-samples', licence: 'MIT',
+    key: 'adventure-works', title: 'Adventure Works', description: 'A fictitious bicycle maker: its products, orders, sales people, territories and currency rates.', tables: 13, datasets: 14, questions: 40,
+    downloadBytes: 21_456_242, downloadHost: 'raw.githubusercontent.com', sourceUrl: 'https://github.com/microsoft/sql-server-samples', licence: 'MIT',
   },
   embeddingsAvailable: true, blocker: null, progress: null, errorCode: null, connection: null, semanticModel: null, ontology: null, questionsAdded: 0, installedAt: null, ...over,
 });
