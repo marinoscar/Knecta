@@ -176,7 +176,7 @@ export async function answered<T>(reading: Promise<T>): Promise<T> {
     if (error instanceof HistoryUnreadableError || error instanceof HistoryStateError) {
       throw new ConflictException({
         code: 'HISTORY_UNREADABLE',
-        message: 'This part of the history cannot be read back exactly, so it is not shown',
+        message: 'This part of the history cannot be read back exactly',
         details: { reason: error.reason, ...(error instanceof HistoryUnreadableError ? { version: error.version } : {}) },
       });
     }

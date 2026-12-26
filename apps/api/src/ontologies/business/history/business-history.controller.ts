@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
@@ -6,10 +6,12 @@ import {
   HistoryAuthorsSchema,
   HistoryComparisonSchema,
   HistoryPageSchema,
+  HistoryPinnedVersionSchema,
   HistoryTimelineSchema,
   HistoryVersionDetailSchema,
 } from '../../../change-history/history.responses';
-import { HistoryCompareQueryDto, HistoryElementsQueryDto, HistoryListQueryDto, ParseVersionPipe } from '../../../change-history/history-query';
+import { HistoryPinsService } from '../../../change-history/history-pins.service';
+import { HistoryCompareQueryDto, HistoryElementsQueryDto, HistoryListQueryDto, ParseVersionPipe, PinVersionDto } from '../../../change-history/history-query';
 import { PERMISSIONS } from '../../../common/constants/roles.constants';
 import { RequestBudget } from '../../../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../../../common/pipes/parse-uuid.pipe';
@@ -19,17 +21,24 @@ import { BusinessHistoryService } from './business-history.service';
 
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
 const UNREADABLE = { status: 409, description: 'HISTORY_UNREADABLE: the version cannot be read back exactly' };
+const DELETING = { status: 409, description: 'ONTOLOGY_DELETING' };
+const UNREADABLE_OR_DELETING = { status: 409, description: `${UNREADABLE.description}. ${DELETING.description}` };
+const TOO_SLOW = { status: 503, description: 'BULK_TIMEOUT: nothing was changed' };
 const VERSION_MISSING = { status: 404, description: 'Ontology not found, or HISTORY_VERSION_NOT_FOUND: never recorded, or removed by retention' };
 const ELEMENT_MISSING = { status: 404, description: 'Ontology not found, or HISTORY_ELEMENT_NOT_FOUND' };
 
 /**
  * CH.5 (#1166): the change history of a business layer. Answers hold descriptions, expressions and texts: nothing here logs or audits them.
+ * CH.9 (#1170): the name of a version, its pin; not logged or audited either.
  * The budget is for the first read, which may have to record a large first version.
  */
 @ApiTag('BUSINESS_HISTORY')
 @Controller('ontologies/:id/business')
 export class BusinessHistoryController {
-  constructor(private readonly service: BusinessHistoryService) {}
+  constructor(
+    private readonly service: BusinessHistoryService,
+    private readonly pins: HistoryPinsService,
+  ) {}
 
   @Get('history')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
@@ -117,6 +126,53 @@ export class BusinessHistoryController {
     @CurrentUser('id') userId: string,
   ) {
     return this.service.getVersion(id, userId, version, query);
+  }
+
+  @Put('history/:version/pin')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @RequestBudget()
+  @ApiOperation({
+    summary: 'Set the name of a version of a business layer',
+    description:
+      'Pins the version: one with a name is never deleted by age. It replaces an earlier name, also that of another person. ' +
+      'Stores a full copy of the version when it has none. Audited with the version, never the name.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'version', type: Number })
+  @ApiData(HistoryPinnedVersionSchema, { description: 'The version and its name' })
+  @ApiResponse(VERSION_MISSING)
+  @ApiResponse(UNREADABLE_OR_DELETING)
+  @ApiResponse({ status: 422, description: 'PIN_NAME_INVALID: a name has 1 to 120 characters, without control characters' })
+  @ApiResponse(TOO_SLOW)
+  pin(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('version', ParseVersionPipe) version: number,
+    @Body() { name }: PinVersionDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.pins.pin('business', id, version, name, userId);
+  }
+
+  @Delete('history/:version/pin')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @RequestBudget()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Remove the name of a version of a business layer',
+    description: 'Unpins the version, which stays until it is deleted by age. The answer is the same for a version without a name.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'version', type: Number })
+  @ApiResponse({ status: 204, description: 'The version has no name' })
+  @ApiResponse(VERSION_MISSING)
+  @ApiResponse(DELETING)
+  @ApiResponse(TOO_SLOW)
+  async unpin(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('version', ParseVersionPipe) version: number,
+    @CurrentUser('id') userId: string,
+  ): Promise<void> {
+    await this.pins.unpin('business', id, version, userId);
   }
 
   @Get('concepts/:name/history')
