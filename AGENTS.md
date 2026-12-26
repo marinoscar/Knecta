@@ -119,7 +119,7 @@ Rules:
 - If the worktree or branch already exists for the issue, work inside it; don't recreate it.
 - Run builds and tests from the worktree. Commands that read `infra/compose/.env` resolve it relative to the worktree root.
 - Rebase or merge `main` into a long-running branch rather than cherry-picking.
-- An epic may use an integration branch `epic/<code>-<slug>` (CI runs on `epic/**`); its child PRs target it, and the epic merges to `main` in one PR.
+- An epic may use an integration branch `epic/<code>-<slug>`; its child PRs target it, and the epic merges to `main` in one PR. A child PR runs the fast CI checks only; the end-to-end jobs run on the epic's PR to `main`, or on a child PR labelled `full-ci` (`docs/TESTING.md`, "Continuous Integration").
 - Remove the worktree and the branch once the PR is merged. `git worktree list` and `git branch -a` show what exists.
 
 ## MANDATORY: Commits

@@ -33,6 +33,15 @@ jobs:
       ossie: ${{ steps.filter.outputs.ossie }}
       docker-api: ${{ steps.filter.outputs.docker-api }}
       docker-web: ${{ steps.filter.outputs.docker-web }}
+      # Whether the database and browser end-to-end jobs run. A pull request
+      # into an epic branch skips them: the epic's pull request to main runs
+      # them. The label `full-ci` on a pull request asks for them (read at the
+      # next push), and a change to the CI files always runs them.
+      full: >-
+        ${{ github.event_name == 'push'
+        || github.base_ref == 'main'
+        || steps.filter.outputs.ci == 'true'
+        || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     steps:
       # On a pull request the filter reads the changed files from the API.
       - name: Checkout
@@ -263,7 +272,7 @@ jobs:
   benchmarks-e2e:
     name: Benchmarks End to End (fake model)
     needs: changes
-    if: needs.changes.outputs.api == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -354,7 +363,7 @@ jobs:
   long-running-pg:
     name: Long-running Work on PostgreSQL
     needs: changes
-    if: needs.changes.outputs.api == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -436,7 +445,7 @@ jobs:
   dataset-query-integration:
     name: Dataset Query Integration
     needs: changes
-    if: needs.changes.outputs.api == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -544,7 +553,7 @@ jobs:
     # A pull request runs it when a path of the `doctor` filter changed; a push
     # to main runs it for every change of the API, so nothing is missed for long.
     if: >-
-      needs.changes.outputs.api == 'true' &&
+      needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true' &&
       (github.event_name == 'push' || needs.changes.outputs.doctor == 'true')
     strategy:
       fail-fast: false
@@ -614,7 +623,7 @@ jobs:
   model-integration:
     name: Semantic Model and Ontology Integration
     needs: changes
-    if: needs.changes.outputs.api == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -847,7 +856,7 @@ jobs:
   password-e2e:
     name: Password Sign-in End to End
     needs: changes
-    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -907,7 +916,7 @@ jobs:
   long-running-e2e:
     name: Long-running Work in the Browser
     needs: changes
-    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true'
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:

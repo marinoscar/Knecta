@@ -606,6 +606,8 @@ render(
 
 `.github/workflows/ci.yml` is the only check workflow. It runs on every pull request (any base branch) and on pushes to `main`. A job "Detect Changes" decides which jobs run. All jobs then start in parallel.
 
+Jobs marked `*` are the database and browser end-to-end jobs: on a pull request they also need the `full` output of "Detect Changes" (see below).
+
 | Job | Runs when these change | What it runs |
 |-----|------------------------|--------------|
 | Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
@@ -613,19 +615,23 @@ render(
 | CLI Tests | `tools/app/**`, `apps/api/src/ontologies/doctor/finding-text.ts`, `apps/api/src/ontologies/doctor/doctor.types.ts` and the same root files | The CLI (`tools/app`) typecheck and Jest tests |
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
 | Official Ossie Validator | `apps/api/src/semantic-models/**`, `apps/api/src/ontologies/business/**`, `apps/api/src/benchmarks/packs/**`, `apps/api/test/conformance/**`, the script and the same root files | `node scripts/ossie-conformance.mjs` (see "Official Ossie Validator") |
-| Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
-| Long-running Work on PostgreSQL | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
-| Dataset Query Integration | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
-| Ontology Doctor End to End (1/2 and 2/2) | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 2 shards |
-| Semantic Model and Ontology Integration | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j: data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, deletions, interrupted work, synonym jobs, work in progress, answer usage and Answers |
-| Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
-| Long-running Work in the Browser | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display (see "Long-running Work") |
+| Benchmarks End to End (fake model) `*` | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
+| Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
+| Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
+| Ontology Doctor End to End (1/2 and 2/2) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 2 shards |
+| Semantic Model and Ontology Integration `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j: data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, deletions, interrupted work, synonym jobs, work in progress, answer usage and Answers |
+| Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Long-running Work in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display (see "Long-running Work") |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
 | CI Result | Always | Fails if any job failed or was cancelled |
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
+- The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the seven `*` jobs. The epic's pull request to `main` runs them.
+- Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
+- Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
 - `node_modules` is cached on the hash of `package-lock.json`. On a miss, npm's download cache (`~/.npm`) is restored and `npm ci --prefer-offline` runs.
 - The Docker layer cache has one scope per image (`api`, `web`). Only pushes to `main` write it; pull requests read it. `deploy.yml` uses the same scopes.
@@ -633,7 +639,7 @@ render(
 - The number of web shards is set only by the `shard` list of the `web` job's matrix; the job name and the command read the count from it.
 - The `doctor` filter lists the folders the Doctor specs import directly, the database schema and the specs themselves. Almost every API source file is reachable from those specs through imports, so the filter is a choice, not a proof: a pull request that breaks the Doctor from a folder outside it passes its own run and fails on `main`.
 - The number of Doctor shards is set only by the `shard` list of the `ontology-doctor-e2e` job's matrix; the job name and the command read the count from it.
-- "CI Result" is the single check to require in branch protection. A job skipped by the path filter counts as passed.
+- "CI Result" is the single check to require in branch protection. A skipped job (path filter or `full`) counts as passed.
 
 Run one shard locally:
 
@@ -652,7 +658,7 @@ npm test --workspace=@enterprise/app-cli
 To add a job:
 
 1. Add a filter for its paths in "Detect Changes" and an output for it.
-2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
+2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`. For a database or browser end-to-end job, add `needs.changes.outputs.full == 'true' &&` in front and mark it `*` in the table.
 3. Add the job to the `needs` list of "CI Result".
 
 ## Documentation Links
@@ -1028,7 +1034,7 @@ npm test -- password-login.integration.spec.ts
 
 ### Password sign-in end to end
 
-Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files.
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
 
 #### API specs on PostgreSQL (opt-in)
 
@@ -1475,7 +1481,7 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
-**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files. The run takes about 5 minutes with both builds.
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. The run takes about 5 minutes with both builds.
 
 ### In the browser: question usage (#1060, epic #1051)
 
