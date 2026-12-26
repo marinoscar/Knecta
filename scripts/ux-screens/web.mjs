@@ -2833,6 +2833,61 @@ const answersInsights = () => {
       .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
   };
 };
+// QU.7 (#1058): Administration > Answers > Questions, in the shapes of `GET /api/ontologies/:id/answers/usage/...`
+// (`UsageSummary` and the types after it in apps/web/src/types/answers.ts). Names follow the Adventure Works
+// example; the questions and figures are invented and add up.
+const usagePeriod = () => {
+  const day = 86_400_000;
+  const today = Math.floor(Date.now() / day) * day;
+  return { from: new Date(today - 29 * day).toISOString(), to: new Date(today + day).toISOString() };
+};
+const usageSummary = () => ({
+  period: usagePeriod(),
+  answers: 412, dataAnswers: 372,
+  patterns: { complete: 268, partial: 98, none: 12, distinct: 190 },
+  repeated: { answers: 247, patterns: 54 },
+  gaps: [['no_model_metric', 46], ['extra_calculation', 21], ['adapted_metric', 19], ['several_statements', 17], ['grain_untyped', 14], ['filter_after_aggregation', 9], ['deep_research', 8], ['no_sql', 6]].map(([code, answers]) => ({ code, answers })),
+  nearVerified: { matched: 58, high: 47, medium: 96, low: 0, none: 171 },
+  byTier: [['simple', 236, 2_265_600, 940, 5200], ['analytical', 134, 4_824_000, 1204, 11800], ['information', 30, 201_000, 61, 3900], [null, 12, 84_600, 40, 2400]]
+    .map(([tier, answers, tokensTotal, llmCalls, medianDurationMs]) => ({ tier, answers, tokensTotal, answersWithTokens: answers, llmCalls, medianDurationMs })),
+  periodKinds: [{ kind: 'stated', answers: 231 }, { kind: 'none', answers: 142 }, { kind: 'recency', answers: 39 }],
+});
+const USAGE_GROUPS = [
+  ['net_sales_revenue by product.category, per month', 'What was net sales revenue by product category each month this year?', 24, 9, 11, 1, 11200, 14],
+  ['net_sales_revenue by customer.region, per quarter', 'Show net sales revenue by customer region for each quarter of 2026', 19, 8, 8, 0, 12400, 60 * 3],
+  ['average_order_value by salesterritory.name', 'What is the average order value in each sales territory?', 16, 7, 6, 1, 9700, 60 * 47],
+  ['estimated_gross_margin_rate by product.category, filtered by customer.region', 'What is the gross margin by product category in Europe?', 14, 5, 3, 3, 21900, 60 * 70],
+  ['rows of product and salesorderdetail by product.productline, per month', 'How many units did we sell per product line each month?', 12, 6, 2, 2, 28300, 60 * 49, ['no_model_metric']],
+  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 11, 4, 5, 0, 13600, 60 * 95],
+  ['rows of productreview by product.productline', 'How many reviews did each product line get?', 9, 4, 0, 1, 16800, 60 * 120, ['no_model_metric']],
+  ['quota_attainment_rate by salesperson_quota_performance.quota_start_date', 'How close were we to the sales quota in each period?', 8, 3, 4, 0, 10900, 60 * 168],
+  ['net_sales_revenue and a changed metric by salesperson.name', 'Compare net sales revenue and commission by salesperson', 7, 3, 1, 1, 24700, 60 * 190, ['adapted_metric']],
+  ['average_order_value by customer.customer_type, per quarter', null, 6, 2, 0, 0, null, 60 * 24 * 21],
+].map(([label, question, answers, people, helpful, notRight, tokensPerAnswer, minutes, gaps = []], i) => ({
+  patternKey: String(i).padStart(64, '0'), label, patternStatus: gaps.length ? 'partial' : 'complete', gaps,
+  pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'] },
+  answers, people, helpful, notRight, verified: 0, tokensPerAnswer, medianDurationMs: 6800, sqlFingerprints: 1, firstAskedAt: ago(minutes + 60 * 200), lastAskedAt: ago(minutes),
+  example: question ? { messageId: `am-${i + 1}`, question } : null,
+}));
+const USAGE_ELEMENTS = {
+  metric: { modelTotal: 12, usedInModel: 10, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_sold', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['active_customers', 'verbatim', 9, 4, 7], ['return_rate', 'verbatim', 6, 3, 9], ['average_discount_rate', 'verbatim', 4, 2, 12]] },
+};
+const USAGE_UNUSED_FIELDS = Object.entries({
+  countryregioncurrency: 'modifieddate', currencyrate: 'averagerate currencyratedate endofdayrate fromcurrencycode modifieddate tocurrencycode', customer: 'accountnumber modifieddate rowguid',
+  product: 'class color daystomanufacture discontinueddate finishedgoodsflag makeflag modifieddate reorderpoint rowguid safetystocklevel sellenddate size style weight',
+  productreview: 'comments emailaddress modifieddate reviewername', salesorderdetail: 'carriertrackingnumber modifieddate rowguid specialofferid',
+  salesorderheader: 'accountnumber billtoaddressid comment creditcardapprovalcode creditcardid currencyrateid modifieddate purchaseordernumber revisionnumber rowguid shipmethodid shiptoaddressid taxamt',
+  salesperson: 'bonus commissionpct modifieddate rowguid saleslastyear', salesterritory: 'costlastyear costytd modifieddate rowguid', specialoffer: 'category description enddate maxqty minqty modifieddate',
+}).flatMap(([dataset, fields]) => fields.split(' ').map((field) => ({ name: `${dataset}.${field}` })));
+function usagePatterns(q) {
+  const by = { people: (g) => g.people, tokens: (g) => (g.tokensPerAnswer ?? 0) * g.answers }[q.get('sort')] ?? ((g) => g.answers);
+  return { items: [...USAGE_GROUPS].sort((a, b) => by(b) - by(a)), total: 190, page: Number(q.get('page') ?? 1), pageSize: 10, totalPages: 19 };
+}
+function usageElements(q) {
+  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, truncated: true };
+  const { items, total, ...counts } = USAGE_ELEMENTS.metric;
+  return { ...counts, total, page: 1, pageSize: 10, totalPages: 2, items: items.map(([name, role, answers, people, days]) => ({ name, role, answers, people, lastUsedAt: ago(60 * 24 * days + 30) })) };
+}
 // ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
 // `am-1-saved` is the same one after "Save as verified query".
 const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
@@ -2983,6 +3038,10 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
     [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
     [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
+    // QU.7 (#1058): what people ask and what the answers used.
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/summary$/, usageSummary],
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/patterns$/, () => usagePatterns(q)],
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/elements$/, () => usageElements(q)],
     [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
@@ -3922,6 +3981,9 @@ const SHOTS = [
   // ANS.8 (#979): the Insights tab.
   { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  // QU.7 (#1058): the Questions tab, and Fields with "Never used".
+  { name: 'admin-answers-questions', path: '/admin/settings/answers?ontology=o-1&tab=questions', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answers-questions-unused', path: '/admin/settings/answers?ontology=o-1&tab=questions&kind=field&used=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
@@ -4062,7 +4124,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

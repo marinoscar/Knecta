@@ -44,6 +44,22 @@ export function dateTimeText(iso: string): string {
   return `${day}, ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(iso))}`;
 }
 
+/** The days a period covers, as the API used them (its end is exclusive): "27 Nov 2026 to 26 Dec 2026". */
+export function daysText({ from, to }: { from: string; to: string }): string {
+  return `${formatDay(from) ?? ''} to ${lastDayText(to)}`;
+}
+
+/** The last day of a period whose end is exclusive. */
+export const lastDayText = (to: string): string => formatDay(new Date(new Date(to).getTime() - 1).toISOString()) ?? '';
+
+/** "26 Dec", with the year when it is not this one. */
+export function dayText(iso: string, today: Date = new Date()): string {
+  const day = new Date(iso);
+  if (Number.isNaN(day.getTime())) return '—';
+  if (day.getFullYear() !== today.getFullYear()) return formatDay(iso) ?? '—';
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(day);
+}
+
 /** 75 of 96 → "78%"; null when nothing was rated. */
 export const percentText = (part: number, whole: number): string | null => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : null);
 

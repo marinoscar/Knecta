@@ -654,7 +654,8 @@ jobs:
           POSTGRES_PASSWORD: postgres
 
       # The usage record of an answer (#1053): the writer, concurrent writes and
-      # what stays when a chat or user goes. `migrate deploy` creates the database.
+      # what stays when a chat or user goes. And the Questions API over it (#1056),
+      # with 50,000 records. `migrate deploy` creates the database.
       - name: Run the answer usage spec
         run: |
           npx prisma migrate deploy
