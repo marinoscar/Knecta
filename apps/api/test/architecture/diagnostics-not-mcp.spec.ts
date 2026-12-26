@@ -5,7 +5,8 @@ import { join, relative } from 'path';
  * #516 (epic #514): diagnostic bundles hold questions, SQL and prompts, and
  * are read through the web API only. Nothing under `src/mcp/` imports the
  * diagnostics code. Nor the Answers code (ANS.2, #973), which returns the
- * questions of every user.
+ * questions of every user, nor the usage code (QU.3, #1054), which says what
+ * they asked.
  */
 const SRC = join(__dirname, '..', '..', 'src');
 
@@ -42,6 +43,14 @@ describe('MCP never reaches diagnostics (architecture)', () => {
     );
     expect(offenders).toEqual([]);
     expect(mcpFiles.filter((f) => /\b(AnswersService|VerifiedQueryAnswersService)\b/.test(f.text)).map((f) => f.path)).toEqual([]);
+  });
+
+  it('no file under src/mcp/ imports from data-agent/usage or reads its tables', () => {
+    const offenders = mcpFiles.flatMap((f) =>
+      [...f.text.matchAll(IMPORT)].filter((m) => /data-agent\/usage(\/|$)|(^|\/)answer-usage/.test(m[1])).map((m) => `${f.path} -> ${m[1]}`),
+    );
+    expect(offenders).toEqual([]);
+    expect(mcpFiles.filter((f) => /\b(AnswerUsageRecorder|dataAgentAnswerUsage\w*)\b|data_agent_answer_usage/.test(f.text)).map((f) => f.path)).toEqual([]);
   });
 
   it('no MCP file names the diagnostics service', () => {

@@ -29,6 +29,8 @@ import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard
 import { AnswersService } from './answers/answers.service';
 import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
+import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
+import { UsageModelFactsReader } from './usage/usage-model-facts';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -67,6 +69,7 @@ import {
   // AnswersService (ANS.2, #973): the answers of an ontology with their questions, and one answer; not exported
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
+  // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
   providers: [
     DataAgentService,
     LiveAnswersService,
@@ -82,6 +85,8 @@ import {
     DiagnosticsEnabledGuard,
     DiagnosticsExportLimiter,
     AnswersService,
+    AnswerUsageRecorder,
+    UsageModelFactsReader,
   ],
   exports: [DataAgentService, LiveAnswersService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
