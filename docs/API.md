@@ -3162,7 +3162,7 @@ What changed in a semantic model or in the business layer of an ontology, who di
 - `/semantic-models/:id/history` (`semantic_models:read`)
 - `/ontologies/:id/business/history` (`ontologies:read`)
 
-Both have the same routes and answers. A personal access token is accepted. Nothing is audited, and no element text is logged.
+Both have the same routes and answers. A personal access token is accepted. No read is audited, and no element text is logged.
 
 | Route | Answer |
 |---|---|
@@ -3173,6 +3173,8 @@ Both have the same routes and answers. A personal access token is accepted. Noth
 | `GET H/elements/:lineageId` | One element through time |
 | `GET /semantic-models/:id/elements/:elementId/history` | The same, by element id |
 | `GET /ontologies/:id/business/concepts/:name/history` | The same, by concept name |
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | [Restore](#restores-of-the-business-layer-ch8) of one element |
+| `POST /ontologies/:id/business/history/:version/restore` | [Restore](#restores-of-the-business-layer-ch8) of the whole layer |
 
 **`GET H`** takes `page` (1), `pageSize` (25, at most 100), `userId`, `type` (`edit`, `review`, `import`, `generation`, `check`, `restore`, `pinned`), `from` and `to` (ISO 8601 with a time zone, `to` exclusive) and `q` (1-200 characters, part of the name of a changed element; request logs show `q=[redacted]`):
 
@@ -3956,6 +3958,32 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 #### Business layer change history
 
 `GET /ontologies/:id/business/history` and the routes under it: see [Change history](#change-history-ch5).
+
+#### Restores of the business layer (CH.8)
+
+A restore writes a new version; history is never rewritten. Rules: [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element).
+
+| Route | Body | Limit |
+|---|---|---|
+| `POST /ontologies/:id/business/history/:version/elements/:lineageId/restore` | `{ dryRun?, reason?, includeReferences? }` | 30 per user per minute |
+| `POST /ontologies/:id/business/history/:version/restore` | `{ dryRun?, reason? }` | 10 per user per minute |
+
+Both need `ontologies:write` and count dry runs too. `If-Match` is the layer version: 428 when absent, 409 when stale. A dry run may leave it out. `reason` has at most 500 characters and is kept with the version, never logged or audited.
+
+The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept and were removed within the 10 versions before its deletion.
+
+**Dry run (200):** `{ canRestore, refusals: [{ code, message, details? }], fromVersion, nextVersion, impact }` with, for one element, `changes` (at most 200, before and after) and `changesTotal`; for the layer, `undone` (the versions it undoes, at most 50), `undoneTotal` and `counts: { <kind>: { removed, changedBack, addedBack } }`. It writes nothing.
+
+**Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
+
+`impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
+
+**Errors:**
+- 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
+- 409 Conflict - A stale layer version (`details.reason: "stale"`), or one of `RESTORE_ELEMENT_ABSENT`, `RESTORE_NOTHING_TO_CHANGE`, `RESTORE_REFERENCE_MISSING` (`details.missing`), `RESTORE_NAME_TAKEN` (`details.name`), `HISTORY_UNREADABLE`, `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`. A dry run answers these codes in `refusals`
+- 422 Unprocessable Entity - `RESTORE_INVALID` (`details.problems`; in `refusals` of a dry run)
+- 428 Precondition Required - No `If-Match`
+- 429 Too Many Requests - `details.retryAfterSeconds`
 
 #### Business layer domains (SMQ.20)
 
@@ -6360,7 +6388,12 @@ The common codes; routes with their own codes list them in their sections.
 | `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
 | `HISTORY_VERSION_NOT_FOUND` | 404 | The change history does not have this version: never recorded, or removed by retention |
 | `HISTORY_ELEMENT_NOT_FOUND` | 404 | The change history does not have this element |
-| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown |
+| `HISTORY_UNREADABLE` | 409 | A version of the change history cannot be read back exactly, so it is not shown or restored |
+| `RESTORE_ELEMENT_ABSENT` | 409 | The element did not exist at that version |
+| `RESTORE_NOTHING_TO_CHANGE` | 409 | It is already as it was at that version |
+| `RESTORE_REFERENCE_MISSING` | 409 | The old element names something that does not exist now; `details.missing` has the names |
+| `RESTORE_NAME_TAKEN` | 409 | Another element now has the old name |
+| `RESTORE_INVALID` | 422 | The result of the restore would not be valid; see `details.problems` |
 | `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
 | `ANSWER_ALREADY_VERIFIED` | 409 | An active verified query was already saved from this answer; `details.verifiedQueryId` is that one (create a verified query, or enable one) |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
@@ -6417,7 +6450,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole layer 10), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
