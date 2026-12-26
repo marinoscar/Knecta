@@ -45,8 +45,8 @@ const SUBHEADER = { lineHeight: '32px', bgcolor: 'transparent' } as const;
 export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, disabled, run, onNote, dataOnly = false }: AnswersDownloadMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [level, setLevel] = useState<DiagnosticsLevel>('shareable');
-  // The diagnostics export has no Verified or Model filter: it holds more than the list then.
-  const wider = Boolean(filters.verified || filters.model);
+  // The diagnostics export has no Verified, "Can be saved" or Model filter: it holds more than the list then.
+  const wider = Boolean(filters.verified || filters.savable || filters.model);
 
   // The spreadsheets apply the history on the server; the diagnostics routes have none,
   // so its start is sent as theirs. Older answers marked "keep" fall out of these files.
@@ -81,7 +81,7 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, d
       {historyDay
         ? `The answers since ${historyDay}, when the history starts, at most ${DIAGNOSTICS_EXPORT_MAX.toLocaleString()}, with the technical record of each. Older answers marked “keep” are not in these files.`
         : `${holds(wider ? null : total, DIAGNOSTICS_EXPORT_MAX)}, with the technical record of each.`}
-      {wider && ' The Verified and Model filters do not apply.'}
+      {wider && (filters.savable ? ' The Verified, Can be saved and Model filters do not apply.' : ' The Verified and Model filters do not apply.')}
       {historyFrom === undefined && ' You can download them once the list has loaded.'}
     </Typography>,
     ...LEVELS.map((choice) => (

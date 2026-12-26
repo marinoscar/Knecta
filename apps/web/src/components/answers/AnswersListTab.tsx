@@ -102,6 +102,7 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
     outcome: { label: 'Outcome', options: Object.entries(OUTCOME_LABELS) },
     rating: { label: 'Rating', options: Object.entries(RATING_LABELS) },
     verified: { label: 'Verified', options: [['yes', 'Yes'], ['no', 'Not yet']] },
+    savable: { label: 'Can be saved', options: [['yes', 'Yes'], ['no', 'No']] },
     mode: { label: 'Mode', options: Object.entries(MODE_LABELS) },
     userId: { label: 'Asked by', options: asked },
     signal: { label: 'Signal', options: SIGNAL_CODES.map((code) => [code, signalLabel(code)] as const) },
@@ -109,11 +110,13 @@ export function AnswersListTab({ ontologyId, ontologyName }: AnswersTabProps) {
   };
   // Below `md` only the filters in use show, until "Filters" is pressed.
   const [expanded, setExpanded] = useState(false);
-  const shownFilters = isDesktop || expanded ? LIST_FILTER_KEYS : activeFilters;
+  // "Can be saved" cannot be chosen here: it shows only while the address holds it, so that it can be seen and removed.
+  const shownFilters = (isDesktop || expanded ? LIST_FILTER_KEYS : activeFilters).filter((key) => key !== 'savable' || listFilters.savable);
   const clearFilters = () => setValues(Object.fromEntries(LIST_FILTER_KEYS.map((key) => [key, null])));
 
   // The shortcut shows exactly the answers its figure counts, so it clears the other filters.
-  const toVerifyActive = activeFilters.length === 3 && listFilters.outcome === TO_VERIFY.outcome && listFilters.rating === TO_VERIFY.rating && listFilters.verified === TO_VERIFY.verified;
+  const toVerifyKeys = Object.keys(TO_VERIFY) as (keyof typeof TO_VERIFY)[];
+  const toVerifyActive = activeFilters.length === toVerifyKeys.length && toVerifyKeys.every((key) => listFilters[key] === TO_VERIFY[key]);
   const toggleToVerify = () =>
     setValues({ ...Object.fromEntries(LIST_FILTER_KEYS.map((key) => [key, null])), ...(toVerifyActive ? {} : TO_VERIFY) });
 
