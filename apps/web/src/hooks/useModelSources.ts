@@ -42,6 +42,13 @@ export function useModelSources(semanticModelId: string | null | undefined, need
     return sources;
   }, [semanticModelId, canRead]);
 
+  // An answer that comes after the unmount is not kept.
+  useEffect(
+    () => () => {
+      request.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (needed) void load();
   }, [needed, load]);

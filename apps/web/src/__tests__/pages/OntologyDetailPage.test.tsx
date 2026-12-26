@@ -6,6 +6,7 @@ import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../ui';
+import { heldAnswer, stateChangesDuring } from '../helpers/lateAnswer';
 import { ontologyBuild } from '../helpers/ontologyBuild';
 import { cyInstances, lastCy } from '../helpers/cytoscapeMock';
 
@@ -339,5 +340,25 @@ describe('OntologyDetailPage — Available in the Data Agent', () => {
     const toggle = await screen.findByRole('switch', { name: 'Available in the Data Agent: Test Ontology' });
     expect(toggle).toBeDisabled();
     expect(screen.getByText('On')).toBeInTheDocument();
+  });
+});
+
+describe('OntologyDetailPage — left while it loads', () => {
+  it.each([
+    ['answers', () => HttpResponse.json({ data: rebuilt })],
+    ['fails', () => HttpResponse.json({ code: 'INTERNAL', message: 'It failed' }, { status: 500 })],
+  ])('changes no state when the ontology request %s after the page is gone', async (_name, response) => {
+    const request = heldAnswer();
+    const asked = vi.fn();
+    server.use(
+      http.get('*/api/ontologies/onto-1', () => {
+        asked();
+        return request.held;
+      }),
+    );
+    const { unmount } = renderPage();
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    unmount();
+    expect(await stateChangesDuring(() => request.answer(response()))).toBe(0);
   });
 });
