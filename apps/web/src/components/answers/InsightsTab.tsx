@@ -50,11 +50,10 @@ const TWO_COLUMNS = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr
 const LINK = { display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, md: 32 } } as const;
 const number = (n: number) => n.toLocaleString();
 
-/** The days the figures cover, as the API used them (its end is exclusive). */
+/** The days the figures cover, as the API used them (its end is exclusive); for all time they start at the first answer. */
 function periodText({ from, to }: AnswerInsights['period']): string {
   const last = formatDay(new Date(new Date(to).getTime() - 1).toISOString()) ?? '';
-  // "All time" starts before there was any answer
-  return new Date(from).getUTCFullYear() < 2000 ? `Until ${last}` : `${formatDay(from) ?? ''} to ${last}`;
+  return `${formatDay(from) ?? ''} to ${last}`;
 }
 
 function Section({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {

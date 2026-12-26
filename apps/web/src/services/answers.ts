@@ -46,9 +46,11 @@ export function exportAllAnswers(format: AnswersExportFormat): Promise<AnswersFi
   });
 }
 
-/** The figures of the Insights tab, for a period. */
+/** The figures of the Insights tab, for a period. Without a first day it asks for all time, up to `to` if set, as the list does: the route's own default is 30 days. */
 export function getAnswerInsights(ontologyId: string, period: Pick<AnswersFilters, 'from' | 'to'> = {}): Promise<AnswerInsights> {
-  return api.get<AnswerInsights>(withQuery(`/ontologies/${enc(ontologyId)}/answers/insights`, filterParams({ from: period.from, to: period.to })));
+  const params = filterParams({ from: period.from, to: period.to });
+  if (!params.has('from')) params.set('allTime', 'true');
+  return api.get<AnswerInsights>(withQuery(`/ontologies/${enc(ontologyId)}/answers/insights`, params));
 }
 
 /** One answer with its conversation, feedback and verified query. Every call is recorded in the audit log. */

@@ -345,6 +345,19 @@ describe('the Insights tab', () => {
     expect(getAnswerInsights).toHaveBeenLastCalledWith('o1', { from: undefined, to: undefined });
   });
 
+  it.each(['period=all', 'period=custom'])('sends no dates, which asks for all time, for %s', async (period) => {
+    await show(insights({ period: { from: '2026-09-02T15:00:00Z', to: '2026-12-26T12:00:00Z' } }), `?ontology=o1&tab=insights&${period}`);
+    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: undefined });
+    // The header has the days the API counted: from the first answer
+    expect(screen.getByText(/2 Sep 2026 to 26 Dec 2026|Sep 2, 2026 to Dec 26, 2026/)).toBeInTheDocument();
+  });
+
+  it('sends the last day alone when only To is set, and shows the days counted', async () => {
+    await show(insights({ period: { from: '2026-09-02T15:00:00Z', to: '2026-12-21T00:00:00Z' } }), '?ontology=o1&tab=insights&period=custom&to=2026-12-20');
+    expect(getAnswerInsights).toHaveBeenCalledExactlyOnceWith('o1', { from: undefined, to: '2026-12-20' });
+    expect(screen.getByText(/2 Sep 2026 to 20 Dec 2026|Sep 2, 2026 to Dec 20, 2026/)).toBeInTheDocument();
+  });
+
   it('requests nothing while the days are the wrong way round', () => {
     renderPage('?ontology=o1&tab=insights&from=2026-12-20&to=2026-12-01');
     expect(getAnswerInsights).not.toHaveBeenCalled();
