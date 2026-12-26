@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
 import { AskComposer } from '../ask';
 import { ModelSelector } from './ModelSelector';
@@ -12,9 +13,14 @@ const CHAT_MODES: AgentMode[] = ['standard', 'deep_research'];
 
 interface ChatInputProps {
   /** `mode` is sent with the question (DA4.16); Standard unless the person chose Deep research. */
-  onSend: (content: string, mode: AgentMode) => void;
+  /** `false`: Knecta did not take the question, so it stays in the box. */
+  onSend: (content: string, mode: AgentMode) => void | false | Promise<void | false>;
+  /** A question that was sent and not taken: it goes back into the box when that is empty. */
+  returnedQuestion?: { text: string } | null;
   isStreaming: boolean;
   disabled?: boolean;
+  /** Shown under the box while it is disabled. */
+  disabledReason?: string;
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
   globalWebSearchEnabled?: boolean;
@@ -32,8 +38,10 @@ interface ChatInputProps {
 /** The chat's question box: the shared composer, docked, with the scope fixed to the chat's ontology. */
 export function ChatInput({
   onSend,
+  returnedQuestion = null,
   isStreaming,
   disabled = false,
+  disabledReason,
   webSearchEnabled = false,
   onToggleWebSearch,
   globalWebSearchEnabled = false,
@@ -46,9 +54,19 @@ export function ChatInput({
 }: ChatInputProps) {
   const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
 
+  const [text, setText] = useState('');
+  useEffect(() => {
+    if (returnedQuestion) setText((now) => now || returnedQuestion.text);
+  }, [returnedQuestion]);
+  const sent = (taken: void | false) => {
+    if (taken === false) return false;
+    setText('');
+    return undefined;
+  };
+
   const placeholder = isStreaming
     ? 'Agent is thinking...'
-    : disabled
+    : disabled && !disabledReason
       ? 'Chat is not available'
       : ontologyName
         ? `Ask a follow-up about ${ontologyName}…`
@@ -104,11 +122,17 @@ export function ChatInput({
           scopeLocked
           ontologies={ontologyName ? [{ id: scopeId, name: ontologyName }] : []}
           ontologyId={scopeId}
-          onSubmit={(q) => onSend(q.text, q.mode)}
+          value={text}
+          onChange={setText}
+          onSubmit={(q) => {
+            const answer = onSend(q.text, q.mode);
+            return answer instanceof Promise ? answer.then(sent) : sent(answer);
+          }}
           modes={CHAT_MODES}
           busy={isStreaming}
           onStop={onStop}
           disabled={disabled}
+          disabledReason={disabledReason}
           placeholder={placeholder}
           autoFocus
           options={options}

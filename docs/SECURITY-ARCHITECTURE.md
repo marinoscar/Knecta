@@ -1157,6 +1157,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist email additions/removals
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
+- A semantic model made from a file (`semantic_model.created_from_file`), with ids, codes and counts only; never a table name, description, query or the document
 - Ontology deletion (`ontology.deletion_started`, `.deletion_stopped` with step and code, `.deletion_continued` with step, and `ontology.deleted` with the name and the items deleted per step; never a chat title, question, description, person's name or value)
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")

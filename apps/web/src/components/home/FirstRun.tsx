@@ -6,6 +6,9 @@ import { visuallyHidden } from '@mui/utils';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useNotifications } from '../../contexts/NotificationContext';
 import type { HomeSetup } from '../../types';
+import type { TokenBudget } from '../../types/aiUsage';
+import { AiBudgetNotice } from '../ai-usage/AiBudgetNotice';
+import { ASK_AGAIN_TEXT } from '../ai-usage/budgetText';
 import { AskComposer } from '../ask';
 
 /** How often the summary is fetched again while a semantic model run is under way. */
@@ -44,6 +47,8 @@ const STATE_TEXT: Record<StepState, string> = {
 export interface FirstRunProps {
   /** The summary's setup block; null when it failed to load (then the first step is assumed). */
   setup: HomeSetup | null;
+  /** The person's daily AI budget (#998), read by the page. */
+  budget?: TokenBudget | null;
   /** The muted line above the headline, e.g. "Welcome, María". */
   welcomeLine: string;
   /** Fetches the summary again (polled while a run is active). */
@@ -324,7 +329,7 @@ function NotifyOptIn({ checked, onChange }: { checked: boolean; onChange: (on: b
  * Home before the first ontology is ready (epic #397 §3.3, mock 3): what is
  * left to do, how far the current step is, and where the user will ask.
  */
-export function FirstRun({ setup, welcomeLine, onRefresh, notifyWhenReady, onNotifyWhenReadyChange }: FirstRunProps) {
+export function FirstRun({ setup, budget = null, welcomeLine, onRefresh, notifyWhenReady, onNotifyWhenReadyChange }: FirstRunProps) {
   const { hasPermission } = usePermissions();
   const step: SetupStep = setup?.step ?? 'connect';
   const run = step === 'model' ? (setup?.run ?? null) : null;
@@ -430,13 +435,14 @@ export function FirstRun({ setup, welcomeLine, onRefresh, notifyWhenReady, onNot
           >
             Then you ask here
           </Typography>
+          <AiBudgetNotice budget={budget} sx={{ mb: 1 }} />
           <AskComposer
             variant="hero"
             onSubmit={() => undefined}
             ontologies={[]}
             ontologyId={null}
             disabled
-            disabledReason="Unlocks when your first ontology is ready"
+            disabledReason={budget?.state === 'reached' ? ASK_AGAIN_TEXT : 'Unlocks when your first ontology is ready'}
             placeholder="Ask about your data…"
           />
         </Box>

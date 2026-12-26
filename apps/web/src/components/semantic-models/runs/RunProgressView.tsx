@@ -11,6 +11,8 @@ import { StopCircleOutlined as StopIcon } from '@mui/icons-material';
 import { useNotifications } from '../../../contexts/NotificationContext';
 import { runReportPathOf, type RunWithReport } from '../../../services/semanticModelRuns';
 import { CardSkeleton, ConnectionNotice, ErrorBanner } from '../../../ui';
+import { BudgetRetryButton } from '../../ai-usage/BudgetRetryButton';
+import { isBudgetStop } from '../../ai-usage/budgetText';
 import { AgentLog } from '../AgentLog';
 import { failedCountWords, runTableWords } from '../queryEntries';
 import { HowAcrossIsFound, RelationshipsFound } from './RelationshipsFound';
@@ -89,9 +91,9 @@ export function RunProgressView({ runId, run: initial = null, nameOf = NO_NAMES,
 
   const canStartAgain = Boolean(onStartAgain) && (end?.outcome === 'failed' || end?.outcome === 'cancelled');
   const again = canStartAgain && (
-    <Button key="again" variant="contained" onClick={onStartAgain}>
+    <BudgetRetryButton key="again" budgetStop={isBudgetStop(progress?.errorCode)} onClick={onStartAgain}>
       Start again
-    </Button>
+    </BudgetRetryButton>
   );
   const actions: ReactNode[] = [
     live && !end && progress.canCancel && canCancel && (

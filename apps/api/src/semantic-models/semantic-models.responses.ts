@@ -1002,6 +1002,43 @@ export const ModelImportResultSchema = component(
   }),
 );
 
+export const NewModelFromFileSchema = component(
+  'NewModelFromFile',
+  z.object({
+    dryRun: z.boolean(),
+    valid: z.boolean().describe('A dry run answers false with `problems`; without a dry run those are a 422.'),
+    problems: z.array(LocatedProblemSchema).describe('Errors that keep the model from being created (dry run only).'),
+    warnings: z.array(LocatedProblemSchema).describe('Non-blocking: structural warnings and tables missing on the connection.'),
+    fixedIssues: z.array(z.string()),
+    counts: z.object({
+      dataset: z.number(),
+      field: z.number(),
+      relationship: z.number(),
+      metric: z.number(),
+    }).nullable().describe('Elements of the model per kind; null when the document is not valid.'),
+    sources: SourceCheckSchema,
+    modelSources: z.array(ModelSourceSchema).describe('The sources of the new model, the first one first; empty when the document has problems of its own.'),
+    sourceMapping: z.array(z.object({
+      dataset: z.string(),
+      sourceKey: z.string(),
+    })).describe('The source of the model each dataset goes to; a query over several sources is listed with its first.'),
+    databasesChanged: z.array(z.object({
+      from: z.string(),
+      to: z.string(),
+      datasets: z.number().describe('How many table datasets were moved.'),
+    })).describe('Where the chosen database is not the one the document names, `source` was rewritten to it.'),
+    normalization: OssieNormalizationSchema,
+    specVersion: z.string().describe('The Ossie version of the document as given: `0.1.1` or `0.3.0.dev0`.'),
+    lossy: z.array(LossyMappingSchema).describe('What of a 0.3 document is left out, with pointers into it; empty for 0.1.1.'),
+    suggestedName: z.string().nullable().describe('The name inside the document.'),
+    semanticModel: z.object({
+      id: z.string(),
+      name: z.string(),
+      modelVersion: z.number(),
+    }).nullable().describe('The model that was created; null on a dry run.'),
+  }),
+);
+
 export const ModelValidateResultSchema = component(
   'ModelValidateResult',
   z.object({

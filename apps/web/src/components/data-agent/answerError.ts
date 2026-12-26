@@ -1,9 +1,11 @@
 import { REQUEST_ERROR_MESSAGE } from '../../services/http';
 import { leftBehindText } from '../../utils/leftBehind';
+import { ASK_AGAIN_TEXT } from '../ai-usage/budgetText';
 
 /** Codes of `metadata.error` that only an answer has (#817); the others are in `leftBehindText`. */
 const ANSWER_ERROR_TEXT: Record<string, string> = {
   setup_failed: 'The answer could not be started. No data was queried. Please try again.',
+  budget_exceeded: `You reached today's AI budget before this question was answered. ${ASK_AGAIN_TEXT}.`,
   no_user_message: 'The question of this answer could not be found. Please ask it again.',
 };
 

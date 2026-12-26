@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
+import { getMyBudget } from '../../services/aiUsage';
+import { aiBudget } from '../../__tests__/helpers/aiBudget';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { STOPPED_DELETION_POLL_MS } from '../../components/ontologies/deletion/deletionText';
 import { POLL_MS } from '../../hooks/usePolling';
@@ -15,6 +17,7 @@ import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcep
 const mockNavigate = vi.fn();
 
 // Mock react-router-dom hooks (MUST be before importing component)
+vi.mock('../../services/aiUsage', () => ({ getMyBudget: vi.fn() }));
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
   return {
@@ -963,6 +966,17 @@ describe('OntologyDetailPage - RDF Export', () => {
       const calls = vi.mocked(getOntology).mock.calls.length;
       await poll();
       expect(getOntology).toHaveBeenCalledTimes(calls);
+    });
+
+    it.each([
+      ['Try again', { ...mockFailedOntology, build: failedBuild('TOKEN_BUDGET_EXCEEDED') }],
+      ['Retry from step 4', { ...mockReadyOntology, build: partialBuild('TOKEN_BUDGET_EXCEEDED') }],
+    ] as [string, Ontology][])('stopped at the daily AI budget: "%s" is off until the budget opens (#998)', async (name, ontology) => {
+      vi.mocked(getMyBudget).mockResolvedValue(aiBudget());
+      await open(ontology);
+      await waitFor(() => expect(button(name)).toBeDisabled());
+      expect(button(name)).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+      vi.mocked(getMyBudget).mockReset();
     });
 
     it('partial again: the card names the step that failed now, with no message of success', async () => {
