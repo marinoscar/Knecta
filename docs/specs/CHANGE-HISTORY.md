@@ -398,9 +398,13 @@ Dry run, 200, writes nothing:
 ```json
 {
   "canRestore": true, "refusals": [], "fromVersion": 47, "nextVersion": 49,
-  "changes": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"], "before": {}, "after": {} }],
+  "changes": [{
+    "kind": "metric", "lineageId": "…", "parentLineageId": null, "key": "net_revenue", "previousKey": null,
+    "change": "changed", "fields": ["expression", "description"], "before": {}, "after": {}
+  }],
+  "changesTotal": 1,
   "impact": {
-    "check": { "type": "metric_dry_run", "status": "passed" },
+    "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
     "dependents": [{ "kind": "metric", "key": "revenue_by_store", "effect": "check_reset" }],
     "verifiedQueries": [{ "ontologyId": "…", "id": "…", "question": "Net revenue by month" }],
     "concepts": [{ "ontologyId": "…", "name": "Net revenue", "effect": "mapping_affected" }],
@@ -410,7 +414,18 @@ Dry run, 200, writes nothing:
 }
 ```
 
-`changes` holds the restored element first and at most 200 elements; `changesTotal` counts all. Each also has `lineageId`, `parentLineageId`, `previousKey` and `change`. `check` is `null` for a business layer. With refusals the answer is still 200, `canRestore` is false and `changes` is empty (except for `RESTORE_INVALID`, where it shows what would be written); the restore itself answers the refusal as an error. An unknown version or element, a stale `If-Match` and the rate limit are errors in both.
+Both layers answer this shape; the schemas are in `apps/api/src/change-history/history.responses.ts` (`RestorePreview`, `RestoreImpact`, `RestoreRefusal`, `RestoreWarning`). What differs is only which values they use:
+
+| | Semantic model | Business layer |
+|---|---|---|
+| `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
+| `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
+| `impact.concepts[].effect` | `mapping_affected` | `not_connected` |
+| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `VERSION_NOT_LISTED` |
+| `changes` | The element and its own parts. What else changes is in `impact.dependents` only | Every element that changes |
+| `element` of a done restore | The element row with its `fragment`, and `lineageId`, `kind`, `key`; `null` for the model, the domains and the context | `lineageId`, `kind`, `key` |
+
+`changes` holds the restored element first, then its own parts, and at most 200 elements; `changesTotal` counts all. `change` is `added`, `removed` or `changed`, as the new version will list it; only a changed element has `fields`. With refusals the answer is still 200 and `canRestore` is false. A business layer then has no `changes`, except for `RESTORE_INVALID`, where they show what would be written; a model shows what it had worked out. The restore itself answers the first refusal as an error. An unknown version or element, a stale `If-Match` and the rate limit are errors in both.
 
 Apply: 200 `{ version, element, impact }`. Errors: [Restore of one element](#restore-of-one-element). Audit `semantic_model.restored` or `ontology.business_restored`.
 

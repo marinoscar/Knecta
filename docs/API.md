@@ -3244,8 +3244,13 @@ A dry run writes nothing and is 200 also when the restore would be refused:
     "fromVersion": 47,
     "nextVersion": 49,
     "changes": [
-      { "kind": "metric", "key": "net_revenue", "previousKey": null, "fields": ["expression"], "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} } }
+      {
+        "kind": "metric", "lineageId": "uuid", "parentLineageId": null, "key": "net_revenue", "previousKey": null,
+        "change": "changed", "fields": ["expression"],
+        "before": { "fragment": {}, "row": {} }, "after": { "fragment": {}, "row": {} }
+      }
     ],
+    "changesTotal": 1,
     "impact": {
       "check": { "type": "metric_dry_run", "status": "passed", "reasonCode": null },
       "dependents": [],
@@ -3258,9 +3263,11 @@ A dry run writes nothing and is 200 also when the restore would be refused:
 }
 ```
 
+`changes` has the restored element first, then the fields and metrics that come back with a dataset, or the other parts of the context; at most 200, and `changesTotal` counts all. `change` is `added` (`before` is null), `removed` (`after` is null) or `changed`; only a `changed` one has `fields`. Other elements that change with it are in `impact.dependents`, not in `changes`. A refused dry run still shows what it had worked out.
+
 `check.type` is `relationship_proof`, `metric_dry_run`, `dataset_query` or `catalog`; `check` is null when nothing is checked. `dependents[].effect` is `rewritten`, `check_reset` or `needs_edit`. `warnings[].code` is `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE` or a warning of the check. Verified queries and concepts are listed, never changed.
 
-A restore answers 200 `{ version, element, impact }`; `element` is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
+A restore answers 200 `{ version, element, impact }`. `element` is the element row with its `fragment` and its `lineageId`, `kind` and `key`; it is null for the model, the domains and the context. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
 
 | Code | Status | When |
 |---|---|---|
@@ -4034,11 +4041,13 @@ Both need `ontologies:write` and count dry runs too. `If-Match` is the layer ver
 
 The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept and were removed within the 10 versions before its deletion.
 
-**Dry run (200):** `{ canRestore, refusals: [{ code, message, details? }], fromVersion, nextVersion, impact }` with, for one element, `changes` (at most 200, before and after) and `changesTotal`; for the layer, `undone` (the versions it undoes, at most 50), `undoneTotal` and `counts: { <kind>: { removed, changedBack, addedBack } }`. It writes nothing.
+The answers have the shape of a [restore of a model element](#restoring-one-element).
+
+**Dry run (200):** `{ canRestore, refusals: [{ code, message, details? }], fromVersion, nextVersion, impact }` with, for one element, `changes` (every element that would change, at most 200) and `changesTotal`; for the layer, `undone` (the versions it undoes, at most 50), `undoneTotal` and `counts: { <kind>: { removed, changedBack, addedBack } }`. It writes nothing.
 
 **Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
 
-`impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
+`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
 
 **Errors:**
 - 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
