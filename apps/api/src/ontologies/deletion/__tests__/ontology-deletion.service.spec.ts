@@ -102,6 +102,8 @@ function setup(options: { host?: unknown; graph?: number; concepts?: number; cha
     ontologyConceptRelationship: table(ids(5, 'r'), log, 'relationships'),
     ontologyConceptMapping: table(ids(4, 'm'), log, 'mappings'),
     ontologyConcept: table(ids(options.concepts ?? 10, 'c'), log, 'concepts'),
+    dataAgentAnswerUsageElement: table(ids(1200, 'e'), log, 'usageElements'),
+    dataAgentAnswerUsage: table(ids(7, 'u'), log, 'usage'),
     dataAgentVerifiedQuery: table(ids(3, 'q'), log, 'queries'),
     ontologyFieldValue: table(ids(1500, 'v'), log, 'values'),
     ontologyFieldValueStat: table(ids(2, 's'), log, 'stats'),
@@ -144,7 +146,7 @@ describe('OntologyDeletionService', () => {
       'physical:1000', 'physical:1000', 'physical:500',
       'business:30', 'relationships:5', 'mappings:4', 'concepts:10',
       'traces:200', 'traces:200', 'traces:50', 'chats:10', 'chats:10', 'chats:3',
-      'queries:3', 'values:1000', 'values:500', 'stats:2', 'findings:6', 'runs:2',
+      'usageElements:1000', 'usageElements:200', 'usage:7', 'queries:3', 'values:1000', 'values:500', 'stats:2', 'findings:6', 'runs:2',
       'ontology',
     ]);
     expect(t.db.gone).toBe(true);
@@ -154,7 +156,7 @@ describe('OntologyDeletionService', () => {
       ['delete_graph', 'done', 2500],
       ['delete_glossary', 'done', 49],
       ['delete_chats', 'done', 23],
-      ['delete_rest', 'done', 1513],
+      ['delete_rest', 'done', 2720],
     ]);
   });
 
