@@ -31,7 +31,7 @@ export default function AnswersPage() {
   const { hasPermission } = usePermissions();
   const asked = params.get('tab');
   const allowed = ANSWERS_TABS.filter((t) => !t.permission || hasPermission(t.permission));
-  const { state: answersSwitch, usage } = useAnswersSwitch(allowed.find((t) => t.key === asked)?.scope !== 'none');
+  const { state: answersSwitch, usage, reload: reloadSwitches } = useAnswersSwitch(allowed.find((t) => t.key === asked)?.scope !== 'none');
   // Until the switch is read, the tab the address asks for keeps its place.
   const tabs = allowed.filter((t) => !t.needsUsage || usage || (usage === null && t.key === asked));
   const tab = tabs.find((t) => t.key === asked) ?? tabs[0];
@@ -125,7 +125,7 @@ export default function AnswersPage() {
       </Tabs>
       <Box role="tabpanel" id="answers-tabpanel" aria-labelledby={`answers-tab-${tab.key}`}>
         {tab.scope === 'none' ? (
-          <tab.Component ontologyId="" ontologyName="" />
+          <tab.Component ontologyId="" ontologyName="" onSwitchesSaved={reloadSwitches} />
         ) : answersSwitch === 'loading' ? (
           <ListSkeleton rows={6} />
         ) : answersSwitch === 'off' ? (

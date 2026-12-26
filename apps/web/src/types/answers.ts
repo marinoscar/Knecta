@@ -3,6 +3,7 @@
 // apps/api/src/data-agent/answers/answers.types.ts.
 import type { AnswerFeedbackReason, AnswerFeedbackReviewStatus, AnswerReview, DataChatMessage, VerifiedQueryStatus } from './index';
 import type { DiagnosticsFile, DiagnosticsFilters, DiagnosticsMode, DiagnosticsOutcome, DiagnosticsRating } from './diagnostics';
+import type { JobProgressView } from './jobProgress';
 
 /** `saved`: an active verified query was saved from this answer. `matched`: the answer used one. */
 export type AnswerVerified = 'saved' | 'matched';
@@ -286,4 +287,42 @@ export interface UsageElementsResponse extends UsagePage<UsageElementItem> {
   usedInModel: number | null;
   /** The list of unused fields was cut. */
   truncated?: boolean;
+}
+
+/** A question worth saving as a verified query. */
+export interface QuerySuggestion {
+  patternKey: string;
+  label: string;
+  pattern: UsagePattern;
+  answers: number;
+  people: number;
+  helpful: number;
+  notRight: number;
+  /** Answers with the most common query, of those whose query is known. */
+  sqlAgreement: { dominant: number; total: number };
+  lastAskedAt: string;
+  /** The answer to open and save. */
+  answer: { messageId: string; question: string | null };
+  /** Codes, possibly none. */
+  reasons: string[];
+}
+
+export type QuerySuggestionsResponse = UsagePage<QuerySuggestion>;
+
+export interface DismissedSuggestion {
+  patternKey: string;
+  /** Null when no usage record has the key any more. */
+  label: string | null;
+  /** A display name; null when it is not known. */
+  dismissedBy: string | null;
+  dismissedAt: string;
+}
+
+export type DismissedSuggestionsResponse = UsagePage<DismissedSuggestion>;
+
+/** The background job that records the usage of the stored answers of an ontology (QU.4, #1055). */
+export interface UsageRebuild {
+  jobId: string;
+  /** `answersRead` is `recordsWritten` plus `skipped`. */
+  progress: JobProgressView & { counts: { answersRead: number; recordsWritten: number; skipped: number } };
 }
