@@ -13,9 +13,10 @@ import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { ElementsUsed } from './ElementsUsed';
 import { TOUCH_BUTTON } from './FilterButton';
 import { daysText, lastDayText, percentText, tokensText, truncationText } from './format';
-import { ANSWERS_SETTINGS_PATH } from './paths';
+import { rebuildUsagePath } from './paths';
 import { QuestionGroups, type QuestionsBlockProps } from './QuestionGroups';
 import { Note, Section } from './Section';
+import { SuggestedVerifiedQueries } from './SuggestedVerifiedQueries';
 import type { AnswersTabProps } from './tabs';
 import { Tile, TILE_GRID } from './Tile';
 import { useAnswersAddress } from './useAnswersAddress';
@@ -161,7 +162,7 @@ function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) 
 
   if (loading) return <CardSkeleton rows={4} />;
   if (summary?.answers === 0) {
-    const settings = { key: 'settings', label: 'Open Settings', to: ANSWERS_SETTINGS_PATH, hidden: !hasPermission('system_settings:read') };
+    const settings = { key: 'settings', label: 'Open Settings', to: rebuildUsagePath(ontologyId), hidden: !hasPermission('system_settings:read') };
     const allTime = { key: 'all', label: 'Show all time', onClick: () => setValues({ period: 'all', from: null, to: null }) };
     return (
       <EmptyState
@@ -203,7 +204,8 @@ export function QuestionsTab({ ontologyId }: AnswersTabProps) {
   const leave = () => setValues({ tab: null });
   return (
     <Box sx={STACK}>
-      {/* The suggested verified queries (#1059) are the first block. They cover the last 90 days, whatever the period, so they stand outside the blocks below. */}
+      {/* They cover the last 90 days, whatever the period, so they stand outside the blocks below. */}
+      <SuggestedVerifiedQueries ontologyId={ontologyId} onMissing={leave} />
       {!period.error && <PeriodBlocks ontologyId={ontologyId} from={period.from} to={period.to} onMissing={leave} />}
     </Box>
   );
