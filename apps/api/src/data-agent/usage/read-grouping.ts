@@ -304,7 +304,7 @@ const isYear = (unit: string): boolean => /^(year|yyyy|yy)$/i.test(unit);
 const NOT_A_COLUMN = /^(years?|quarters?|months?|weeks?|days?|hours?|minutes?|seconds?|yy|yyyy|qq|mm|wk|dd|hh|current_date|current_time|current_timestamp|localtimestamp|sysdate)$/i;
 
 /** Tells the references of an expression that are no column: a unit is the first argument of a function. */
-function isWordIn(expr: any): (ref: any) => boolean {
+export function isWordIn(expr: any): (ref: any) => boolean {
   const first = new Set(nodesOf(expr, (n) => n.type === 'function').map((f) => f.args?.value?.[0]));
   return (ref) => {
     const name = ident(ref.column) ?? '';

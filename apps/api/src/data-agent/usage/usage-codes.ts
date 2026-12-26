@@ -4,7 +4,7 @@
  */
 
 /** Raised when the same answer would give another record: a rebuild then derives the older ones again. */
-export const USAGE_DERIVE_VERSION = 1;
+export const USAGE_DERIVE_VERSION = 2;
 
 export const PATTERN_STATUSES = ['complete', 'partial', 'none'] as const;
 export type PatternStatus = (typeof PATTERN_STATUSES)[number];

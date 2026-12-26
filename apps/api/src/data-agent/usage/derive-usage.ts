@@ -10,6 +10,7 @@ import { derivePattern, type PatternResult } from './derive-pattern';
 import { list, record, text, type Meta } from './read-metadata';
 import { EVIDENCE_SOURCES, USAGE_DERIVE_VERSION, USAGE_GAPS, type PeriodKind, type UsageGap } from './usage-codes';
 import { withNamedUnits } from './named-units';
+import { withoutChosenNames } from './statement-spelling';
 import type { AnswerUsage, DeriveInput } from './usage.types';
 
 /**
@@ -121,14 +122,28 @@ function answerStatements(meta: Meta): { count: number; fingerprint: string | nu
   return { count: made.length, fingerprint: texts.every((t) => t !== null) ? fingerprint(texts as string[]) : null };
 }
 
-/** The `sql_fingerprint` of one statement: equal for statements that differ only in values and layout. */
+/**
+ * The `sql_fingerprint` of one statement: equal for statements that differ only in values, layout and
+ * the names their author chose (#1094). Verified queries are hashed with it too.
+ */
 export const sqlFingerprint = (sql: string): string | null => fingerprint([sql]);
 
 /** The hash of statements without their values, in order; null when they have no text. */
 function fingerprint(statements: string[]): string | null {
-  const normalized = statements.map((sql) => normalizeSql(withNamedUnits(sql)));
+  const normalized = statements.map(comparable);
   return normalized.length > 0 && normalized.every(Boolean) ? sha256(normalized.join('\n')) : null;
 }
+
+/** A statement as it is compared. One that cannot be renamed keeps the text it had before #1094. */
+function comparable(sql: string): string {
+  const renamed = withoutChosenNames(sql);
+  if (!renamed) return valueless(sql);
+  const text = valueless(renamed.sql);
+  // The line break keeps the quoted names apart from the statement
+  return text && renamed.quoted.length > 0 ? `${text}\n${JSON.stringify(renamed.quoted)}` : text;
+}
+
+const valueless = (sql: string): string => normalizeSql(withNamedUnits(sql));
 
 // ─── Numbers and ids ───
 
