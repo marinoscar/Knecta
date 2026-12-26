@@ -1,6 +1,6 @@
 /**
  * Change history (CH.5, #1166; docs/specs/CHANGE-HISTORY.md, "API"): what the
- * read routes of both layers take.
+ * routes of both layers take.
  */
 import { Injectable, type ArgumentMetadata, type PipeTransform } from '@nestjs/common';
 import { createZodDto, ZodValidationException } from 'nestjs-zod';
@@ -84,6 +84,11 @@ export const historyElementsQuerySchema = z.object({
 });
 
 export const historyCompareQuerySchema = historyElementsQuerySchema.extend({ from: versionNumber, to: versionNumber });
+
+/** Loose on the length on purpose: the service answers 422 `PIN_NAME_INVALID`. */
+export const pinVersionSchema = z.object({ name: z.string().describe('1 to 120 characters after trimming, without control characters') }).strict();
+
+export class PinVersionDto extends createZodDto(pinVersionSchema) {}
 
 export class HistoryListQueryDto extends createZodDto(historyListQuerySchema) {}
 export class HistoryElementsQueryDto extends createZodDto(historyElementsQuerySchema) {}

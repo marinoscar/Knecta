@@ -38,6 +38,15 @@ export function historyTables(db: any, subject: HistorySubject) {
   };
 
   db.changeVersion.findFirst.mockImplementation(async (args: any) => find(args)[0] ?? null);
+  db.changeVersion.findFirstOrThrow.mockImplementation(async (args: any) => find(args)[0] ?? Promise.reject(new Error('no such version')));
+  db.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => {
+    const found = versions.filter((v) => matchesNumber(v.version, where.version) && (!where.pinnedAt || v.pinnedAt));
+    for (const row of found) {
+      Object.assign(row, data);
+      if ('pinnedByUserId' in data) row.pinnedByUser = data.pinnedByUserId && { id: data.pinnedByUserId, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
+    }
+    return { count: found.length };
+  });
   db.changeVersion.findMany.mockImplementation(async (args: any) => find(args));
   db.changeVersion.count.mockImplementation(async () => versions.length);
   db.changeVersion.create.mockImplementation(async ({ data }: any) => {

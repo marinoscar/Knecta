@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { markBuiltVersion } from '../change-history/built-version';
 import { OntologiesService } from './ontologies.service';
 import { fakeGraphFence } from '../../test/helpers/graph-fence';
+
+jest.mock('../change-history/built-version', () => ({ markBuiltVersion: jest.fn(async () => null) }));
 
 /** Every text of the graph got its vector. */
 const embedGraph = jest.fn(async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }));
@@ -165,6 +168,62 @@ describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
     const ready = prisma.ontology.update.mock.calls.filter((c: any) => c[0].data.status === 'ready');
     expect(ready).toHaveLength(2);
     for (const c of ready) expect(c[0].data.sourceModelHash).toBe(hashSemanticModel(model));
+  });
+
+  describe('and the version of that model (CH.9, #1170)', () => {
+    const loaded = (modelVersion: number) => ({ id: 'sm-1', status: 'ready', model, modelVersion });
+    const mark = markBuiltVersion as jest.Mock;
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      mark.mockReset().mockResolvedValue(null);
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      warn.mockRestore();
+      mark.mockReset().mockResolvedValue(null);
+    });
+
+    it('is the one read with the document, also when the model is edited while the graph is built', async () => {
+      const t = setup(jest.fn(async () => {
+        t.prisma.semanticModel.findUnique.mockResolvedValue(loaded(9));
+        return { nodeCount: 1, relationshipCount: 0 };
+      }));
+      t.prisma.semanticModel.findUnique.mockResolvedValue(loaded(4));
+      expect(await t.service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1')).toMatchObject({ status: 'ready', sourceModelVersion: 4 });
+      expect(mark.mock.calls).toEqual([[t.prisma, 'sm-1', 4]]);
+      t.prisma.semanticModel.findUnique.mockResolvedValue(loaded(6));
+      expect(await t.service.rebuild(ontologyId, 'user-1')).toMatchObject({ status: 'ready', sourceModelVersion: 6 });
+      expect(mark.mock.calls[1]).toEqual([t.prisma, 'sm-1', 6]);
+    });
+
+    it('is marked before the ontology is ready', async () => {
+      const t = setup(jest.fn().mockResolvedValue({ nodeCount: 1, relationshipCount: 0 }));
+      mark.mockImplementation(async () => (expect(t.prisma.ontology.update).not.toHaveBeenCalled(), null));
+      await t.service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+      expect(t.prisma.ontology.update).toHaveBeenCalledTimes(1);
+      expect(mark).toHaveBeenCalledTimes(1);
+    });
+
+    it('is neither stored nor marked when the graph could not be built', async () => {
+      const t = setup(jest.fn().mockRejectedValue(new Error('down')));
+      t.prisma.semanticModel.findUnique.mockResolvedValue(loaded(4));
+      await t.service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+      await t.service.rebuild(ontologyId, 'user-1');
+      expect(mark).not.toHaveBeenCalled();
+      for (const c of t.prisma.ontology.update.mock.calls) expect(c[0].data).not.toHaveProperty('sourceModelVersion');
+    });
+
+    it.each([
+      ['has no full copy', () => mark.mockResolvedValue('HISTORY_UNREADABLE'), 'HISTORY_UNREADABLE'],
+      ['could not be marked', () => mark.mockRejectedValue(new TypeError('SECRET expression')), 'TypeError'],
+    ])('does not fail a build when it %s, and says so without a message', async (_, fail, code) => {
+      const t = setup(jest.fn().mockResolvedValue({ nodeCount: 1, relationshipCount: 0 }));
+      t.prisma.semanticModel.findUnique.mockResolvedValue(loaded(4));
+      fail();
+      expect(await t.service.rebuild(ontologyId, 'user-1')).toMatchObject({ status: 'ready', sourceModelVersion: 4 });
+      expect(warn).toHaveBeenCalledWith(`Build of ontology ${ontologyId}: version 4 of semantic model sm-1 may not be kept in its history (${code})`);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET');
+    });
   });
 
   it('does not store one when the build failed', async () => {
