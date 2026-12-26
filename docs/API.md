@@ -790,6 +790,7 @@ List all users with pagination and filtering.
         "providerDisplayName": "John Doe",
         "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
         "isActive": true,
+        "dailyTokenCap": null,
         "createdAt": "2024-01-01T00:00:00.000Z",
         "roles": [
           {
@@ -830,6 +831,7 @@ Get user by ID.
   "providerDisplayName": "John Doe",
   "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
   "isActive": true,
+  "dailyTokenCap": null,
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "roles": [
@@ -856,7 +858,7 @@ Get user by ID.
 ---
 
 #### PATCH /users/:id
-Update user properties (activation status, display name).
+Update user properties (activation status, display name, daily token cap).
 
 **Requires:** `users:write` permission
 
@@ -867,7 +869,8 @@ Update user properties (activation status, display name).
 ```json
 {
   "isActive": false,
-  "displayName": "New Name"
+  "displayName": "New Name",
+  "dailyTokenCap": 2000000
 }
 ```
 
@@ -876,6 +879,7 @@ Update user properties (activation status, display name).
 |-------|------|----------|-------------|
 | `isActive` | boolean | No | Activate or deactivate user |
 | `displayName` | string | No | Update user's display name |
+| `dailyTokenCap` | integer or null | No | Most AI tokens the user may use in a UTC day, 1,000 to 2,000,000,000; `null` removes the cap, so the default cap (`aiUsage.defaultDailyTokenCap`) applies if there is one. A change takes effect at once. See [AI usage](#ai-usage) |
 
 **Response:**
 ```json
@@ -884,6 +888,7 @@ Update user properties (activation status, display name).
   "email": "user@example.com",
   "displayName": "New Name",
   "isActive": false,
+  "dailyTokenCap": 2000000,
   "roles": [
     {
       "id": "uuid",
@@ -894,6 +899,7 @@ Update user properties (activation status, display name).
 ```
 
 **Error Cases:**
+- 400 Bad Request - Invalid body, for example a `dailyTokenCap` outside its range or not a whole number
 - 404 Not Found - User not found
 
 ---
@@ -2888,7 +2894,7 @@ Synonyms for many fields. The request answers at once; the job goes on without t
 | POST | `/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }`; answered batches are kept |
 
 - **Body:** `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[], mode?: grounded|creative (default grounded), context? (any length, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated` true when more matched).
-- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `interrupted` (the API restarted) or `internal`.
+- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up during the job), `interrupted` (the API restarted) or `internal`.
 - **`result`:** null while the job runs. `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|llm_timeout|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`. A job that failed, was cancelled or was interrupted holds what was answered until then.
 - A job and its suggestions are deleted 24 hours after it ended. One audit entry `semantic_model.suggestions_requested` (`bulk: true`, ids, counts and outcome) when it ends.
 
@@ -3230,7 +3236,7 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
 | `steps` | Always five, in this order: `load_graph`, `embed_graph`, `seed_concepts`, `project_concepts`, `embed_concepts` |
 | `steps[].state` | `waiting`, `running`, `done`, `failed` or `skipped` |
 | `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
-| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
+| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up; retry the build once the count starts again), `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
 | `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
 | `updatedAt` | Last progress or sign of life of the build |
 | `startedBy` | `{ id, name }` of who started it; `null` when nobody is recorded or their name is not known |
@@ -3661,7 +3667,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 
 #### Answer feedback review queue (DA4.18)
 
-Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
+Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app, offered only where `canSaveVerified.allowed` is true, opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -3682,6 +3688,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
   "reviewStatus": "open",
   "question": "Total revenue by region in 2024",
   "sql": "SELECT region, SUM(amount) ...",
+  "canSaveVerified": { "allowed": true, "reason": null, "sql": "SELECT region, SUM(amount) ..." },
   "evidenceSummary": {
     "datasets": ["orders"], "concepts": [], "metrics": ["revenue"],
     "queryCount": 1, "rowCount": 4, "timeWindow": "2024", "grain": "region",
@@ -3699,7 +3706,7 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
+`question` is the last user message of the chat before the answer (null when not found); a reply to a clarification comes with the question it completes, as in the [Answers list](#list). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL); it is there to be shown. `canSaveVerified` says whether the answer has a query that can be saved as a verified query, and which, as in [one answer](#one-answer): `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed. A Deep research report is `no_sql`: it has several queries and no single one gives its result, although `sql` shows the last. `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
@@ -3778,6 +3785,10 @@ A reviewer records what the right answer was and why the agent missed it: one re
 #### Diagnostics of all users (DIAG.4)
 
 `GET /ontologies/:id/diagnostics`, `.../diagnostics/export` and `.../diagnostics/:messageId` list and export the diagnostics of every user's answers on an ontology. They need `data_agent:diagnostics` (Admin only). See [Administrator diagnostics](#administrator-diagnostics-diag4) under Data Agent.
+
+#### Answers on an ontology (ANS.2)
+
+`GET /ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` list, count and return the answers on an ontology with their questions. `.../answers/export` downloads them as a spreadsheet, and `GET /data-agent/answers/export` those of every ontology. `.../answers/insights` returns counts of their quality, speed and use. See [Answers](#answers-ans2) under Data Agent.
 
 #### Business layer (BO.4)
 
@@ -4325,7 +4336,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether the diagnostics downloads are on.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
@@ -4455,7 +4466,7 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 5. **429** `TOO_MANY_REQUESTS` with `Retry-After` (export and one answer).
 6. **404** the ontology is unknown; on the one-answer route, also a message that is not an assistant message of a chat of this ontology, or one in a benchmark trial chat.
 
-**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. They are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
+**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. The export count is shared with the two [Answers downloads](#download); otherwise the two are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
 
 **Audit:** neither entry holds a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
 
@@ -4463,6 +4474,184 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 |---|---|---|
 | `data_agent.diagnostics_exported` | each export, before the first bundle is built | `scope: "ontology"`, `ontologyId`, `level`, `format`, `count`, `truncated`, `filters` (every filter key; times in ISO form; null when not used) |
 | `data_agent.diagnostics_viewed` | each single-answer download | `ontologyId`, `messageId`, `chatId`, `level`, `format` |
+
+#### Answers (ANS.2)
+What people asked on one ontology, how it was answered and rated, and which answers are verified (tag **Answers**; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). Unlike the diagnostics list above, these routes return the question text and names. A web session or a personal access token works. Benchmark trial chats and answers still `generating` are never listed, counted or returned. No model call, no cost in money. No MCP tool, share view or public route reaches them. The two download routes are described in [Download](#download).
+
+| Route | Permission | Per user per minute | Audit |
+|---|---|---|---|
+| `GET /ontologies/:id/answers` | `data_agent:diagnostics` | 120 | `data_agent.answers_listed` |
+| `GET /ontologies/:id/answers/summary?from=&to=` | `data_agent:diagnostics` | 120 (counted apart from the list) | not audited |
+| `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
+| `GET /ontologies/:id/answers/export` | `data_agent:diagnostics` | 10, [shared](#download) | `data_agent.answers_exported` |
+| `GET /data-agent/answers/export` | `data_agent:diagnostics` | 10, the same count | `data_agent.answers_exported` |
+| `GET /ontologies/:id/answers/insights?from=&to=&allTime=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
+
+Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
+
+##### History window
+
+Answers goes back `dataAgent.diagnostics.retentionDays` days (default 90; `0`: no limit). It hides older answers from the routes here (list, summary, one answer, Insights and both spreadsheet downloads) and deletes nothing.
+
+- An answer whose [review](#answer-reviews-diag23) has `keepTraces` is shown however old it is, but only inside the period asked for (`from`, `to`).
+- **List:** `historyFrom` is the cutoff when it cuts the period (no `from`, or an earlier one), else null. The **summary** and the **downloads** leave out the same answers.
+- **One answer:** an older answer that nobody keeps is 404 `ANSWER_OUTSIDE_HISTORY`, for administrators and reviewers, and is left out of `conversation`.
+- **Insights:** `period.from` is moved to the cutoff when it was earlier. A period that ends before the cutoff becomes empty (`period.from` equals `period.to`). Kept older answers in the period asked for are counted. `weekly` lists every week from `period.from` and, before it, only the weeks with kept rated answers. Without `from`, the period asked for is the 30 days before `to`.
+
+The [administrator diagnostics](#administrator-diagnostics-diag4), [answer feedback](#answer-feedback-review-queue-da418) and [answer review](#answer-reviews-diag23) routes have no window, so the review queue can list an answer that these routes no longer open.
+
+##### List
+
+`GET /ontologies/:id/answers` returns `{ items, total, page, pageSize, totalPages, historyFrom }`, newest first. `historyFrom` is an ISO 8601 time or null (see [History window](#history-window)). `page` is 1 or more (default 1); `pageSize` 1 to 100 (default 50).
+
+Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `rating`, `signal` and `userId` as in [the diagnostics list](#administrator-diagnostics-diag4), plus:
+
+| Parameter | Values |
+|---|---|
+| `verified` | `yes`: `verified` of the item is not null. `no`: it is null |
+| `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
+
+There is no free-text search.
+
+| Item field | Meaning |
+|---|---|
+| `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
+| `userName` | the owner's display name, never an email; null when there is none |
+| `createdAt` | when the answer was created |
+| `question` | the last user message of the chat at or before the answer; null when there is none. When that message replied to a clarification (`metadata.resolvedQuestion.isReply`), the question it completes, then `Clarification: <reply>` per round, as the chat prefills it. A reply that carries its question already is not changed |
+| `followUp` | that message is not the first user message of its chat, so it is true for the answer to a clarification reply |
+| `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
+| `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
+| `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
+| `provider`, `model` | from the run record of the answer; `model` is the default model of the run; null when not recorded |
+| `models` | every model of the run, sorted; `[]` when none was recorded |
+| `rating` | `down` when any feedback is down, else `up` when any is up, else null |
+| `reason` | the reason code of the newest `down` feedback, or null |
+| `reviewRequested`, `reviewOpen` | any feedback asked for a review; any feedback has review status `open` |
+| `verified` | `saved`: an **active** verified query was saved from this answer (a disabled one does not count); else `matched`: the answer used a verified query; else null |
+| `verifiedQueryId` | the id of that verified query, or null |
+| `signals` | distinct signal codes |
+
+Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null when not used), `page`, `pageSize`, `count` and `total`.
+
+##### Summary
+
+`GET /ontologies/:id/answers/summary` takes `from` (inclusive) and `to` (exclusive) only. It returns counts of **answers**, not of ratings:
+
+| Field | Counts |
+|---|---|
+| `answers` | every finished answer of the period |
+| `rated` | `helpful` plus `notRight` |
+| `helpful` | answers whose rating is `up` |
+| `notRight` | answers whose rating is `down` |
+| `openReviews` | answers with any feedback whose review status is `open` |
+| `cannotAnswer` | answers with outcome `cannot_answer` |
+| `toVerify` | outcome `answer`, rating `up`, `verified` null: what the list returns for `outcome=answer&rating=up&verified=no` |
+
+##### One answer
+
+`GET /ontologies/:id/answers/:messageId`. Who gets it:
+
+| Caller | Answers on | Answers off (`dataAgent.diagnostics.enabled`) |
+|---|---|---|
+| `data_agent:diagnostics` and `ontologies:write` (Admin) | any answer, whole conversation | as a reviewer: an answer with feedback or a review; else 404 |
+| `data_agent:diagnostics` only | any answer, whole conversation | 404 |
+| `ontologies:write` only (reviewer) | an answer with feedback or a review; else 403. `conversation` holds only such answers | the same |
+| neither | 403 | 403 |
+
+404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check). Then, for a caller who may read the answer, 404 `ANSWER_OUTSIDE_HISTORY` when it is older than the [history window](#history-window) and not kept. The order is: permissions, switch, ontology, message, reviewer access, window.
+
+| Field | Meaning |
+|---|---|
+| `fullAccess` | whether you read it with administrator access: `data_agent:diagnostics`, while Answers is on. False for a reviewer, and for an administrator while Answers is off: `conversation` then holds only answers with feedback or a review |
+| `summary` | the item of the list, the same for every caller |
+| `question` | the same as `summary.question` |
+| `message` | `{ id, chatId, role, content, metadata, status, createdAt }`, as `GET /data-agent/chats/:id` returns a message. Without `fullAccess`, `metadata` has no `diagnostics` and no `activity`, unless the chat is your own |
+| `feedback` | newest change first: `{ userId, userName, rating, reason, comment, reviewRequested, reviewStatus, createdAt }` |
+| `review` | the [answer review](#answer-reviews-diag23), or null |
+| `conversation` | finished answers of the chat, oldest first: `{ messageId, question, outcome, rating, current }`, without those outside the [history window](#history-window) |
+| `verifiedQuery` | the verified query saved from this answer, or null: `{ id, status, createdAt, createdByUserId, createdByUserName }`. With several, the newest active one, else the newest. `status` can be `disabled`: the answer then does not count as `saved` |
+| `canSaveVerified` | `{ allowed, reason, sql }`. `reason` is `not_finished`, `verification_failed`, `cross_connection` or `no_sql` when not allowed, else null. It does not say whether you may save one (`ontologies:write`), and `POST /ontologies/:id/verified-queries` checks the SQL again |
+
+`userName` and `createdByUserName` are display names, never an email, or null. The audit meta is `ontologyId`, `chatId` and `messageId`. No route here writes a question, comment, SQL or value to a log or an audit row.
+
+##### Download
+
+The answers as a spreadsheet (ANS.3).
+
+| Route | Holds | Query | File name |
+|---|---|---|---|
+| `GET /ontologies/:id/answers/export` | the answers on one ontology that match the filters | `format` and the [list](#list) filters; no `page` or `pageSize` | `answers-ontology-<ontologyId>.<format>` |
+| `GET /data-agent/answers/export` | the answers of every ontology; an ontology that is being deleted is left out | `format`, `from`, `to` only | `answers-all.<format>` |
+
+**Permission:** `data_agent:diagnostics`. A web session or a personal access token works.
+
+`format` is `xlsx` (default) or `csv`. The file holds one row per answer, newest first, at most 10,000. Benchmark trial chats and answers still `generating` are left out.
+
+**Response (200):** the file itself, not the `{ data }` envelope.
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, or `text/csv; charset=utf-8` |
+| `Content-Disposition` | `attachment; filename="..."` |
+| `Cache-Control` | `no-store` |
+| `X-Answers-Count` | answers in the file |
+| `X-Answers-Total` | answers that match the filters |
+| `X-Answers-Truncated` | `true` when more than 10,000 match (the newest 10,000 are in the file), else `false` |
+
+To get the rest of a truncated file, narrow `from` and `to`. The ids are selected once, so an answer that arrives during the download is not added; one deleted meanwhile is left out, also from `X-Answers-Count`.
+
+**Columns**, in this order:
+
+| Column | Value |
+|---|---|
+| `asked_at` | when the answer was created, ISO 8601 UTC |
+| `asked_by` | the display name of the chat's owner, else the user id; never an email |
+| `question`, `follow_up`, `mode`, `outcome` | as in the list; `follow_up` is true or false |
+| `rating`, `reason`, `review_requested`, `verified` | as in the list |
+| `provider`, `model` | as in the list |
+| `tokens_prompt`, `tokens_completion`, `tokens_total` | `tokens` of the list |
+| `duration_seconds` | `durationMs` divided by 1000 |
+| `model_calls` | `llmCalls` of the list |
+| `signals` | signal codes joined with `; ` |
+| `chat_id`, `message_id` | ids |
+
+The file of every ontology adds `ontology_id` and `ontology` (its name) at the end. A value that was not recorded is an empty cell, never 0. There is no comment, SQL, answer text, review note or cost.
+
+**The two formats:**
+- `csv` is UTF-8 with a byte order mark and CRLF line ends. A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet does not run it as a formula. The same `'` goes before `=`, `+`, `-` or `@` that follows `;`, a tab or a line break inside a text, with only spaces or quotes between: a spreadsheet with another separator can start a cell there. Numbers are not changed.
+- `xlsx` has one sheet, `Answers`, with a header row. Text is written as string cells, never as a formula. A text longer than an Excel cell holds (32,767 characters) is cut and ends with a note; the CSV file has the whole text.
+
+**Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` is off), 400 (`format`, a filter, a time or an id is not valid), 429, then 404 (unknown ontology).
+
+**Rate limit:** 10 downloads per user per minute, **one count** for both routes and [`GET /ontologies/:id/diagnostics/export`](#administrator-diagnostics-diag4) (429 `TOO_MANY_REQUESTS` with `Retry-After`; in memory, per API process). A request refused with 400, or while the switch is off, does not count.
+
+**Audit:** `data_agent.answers_exported` with `scope` (`ontology` or `all`), `ontologyId` (null for every ontology), `filters` (every filter key, null when not used), `format`, `count` and `truncated`. Never a question or a name. A failed audit write does not fail the download.
+
+**Known limits:**
+- Building the largest `xlsx` file blocks the API process for about 1 second.
+- A file with 10,000 answers from one single chat is slow to build (about 25 seconds).
+
+##### Insights
+
+`GET /ontologies/:id/answers/insights?from=&to=&allTime=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
+
+**Period.** `from` is inclusive and `to` exclusive, on the time the answer was created. Both are ISO 8601 times with a time zone; a time without a zone, or a `to` that is not after `from`, is 400. The default is the last 30 days. With only `to`, the period is the 30 days before it; with only `from`, it runs until now. A `from` in the future gives an empty period. `period` in the response is the period that was used. Only the newest 50,000 answers of the period are read; `truncated` says there were more.
+
+`allTime=true` counts every answer the [history](specs/ANSWERS.md#history-window) shows, kept ones included, as the list does without a period. The period starts at the oldest answer counted (with `truncated`, the oldest of the newest 50,000) and ends at `to`, else now; without answers it is empty (`from` equals `to`). With `from`, or with a value other than `true` and `false`, it is 400.
+
+**Counting.** `rated`, `helpful` and `notRight` count **answers**, not ratings: any `down` wins. The API returns no rates; the web divides. What was not recorded is left out of medians and means, and a token total of 0 counts as not recorded. `tokensPerAnswer` is a mean.
+
+| Field | Content |
+|---|---|
+| `period`, `truncated` | see above |
+| `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
+| `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
+| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
+| `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
+| `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
+| `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
+| `cannotAnswer` | `{ topic, kind, questions, people }` for answers with outcome `cannot_answer`. `kind: concept`: a missing concept name (matched without case; names over 80 characters are dropped), one row per name. Else `kind: reason`: `no_join_path`, `no_datasets`, `join_check_failed`, another known code, or `other`, never the stored sentence. `people` is the number of distinct chat owners |
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -4502,9 +4691,11 @@ The chat owner rates a finished assistant message. One feedback per message and 
 
 **Audit** (`targetType: answer_feedback`): `data_agent.feedback_recorded` with `{ feedbackId, chatId, messageId, ontologyId, rating, reviewRequested }`, `data_agent.feedback_removed` with the ids. Never the comment, the question or SQL.
 
+**Switch** (`dataAgent.feedback.enabled`, default on). Off, `PUT` answers 403 `FEEDBACK_DISABLED`. `DELETE` still works, `GET /chats/:id` still returns your `feedback`, and the [review queue](#answer-feedback-review-queue-da418) still lists stored feedback.
+
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the message is a user message
-- 403 Forbidden - Missing `data_agent:write`
+- 403 Forbidden - Missing `data_agent:write`, or (PUT) `FEEDBACK_DISABLED`
 - 404 Not Found - Chat not found or not yours, message not in the chat, or (DELETE) no feedback
 - 409 Conflict - `BENCHMARK_CHAT_NO_FEEDBACK` (benchmark trial chat), `MESSAGE_NOT_FINISHED` (the answer is still being written)
 
@@ -4546,9 +4737,12 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
+| `dataAgent.diagnostics.enabled` | true | boolean | Answers for administrators and the diagnostics downloads. Off, those routes answer 404; a reviewer with `ontologies:write` can still open one answer with feedback or a review |
+| `dataAgent.diagnostics.retentionDays` | 90 | 0, or 7 to 3650 | Days model traces are kept and [Answers](#history-window) goes back; 0 keeps and shows everything |
+| `dataAgent.feedback.enabled` | true | boolean | Off, saving a rating of an answer answers 403 `FEEDBACK_DISABLED`; stored ratings are kept |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
-PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
+PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`, `diagnostics`, `feedback`) field by field, and replaces `phases` as a whole for the provider it is sent for.
 
 #### POST /data-agent/chats/:chatId/messages/:messageId/stream
 Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
@@ -4562,8 +4756,9 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | 404 | The chat is unknown or belongs to another user | unchanged |
 | 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
+| 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -5158,7 +5353,7 @@ The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark
 Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.
 
 - `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
-- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
+- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`, as is one of these after `;`, a tab or a line break inside the text.
 
 Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
 
@@ -5211,6 +5406,57 @@ Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark).
 
 ##### DELETE /benchmarks/:id?deleteChats=true
 Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `deleteChats=true` the chats its trials ran in (owned by the benchmark system user) are deleted too; otherwise they stay, unlinked. Audited as `benchmark.deleted` (status, trials, `deleteChats`, `deletedChats`). **Error Cases:** 404; 409 `BENCHMARK_LIVE` (queued or running: cancel it first).
+
+---
+
+### Sample data
+
+The Adventure Works sample that an administrator installs to try Knecta, and removes again. Spec: [SAMPLE-DATA.md](specs/SAMPLE-DATA.md). Both changes run in the background: poll `GET`.
+
+#### GET /sample-data
+**Permission:** `system_settings:read`.
+
+| Field | Meaning |
+|-------|---------|
+| `state` | `not_installed`, `installing`, `ready`, `failed` or `removing` |
+| `complete` | Ready, with the ontology ready and all its verified questions |
+| `databaseName` | The database on Knecta's own PostgreSQL server |
+| `sample` | `key`, `title`, `description`, `tables`, `datasets`, `questions`, `downloadBytes`, `downloadHost`, `sourceUrl`, `licence` |
+| `embeddingsAvailable` | Without it, an install leaves out the ontology and the questions |
+| `blocker` | `{ code: insufficient_privilege\|database_exists, missing[], adminSql }` or `null`. Read only while not installed or failed; `null` also when it could not be read |
+| `progress` | The job view of the latest operation (kind `install` or `remove`), or `null` |
+| `errorCode` | Why it failed ([codes](specs/SAMPLE-DATA.md#error-codes)), or `null` |
+| `connection`, `semanticModel` | `{ id, name }` or `null` |
+| `ontology` | `{ id, name, status }` or `null` |
+| `questionsAdded`, `installedAt` | Verified questions on the ontology; time of the first install, or `null` |
+
+#### POST /sample-data/install
+**Permissions:** `system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`. No body. Answers **202** with the view above. When the sample is not installed, failed or not complete, it starts and goes on with what is missing. A complete install is returned unchanged.
+
+| Status | Code | When |
+|--------|------|------|
+| 409 | `SAMPLE_DATA_BUSY` | An install or a removal runs, or its ontology is being built |
+| 409 | `DATABASE_EXISTS` | The database or its login exists and the sample did not create it |
+| 409 | `INSUFFICIENT_PRIVILEGE` | `details.missing` and `details.adminSql` |
+| 409 | `SEMANTIC_MODEL_NAME_TAKEN` | The model must be created and another has its name |
+| 429 | `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Not when nothing is left to embed, or without an embeddings key |
+
+A refused request creates nothing.
+
+#### DELETE /sample-data
+**Permissions:** `system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`. Answers **202** with the view (`removing`); afterwards it is `not_installed`. It deletes the ontology with every person's chats on it and its verified questions, the semantic model, the connection, and the database with its login. It cannot be undone. A failed removal goes on when asked again.
+
+| Status | Code | When |
+|--------|------|------|
+| 404 | `SAMPLE_DATA_NOT_INSTALLED` | There is nothing to remove |
+| 409 | `SAMPLE_DATA_BUSY` | As above |
+| 409 | `SAMPLE_DATA_IN_USE` | `details.semanticModels` (others on its connection) and `details.ontologies` (others on its model) |
+| 409 | `RUN_IN_PROGRESS` | A semantic model run on it is live |
+| 409 | `BENCHMARK_RUNNING` | A benchmark on its ontology is queued or running |
+
+All are checked before anything is removed.
+
+**Audit:** `sample_data.installed`, `sample_data.install_failed` and `sample_data.removed`, with ids, codes and counts only.
 
 ---
 
@@ -5403,14 +5649,222 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
+| `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
 - For a suite, `subject.id` is its key and `name` its title.
+- For the sample data, `subject.id` is the id of its row, which is deleted by a removal: a finished removal is not listed.
 - A finished deletion is not listed: its row went with the ontology or the semantic model. The same holds for a finished uninstall of a suite.
 - Work on a suite is one job. The generation run, ontology build and deletions it does on the way are listed for nobody, and those rows name no starter: `startedBy` is `null` in the build and the deletion, `createdByUserId` in the run. Their audit entries name the person.
 - A benchmark is not listed: it is not a background job of this kind, and its page has its own progress.
 - An administrator sees only their own jobs. Scheduled and triggered check-ups, and the value refresh after a build, are listed for nobody. Answers of the Data Agent are not listed.
 - Never returned: a question, SQL, a value, a description, a suggestion or the name of a table.
+
+---
+
+### AI usage
+
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes. Only the export is audited.
+
+**At the daily cap** these routes answer 429 `TOKEN_BUDGET_EXCEEDED` with `details: { limit, used, resetsAt }` and `Retry-After`. No model is called and nothing is created:
+
+- `POST /semantic-models/runs`, `POST /semantic-models/:id/runs`, `POST /semantic-models/:id/suggestions/synonyms`
+- `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
+- `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `POST /ontologies/:id/business/domains/suggest`
+- `POST /sample-data/install`, when it has something to embed
+- `POST /llm/providers/:id/test`
+- `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
+
+The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).
+
+A generation run, a synonym job, an ontology build or an install of the sample data that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
+
+#### GET /ai-usage/me/budget
+The caller's own daily budget. **Any signed-in user** (JWT or personal access token).
+
+**Response:**
+```json
+{
+  "data": {
+    "limit": 2000000,
+    "source": "user",
+    "used": 1640000,
+    "remaining": 360000,
+    "resetsAt": "2026-12-26T00:00:00.000Z",
+    "warnAtPercent": 80,
+    "state": "warning"
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `limit` | The cap that applies: the user's own (`dailyTokenCap`), else the default (`aiUsage.defaultDailyTokenCap`), else `null` (no limit) |
+| `source` | Where it comes from: `user`, `default` or `none` |
+| `used` | Tokens counted toward the cap today, a UTC day. Benchmarks do not count |
+| `remaining` | `limit` minus `used`, never below 0; `null` without a limit |
+| `resetsAt` | The next 12:00 AM UTC, when the count starts again |
+| `warnAtPercent` | The warning level (`aiUsage.warnAtPercent`) |
+| `state` | `none` without a limit; `ok`; `warning` from `warnAtPercent` of the limit; `reached` at the limit |
+
+#### GET /ai-usage/users/:userId/budget
+The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Error Cases:**
+- 400 Bad Request - `userId` is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown user
+
+#### GET /ai-usage/summary
+The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Query Parameters** (also of `me`, `users` and `export`, where they say so):
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `from`, `to` | `YYYY-MM-DD` | UTC days, both included. Default: `to` is today and `from` 29 days before `to`. At most 366 days, none before 2000-01-01 |
+| `userId` | uuid | One person. `summary` and `export` only |
+| `feature` | string | A code of [Features](specs/AI-USAGE.md#features) |
+| `model` | string | The exact name of a model, at most 100 characters |
+
+**Response** (`byDay` cut to its last item):
+```json
+{
+  "data": {
+    "from": "2026-12-24",
+    "to": "2026-12-25",
+    "historyStartsOn": null,
+    "totals": { "calls": 3, "inputTokens": 68000, "cachedInputTokens": 17000, "outputTokens": 7500, "reasoningTokens": 2700, "embeddingTokens": 40, "totalTokens": 95240 },
+    "previousTotalTokens": 0,
+    "byDay": [
+      { "date": "2026-12-25", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+    ],
+    "byFeature": [
+      { "feature": "deep_research", "calls": 1, "totalTokens": 52500, "countsTowardCap": true },
+      { "feature": "data_agent", "calls": 2, "totalTokens": 42740, "countsTowardCap": true }
+    ],
+    "byModel": [
+      { "provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "chat", "calls": 1, "totalTokens": 52500 },
+      { "provider": "openai", "model": "gpt-5-mini", "kind": "chat", "calls": 1, "totalTokens": 42700 },
+      { "provider": "openai", "model": "text-embedding-3-small", "kind": "embedding", "calls": 1, "totalTokens": 40 }
+    ],
+    "activeUsers": 1,
+    "totalUsers": 2,
+    "capsToday": { "reached": 0, "warning": 1 },
+    "person": {
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "email": "lucia.fernandez@example.com",
+      "displayName": "Lucía Fernández",
+      "budget": { "limit": 50000, "source": "user", "used": 42740, "remaining": 7260, "resetsAt": "2026-12-26T00:00:00.000Z", "warnAtPercent": 80, "state": "warning" },
+      "daysAtCap": 1
+    }
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `historyStartsOn` | The day of the oldest recorded usage, when `from` is before it; else `null` |
+| `totals` | Calls and tokens. The five token types never overlap, and their sum is `totalTokens`, here and in every item |
+| `previousTotalTokens` | The period of the same length right before `from`, with the same filters |
+| `byDay` | Every day of the period, days without usage included |
+| `byFeature`, `byModel` | Most tokens first. `countsTowardCap` is false for benchmarks and for calls of no known feature |
+| `activeUsers` | People with at least one call that matches the filters |
+| `totalUsers` | Active accounts |
+| `capsToday` | People at their cap, and past the warning level, today. No filter narrows it |
+| `person` | Only with `userId`, else `null`. `daysAtCap`: the days of the period on which the tokens counted toward the cap reached the cap of today; 0 without a cap |
+
+**Error Cases:**
+- 400 Bad Request - A day that does not exist, `from` after `to`, more than 366 days, an unknown `feature`, a `userId` that is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+
+#### GET /ai-usage/users
+The usage by person, most tokens first. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `feature` and `model` as above, `page` (default 1) and `pageSize` (default 25, at most 100). People without usage in the period are not listed. The calls without a person (a deleted user, or a call nobody started) are one last item with `userId`, `email` and `displayName` `null`.
+
+**Response:**
+```json
+{
+  "data": {
+    "items": [
+      {
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "email": "lucia.fernandez@example.com",
+        "displayName": "Lucía Fernández",
+        "calls": 3,
+        "inputTokens": 68000,
+        "cachedInputTokens": 17000,
+        "outputTokens": 7500,
+        "reasoningTokens": 2700,
+        "embeddingTokens": 40,
+        "totalTokens": 95240,
+        "today": { "used": 42740, "limit": 50000, "state": "warning" }
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 25,
+    "totalPages": 1
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+`today` has the `used`, `limit` and `state` of the person's budget. No filter narrows it.
+
+**Error Cases:** 400 as `summary`, or a bad `page` or `pageSize`; 403 without `ai_usage:read`.
+
+#### GET /ai-usage/export
+Downloads the usage as a file. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `userId`, `feature` and `model` as `summary`, and:
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `detail` | `daily` (one row per person and day), `daily_feature_model` (also per feature, provider and model), `calls` (one row per model call, newest first, at most 100,000) | `daily` |
+| `format` | `csv`, `json` | `csv` |
+
+The columns are in [The export file](specs/AI-USAGE.md#the-export-file). The file holds token counts only: no prompt, answer or question.
+
+**Response:** an attachment named `knecta-ai-usage-<detail>-<from>-to-<to>.<csv|json>`, not in the `{ data }` envelope, streamed, with `Cache-Control: no-store` and:
+
+| Header | Description |
+|--------|-------------|
+| `X-AI-Usage-Count` | Rows in the file |
+| `X-AI-Usage-Total` | Rows that matched |
+| `X-AI-Usage-Truncated` | `true` when more rows matched than the file holds (`calls` only), else `false` |
+
+```csv
+date,user_email,calls,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,embedding_tokens,total_tokens
+2026-12-25,lucia.fernandez@example.com,2,30000,8000,3500,1200,40,42740
+```
+
+```json
+{
+  "from": "2026-12-25",
+  "to": "2026-12-25",
+  "detail": "daily",
+  "generatedAt": "2026-12-25T18:00:00.000Z",
+  "filters": { "userId": null, "feature": null, "model": null },
+  "truncated": false,
+  "rows": [
+    { "date": "2026-12-25", "userEmail": "lucia.fernandez@example.com", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+  ]
+}
+```
+
+Audited as `ai_usage.exported` with the detail, the format, the filters and the number of rows.
+
+**Error Cases:**
+- 400 Bad Request - As `summary`, or an unknown `detail` or `format`
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+- 429 Too Many Requests - `TOO_MANY_REQUESTS`: more than 20 exports by one person in a minute; `Retry-After` says when to try again
+
+#### GET /ai-usage/me
+The caller's own usage. **Any signed-in user** (JWT or personal access token). Takes `from`, `to`, `feature` and `model` as above and ignores `userId`. The response is the one of `summary` for the caller only, without `activeUsers`, `totalUsers`, `capsToday` and `person`, and with `budget` as in `GET /ai-usage/me/budget`.
+
+**Error Cases:** 400 as `summary`.
 
 ---
 
@@ -5638,7 +6092,10 @@ The common codes; routes with their own codes list them in their sections.
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
+| `FEEDBACK_DISABLED` | 403 | `dataAgent.feedback.enabled` is off: no rating can be saved |
+| `ANSWER_OUTSIDE_HISTORY` | 404 | The answer is older than the history that Answers shows and no review keeps it |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download, the Answers routes); see `Retry-After` |
+| `TOKEN_BUDGET_EXCEEDED` | 429 | The person reached their daily token cap; `details` has `limit`, `used` and `resetsAt`, and `Retry-After` the seconds until then. See [AI usage](#ai-usage) |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
@@ -5691,7 +6148,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog routes (120 per user per minute), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

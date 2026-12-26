@@ -67,6 +67,7 @@ const TABLE = {
   CHAT_SHARING: tag('Data Agent', 'Sharing', 'Public links to a chat.'),
   AGENT_PREFERENCES: tag('Data Agent', 'Preferences', 'What the Data Agent remembers about how you like your answers.'),
   ANSWER_FEEDBACK: tag('Data Agent', 'Feedback and reviews', 'Ratings of answers, the review queue and the review of an answer.'),
+  ANSWERS: tag('Data Agent', 'Answers', 'What people asked on an ontology, how it was answered and rated, and which answers are verified.'),
   DIAGNOSTICS: tag('Data Agent', 'Diagnostics', 'What a run used and what happened in it, for your own answers or, for administrators, for every answer.'),
 
   BENCHMARKS: tag('Benchmarks', 'Benchmarks', 'Estimate, start, follow, compare and export benchmarks.'),
@@ -87,8 +88,10 @@ const TABLE = {
   USERS: tag('Administration', 'Users', 'Add, invite and manage users, their roles, passwords and sessions.'),
   ALLOWLIST: tag('Administration', 'Allowlist', 'Email addresses that may sign in.'),
   LLM_PROVIDERS: tag('Administration', 'LLM providers', 'The AI providers Knecta can use, and tests of their settings.'),
+  AI_USAGE: tag('Administration', 'AI usage', 'The AI tokens people used and their daily caps: your own, or for administrators those of any user.'),
   SYSTEM_SETTINGS: tag('Administration', 'System settings', 'Settings of the whole application.'),
   SIGN_IN_METHODS: tag('Administration', 'Sign-in methods', 'Which sign-in methods are on, and the switch for email and password.'),
+  SAMPLE_DATA: tag('Administration', 'Sample data', 'Adventure Works, installed to try Knecta, and removed again.'),
   ABOUT: tag('Administration', 'About', 'The deployed version.'),
 
   HOME: tag('Account and platform', 'Home', 'Everything the home page shows, in one call.'),

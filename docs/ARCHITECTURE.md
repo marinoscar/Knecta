@@ -507,6 +507,7 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
+| AI usage | `apps/api/src/ai-usage/` | One usage row per chat or embedding model call, recorded where `LlmService` builds the chat model and around the embedding provider, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
@@ -544,9 +545,11 @@ Work runs inside the API process; there is no job queue or worker container.
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
 | Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
 | Suite installs and uninstalls, generated semantics, public packs and component checks: jobs with steps; one whose process stopped is ended by any process | After the request returns | `benchmarks/`, `common/jobs/` |
+| Sample data install and removal: jobs with steps; one whose process stopped is ended `interrupted` | After the request returns | `sample-data/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
+| AI usage retention | Daily | `ai-usage/retention/` |
 
 #### The job module
 
@@ -561,7 +564,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, value index refreshes, Ontology Doctor check-ups and the suite, pack and check operations of the benchmarks all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, value index refreshes, Ontology Doctor check-ups the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -764,6 +767,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
 | Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `llm_traces`, `llm_providers` |
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
+| Sample data | `sample_data_installs` |
 
 ### 6.2 JSONB Schema Definitions
 
@@ -879,7 +883,7 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 | `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
 | `storage` | read, write, delete_any | read, write | read |
 | `llm_providers` | read, write, delete | read | read |
-| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics` | all | none | none |
+| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics`, `ai_usage:read` | all | none | none |
 
 ### 7.4 Access Control Layers
 
@@ -1836,10 +1840,10 @@ Feature specs in `docs/specs/`:
 
 | Area | Specs |
 |---|---|
-| Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md) |
+| Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md), [SAMPLE-DATA](specs/SAMPLE-DATA.md) |
 | Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
 | Data Agent | [DATA_AGENT](specs/DATA_AGENT.md), [DATA_AGENT_CHARTS](specs/DATA_AGENT_CHARTS.md), [DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md), [BENCHMARKS](specs/BENCHMARKS.md) |
-| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
+| Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [AI-USAGE](specs/AI-USAGE.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
 
 ---
 

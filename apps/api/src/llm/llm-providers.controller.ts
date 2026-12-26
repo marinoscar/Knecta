@@ -10,6 +10,8 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
+import { startAiUsage } from '../ai-usage/ai-usage-context';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -118,14 +120,17 @@ export class LlmProvidersController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(LlmProviderTestResultSchema, { status: 201, description: 'Test result' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
-  async test(@Param('id', ParseUUIDPipe) id: string) {
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
+  async test(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     const settings = await this.systemSettingsService.getSettings();
-    const result = await this.llmProviderService.testProvider(id, (type, config) =>
-      this.llmService.getProviderTestModels(type, config, settings.agentConfigs?.dataAgent?.[type], {
-        timeoutMs: PROVIDER_CHECK_TIMEOUT_MS,
-        maxOutputTokens: PROVIDER_CHECK_MAX_OUTPUT_TOKENS,
-        reasoningSummary: resolveDataAgentSettings(settings.dataAgent).activity.reasoningSummary.enabled,
-      }),
+    const result = await startAiUsage({ userId, feature: 'provider_test', sourceType: 'llm_provider', sourceId: id }, () =>
+      this.llmProviderService.testProvider(id, (type, config) =>
+        this.llmService.getProviderTestModels(type, config, settings.agentConfigs?.dataAgent?.[type], {
+          timeoutMs: PROVIDER_CHECK_TIMEOUT_MS,
+          maxOutputTokens: PROVIDER_CHECK_MAX_OUTPUT_TOKENS,
+          reasoningSummary: resolveDataAgentSettings(settings.dataAgent).activity.reasoningSummary.enabled,
+        }),
+      ),
     );
     return { data: result };
   }

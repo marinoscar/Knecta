@@ -10,6 +10,7 @@ import { Logger } from '@nestjs/common';
 import { AIMessage } from '@langchain/core/messages';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
+import { currentAiUsage, type AiUsageContext } from '../../../ai-usage/ai-usage-context';
 import { DataAgentAgentService } from '../agent.service';
 import { answerCompletedAuditMeta } from '../../feedback/answer-feedback.types';
 import { McpToolsService } from '../../../mcp/mcp-tools.service';
@@ -131,7 +132,12 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
   const investigation = mode === 'deep_research_tools' ? 'tools' : 'pipeline';
   /** Everything a model was given. */
   const prompts: Array<{ call: string; text: string }> = [];
-  const note = (call: string, messages: unknown) => void prompts.push({ call, text: JSON.stringify(messages) });
+  /** Who and what each model call is recorded for (#989). */
+  const usage: Array<AiUsageContext | undefined> = [];
+  const note = (call: string, messages: unknown) => {
+    prompts.push({ call, text: JSON.stringify(messages) });
+    usage.push(currentAiUsage());
+  };
   const routed = {
     route,
     intent: 'Revenue by state',
@@ -258,7 +264,7 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
 
   const events: any[] = [];
   await service.executeAgent('chat-1', 'msg-1', 'Revenue by customer state', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'standard' ? {} : { mode: 'deep_research' });
-  return { service, events, stored, traces, prompts, statements };
+  return { service, events, stored, traces, prompts, usage, statements };
 }
 
 const logged: string[] = [];
@@ -301,6 +307,13 @@ describe.each([
     expect(leaks(everything(r))).toEqual([]);
     const followUps = complete.metadata.followUps ?? [];
     expect(JSON.stringify(followUps)).not.toContain(MARKER);
+  });
+
+  it('every model call of every node is recorded for the person and the answer (#989)', async () => {
+    const { usage } = await run(route, mode);
+    expect(usage.length).toBeGreaterThan(1);
+    const feature = mode === 'standard' ? 'data_agent' : 'deep_research';
+    expect(usage).toEqual(usage.map(() => ({ userId: 'user-1', feature, sourceType: 'data_chat_message', sourceId: 'msg-1' })));
   });
 
   it('the audit event holds ids, codes and numbers only', async () => {

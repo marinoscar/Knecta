@@ -53,6 +53,11 @@ function packOf(overrides: Partial<PublicPack> = {}): PublicPack {
   };
 }
 
+/** The install row of a pack that failed, as the API reports a missing privilege. */
+function installOf(adminSql: string | null): PublicPack['install'] {
+  return { status: 'failed', errorMessage: 'Run the SQL below, then press Retry.', adminSql, installedAt: null };
+}
+
 let restore: (() => void) | null = null;
 afterEach(() => {
   restore?.();
@@ -150,6 +155,25 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     restore = mockViewportWidth(width);
     render(<PublicPacksSection packs={[packOf({ state: 'failed' })]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Retry download and install BIRD Mini-Dev (PostgreSQL)' })).toBeEnabled();
+  });
+
+  it('a failed install shows the SQL for a PostgreSQL administrator (#1034)', () => {
+    restore = mockViewportWidth(width);
+    const sql = 'ALTER ROLE "knecta_benchmark_bird_ro" NOCREATEDB;';
+    render(<PublicPacksSection packs={[packOf({ state: 'failed', install: installOf(sql) })]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
+    const card = screen.getByRole('listitem', { name: 'BIRD Mini-Dev (PostgreSQL)' });
+    expect(within(card).getByText(sql)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Copy SQL for a PostgreSQL administrator' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a failed install without SQL', 'failed', null],
+    ['an installed pack', 'ready', 'ALTER ROLE "knecta" CREATEROLE;'],
+  ] as const)('shows no administrator SQL for %s (#1034)', (_name, state, adminSql) => {
+    restore = mockViewportWidth(width);
+    render(<PublicPacksSection packs={[packOf({ state, install: installOf(adminSql) })]} canRun canInstall installing={null} onInstall={vi.fn()} onRetryUninstall={vi.fn()} />);
+    expect(screen.queryByLabelText('SQL for a PostgreSQL administrator')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy SQL for a PostgreSQL administrator' })).not.toBeInTheDocument();
   });
 
   it('offers no download without the permission', () => {

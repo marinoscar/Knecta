@@ -60,10 +60,12 @@ jobs:
               - 'examples/**'
               - 'infra/nginx/nginx.conf'
               - 'infra/deploy/knecta.conf'
+            # The API ships a copy of the example kit, and a test compares the two.
             api:
               - *ci
               - *deps
               - 'apps/api/**'
+              - 'examples/adventure-works/**'
             web:
               - *ci
               - *deps
@@ -301,14 +303,22 @@ jobs:
       # epic #666).
       # benchmark-suite-jobs: suite, generated, pack and check operations that a
       # stopped process left, ended by another one (#829). PostgreSQL only.
+      # sample-data: installing and removing the sample data as a database user
+      # that is no superuser, with generated files and no network (#1007). It
+      # makes its own database for Knecta and applies the migrations to it.
+      # managed-database: the read-only login of a suite or sample database that
+      # exists already, with a database user that is no superuser (#1034).
       - name: Run the benchmarks end-to-end test
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
-          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg'
+          dataset-query-e2e.pg 'benchmark-suite-jobs\.pg' 'sample-data\.pg'
+          'managed-database\.pg'
         working-directory: apps/api
         env:
           BENCHMARK_SUITE_IT: '1'
+          SAMPLE_DATA_IT: '1'
+          MANAGED_DATABASE_IT: '1'
 
       # Every long-running process over real API processes: a dropped
       # connection, a SIGKILL and a restart, and two processes at once (#832).
@@ -519,7 +529,10 @@ jobs:
       # Semantic model authoring (epic #618) on the same servers. The story of
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:
       # with CI set it never skips the steps that need Neo4j. The other specs
-      # are opt-in PostgreSQL specs: two of the epic, and the catalog (#640).
+      # are opt-in PostgreSQL specs: two of the epic, the catalog (#640),
+      # the daily token caps (#991), the usage statistics (#992) and their export (#993).
+      # `ai-usage\.pg` is the end-to-end proof of AI usage (#1000): the real application
+      # with PostgreSQL and Neo4j, the model provider faked at `fetch`.
       - name: Run the semantic model authoring specs
         run: >-
           npx jest --config ./test/jest.config.js -w 1
@@ -529,6 +542,10 @@ jobs:
           'semantic-model-sources.*\.pg'
           'semantic-model-context\.pg'
           'investigation-default-migration\.pg'
+          'ai-usage-budget\.pg'
+          'ai-usage-stats\.pg'
+          'ai-usage-export\.pg'
+          'ai-usage\.pg'
           'catalog-listing\.pg'
         working-directory: apps/api
         env:
@@ -636,6 +653,21 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The Answers list, summary, download (#973, #974) and Insights (#978): their SQL,
+      # the filters and one answer. `migrate deploy` creates the database.
+      - name: Run the Answers spec
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'data-agent-answers(-[a-z]+)?\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/answers
+          ANSWERS_IT_DATABASE: answers
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
   # the security properties, the first administrator both ways, mixed mode and
   # the upgrade from a database before the epic, through the real HTTP API on a
@@ -682,7 +714,7 @@ jobs:
         # Each spec makes, migrates and drops its own database.
         run: >-
           npx jest --config ./test/jest.config.js -w 1
-          auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg
+          auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg ai-usage-retention.pg
         working-directory: apps/api
         env:
           AUTH_E2E_IT: '1'

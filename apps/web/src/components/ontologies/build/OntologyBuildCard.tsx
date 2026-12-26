@@ -17,6 +17,7 @@ import {
   stepOfText,
   stepStateText,
   stepTitle,
+  stoppedAtBudget,
 } from './buildText';
 
 export interface OntologyBuildCardProps {
@@ -45,7 +46,7 @@ export function OntologyBuildCard({ build, opensWhenDone = false, notice, lastUp
       status={running ? stepOfText(build) : outcomeText(build)}
       statusDetail={running ? currentStepTitle(build) : null}
       statusExtra={running ? <Elapsed since={build.startedAt} /> : null}
-      tone={build.status === 'failed' ? 'error' : build.status === 'partial' ? 'warning' : null}
+      tone={build.status === 'failed' && !stoppedAtBudget(build) ? 'error' : build.status === 'failed' || build.status === 'partial' ? 'warning' : null}
       percent={running ? build.percent : undefined}
       percentLabel="Progress of the build"
       steps={build.steps.map((step) => progressStep(step, build, running && !isPhone))}

@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { usageDayOf } from '../../src/ai-usage/usage-day';
 import { ComponentChecksService } from '../../src/benchmarks/checks/component-checks.service';
 import { GeneratedSemanticsService } from '../../src/benchmarks/generated/generated-semantics.service';
 import { PublicPackService } from '../../src/benchmarks/public-packs/public-pack.service';
@@ -8,13 +9,16 @@ import { SuiteInstallService } from '../../src/benchmarks/suites/suite-install.s
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
+import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
+import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
-import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-mock.helper';
+import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
+import { mockUsageLedger, usageRow } from '../helpers/usage-ledger.helper';
 import { mockPrismaTransaction, resetPrismaMock } from '../mocks/prisma.mock';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -403,6 +407,7 @@ describe('Real responses match the API reference', () => {
       Object.values(suiteKind).filter(({ kind }) => where.kind.in.includes(kind)).map((columns) => heldRow('BenchmarkSuiteJob', { ...suiteJob, ...columns })),
     );
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
+    db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -414,6 +419,7 @@ describe('Real responses match the API reference', () => {
       'doctor_check_up',
       'ontology_build',
       'ontology_deletion',
+      'sample_data',
       'semantic_model_deletion',
       'semantic_model_run',
       'synonym_suggestions',
@@ -421,7 +427,61 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(12);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(13);
+  });
+
+  describe('sample data', () => {
+    const starter = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const installed = (values = {}) =>
+      heldRow('SampleDataInstall', {
+        id: ID,
+        status: 'ready',
+        kind: 'install',
+        jobStatus: 'partial',
+        steps: [step('download', 'done', 13, 13), { ...step('build_ontology', 'skipped'), errorCode: 'embeddings_unavailable' }],
+        ontologyId: ID,
+        startedAt: new Date(),
+        finishedAt: new Date(),
+        installedAt: new Date(),
+        connection: { id: ID, name: 'Adventure Works (sample)' },
+        semanticModel: { id: ID, name: 'Adventure Works (sample)', status: 'ready' },
+        ontology: { id: ID, name: 'Adventure Works (sample)', status: 'ready' },
+        startedByUser: starter,
+        ...values,
+      });
+    const blocked = (found: object) =>
+      jest.spyOn(SampleDatabase.prototype, 'inspect').mockResolvedValue({
+        check: { databaseExists: false, roleExists: false, databaseComment: null, roleComment: null, adminSql: ['ALTER ROLE "knecta" CREATEDB;'], missing: ['create the sample database (CREATEDB)'] },
+        database: 'absent',
+        role: 'absent',
+        ...found,
+      });
+
+    beforeEach(() => db.dataAgentVerifiedQuery.findMany.mockResolvedValue([]));
+    afterEach(() => jest.restoreAllMocks());
+
+    it('not installed, with and without the rights to install it', async () => {
+      db.sampleDataInstall.findUnique.mockResolvedValue(null);
+      blocked({});
+      const { data } = await matches('get', '/api/sample-data', 200);
+      expect(data).toMatchObject({ state: 'not_installed', complete: false, progress: null, blocker: { code: 'insufficient_privilege' } });
+      await matches('post', '/api/sample-data/install', 409);
+      blocked({ database: 'foreign' });
+      expect((await matches('get', '/api/sample-data', 200)).data.blocker).toEqual({ code: 'database_exists', missing: [], adminSql: null });
+      await matches('delete', '/api/sample-data', 404);
+    });
+
+    it('installed, and at work', async () => {
+      db.sampleDataInstall.findUnique.mockResolvedValue(installed());
+      const { data } = await matches('get', '/api/sample-data', 200);
+      expect(data).toMatchObject({ state: 'ready', complete: false, questionsAdded: 0, blocker: null, progress: { kind: 'install', status: 'partial' } });
+      db.dataAgentVerifiedQuery.findMany.mockResolvedValue(sampleQuestions());
+      expect((await matches('post', '/api/sample-data/install', 202)).data).toMatchObject({ complete: true, questionsAdded: 40 });
+
+      db.sampleDataInstall.findUnique.mockResolvedValue(installed({ status: 'removing', kind: 'remove', jobStatus: 'running', steps: [], finishedAt: null }));
+      await matches('get', '/api/sample-data', 200);
+      await matches('delete', '/api/sample-data', 409);
+    });
   });
 
   describe('Ontology Doctor', () => {
@@ -538,6 +598,181 @@ describe('Real responses match the API reference', () => {
       db.dataChat.findFirst.mockResolvedValue({ ...chat(), messages: [] });
       await matches('delete', '/api/data-agent/chats/{id}', 204, { params: { id: ID } });
     });
+  });
+
+  describe('Answers', () => {
+    const summaryRow = (values = {}) => ({
+      messageId: ID,
+      chatId: ID,
+      userId: OTHER,
+      createdAt: new Date(),
+      status: 'complete',
+      deepResearch: false,
+      hasCannotAnswer: false,
+      hasError: false,
+      tier: 'simple',
+      durationMs: 1200,
+      llmCallCount: 3,
+      signals: [{ code: 'llm_retry' }],
+      tokensUsed: { prompt: 10, completion: 5, total: 15 },
+      provider: 'openai',
+      modelsByPhase: { default: { model: 'gpt-5.5' } },
+      usedVerifiedQuery: true,
+      usedVerifiedQueryId: OTHER,
+      isReply: true,
+      ...values,
+    });
+    /** An answer of which nothing was recorded. */
+    const bareRow = summaryRow({
+      messageId: OTHER,
+      tier: null,
+      durationMs: null,
+      llmCallCount: null,
+      signals: null,
+      tokensUsed: null,
+      provider: null,
+      modelsByPhase: null,
+      usedVerifiedQuery: false,
+      usedVerifiedQueryId: null,
+      isReply: false,
+    });
+
+    /** Whole rows, of which a read gets the columns of its `select`, as from the database. */
+    const selecting = (...rows: Array<Record<string, any>>) => async ({ select }: any) =>
+      rows.map((row) => Object.fromEntries(Object.keys(select).map((column) => [column, row[column]])));
+
+    beforeEach(() => {
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.$queryRaw.mockImplementation(async (sql: any) => {
+        const text = sql.strings.join('?');
+        if (text.includes('AS "toVerify"')) return [{ answers: 2, helpful: 1, notRight: 0, openReviews: 0, cannotAnswer: 0, toVerify: 1 }];
+        return text.includes('AS "total"') ? [{ total: 2 }] : [summaryRow(), bareRow];
+      });
+      db.dataChatMessage.findMany.mockResolvedValue([{ chatId: ID, content: 'How many orders?', createdAt: new Date(0) }]);
+      db.dataAgentAnswerFeedback.findMany.mockImplementation(
+        selecting(
+          prismaRow('DataAgentAnswerFeedback', {
+            messageId: ID,
+            rating: 'down',
+            reason: 'other',
+            comment: 'Not the right year',
+            reviewStatus: 'open',
+            user: { displayName: 'Lucía Herrera', providerDisplayName: null },
+          }),
+        ),
+      );
+      db.dataAgentVerifiedQuery.findMany.mockImplementation(
+        selecting(prismaRow('DataAgentVerifiedQuery', { id: ID, sourceMessageId: ID, status: 'active', createdByUserId: OTHER })),
+      );
+    });
+
+    it('list', async () => {
+      const { data } = await matches('get', '/api/ontologies/{id}/answers', 200, { params: { id: ID } });
+      expect(data.items.map((i: any) => [i.verified, i.tokens?.total ?? null])).toEqual([['saved', 15], [null, null]]);
+      // The default history cuts a list without a period
+      expect(data.historyFrom).toEqual(expect.any(String));
+    });
+
+    it('summary', async () => {
+      await matches('get', '/api/ontologies/{id}/answers/summary', 200, { params: { id: ID } });
+    });
+
+    it('insights, with every block, and of a period without answers', async () => {
+      db.ontology.findUnique.mockResolvedValue({
+        ...ontology(),
+        semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } },
+      });
+      db.dataAgentVerifiedQuery.findMany.mockImplementation(
+        selecting(prismaRow('DataAgentVerifiedQuery', { sql: 'SELECT 1 FROM shop.orders', sourceMessageId: ID, status: 'active' })),
+      );
+      const row = {
+        messageId: ID,
+        userId: OTHER,
+        createdAt: new Date(),
+        status: 'complete',
+        hasError: false,
+        cannotAnswer: null,
+        evidenceDatasets: ['orders', 'dropped'],
+        provider: 'openai',
+        model: 'gpt-5.5',
+        durationMs: 1200,
+        tokensTotal: 15,
+        usedVerifiedQuery: false,
+      };
+      const bare = { evidenceDatasets: null, provider: null, model: null, durationMs: null, tokensTotal: null };
+      db.$queryRaw.mockResolvedValue([
+        row,
+        { ...row, ...bare, messageId: OTHER, cannotAnswer: { reason: 'no_data_yet', missingConcepts: ['Returns'] } },
+        { ...row, ...bare, messageId: OTHER, cannotAnswer: { reason: 'no_matching_data' } },
+      ]);
+      const path = '/api/ontologies/{id}/answers/insights';
+      const { data } = await matches('get', path, 200, { params: { id: ID } });
+      expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
+      expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
+      expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
+
+      db.$queryRaw.mockResolvedValue([]);
+      const empty = (await matches('get', path, 200, { params: { id: ID } })).data;
+      expect(empty.totals).toMatchObject({ answers: 0, medianDurationMs: null, tokensPerAnswer: null });
+    });
+
+    it('one answer, with its feedback, review and verified query', async () => {
+      db.dataChatMessage.findFirst.mockResolvedValue(
+        heldRow('DataChatMessage', {
+          id: ID,
+          chatId: ID,
+          role: 'assistant',
+          status: 'complete',
+          metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }], diagnostics: {}, activity: [] },
+        }),
+      );
+      db.dataAgentAnswerReview.findUnique.mockResolvedValue(
+        prismaRow('DataAgentAnswerReview', {
+          messageId: ID,
+          chatId: ID,
+          ontologyId: ID,
+          rootCause: 'other',
+          createdBy: { id: OTHER, displayName: 'Ana Ruiz' },
+          updatedBy: null,
+        }),
+      );
+      // The row is older than the default history: its review keeps it
+      db.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: ID }]);
+      const path = '/api/ontologies/{id}/answers/{messageId}';
+      const { data } = await matches('get', path, 200, { params: { id: ID, messageId: ID } });
+      expect(data).toMatchObject({ fullAccess: true, verifiedQuery: { id: ID }, review: { rootCause: 'other' }, canSaveVerified: { allowed: true } });
+      expect(data.feedback).toHaveLength(1);
+
+      // A reviewer: the same shape, without the technical record of the run
+      const contributor = await createMockContributorUser(context);
+      const { data: reviewed } = await matches('get', path, 200, { params: { id: ID, messageId: ID }, credential: authHeader(contributor.accessToken) });
+      expect(reviewed.fullAccess).toBe(false);
+      expect(Object.keys(reviewed.message.metadata)).toEqual(['toolCalls']);
+    });
+
+    it('unknown answer', async () => {
+      db.dataChatMessage.findFirst.mockResolvedValue(null);
+      await matches('get', '/api/ontologies/{id}/answers/{messageId}', 404, { params: { id: ID, messageId: OTHER } });
+    });
+  });
+
+  it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {
+    const item = (metadata: unknown) => ({
+      ...prismaRow('DataAgentAnswerFeedback', { id: ID, chatId: ID, messageId: ID, ontologyId: ID, rating: 'down', reason: 'other', reviewStatus: 'open' }),
+      message: { id: ID, status: 'complete', metadata, createdAt: new Date() },
+      user: { id: OTHER, displayName: 'Lucía Herrera' },
+      resolvedBy: null,
+    });
+    db.ontology.findUnique.mockResolvedValue({ id: ID });
+    db.dataAgentAnswerFeedback.findMany.mockResolvedValue([
+      item({ toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] }),
+      item({ evidence: { queries: [{ sql: 'SELECT 2' }] } }),
+    ]);
+    db.dataAgentAnswerFeedback.count.mockResolvedValue(2);
+    db.dataChatMessage.findMany.mockResolvedValue([]);
+    db.dataAgentAnswerReview.findMany.mockResolvedValue([]);
+    const { data } = await matches('get', '/api/ontologies/{id}/answer-feedback', 200, { params: { id: ID } });
+    expect(data.items.map((i: any) => i.canSaveVerified.reason)).toEqual([null, 'no_sql']);
   });
 
   // Their services return loosely typed values, which the compiler cannot compare with the schema
@@ -956,6 +1191,66 @@ describe('Real responses match the API reference', () => {
     it('state of the API reference', async () => {
       db.systemSettings.findUnique.mockResolvedValue(settings());
       await matches('get', '/api/api-docs/status', 200);
+    });
+  });
+
+  describe('users and AI usage', () => {
+    const user = () => ({ ...prismaRow('User', { id: ID, dailyTokenCap: 2_000_000 }), userRoles: [{ role: { name: 'viewer' } }], identities: [] });
+
+    it('users: list with an invitation, get and update', async () => {
+      db.user.findMany.mockResolvedValue([user()]);
+      db.user.count.mockResolvedValue(1);
+      db.allowedEmail.findMany.mockResolvedValue([prismaRow('AllowedEmail', { id: OTHER })]);
+      db.allowedEmail.count.mockResolvedValue(1);
+      const { items } = (await matches('get', '/api/users', 200)).data;
+      expect(items.map((item: any) => item.dailyTokenCap)).toEqual([2_000_000, null]);
+
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : signedIn?.(args)));
+      db.user.update.mockResolvedValue(user());
+      await matches('get', '/api/users/{id}', 200, { params: { id: ID } });
+      await matches('patch', '/api/users/{id}', 200, { params: { id: ID }, body: { dailyTokenCap: 2_000_000 } });
+    });
+
+    it('token budgets: your own, one of a user and an unknown user', async () => {
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : args.where.id === OTHER ? null : signedIn?.(args)));
+      db.aiUsageEvent.aggregate.mockResolvedValue({ _sum: { totalTokens: 5 } });
+      await matches('get', '/api/ai-usage/me/budget', 200);
+      const { data } = await matches('get', '/api/ai-usage/users/{userId}/budget', 200, { params: { userId: ID } });
+      expect(data).toMatchObject({ limit: 2_000_000, source: 'user', used: 5 });
+      await matches('get', '/api/ai-usage/users/{userId}/budget', 404, { params: { userId: OTHER } });
+    });
+
+    it('usage statistics: everyone, one person, the list and your own', async () => {
+      const day = usageDayOf(new Date());
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : signedIn?.(args)));
+      db.user.findUniqueOrThrow.mockResolvedValue(user());
+      db.user.findMany.mockResolvedValue([user()]);
+      db.user.count.mockResolvedValue(1);
+      mockUsageLedger(db.aiUsageEvent, [usageRow(day, ID, { inputTokens: 5 }), usageRow(day, null, { embeddingTokens: 3 }, { kind: 'embedding' })]);
+      expect((await matches('get', '/api/ai-usage/summary', 200)).data.person).toBeNull();
+      const { data } = await matches('get', '/api/ai-usage/summary', 200, { query: `?userId=${ID}` });
+      expect(data).toMatchObject({ totals: { totalTokens: 5 }, person: { userId: ID } });
+      expect((await matches('get', '/api/ai-usage/users', 200)).data.items).toHaveLength(2);
+      await matches('get', '/api/ai-usage/me', 200);
+    });
+
+    it('the usage export as JSON, each detail', async () => {
+      const tokens = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, embeddingTokens: 0, totalTokens: 6 };
+      const what = { feature: 'data_agent', provider: 'openai', model: 'gpt-5' };
+      const cursor = { cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
+      const rows = {
+        daily: { date: '2026-12-25', userEmail: null, calls: 1, ...tokens },
+        daily_feature_model: { date: '2026-12-25', userEmail: 'lucia@example.com', ...what, calls: 1, ...tokens },
+        calls: { occurredAt: '2026-12-25T10:00:00.000Z', userEmail: null, ...what, kind: 'chat', ...tokens, countsTowardCap: true, estimated: false },
+      };
+      for (const [detail, row] of Object.entries(rows)) {
+        db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql.includes('AS total') ? [{ total: 1 }] : [{ ...row, ...cursor }]));
+        const body = await matches('get', '/api/ai-usage/export', 200, { query: `?format=json&detail=${detail}` });
+        expect(body.rows).toEqual([row]);
+      }
     });
   });
 

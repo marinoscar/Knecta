@@ -2,6 +2,7 @@ import request from 'supertest';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
 import { resetPrismaMock } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
+import { createMockSystemSettings } from './fixtures/test-data.factory';
 import {
   createMockContributorUser,
   createMockViewerUser,
@@ -218,6 +219,58 @@ describe('Answer feedback (Integration)', () => {
     });
   });
 
+  describe('with dataAgent.feedback.enabled off (ANS.4, #975)', () => {
+    beforeEach(() => {
+      const settings: any = createMockSystemSettings();
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({
+        ...settings,
+        value: { ...settings.value, dataAgent: { feedback: { enabled: false } } },
+      });
+    });
+
+    it('PUT is 403 FEEDBACK_DISABLED and reads or writes nothing; DELETE works; features says so', async () => {
+      const owner = await createMockContributorUser(context);
+      mockChatOwnedBy(owner.id);
+      const as = (req: request.Test) => req.set(authHeader(owner.accessToken));
+
+      const refused = await as(request(server()).put(feedbackUrl)).send({ rating: 'up' }).expect(403);
+      expect(refused.body.code).toBe('FEEDBACK_DISABLED');
+      expect(context.prismaMock.dataChat.findFirst).not.toHaveBeenCalled();
+      expect(context.prismaMock.dataAgentAnswerFeedback.upsert).not.toHaveBeenCalled();
+      expect(auditCalls('data_agent.feedback_recorded')).toHaveLength(0);
+
+      context.prismaMock.dataAgentAnswerFeedback.findUnique.mockResolvedValue({ id: feedbackId });
+      context.prismaMock.dataAgentAnswerFeedback.delete.mockResolvedValue(feedbackRow());
+      await as(request(server()).delete(feedbackUrl)).expect(204);
+
+      const features = await as(request(server()).get('/api/data-agent/features')).expect(200);
+      expect(features.body.data.feedback).toEqual({ enabled: false });
+    });
+
+    it('the chat still returns the own feedback and the review queue still lists it', async () => {
+      const owner = await createMockContributorUser(context);
+      context.prismaMock.dataChat.findFirst.mockResolvedValue({
+        id: chatId,
+        ontologyId,
+        ownerId: owner.id,
+        benchmarkId: null,
+        ontology: { name: 'O', status: 'ready', dataAgentEnabled: true },
+        messages: [assistantMessage],
+      });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValueOnce([
+        { messageId, rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', updatedAt: new Date() },
+      ]);
+      const chat = await request(server()).get(`/api/data-agent/chats/${chatId}`).set(authHeader(owner.accessToken)).expect(200);
+      expect(chat.body.data.messages[0].feedback).toMatchObject({ rating: 'up' });
+
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([queueRow()]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(1);
+      const queue = await request(server()).get(queueUrl).set(authHeader(owner.accessToken)).expect(200);
+      expect(queue.body.data.total).toBe(1);
+    });
+  });
+
   describe('DELETE /feedback', () => {
     it('removes the owner feedback and audits ids only', async () => {
       const owner = await createMockContributorUser(context);
@@ -313,6 +366,21 @@ describe('Answer feedback (Integration)', () => {
       expect(where).toEqual({ ontologyId, chat: { benchmarkId: null }, reviewStatus: 'open', rating: 'down' });
     });
 
+    it('shows the answer to a clarification reply with the question it completes (#1040)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      const message = { id: messageId, status: 'complete', metadata: { resolvedQuestion: { isReply: true, rounds: 1 } }, createdAt: answerCreatedAt };
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([{ ...queueRow(), message }]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(1);
+      const asked = new Date(answerCreatedAt.getTime() - 60_000);
+      context.prismaMock.dataChatMessage.findMany.mockImplementation((async ({ where }: any) =>
+        where.role === 'user'
+          ? [{ chatId, content: QUESTION, createdAt: asked }, { chatId, content: 'ship date', createdAt: answerCreatedAt }]
+          : [{ chatId, status: 'clarification_needed', createdAt: asked }, { chatId, status: 'complete', createdAt: answerCreatedAt }]) as any);
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+      expect(res.body.data.items[0].question).toBe(`${QUESTION}\n\nClarification: ship date`);
+    });
+
     it('lists the rating of a stopped answer with outcome stopped (#817)', async () => {
       const reviewer = await createMockContributorUser(context);
       context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
@@ -325,6 +393,31 @@ describe('Answer feedback (Integration)', () => {
       const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
 
       expect(res.body.data.items[0]).toMatchObject({ outcome: 'stopped', sql: null });
+    });
+
+    it('each item says whether its query can be saved as a verified query, and still shows it when not (#1017)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      const ran = { ...assistantMessage.metadata, toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: SQL } }] };
+      const no = (reason: string) => ({ allowed: false, reason, sql: null });
+      const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+        [{ metadata: ran }, { allowed: true, reason: null, sql: SQL }],
+        [{ metadata: { ...ran, verificationReport: { status: 'failed', passed: false, checks: [] } } }, no('verification_failed')],
+        [{ metadata: { ...ran, crossSource: { queries: [] } } }, no('cross_connection')],
+        [{ metadata: ran, status: 'cancelled' }, no('not_finished')],
+        // A Deep research report: several queries in the evidence, only concept tools in the tool calls
+        [{ metadata: { ...assistantMessage.metadata, mode: 'deep_research', toolCalls: [{ phase: 'research_scope', name: 'search_concepts', args: {} }] } }, no('no_sql')],
+      ];
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue(
+        cases.map(([message]) => ({ ...queueRow(), message: { id: messageId, status: 'complete', createdAt: answerCreatedAt, ...message } })),
+      );
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(cases.length);
+      context.prismaMock.dataChatMessage.findMany.mockResolvedValue([]);
+
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+
+      expect(res.body.data.items.map((i: any) => i.canSaveVerified)).toEqual(cases.map(([, expected]) => expected));
+      expect(res.body.data.items.map((i: any) => i.sql)).toEqual(cases.map(() => SQL));
     });
 
     it('each item carries the review of its answer and whether its traces were purged (#545)', async () => {
@@ -381,7 +474,7 @@ describe('Answer feedback (Integration)', () => {
         .send({ reviewStatus: 'resolved' })
         .expect(200);
 
-      expect(res.body.data).toMatchObject({ id: feedbackId, reviewStatus: 'resolved' });
+      expect(res.body.data).toMatchObject({ id: feedbackId, reviewStatus: 'resolved', canSaveVerified: { allowed: false, reason: 'no_sql', sql: null } });
       const update = context.prismaMock.dataAgentAnswerFeedback.update.mock.calls[0][0];
       expect(update.data).toMatchObject({ reviewStatus: 'resolved', resolvedById: reviewer.id });
       expect(update.data.resolvedAt).toBeInstanceOf(Date);

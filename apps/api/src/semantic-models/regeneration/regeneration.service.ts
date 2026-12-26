@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
+import { assertAiBudget } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
@@ -96,6 +97,8 @@ export class SemanticModelRegenerationService {
 
   /** `POST /api/semantic-models/:id/runs`: starts a run bound to the model. */
   async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
+    // `SemanticRunJobs.start` asks again; here it comes before the context of the request is saved
+    await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
       select: {

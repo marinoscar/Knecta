@@ -40,6 +40,8 @@ export interface UserListItem {
   profileImageUrl: string | null;
   providerProfileImageUrl: string | null;
   isActive: boolean;
+  /** Null: no cap of their own (#991), also for an invitation. */
+  dailyTokenCap: number | null;
   roles: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -222,6 +224,7 @@ export class UsersService {
       profileImageUrl: string | null;
       providerProfileImageUrl: string | null;
       isActive: boolean;
+      dailyTokenCap: number | null;
       createdAt: Date;
       updatedAt: Date;
       userRoles: Array<{ role: { name: string } }>;
@@ -237,6 +240,7 @@ export class UsersService {
       profileImageUrl: user.profileImageUrl,
       providerProfileImageUrl: user.providerProfileImageUrl,
       isActive: user.isActive,
+      dailyTokenCap: user.dailyTokenCap,
       roles: (user.userRoles ?? []).map((ur) => ur.role.name),
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
@@ -262,6 +266,7 @@ export class UsersService {
       profileImageUrl: null,
       providerProfileImageUrl: null,
       isActive: false,
+      dailyTokenCap: null,
       roles: [entry.invitedRole ?? DEFAULT_ROLE],
       createdAt: entry.addedAt,
       updatedAt: entry.addedAt,
@@ -471,6 +476,7 @@ export class UsersService {
       profileImageUrl: user.profileImageUrl,
       providerProfileImageUrl: user.providerProfileImageUrl,
       isActive: user.isActive,
+      dailyTokenCap: user.dailyTokenCap,
       roles: user.userRoles.map((ur) => ur.role.name),
       identities: user.identities,
       createdAt: user.createdAt,
@@ -502,6 +508,7 @@ export class UsersService {
       data: {
         displayName: dto.displayName,
         isActive: dto.isActive,
+        dailyTokenCap: dto.dailyTokenCap,
       },
       include: {
         userRoles: {
@@ -525,6 +532,7 @@ export class UsersService {
       profileImageUrl: updated.profileImageUrl,
       providerProfileImageUrl: updated.providerProfileImageUrl,
       isActive: updated.isActive,
+      dailyTokenCap: updated.dailyTokenCap,
       roles: updated.userRoles.map((ur) => ur.role.name),
       createdAt: updated.createdAt,
       updatedAt: updated.updatedAt,

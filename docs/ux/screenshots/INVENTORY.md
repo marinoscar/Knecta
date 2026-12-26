@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 86 Markdown files (this one not counted); 43 embed images, 362 rows below.
-- 1296 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. Their new rows say `no` and `added`.
+- 87 Markdown files (this one not counted); 45 embed images, 375 rows below.
+- 1332 committed files in `docs/ux/screenshots/`.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007).
 
 ## Images by document
 
@@ -21,7 +21,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `knecta-app-icon-512` in `docs/brand/` | other | one | - | unchanged |
 | `knecta-banner` in `docs/brand/` | other | dark | - | unchanged |
 | `cli-menu` | screenshot (ux-screens) | one | no | unchanged |
-| `web-admin-diagnostics` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-admin-answer` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent-activity-log` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-agent-answer-card` | screenshot (ux-screens) | desktop dark, phone dark | yes | unchanged |
@@ -135,8 +137,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `cli-output` | screenshot (ux-screens) | one | no | regenerated |
 | `web-admin-about` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-admin-ai-clients` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
+| `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-authentication` | screenshot (ux-screens) | desktop dark | no | regenerated |
-| `web-admin-diagnostics` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-admin-hub` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
@@ -197,6 +199,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-settings-security` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-user-menu` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-work-in-progress` | screenshot (ux-screens) | desktop dark | yes | added |
+| `web-admin-sample-data-not-installed` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/brand/README.md
 
@@ -317,6 +320,28 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `05-domains-suggestions` in `docs/semantic-models/screens/` | mock | one | - | unchanged |
 | `web-semantic-model-domains` | screenshot (ux-screens) | desktop dark | no | unchanged |
 
+### docs/specs/AI-USAGE.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `01-ai-usage` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `02-ai-usage-export` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `03-ai-usage-person` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `04-users-daily-cap` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `05-token-budgets` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `06-my-ai-usage` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+| `07-reaching-the-cap` in `docs/ux/mocks/ai-usage/` | mock | dark | - | added |
+
+### docs/specs/ANSWERS.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-admin-answer` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-answer-saved` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-answers` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-admin-answers-settings` | screenshot (ux-screens) | desktop dark | no | added |
+
 ### docs/specs/AZURE-AD-AUTH.md
 
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
@@ -354,7 +379,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
 |---|---|---|---|---|
-| `web-admin-diagnostics` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-agent-activity-log` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-agent-answer-card` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-agent-answered` | screenshot (ux-screens) | desktop dark | yes | regenerated |
@@ -420,6 +445,12 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-ontology-overview` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-ontology-physical` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-ontology-verified-queries` | screenshot (ux-screens) | desktop dark | no | unchanged |
+
+### docs/specs/SAMPLE-DATA.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-admin-sample-data-ready` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/SEMANTIC-MODELS.md
 
@@ -627,8 +658,12 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 - `docs/research/semantic-model-authoring.md`
 - `docs/research/semantic-models-across-connections.md`
 - `docs/specs/MCP.md`
+- `docs/ux/mocks/ai-usage/README.md`
+- `docs/ux/mocks/answers/README.md`
 - `docs/ux/mocks/auth/README.md`
 - `docs/ux/mocks/ontology/README.md`
+- `examples/adventure-works/NOTICE.md`
+- `examples/adventure-works/README.md`
 - `infra/deploy/DEPLOY.md`
 - `infra/deploy/UPDATE.md`
 - `tools/app/docs/ARCHITECTURE.md`
@@ -657,26 +692,39 @@ A shot still writes them.
 | `web-admin-about` | desktop light, phone light | no | regenerated |
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
-| `web-admin-agents-diagnostics` | desktop dark, phone dark | no | regenerated |
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ai-clients` | desktop light, phone light | no | regenerated |
-| `web-admin-api-reference` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
-| `web-admin-api-reference-off` | desktop dark, phone dark | no | unchanged |
+| `web-admin-answer` | phone dark | no | added |
+| `web-admin-answer-saved` | phone dark | no | added |
+| `web-admin-answers-download` | desktop dark, phone dark | no | added |
+| `web-admin-answers-empty` | desktop dark, phone dark | no | added |
+| `web-admin-answers-off` | desktop dark, phone dark | no | added |
+| `web-admin-answers-settings` | phone dark | no | added |
+| `web-admin-answers-shorten` | desktop dark, phone dark | no | added |
+| `web-admin-answers-to-verify` | desktop dark, phone dark | no | added |
+| `web-admin-api-reference` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-api-reference-off` | desktop dark, phone dark | no | regenerated |
 | `web-admin-authentication` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-authentication-readonly` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-authentication-turn-off` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-deep-research` | desktop light, phone dark, phone light | no | regenerated |
-| `web-admin-diagnostics` | phone dark | no | regenerated |
-| `web-admin-diagnostics-empty` | desktop dark, phone dark | no | regenerated |
-| `web-admin-diagnostics-export` | desktop dark, phone dark | no | regenerated |
 | `web-admin-hub` | desktop light, phone light | no | regenerated |
 | `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
 | `web-admin-llm-providers` | desktop light | no | regenerated |
 | `web-admin-ontology-doctor` | desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-sample-data-blocked` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-failed` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-in-use` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-installing` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-no-embeddings` | desktop dark, phone dark | no | added |
+| `web-admin-sample-data-not-installed` | phone dark | no | added |
+| `web-admin-sample-data-ready` | phone dark | no | added |
+| `web-admin-sample-data-remove` | desktop dark, phone dark | no | added |
 | `web-admin-semantic-models` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-set-password` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-users` | desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-web-search` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-agent` | desktop light, phone light, w360 light | no | unchanged |
 | `web-agent-activity-done` | desktop light, phone dark, phone light | yes | regenerated |
 | `web-agent-activity-line` | desktop light, phone dark, phone light | yes | unchanged |
@@ -698,6 +746,7 @@ A shot still writes them.
 | `web-agent-evidence` | desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-feedback-form` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-agent-feedback-off` | desktop dark, phone dark | no | added |
 | `web-agent-insights` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-insights-research` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-insights-sheet` | w360 dark, w360 light | no | unchanged |
@@ -751,6 +800,7 @@ A shot still writes them.
 | `web-data-imports` | desktop light, phone dark, phone light | yes | added |
 | `web-forgot-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-home-first-run` | desktop light, phone light | no | unchanged |
+| `web-home-first-run-connect` | desktop dark, phone dark | no | added |
 | `web-home-research` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-login` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-login-locked` | phone dark | no | unchanged |
@@ -1016,6 +1066,9 @@ Views that no longer exist.
 
 | Shot | Variants | Screen changed by #812 | State |
 |---|---|---|---|
+| `web-admin-diagnostics` | desktop dark, phone dark | no | removed |
+| `web-admin-diagnostics-empty` | desktop dark, phone dark | no | removed |
+| `web-admin-diagnostics-export` | desktop dark, phone dark | no | removed |
 | `web-semantic-model-run-live` | desktop dark, desktop light, phone dark, phone light | yes | removed |
 | `web-semantic-model-run-page-connections` | desktop dark, desktop light, phone dark, phone light | yes | removed |
 | `web-semantic-model-run-view` | desktop dark, desktop light, phone dark, phone light | yes | removed |

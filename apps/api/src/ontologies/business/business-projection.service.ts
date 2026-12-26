@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
 import { errorKind } from '../../common/utils/error-kind';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
+import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
@@ -331,7 +332,10 @@ export class BusinessProjectionService {
     conceptNames?: string[],
     hooks: ProjectionHooks = {},
   ): Promise<ProjectionRefreshResult | null> {
-    return this.serialize(ontologyId, () => this.refreshUnlessGoing(ontologyId, conceptNames, hooks));
+    // The embedding calls belong to whoever started the work: a build, a request, an answer
+    return withAiUsageDefault({ userId: null, feature: 'ontology_build', sourceType: 'ontology', sourceId: ontologyId }, () =>
+      this.serialize(ontologyId, () => this.refreshUnlessGoing(ontologyId, conceptNames, hooks)),
+    );
   }
 
   /** Remove the whole business projection of an ontology (its Concept and ConceptRelationship nodes). */

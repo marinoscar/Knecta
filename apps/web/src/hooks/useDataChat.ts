@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { api, answerResearchNow, getDataChat, sendDataAgentMessage, stopDataAgentAnswer, updateDataChat } from '../services/api';
-import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { errorFromResponse, fetchWithSession, gotNoAnswer, readBody } from '../services/http';
 import type { AgentMode, DataAgentActivityRecord, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
@@ -21,6 +21,13 @@ export interface PreferenceSuggestion {
   question: string;
   /** 'auto_captured' for an answer the user gave, 'auto_assumed' for a default they proceeded with. */
   source?: 'auto_captured' | 'auto_assumed';
+}
+
+/** A question that Knecta did not take because the person reached the daily AI budget (#998). */
+export interface BudgetRefusal {
+  text: string;
+  /** The error's `{ limit, used, resetsAt }`. */
+  details: unknown;
 }
 
 type AutoSavedPreference = { key: string; value: string; source?: 'auto_captured' | 'auto_assumed' };
@@ -45,10 +52,14 @@ interface UseDataChatResult {
   ontologyUnavailable: boolean;
   /** Why it is unavailable: the ontology is being deleted, and this chat with it (#751). */
   ontologyDeleting: boolean;
+  /** The last question of the open chat was refused for the AI budget: it is not in the thread and there is no `error`. */
+  budgetRefusal: BudgetRefusal | null;
+  /** How many chats have an answer that is being written, this one or another. */
+  answersInProgress: number;
   /** Opens a chat: from here on the state above is that chat's. */
   loadChat: (id: string) => Promise<void>;
-  /** `mode` defaults to Standard; `deep_research` runs Deep research (DA4.16). */
-  sendMessage: (content: string, mode?: AgentMode) => Promise<void>;
+  /** `mode` defaults to Standard; `deep_research` runs Deep research (DA4.16). `false`: refused for the AI budget. */
+  sendMessage: (content: string, mode?: AgentMode) => Promise<void | false>;
   /** "Answer now" of a running Deep research answer: the report is written from what it found. */
   answerNow: () => Promise<void>;
   answerNowState: AnswerNowState;
@@ -84,6 +95,7 @@ interface ChatState {
   error: string | null;
   refusedAsUnavailable: boolean;
   refusedAsDeleting: boolean;
+  budgetRefusal: BudgetRefusal | null;
   answerNowState: AnswerNowState;
 }
 
@@ -100,6 +112,7 @@ const EMPTY: ChatState = {
   error: null,
   refusedAsUnavailable: false,
   refusedAsDeleting: false,
+  budgetRefusal: null,
   answerNowState: 'idle',
 };
 
@@ -119,6 +132,10 @@ interface StreamRun {
 }
 
 type Patch = Partial<ChatState> | ((state: ChatState) => Partial<ChatState>);
+
+/** The refusal for the AI budget; null for any other error. */
+const budgetRefusalOf = (err: unknown, text: string): BudgetRefusal | null =>
+  hasErrorCode(err, TOKEN_BUDGET_EXCEEDED) ? { text, details: (err as { details?: unknown }).details } : null;
 
 const errorText = (err: unknown, fallback: string): string => (err instanceof Error && err.message ? err.message : fallback);
 
@@ -320,11 +337,12 @@ export function useDataChat(): UseDataChatResult {
 
   /** Runs the agent for a pending message and follows it to its end, or to the loss of the stream. */
   const followStream = useCallback(
-    async (chatId: string, messageId: string) => {
+    async (chatId: string, messageId: string): Promise<void | false> => {
       const run: StreamRun = { messageId, controller: new AbortController(), answered: false, stopped: false, ended: false, pending: '', timer: null };
       runs.current.set(chatId, run);
       const { signal } = run.controller;
       let lost: { unreached: boolean } | null = null;
+      let refusal: BudgetRefusal | null = null;
       try {
         const response = await fetchWithSession(api, `/data-agent/chats/${chatId}/messages/${messageId}/stream`, { method: 'POST', signal });
         run.answered = true;
@@ -364,10 +382,19 @@ export function useDataChat(): UseDataChatResult {
         // Also a connection that broke off after the answer ended: nothing is missing then
         else if (gotNoAnswer(err)) lost = run.ended ? null : { unreached: !run.answered };
         else if (!run.stopped) {
-          const text = errorText(err, 'The answer could not be started');
-          const refused = refusedByOntology(chatId, err);
-          patchMessage(chatId, messageId, (m) => (m.status === 'generating' ? { ...m, content: m.content || text, status: 'failed' } : m));
-          patch(chatId, { catchUp: null, ...(refused ? {} : { error: text }) });
+          const { messages } = stateOf(chatId);
+          const asked = messages[messages.findIndex((m) => m.id === messageId) - 1];
+          refusal = budgetRefusalOf(err, asked?.role === 'user' ? asked.content : '');
+          if (refusal) {
+            // The page says so above the box, and the question goes back into it
+            const gone = [messageId, asked?.role === 'user' ? asked.id : null];
+            patch(chatId, (s) => ({ catchUp: null, budgetRefusal: refusal, messages: s.messages.filter((m) => !gone.includes(m.id)) }));
+          } else {
+            const text = errorText(err, 'The answer could not be started');
+            const refused = refusedByOntology(chatId, err);
+            patchMessage(chatId, messageId, (m) => (m.status === 'generating' ? { ...m, content: m.content || text, status: 'failed' } : m));
+            patch(chatId, { catchUp: null, ...(refused ? {} : { error: text }) });
+          }
         }
       } finally {
         // After Stop the state is `cancelStream`'s, and maybe already that of a new question
@@ -379,8 +406,9 @@ export function useDataChat(): UseDataChatResult {
           else if (mounted.current) patch(chatId, { catchUp: { messageId, lost: true, unreached: lost.unreached } });
         }
       }
+      return refusal ? false : undefined;
     },
-    [patch, patchMessage, flushChunks, handleEvent, refusedByOntology],
+    [stateOf, patch, patchMessage, flushChunks, handleEvent, refusedByOntology],
   );
 
   /** Takes the chat as the API has it while the page catches up with an answer; ends when the answer has. */
@@ -480,7 +508,7 @@ export function useDataChat(): UseDataChatResult {
   );
 
   const sendMessage = useCallback(
-    async (content: string, mode: AgentMode = 'standard') => {
+    async (content: string, mode: AgentMode = 'standard'): Promise<void | false> => {
       const chatId = openIdRef.current;
       if (!chatId || sending.current.has(chatId)) return;
       const { chat, isStreaming } = stateOf(chatId);
@@ -490,6 +518,7 @@ export function useDataChat(): UseDataChatResult {
       patch(chatId, {
         loadError: null,
         error: null,
+        budgetRefusal: null,
         answerNowState: 'idle',
         streamEvents: [],
         preferenceSuggestions: [],
@@ -520,12 +549,17 @@ export function useDataChat(): UseDataChatResult {
           ],
         }));
       } catch (err) {
+        const budgetRefusal = budgetRefusalOf(err, content);
+        if (budgetRefusal) {
+          patch(chatId, { budgetRefusal });
+          return false;
+        }
         if (!refusedByOntology(chatId, err)) patch(chatId, { error: errorText(err, 'Failed to send message') });
         return;
       } finally {
         sending.current.delete(chatId);
       }
-      await followStream(chatId, messageId);
+      return followStream(chatId, messageId);
     },
     [stateOf, patch, refusedByOntology, followStream],
   );
@@ -634,6 +668,8 @@ export function useDataChat(): UseDataChatResult {
     error: open.loadError ?? open.error,
     ontologyUnavailable,
     ontologyDeleting,
+    budgetRefusal: open.budgetRefusal,
+    answersInProgress: Object.values(chats).filter((c) => c.isStreaming).length,
     loadChat,
     sendMessage,
     answerNow,

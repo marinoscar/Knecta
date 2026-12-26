@@ -1,8 +1,10 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
+import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
+import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
 import { LlmProviderService } from './llm-provider.service';
 import {
   TYPE_ALIASES,
@@ -170,6 +172,8 @@ export class LlmService {
   constructor(
     private readonly configService: ConfigService,
     private readonly llmProviderService: LlmProviderService,
+    /** Absent only in a service built by hand: its models then record no usage. */
+    @Optional() private readonly usageRecorder?: AiUsageRecorder,
   ) {}
 
   async getEnabledProviders(): Promise<LLMProviderInfo[]> {
@@ -233,9 +237,11 @@ export class LlmService {
     agentConfig: LlmModelConfig | undefined,
     client: ChatClientOptions,
   ): ProviderTestModels {
-    const tested = new LlmService(this.configService, {
-      getDecryptedConfig: async () => config,
-    } as unknown as LlmProviderService);
+    const tested = new LlmService(
+      this.configService,
+      { getDecryptedConfig: async () => config } as unknown as LlmProviderService,
+      this.usageRecorder,
+    );
     return {
       connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }),
       structuredOutput: async () => {
@@ -565,6 +571,15 @@ export class LlmService {
   // Private helpers
   // ---------------------------------------------------------------------------
 
+  /**
+   * Every chat model Knecta builds goes through here: each of its calls writes
+   * one usage row (#989, `src/ai-usage`), in the name of whoever makes it.
+   */
+  private recordingUsage(provider: ProviderType, model: string, chatModel: BaseChatModel): BaseChatModel {
+    if (!this.usageRecorder) return chatModel;
+    return new AiUsageCallbackHandler(provider, model, this.usageRecorder).attachTo(chatModel);
+  }
+
   private createModelFromDbConfig(
     type: string,
     dbConfig: any,
@@ -583,7 +598,7 @@ export class LlmService {
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
-        return createOpenAiChatModel({
+        return this.recordingUsage('openai', model, createOpenAiChatModel({
           fields: { apiKey, modelName: model, maxRetries, configuration: { baseURL: OPENAI_BASE_URL, ...NO_OPENAI_ACCOUNT }, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
@@ -591,7 +606,7 @@ export class LlmService {
           effortIsDefault: runtimeConfig?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
           toolCalling: client?.toolCalling,
-        }).model;
+        }).model);
       }
 
       case 'anthropic': {
@@ -638,7 +653,7 @@ export class LlmService {
         }
         const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
         Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
-        return new ChatAnthropic(opts);
+        return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
       }
 
       case 'azure_openai': {
@@ -671,7 +686,7 @@ export class LlmService {
         };
         const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion: version });
 
-        return createOpenAiChatModel({
+        return this.recordingUsage('azure_openai', model, createOpenAiChatModel({
           fields,
           // #848: without the Responses API a tool call starts on Chat Completions, as before
           ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
@@ -679,7 +694,7 @@ export class LlmService {
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
           effortIsDefault: runtimeConfig?.effortIsDefault,
-        }).model;
+        }).model);
       }
 
       case 'snowflake_cortex': {
@@ -717,8 +732,10 @@ export class LlmService {
           },
         };
         // Cortex refuses `max_tokens`: the limit goes as `max_completion_tokens`
-        return new ChatOpenAI(
-          'maxTokens' in fields ? { ...fields, completions: new MaxCompletionTokensCompletions(fields) } : fields,
+        return this.recordingUsage(
+          'snowflake_cortex',
+          model,
+          new ChatOpenAI('maxTokens' in fields ? { ...fields, completions: new MaxCompletionTokensCompletions(fields) } : fields),
         );
       }
 
@@ -729,21 +746,22 @@ export class LlmService {
             'Databricks not fully configured',
           );
         }
+        // A per-phase or agent-level model names another serving endpoint
+        const model = runtimeConfig?.model || endpoint;
         const temperature = runtimeConfig?.temperature ?? 0;
 
-        return new ChatOpenAI({
+        return this.recordingUsage('databricks', model, new ChatOpenAI({
           apiKey: token,
-          // A per-phase or agent-level model names another serving endpoint
-          modelName: runtimeConfig?.model || endpoint,
+          modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
-          ...maxTokensField(runtimeConfig?.model || endpoint, client),
+          ...maxTokensField(model, client),
           temperature,
           configuration: {
             ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${host}/serving-endpoints`,
           },
-        });
+        }));
       }
 
       default:
@@ -773,7 +791,7 @@ export class LlmService {
           config?.model ||
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
-        return createOpenAiChatModel({
+        return this.recordingUsage('openai', model, createOpenAiChatModel({
           fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
@@ -781,7 +799,7 @@ export class LlmService {
           effortIsDefault: config?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
           toolCalling: client?.toolCalling,
-        }).model;
+        }).model);
       }
 
       case 'anthropic': {
@@ -826,7 +844,7 @@ export class LlmService {
         }
         const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
         Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
-        return new ChatAnthropic(opts);
+        return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
       }
 
       case 'azure': {
@@ -859,7 +877,7 @@ export class LlmService {
         };
         const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion });
 
-        return createOpenAiChatModel({
+        return this.recordingUsage('azure_openai', deployment, createOpenAiChatModel({
           fields,
           // #848: without the Responses API a tool call starts on Chat Completions, as before
           ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
@@ -867,7 +885,7 @@ export class LlmService {
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
           effortIsDefault: config?.effortIsDefault,
-        }).model;
+        }).model);
       }
 
       default:

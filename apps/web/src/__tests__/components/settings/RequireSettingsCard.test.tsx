@@ -91,14 +91,30 @@ describe('RequireSettingsCard', () => {
       expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 
-    it('opens Diagnostics with data_agent:diagnostics', () => {
-      renderAt('/admin/settings/diagnostics', withPermissions('data_agent:diagnostics'), ADMIN_SECTIONS, '/admin/settings');
-      expect(screen.getByText('page at /admin/settings/diagnostics')).toBeInTheDocument();
+    it('opens Answers with data_agent:diagnostics', () => {
+      renderAt('/admin/settings/answers', withPermissions('data_agent:diagnostics'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/answers')).toBeInTheDocument();
     });
 
-    it('sends an administrator without data_agent:diagnostics from Diagnostics to the hub', () => {
-      renderAt('/admin/settings/diagnostics', mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
+    it('sends an administrator without data_agent:diagnostics from Answers to the hub', () => {
+      renderAt('/admin/settings/answers', mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('hub at /admin/settings')).toBeInTheDocument();
+    });
+
+    it.each(['/admin/settings/ai-usage', '/admin/settings/ai-usage/users/u-1'])('opens %s only with ai_usage:read', (path) => {
+      const { unmount } = renderAt(path, withPermissions('ai_usage:read'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText(`page at ${path}`)).toBeInTheDocument();
+      unmount();
+      renderAt(path, mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('hub at /admin/settings')).toBeInTheDocument();
+    });
+
+    it('opens Token budgets with system_settings:read only', () => {
+      const { unmount } = renderAt('/admin/settings/token-budgets', withPermissions('system_settings:read'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/token-budgets')).toBeInTheDocument();
+      unmount();
+      renderAt('/admin/settings/token-budgets', withPermissions('users:write'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 
     it('denies a viewer without users:read the users page', () => {

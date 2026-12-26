@@ -6,8 +6,8 @@ import type { DiagnosticsFile } from '../../types/diagnostics';
 import { saveBlob } from '../../utils/saveBlob';
 
 export interface DiagnosticsDownload {
-  /** Fetch and save; resolves with the file, or null when it failed (the error is shown). */
-  run: (fetchFile: () => Promise<DiagnosticsFile>) => Promise<DiagnosticsFile | null>;
+  /** Fetch and save; resolves with the file, or null when it failed (the error is shown). `noun` names what is downloaded, "Diagnostics" by default. */
+  run: (fetchFile: () => Promise<DiagnosticsFile>, noun?: string) => Promise<DiagnosticsFile | null>;
   busy: boolean;
   /** The snackbars; render once. */
   feedback: ReactNode;
@@ -18,15 +18,15 @@ export function useDiagnosticsDownload(): DiagnosticsDownload {
   const [busy, setBusy] = useState(false);
 
   const run = useCallback(
-    async (fetchFile: () => Promise<DiagnosticsFile>) => {
+    async (fetchFile: () => Promise<DiagnosticsFile>, noun = 'Diagnostics') => {
       setBusy(true);
       try {
         const file = await fetchFile();
         saveBlob(file.blob, file.filename);
-        succeed('Diagnostics downloaded');
+        succeed(`${noun} downloaded`);
         return file;
       } catch (err) {
-        fail(err, 'Failed to download diagnostics');
+        fail(err, `Failed to download ${noun.toLowerCase()}`);
         return null;
       } finally {
         setBusy(false);

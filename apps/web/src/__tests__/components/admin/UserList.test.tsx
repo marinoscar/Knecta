@@ -5,6 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render, mockAdminUser } from '../../utils/test-utils';
+import { mockViewportWidth } from '../../utils/viewport';
 import type { UserListItem } from '../../../types';
 import type { SignInMethods } from '../../../types/account-security';
 
@@ -12,6 +13,7 @@ vi.mock('../../../hooks/useUsers', () => ({ useUsers: vi.fn() }));
 vi.mock('../../../services/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api')>()),
   removeFromAllowlist: vi.fn(),
+  updateUser: vi.fn(),
 }));
 vi.mock('../../../services/accountSecurity', () => ({ getSignInMethods: vi.fn() }));
 vi.mock('../../../services/adminAuth', () => ({
@@ -27,7 +29,7 @@ vi.mock('../../../services/adminAuth', () => ({
 import { useUsers } from '../../../hooks/useUsers';
 import { getSignInMethods } from '../../../services/accountSecurity';
 import { requirePasswordChange, revokeUserSessions, unlockUser } from '../../../services/adminAuth';
-import { api, removeFromAllowlist } from '../../../services/api';
+import { api, removeFromAllowlist, updateUser as patchUser } from '../../../services/api';
 import { UserList, userState } from '../../../components/admin/UserList';
 
 const BOTH: SignInMethods = { password: true, sso: ['google', 'microsoft'] };
@@ -231,6 +233,55 @@ describe('UserList', () => {
       await user.click(within(menu).getByRole('menuitem', { name: 'Remove invitation' }));
       await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove invitation' }));
       await waitFor(() => expect(remove).toHaveBeenCalledWith('a-9'));
+    });
+  });
+
+  describe('the daily token cap', () => {
+    it('shows each cap with separators, "No limit" without one, and none for an invitation', async () => {
+      mockUsers([{ ...maria, dailyTokenCap: 1_000_000 }, { ...daniel, dailyTokenCap: null }, lucas]);
+      renderList();
+      const headers = within(await screen.findByRole('table', { name: 'Users' })).getAllByRole('columnheader').map((h) => h.textContent);
+      expect(headers.slice(3, 6)).toEqual(['Status', 'Daily token cap', 'Added']);
+      expect(within(row('maria.lopez@example.com')).getByText('1,000,000')).toBeInTheDocument();
+      expect(within(row('daniel.rojas@example.com')).getByText('No limit')).toBeInTheDocument();
+      expect(within(row('lucas.herrera@example.com')).queryByText('No limit')).not.toBeInTheDocument();
+    });
+
+    it('shows the default cap for a person without a cap of their own', async () => {
+      vi.mocked(api.get).mockResolvedValue({ aiUsage: { defaultDailyTokenCap: 500_000 } });
+      mockUsers([{ ...maria, dailyTokenCap: 1_000_000 }, { ...daniel, dailyTokenCap: null }, lucas]);
+      renderList();
+      await waitFor(() => expect(within(row('daniel.rojas@example.com')).getByText('500,000 (default)')).toBeInTheDocument());
+      expect(within(row('maria.lopez@example.com')).getByText('1,000,000')).toBeInTheDocument();
+      expect(within(row('lucas.herrera@example.com')).queryByText(/default/)).not.toBeInTheDocument();
+    });
+
+    it('is a line of the card on a phone', async () => {
+      const restore = mockViewportWidth(390);
+      try {
+        mockUsers([{ ...maria, dailyTokenCap: 1_000_000 }, daniel, lucas]);
+        renderList();
+        expect(await screen.findByText('Daily token cap: 1,000,000')).toBeInTheDocument();
+        expect(screen.getAllByText(/^Daily token cap: /)).toHaveLength(2);
+      } finally {
+        restore();
+      }
+    });
+
+    it('sets a cap from the row menu and reloads the list', async () => {
+      vi.mocked(patchUser).mockResolvedValue(daniel);
+      renderList();
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      expect(within(menu).getAllByRole('menuitem').slice(0, 2).map((m) => m.textContent)).toEqual(['Edit roles', 'Set daily token cap']);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Set daily token cap' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Daily token cap for Daniel Rojas' });
+      await user.type(within(dialog).getByRole('textbox', { name: 'Tokens per day' }), '2000000');
+      fetchUsers.mockClear();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Daily token cap saved')).toBeInTheDocument();
+      expect(patchUser).toHaveBeenCalledExactlyOnceWith('u-2', { dailyTokenCap: 2_000_000 });
+      expect(fetchUsers).toHaveBeenCalledOnce();
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
   });
 

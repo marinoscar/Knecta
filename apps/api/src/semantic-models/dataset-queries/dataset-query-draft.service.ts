@@ -17,6 +17,7 @@ import { sqlDialectOf } from '../../data-agent/agent/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { AgentService } from '../agent/agent.service';
@@ -175,6 +176,12 @@ export class DatasetQueryDraftService {
   }
 
   async draft(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
+    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftQuery(modelId, req, userId),
+    );
+  }
+
+  private async draftQuery(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
     const { queryDatasets } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings()).semanticModel);
     if (!queryDatasets.enabled) {
       throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });

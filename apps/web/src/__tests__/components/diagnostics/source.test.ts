@@ -1,4 +1,4 @@
-// The repo's rule for the new screens of #520: colours come from the theme.
+// The repo's rule for the screens of #520 and #971: colours come from the theme.
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,11 +6,13 @@ import { resolve } from 'node:path';
 const src = resolve(__dirname, '../../..');
 const files = [
   ...readdirSync(resolve(src, 'components/diagnostics')).map((name) => `components/diagnostics/${name}`),
-  'pages/admin/DiagnosticsPage.tsx',
-  'components/admin/DiagnosticsSettingsForm.tsx',
+  ...readdirSync(resolve(src, 'components/answers')).map((name) => `components/answers/${name}`),
+  'pages/admin/AnswerPage.tsx',
+  'pages/admin/AnswersPage.tsx',
+  'pages/OntologyAnswerPage.tsx',
 ];
 
-describe('diagnostics source', () => {
+describe('diagnostics and answers source', () => {
   it.each(files)('uses no hex colours in %s', (file) => {
     const code = readFileSync(resolve(src, file), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')

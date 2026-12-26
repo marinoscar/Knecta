@@ -1,3 +1,5 @@
+import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
+import { capReached } from '../../test/helpers/budget-gate';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
 import {
@@ -352,6 +354,37 @@ describe('McpToolsService', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toBe('internal_error: The tool failed. Try again later.');
       expect(metrics.toolCalled).toHaveBeenCalledWith('get_ontology', 'error');
+    });
+  });
+
+  describe('the daily token cap (#991)', () => {
+    afterEach(() => setAiBudgetGate(null));
+
+    it.each([undefined, 'deep_research'])('ask_question (mode %s) answers budget_exceeded and creates no chat', async (mode) => {
+      const auth = makeMcpAuth();
+      const gate = capReached();
+      const result = await register(auth).ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', ...(mode ? { mode } : {}) }, {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('budget_exceeded');
+      expect(JSON.stringify(result)).toContain('2099-01-02T00:00:00.000Z');
+      expect(gate.mock.calls).toEqual([[auth.userId]]);
+      expect(dataAgent.createChat).not.toHaveBeenCalled();
+      expect(agent.executeAgent).not.toHaveBeenCalled();
+      expect(prisma.auditEvent.create.mock.calls.at(-1)[0].data).toMatchObject({ action: 'mcp.tool_called' });
+    });
+
+    it('the reading tools are not refused', async () => {
+      const gate = capReached();
+      const tools = register();
+      for (const name of ['list_ontologies', 'get_ontology', 'list_concepts', 'get_dataset_schema'] as const) {
+        prisma.ontology.findMany.mockResolvedValue([]);
+        const result = await tools[name].cb({ ontologyId: ONTOLOGY_ID, dataset: 'orders', datasetNames: ['orders'] }, {});
+        expect(JSON.stringify(result)).not.toContain('budget_exceeded');
+      }
+      businessRead.getConcept.mockResolvedValue({ name: 'Customer' });
+      expect(JSON.stringify(await tools.get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Customer', concept: 'Customer' }, {}))).not.toContain('budget_exceeded');
+      expect(businessRead.getConcept).toHaveBeenCalled();
+      expect(gate).not.toHaveBeenCalled();
     });
   });
 

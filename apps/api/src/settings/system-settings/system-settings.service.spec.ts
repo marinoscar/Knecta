@@ -283,6 +283,25 @@ describe('SystemSettingsService', () => {
       expect(written(3).diagnostics).toEqual({ enabled: false, retentionDays: 0 });
     });
 
+    it('switches feedback on its own, and audits the changed keys with the switches and the number only (ANS.4, #975)', async () => {
+      const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { feedback: { enabled: false } } } as any };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...stored, value: data.value, version: 2 }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      // Another block: the switch-off stays
+      const other = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
+      expect(other.dataAgent.feedback).toEqual({ enabled: false });
+
+      const patch = { dataAgent: { diagnostics: { enabled: false, retentionDays: 180 }, feedback: { enabled: true } } };
+      const out = await service.patchSettings(patch as any, mockUserId);
+      expect(out.dataAgent).toMatchObject(patch.dataAgent);
+      const { action, meta } = (mockPrisma.auditEvent.create.mock.calls[1][0] as any).data;
+      expect(action).toBe('system_settings:patch');
+      expect(meta.changes).toEqual(patch);
+      expect(meta.resultingValue.dataAgent).toMatchObject(patch.dataAgent);
+    });
+
     it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {
       const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { llm: { callTimeoutSeconds: 60 } } } as any };
       mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);
@@ -332,6 +351,19 @@ describe('SystemSettingsService', () => {
       await expect(service.getStoredSemanticModelTraceRetentionDays()).resolves.toBe(0);
       stored(undefined);
       await expect(service.getStoredSemanticModelTraceRetentionDays()).resolves.toBeUndefined();
+    });
+
+    it('should return the AI usage retention as stored, not resolved (#994)', async () => {
+      const stored = (value: object) => mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value } as any);
+
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { retentionDays: 0, warnAtPercent: 1 } });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBe(0);
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { retentionDays: 3 } });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBe(3);
+      stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: undefined });
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBeUndefined();
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(null);
+      await expect(service.getStoredAiUsageRetentionDays()).resolves.toBeUndefined();
     });
 
     it('should accept a patch holding the removed businessOntology key and not store it (#538)', async () => {

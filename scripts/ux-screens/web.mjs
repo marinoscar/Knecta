@@ -24,6 +24,7 @@ import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
@@ -81,7 +82,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics', 'ai_usage:read',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -1816,9 +1817,9 @@ const feedbackChatDetail = {
   ],
 };
 const answerFeedback = [
-  { id: 'fb-1', messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', question: 'Which regions have the most overdue work orders this month?', sql: overdueSql, evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: '1 to 21 December 2026', grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 3), rating: 'down', reason: 'wrong_number', comment: 'Permian should exclude the 7 orders on hold for permits.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 2), updatedAt: ago(60 * 2) },
-  { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
-  { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
+  { id: 'fb-1', messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', question: 'Which regions have the most overdue work orders this month?', sql: overdueSql, canSaveVerified: { allowed: true, reason: null, sql: overdueSql }, evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: '1 to 21 December 2026', grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 3), rating: 'down', reason: 'wrong_number', comment: 'Permian should exclude the 7 orders on hold for permits.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 2), updatedAt: ago(60 * 2) },
+  { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", canSaveVerified: { allowed: true, reason: null, sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name" }, evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
+  { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, canSaveVerified: { allowed: false, reason: 'no_sql', sql: null }, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
 ];
 // DIAG2.3 (#545): the queue with a recorded review, and the review form with an unknown dataset kept from before a rename.
 const answerReview = {
@@ -1946,15 +1947,15 @@ const llmProviders = [
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
-  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, ...extra,
+  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, dailyTokenCap: null, ...extra,
 });
 const users = [
-  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set'),
+  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set', { dailyTokenCap: 1_000_000 }),
   fixtureUser('u-2', 'daniel.rojas@example.com', 'Daniel Rojas', 'contributor', ['local'], 'set'),
-  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change'),
+  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change', { dailyTokenCap: 2_000_000 }),
   fixtureUser('invite:a-3', 'lucas.herrera@example.com', null, 'viewer', [], 'none', { status: 'invited' }),
-  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none'),
-  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
+  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none', { dailyTokenCap: 5_000_000 }),
+  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { dailyTokenCap: 2_000_000, lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
 // #477: password sign-in is switched in Administration by the first administrator.
@@ -1981,6 +1982,8 @@ const accessTokens = [
 ];
 const systemSettings = {
   apiDocs: { enabled: true },
+  // Token budgets (#995): as the API starts, with no default cap.
+  aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -2004,8 +2007,9 @@ const systemSettings = {
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120, callMaxSeconds: 300, degenerateOutputChars: 4000, maxOutputTokens: 16000 },
-    // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
+    // DIAG.3/DIAG.5 (#517, #519) and ANS.4 (#975): Answers and diagnostics downloads, the history, and feedback in chats
     diagnostics: { enabled: true, retentionDays: 90 },
+    feedback: { enabled: true },
     // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
     // on Agent configuration (#736, #853, #855).
     guards: {
@@ -2783,27 +2787,96 @@ const CONCEPT_MAPPINGS = {
   },
 };
 
-// DIAG.6 (#520): Administration > Diagnostics. Rows in the shape of `GET /api/ontologies/:id/diagnostics`
-// (apps/web/src/types/diagnostics.ts): ids, outcome, timing, cost, rating and signal codes. The people
-// are the users fixture (Daniel Rojas, Ana Jiménez, Javier Castillo, Paola Vargas).
-const diagRow = (n, userId, minutes, mode, outcome, { status = 'complete', tier = 'simple', durationMs = 8400, llmCalls = 2, costUsd = 0.012, rating = null, reviewRequested = false, signals = [] } = {}) => ({
-  messageId: `dm-${n}`, chatId: `dc-${n}`, userId, createdAt: ago(minutes), mode, outcome, status, tier, durationMs, llmCalls, costUsd, rating, reviewRequested, signals,
+// ANS.5 (#976): Administration > Answers. Rows in the shape of `GET /api/ontologies/:id/answers`
+// (apps/web/src/types/answers.ts). The people, questions and figures are invented.
+const answerRow = (n, userId, userName, minutes, question, { outcome = 'answer', status = 'complete', mode = 'standard', tier = 'simple', followUp = false, durationMs = 6200, llmCalls = 3, tokens = 14200, provider = 'openai', model = 'gpt-5.5', models = model ? [model] : [], rating = null, reason = null, reviewRequested = false, verified = null, signals = [] } = {}) => ({
+  messageId: `am-${n}`, chatId: `ac-${n}`, userId, userName, createdAt: ago(minutes), question, followUp, mode, outcome, status, tier, durationMs, llmCalls,
+  tokens: tokens === null ? null : { prompt: Math.round(tokens * 0.85), completion: tokens - Math.round(tokens * 0.85), total: tokens },
+  provider, model, models, rating, reason, reviewRequested, reviewOpen: reviewRequested, verified, verifiedQueryId: verified ? `vq-${n}` : null, signals,
 });
-const DIAGNOSTICS_ROWS = [
-  diagRow(1, 'u-2', 14, 'standard', 'answer', { durationMs: 7200, rating: 'up' }),
-  diagRow(2, 'u-3', 52, 'standard', 'answer', { tier: 'analytical', durationMs: 31400, llmCalls: 6, costUsd: 0.084, signals: ['repair_used', 'slow_call'] }),
-  diagRow(3, 'u-5', 95, 'deep_research', 'answer', { tier: null, durationMs: 214000, llmCalls: 27, costUsd: 0.91, rating: 'down', reviewRequested: true, signals: ['budget_exhausted', 'check_inconclusive', 'result_truncated'] }),
-  diagRow(4, 'u-6', 60 * 3, 'standard', 'clarification', { durationMs: 3100, llmCalls: 1, costUsd: 0.004, signals: ['clarification_asked'] }),
-  diagRow(5, 'u-2', 60 * 5, 'standard', 'cannot_answer', { durationMs: 5600, costUsd: 0.009, signals: ['cannot_answer', 'guard_fired'] }),
-  diagRow(6, 'u-3', 60 * 8, 'standard', 'error', { status: 'failed', tier: 'analytical', durationMs: 124000, llmCalls: 4, costUsd: null, signals: ['llm_timeout', 'llm_retry'] }),
-  diagRow(7, 'u-5', 60 * 26, 'standard', 'answer', { durationMs: 9800, rating: 'up', signals: ['fallback_taken'] }),
-  diagRow(8, 'u-6', 60 * 30, 'standard', 'answer', { tier: 'analytical', durationMs: 18700, llmCalls: 5, costUsd: 0.051, signals: ['stream_fallback'] }),
+const ANSWER_ROWS = [
+  answerRow(1, 'u-2', 'María López', 14, 'What was gross revenue by store last month?', { rating: 'up' }),
+  answerRow(2, 'u-3', 'Javier Castillo', 52, 'Which products had the highest gross margin in Q3 2026?', { rating: 'up', tokens: 21800, durationMs: 9400 }),
+  answerRow(3, 'u-5', 'Andrés Morales', 95, 'Net revenue by region against last year', { rating: 'down', reason: 'wrong_number', reviewRequested: true, tokens: 17700, durationMs: 7900 }),
+  answerRow(4, 'u-6', 'Camila Rojas', 60 * 3, 'How many orders were returned last week?', { outcome: 'cannot_answer', provider: 'anthropic', model: 'claude-sonnet-5-6', tokens: 6400, durationMs: 3200, signals: ['cannot_answer'] }),
+  answerRow(5, 'u-2', 'María López', 60 * 5, 'Show the same for October', { followUp: true, rating: 'up', tokens: 12600, durationMs: 5800 }),
+  answerRow(6, 'u-4', 'Lucía Fernández', 60 * 8, 'Gross revenue by product name', { verified: 'saved', tokens: 13300, durationMs: 5500 }),
+  answerRow(7, 'u-7', 'Diego Herrera', 60 * 26, 'Why did net revenue in the north region fall between the second and the third quarter of 2026, and which stores, product categories and customer segments explain most of the difference?', { mode: 'deep_research', tier: null, provider: 'anthropic', model: 'claude-opus-5-6', models: ['claude-haiku-4-5', 'claude-opus-5-6', 'claude-sonnet-5-6'], tokens: 412600, durationMs: 214000, llmCalls: 27 }),
+  answerRow(8, 'u-3', 'Javier Castillo', 60 * 30, 'Units sold by product category this year', { outcome: 'error', status: 'failed', provider: null, model: null, tokens: null, durationMs: 124000 }),
+  answerRow(9, 'u-6', 'Camila Rojas', 60 * 31, 'Top 10 products by units on hand', { rating: 'up', verified: 'matched', provider: 'anthropic', model: 'claude-sonnet-5-6', tokens: 13900, durationMs: 4700 }),
 ];
-function diagnosticsList(q) {
-  const items = DIAGNOSTICS_ROWS.filter((r) => (!q.get('outcome') || r.outcome === q.get('outcome')) && (!q.get('mode') || r.mode === q.get('mode'))
-    && (!q.get('rating') || r.rating === q.get('rating')) && (!q.get('signal') || r.signals.includes(q.get('signal'))));
+function answersList(q) {
+  const is = (key, value) => !q.get(key) || q.get(key) === value;
+  const items = ANSWER_ROWS.filter((r) => is('outcome', r.outcome) && is('mode', r.mode) && is('rating', r.rating) && is('userId', r.userId) && is('model', r.model)
+    && (!q.get('signal') || r.signals.includes(q.get('signal'))) && (!q.get('verified') || (q.get('verified') === 'yes') === Boolean(r.verified)));
   return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
 }
+const ANSWERS_SUMMARY = { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, cannotAnswer: 18, toVerify: 34 };
+// ANS.8 (#979): Administration > Answers > Insights, in the shape of `GET /api/ontologies/:id/answers/insights`
+// (`AnswerInsights` in apps/web/src/types/answers.ts). The names and figures are invented and add up.
+const answersInsights = () => {
+  const day = 86_400_000;
+  const today = Math.floor(Date.now() / day) * day;
+  const monday = today - ((new Date(today).getUTCDay() + 6) % 7) * day;
+  return {
+    period: { from: new Date(today - 29 * day).toISOString(), to: new Date(today + day).toISOString() },
+    truncated: false,
+    totals: { answers: 412, rated: 96, helpful: 75, notRight: 21, openReviews: 5, toVerify: 34, verifiedQueries: 11, medianDurationMs: 6800, tokensPerAnswer: 17900, tokensTotal: 7_374_800 },
+    outcomes: { answer: 371, clarification: 14, cannot_answer: 18, error: 6, stopped: 3 },
+    weekly: [[9, 6], [14, 5], [16, 4], [17, 3], [19, 3]].map(([helpful, notRight], i) => ({ weekStart: new Date(monday - (4 - i) * 7 * day).toISOString().slice(0, 10), helpful, notRight })),
+    reasons: [['wrong_number', 9], ['misunderstood', 6], ['wrong_data', 3], ['incomplete', 2], ['other', 1]].map(([reason, count]) => ({ reason, count })),
+    datasets: [['orders', 188, 52, 44, 6], ['order_items', 97, 24, 17, 2], ['products', 74, 12, 10, 3], ['inventory', 53, 8, 4, 0], ['suppliers', 11, 3, 2, null]]
+      .map(([dataset, answers, rated, helpful, verifiedQueries]) => ({ dataset, answers, rated, helpful, verifiedQueries })),
+    models: [['openai', 'gpt-5.5', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet-5-6', 142, 35, 29, 5900, 16900], [null, null, 4, 1, 1, null, null]]
+      .map(([provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
+    cannotAnswer: [['Returns', 'concept', 7, 4], ['Store staffing', 'concept', 5, 3], ['Supplier costs', 'concept', 3, 2], ['no_join_path', 'reason', 2, 2], ['Sales forecast', 'concept', 1, 1]]
+      .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
+  };
+};
+// ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
+// `am-1-saved` is the same one after "Save as verified query".
+const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
+const storeRevenueSql = "SELECT s.store_name, SUM(o.gross_amount) AS gross_revenue\nFROM sales.orders o\nJOIN sales.stores s ON s.store_id = o.store_id\nWHERE o.order_date >= DATE '2026-11-01'\n  AND o.order_date < DATE '2026-12-01'\nGROUP BY s.store_name\nORDER BY gross_revenue DESC";
+const answerDetail = (messageId) => {
+  const saved = messageId.endsWith('-saved');
+  const row = ANSWER_ROWS[0];
+  return {
+    fullAccess: true,
+    summary: { ...row, messageId, llmCalls: 4, verified: saved ? 'saved' : null, verifiedQueryId: saved ? 'vq-1' : null },
+    question: row.question,
+    message: {
+      id: messageId, chatId: row.chatId, role: 'assistant', status: 'complete', createdAt: row.createdAt,
+      content: 'Gross revenue in November 2026 was **$170,810** across 5 stores. Centro had the most, with $48,210.',
+      metadata: {
+        durationMs: row.durationMs, tokensUsed: row.tokens, datasetsUsed: ['orders', 'stores'],
+        followUps: [{ kind: 'compare', text: 'How does that compare with October?' }],
+        stepResults: [{
+          stepId: 1, description: 'Gross revenue by store', strategy: 'sql',
+          sqlResult: { rowCount: 5, columns: ['store_name', 'gross_revenue'], data: '', truncated: false, rows: storeRevenue },
+          columns: [{ name: 'store_name', label: 'Store', type: 'string' }, { name: 'gross_revenue', label: 'Gross revenue', type: 'number' }],
+          chartSpec: { type: 'bar', title: 'Gross revenue by store', xAxisLabel: 'Store', yAxisLabel: 'Gross revenue', layout: 'horizontal', categories: storeRevenue.map((r) => r[0]), series: [{ label: 'Gross revenue', data: storeRevenue.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'] },
+        }],
+        evidence: {
+          version: 1, mappings: [], metrics: [{ name: 'gross_revenue', expression: 'SUM(orders.gross_amount)', fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['orders', 'stores'], columns: ['orders.gross_amount', 'orders.order_date', 'stores.store_name'],
+          joins: [{ relationship: 'order_store', from: 'orders', to: 'stores', on: 'orders.store_id = stores.store_id' }],
+          filters: [{ column: 'orders.order_date', operator: '>=', value: "DATE '2026-11-01'" }], timeWindow: 'November 2026', grain: 'store',
+          queries: [{ queryId: 'step-1', sql: storeRevenueSql, engine: 'warehouse', rowCount: 5, truncated: false, executedAt: row.createdAt }],
+          checks: [{ name: 'row_count', outcome: 'ok', detail: '5 rows' }], caveats: [], source: 'parsed_sql',
+        },
+      },
+    },
+    feedback: [{ userId: row.userId, userName: row.userName, rating: 'up', reason: null, comment: null, reviewRequested: false, reviewStatus: 'none', createdAt: ago(12) }],
+    review: null,
+    conversation: [
+      { messageId, question: row.question, outcome: 'answer', rating: 'up', current: true },
+      { messageId: 'am-1b', question: 'Show the same for October', outcome: 'answer', rating: 'up', current: false },
+      { messageId: 'am-1c', question: 'Which store grew the most between the two months?', outcome: 'answer', rating: null, current: false },
+    ],
+    verifiedQuery: saved ? { id: 'vq-1', status: 'active', createdAt: ago(0), createdByUserId: me.id, createdByUserName: me.displayName } : null,
+    canSaveVerified: { allowed: true, reason: null, sql: storeRevenueSql },
+  };
+};
 /** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
 const openDiagnosticsMenu = async (p) => {
   await openInsights(p);
@@ -2813,7 +2886,10 @@ const openDiagnosticsMenu = async (p) => {
 };
 
 /** The response for one request, or `undefined` for the generic fallback. */
+const AI_USAGE = aiUsageFixtures(now);
 function respond(method, path) {
+  const aiUsage = method === 'GET' ? AI_USAGE.respond(path) : undefined;
+  if (aiUsage !== undefined) return aiUsage;
   const bench = BENCH.respond(method, path);
   if (bench !== undefined) return bench;
   const doctor = DOCTOR.respondNever(method, path);
@@ -2845,6 +2921,7 @@ function respond(method, path) {
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/jobs\/mine$/, () => ({ items: [], unavailable: [] })],
+    [/^\/ai-usage\/me\/budget$/, () => aiBudget('none')],
     // Mock 10's deployment: password and Google on, Microsoft not configured.
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
     [/^\/admin\/auth-status$/, () => AUTH_STATUS],
@@ -2902,8 +2979,11 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
-    // DIAG.6 (#520): the administrator's list of answers; never a question.
-    [/^\/ontologies\/([^/]+)\/diagnostics$/, () => diagnosticsList(q)],
+    // ANS.5 (#976): the administrator's list of answers and its figures.
+    [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
+    [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
+    [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -2994,12 +3074,58 @@ const MY_JOBS = {
   unavailable: [],
 };
 const respondJobs = (jobs) => (method, path) => (/\/api\/jobs\/mine$/.test(path) ? jobs : undefined);
+// #998: a person's daily AI budget; the count starts again in 2 h 14 min.
+const aiBudget = (state) => ({
+  ...(state === 'none' ? { limit: null, source: 'none', used: 0, remaining: null } : { limit: 2_000_000, source: 'default', used: state === 'reached' ? 2_003_412 : 1_724_180, remaining: state === 'reached' ? 0 : 275_820 }),
+  resetsAt: new Date(Date.now() + (2 * 60 + 14) * 60_000).toISOString(),
+  warnAtPercent: 80,
+  state,
+});
+const budgetRespond = (state) => (method, path) => {
+  if (/\/ai-usage\/me\/budget$/.test(path)) return aiBudget(state);
+  // An answer with no figure in money, under its own name
+  if (/\/data-agent\/chats\/ch-2$/.test(path)) return { ...feedbackChatDetail, ...chats.find((c) => c.id === 'ch-2') };
+  return undefined;
+};
 const openWorkInProgress = async (p) => { await p.getByRole('button', { name: /show work in progress/ }).click(); await p.getByRole('dialog', { name: 'Work in progress' }).waitFor(); await p.waitForTimeout(400); };
+// #1007: Administration > Sample data. `at` is the key of the step that runs or failed.
+const SAMPLE_STEPS = {
+  install: ['download', 'verify', 'create_database', 'load_data', 'create_connection', 'create_model', 'build_ontology', 'add_questions'],
+  remove: ['delete_ontology', 'delete_model', 'delete_connection', 'drop_database'],
+};
+const sampleJob = (kind, at, step = {}, over = {}) => {
+  const index = SAMPLE_STEPS[kind].indexOf(at);
+  return {
+    kind, status: 'running', percent: 0, stepIndex: index + 1, stepCount: SAMPLE_STEPS[kind].length, startedAt: ago(1), finishedAt: null, updatedAt: ago(0),
+    startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: false, canRetry: false, ...over,
+    steps: SAMPLE_STEPS[kind].map((key, i) => ({ key, state: i < index ? 'done' : i === index ? 'running' : 'waiting', done: null, total: null, errorCode: null, ...(i === index && step) })),
+  };
+};
+const SAMPLE_NAME = 'Adventure Works (sample)';
+const sampleData = (state, over = {}) => ({
+  state, complete: false, databaseName: 'knecta_sample_adventureworks',
+  sample: {
+    key: 'adventure-works', title: 'Adventure Works', description: 'A fictitious bicycle maker: its products, orders, sales people, territories and currency rates.', tables: 13, datasets: 14, questions: 40,
+    downloadBytes: 21_456_242, downloadHost: 'raw.githubusercontent.com', sourceUrl: 'https://github.com/microsoft/sql-server-samples', licence: 'MIT',
+  },
+  embeddingsAvailable: true, blocker: null, progress: null, errorCode: null, connection: null, semanticModel: null, ontology: null, questionsAdded: 0, installedAt: null, ...over,
+});
+const SAMPLE_PARTS = { connection: { id: 'c-9', name: SAMPLE_NAME }, semanticModel: { id: 'm-9', name: SAMPLE_NAME }, installedAt: ago(30) };
+const SAMPLE_READY = sampleData('ready', { ...SAMPLE_PARTS, complete: true, ontology: { id: 'o-9', name: SAMPLE_NAME, status: 'ready' }, questionsAdded: 40 });
+const SAMPLE_SQL = 'ALTER ROLE "knecta" CREATEDB CREATEROLE;';
+const sampleShot = (name, view, shot = {}) => ({
+  name: `admin-sample-data-${name}`, path: '/admin/settings/sample-data', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true,
+  respond: (method, path) => (method === 'GET' && /\/api\/sample-data$/.test(path) ? view : undefined), ...shot,
+});
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // Nothing is connected yet: an administrator may start with the sample data (#1007).
+  { name: 'home-first-run-connect', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? { ...HOME_SUMMARY_FIRST_RUN, state: 'new', setup: { step: 'connect', connection: null, run: null } } : undefined) },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
+  // #998: the daily AI budget is used up
+  { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -3566,6 +3692,9 @@ const SHOTS = [
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  // #998: near the daily AI budget, and at it
+  { name: 'chat-budget-warning', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('warning') },
+  { name: 'chat-budget-reached', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
@@ -3741,7 +3870,7 @@ const SHOTS = [
   { name: 'data-import-done', path: '/data-imports/i-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...importEnds(IMPORT_RUNS.done, { status: 'ready', connectionId: 'c-2', connection: imports[0].connection, outputTables: SHEETS, totalRowCount: SHEETS.reduce((n, t) => n + t.rowCount, 0), totalSizeBytes: 42_700_000 }, 'The import is complete') },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
   { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -3749,6 +3878,8 @@ const SHOTS = [
   { name: 'admin-add-user-sso', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByLabel('Email', { exact: true }).fill('lucas.herrera@example.com'); await p.waitForTimeout(200); } },
   { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  // The cap of one person (#995, mock 04 of docs/ux/mocks/ai-usage).
+  { name: 'admin-users-token-cap', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set daily token cap' }).click(); await p.getByText(/^Used today/).waitFor(); await p.waitForTimeout(400); } },
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // #477: another administrator sees the switch read-only; the first administrator is asked before turning it off.
   {
@@ -3773,17 +3904,55 @@ const SHOTS = [
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).
+  { name: 'settings-ai-usage', path: '/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true, respond: AI_USAGE.respondMine(1_620_000, 2_000_000) },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
-  // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
-  { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
-  { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
-  { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
-  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  // AIU.9 (#996): Administration > AI usage, its export menu and the page of one person.
+  { name: 'admin-ai-usage', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  { name: 'admin-ai-usage-export', path: '/admin/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { const more = p.getByRole('button', { name: 'More', exact: true }); if (await more.isVisible()) { await more.click(); await p.getByRole('menuitem', { name: 'Export' }).click(); } else { await p.getByRole('button', { name: 'Export' }).click(); } await p.getByRole('menuitemradio', { name: /^Daily totals per person/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-ai-usage-person', path: '/admin/settings/ai-usage/users/u-6', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true },
+  // Token budgets (#995, mock 05 of docs/ux/mocks/ai-usage).
+  { name: 'admin-token-budgets', path: '/admin/settings/token-budgets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // ANS.5 (#976): Administration > Answers: the list, "To verify", no ontology chosen, and the Download menu.
+  { name: 'admin-answers', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-to-verify', path: '/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-answers-empty', path: '/admin/settings/answers', viewports: ['desktop', 'phone'], modes: ['dark'] },
+  { name: 'admin-answers-download', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Download' }).click(); await p.waitForTimeout(400); } },
+  // ANS.8 (#979): the Insights tab.
+  { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
+  { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true },
+  { name: 'admin-answers-shorten', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: '30 days' }).click(); await p.getByRole('button', { name: 'Save changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
+  // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
+  { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
   { name: 'settings-access-tokens', path: '/settings/tokens', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // The Adventure Works sample (#1007), in every state of its install and removal.
+  sampleShot('not-installed', sampleData('not_installed')),
+  sampleShot('blocked', sampleData('not_installed', { blocker: { code: 'insufficient_privilege', missing: ['CREATEDB', 'CREATEROLE'], adminSql: SAMPLE_SQL } })),
+  sampleShot('installing', sampleData('installing', { progress: sampleJob('install', 'load_data', { done: 5, total: 13 }, { percent: 42 }) })),
+  sampleShot('failed', sampleData('failed', { errorCode: 'download_failed', progress: sampleJob('install', 'download', { state: 'failed', done: 5, total: 13, errorCode: 'download_failed' }, { status: 'failed', errorCode: 'download_failed', finishedAt: ago(0), canRetry: true }) })),
+  sampleShot('ready', SAMPLE_READY),
+  sampleShot('no-embeddings', sampleData('ready', { ...SAMPLE_PARTS, embeddingsAvailable: false })),
+  sampleShot('remove', SAMPLE_READY, { tall: false, action: async (p) => { await p.getByRole('button', { name: 'Remove' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } }),
+  sampleShot('in-use', SAMPLE_READY, {
+    mock: (method, path) => (method === 'DELETE' && /\/sample-data$/.test(path)
+      ? { status: 409, json: { code: 'SAMPLE_DATA_IN_USE', message: 'In use', details: { semanticModels: [{ id: 'm-7', name: 'Ventas y comisiones' }], ontologies: [{ id: 'o-7', name: 'Ventas por región' }] } } }
+      : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Remove' }).click();
+      await p.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+      await p.getByRole('alert').waitFor();
+      await p.waitForTimeout(400);
+    },
+  }),
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light', 'dark'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
@@ -3893,7 +4062,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

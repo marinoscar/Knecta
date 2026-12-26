@@ -203,8 +203,11 @@ export const SystemSettingsSchema = component(
         maxOutputTokens: z.number().describe('Most output tokens of one model call, reasoning included; 0 means no limit.'),
       }),
       diagnostics: z.object({
-        enabled: z.boolean(),
-        retentionDays: z.number(),
+        enabled: z.boolean().describe('Answers for administrators and the diagnostics downloads.'),
+        retentionDays: z.number().describe('Days the traces are kept and Answers goes back; 0 keeps and shows everything.'),
+      }),
+      feedback: z.object({
+        enabled: z.boolean().describe('Whether an answer can be rated in a chat.'),
       }),
     }),
     benchmarks: z.object({
@@ -308,6 +311,11 @@ export const SystemSettingsSchema = component(
     }),
     apiDocs: z.object({
       enabled: z.boolean().describe('Off: /api/docs and the OpenAPI document answer 404.'),
+    }),
+    aiUsage: z.object({
+      defaultDailyTokenCap: z.number().nullable().describe('Daily token cap of everyone without one of their own; null: no limit.'),
+      warnAtPercent: z.number(),
+      retentionDays: z.number().describe('Days AI usage is kept; 0 keeps everything.'),
     }),
     updatedAt: dateTime(),
     updatedBy: z.object({

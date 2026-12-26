@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -18,7 +19,7 @@ import { SynonymJobSchema, SynonymJobStateSchema, TextSuggestionsSchema } from '
 const SYNONYM_JOB_DESCRIPTION =
   'The job. `result` of one that was cancelled or cut short: what was answered until then. Steps: read_fields, ask_model (fields), ' +
   'check_suggestions. Codes: suggestions_failed (every model call failed), llm_timeout (every one took too long), ' +
-  'context_exceeds_model_window, interrupted, internal';
+  'context_exceeds_model_window, TOKEN_BUDGET_EXCEEDED (the daily AI budget was used up during the job), interrupted, internal';
 
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for one dataset
@@ -60,7 +61,7 @@ export class SuggestionsController {
   @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL (a rejected element) or MODEL_EMPTY' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
-  @ApiResponse({ status: 429, description: 'Over 30 requests per minute (details.retryAfterSeconds)' })
+  @ApiResponse({ status: 429, description: `Over 30 requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'SUGGESTIONS_FAILED (model call failed) or SUGGESTIONS_INVALID_RESPONSE' })
   async suggest(
     @Param('id', ParseUUIDPipe) id: string,
@@ -99,7 +100,7 @@ export class SuggestionsController {
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY, or SUGGESTIONS_RUNNING: a job of yours on this model runs (details.jobId)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model). A refusal by the provider ends the job with context_exceeds_model_window' })
-  @ApiResponse({ status: 429, description: 'Over 5 bulk requests per minute (details.retryAfterSeconds)' })
+  @ApiResponse({ status: 429, description: `Over 5 bulk requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   async suggestSynonymsBulk(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BulkSynonymSuggestionsDto,

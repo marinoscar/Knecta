@@ -4,6 +4,7 @@ export type AnswerEndStatus = 'complete' | 'failed' | 'clarification_needed' | '
 /** `metadata.error` of an answer that ended before the agent could start on it (#817), and what the chat shows. */
 export const SETUP_FAILURE_MESSAGE = {
   setup_failed: 'The answer could not be started. No data was queried. Please try again.',
+  budget_exceeded: "You reached today's AI budget before this question was answered. You can ask it again at 12:00 AM UTC.",
   no_user_message: 'The question of this answer could not be found. Please ask it again.',
 } as const;
 export type SetupFailureCode = keyof typeof SETUP_FAILURE_MESSAGE;

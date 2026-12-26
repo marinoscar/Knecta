@@ -23,6 +23,8 @@ model User {
   profileImageUrl         String?   @map("profile_image_url")
   providerProfileImageUrl String?   @map("provider_profile_image_url")
   isActive                Boolean   @default(true) @map("is_active")
+  /// Most tokens in a UTC day (#991); null: no cap of their own. CHECK 1,000 to 2,000,000,000 in the migration.
+  dailyTokenCap           Int?      @map("daily_token_cap")
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -80,10 +82,12 @@ model User {
   doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
   startedOntologyBuilds       OntologyBuild[]               @relation("UserOntologyBuilds")
   benchmarkSuiteJobs BenchmarkSuiteJob[] @relation("UserBenchmarkSuiteJobs")
+  sampleDataInstalls SampleDataInstall[] @relation("UserSampleDataInstalls")
   benchmarkCheckRuns BenchmarkCheckRun[] @relation("UserBenchmarkCheckRuns")
   startedOntologyDeletions    OntologyDeletion[]            @relation("UserOntologyDeletions")
   startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
   startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
+  aiUsageEvents               AiUsageEvent[]                @relation("UserAiUsageEvents")
 
   @@map("users")
 }
@@ -631,6 +635,7 @@ model DataConnection {
   semanticModelSources SemanticModelSource[] @relation("ConnectionSemanticModelSources")
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
 
   @@index([createdByUserId])
   @@index([dbType])
@@ -688,6 +693,7 @@ model SemanticModel {
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -943,6 +949,7 @@ model Ontology {
   fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallOntology")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedOntology")
+  sampleDataInstalls SampleDataInstall[] @relation("SampleDataOntology")
   businessModel        OntologyBusinessModel?        @relation("OntologyBusinessModel")
   concepts             OntologyConcept[]             @relation("OntologyConcepts")
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
@@ -1709,6 +1716,7 @@ model DataAgentVerifiedQuery {
 
   @@index([ontologyId, status])
   @@index([createdByUserId])
+  @@index([sourceMessageId])
   @@map("data_agent_verified_queries")
 }
 
@@ -1933,6 +1941,49 @@ model BenchmarkSuiteJob {
   @@map("benchmark_suite_jobs")
 }
 
+// The sample data an administrator installed from the admin pages (#1007): one
+// row per sample, with the latest background operation on it. Ids, codes,
+// counts and times only.
+model SampleDataInstall {
+  id        String @id @default(uuid()) @db.Uuid
+  sampleKey String @unique @map("sample_key") @db.VarChar(50)
+  /// installing | ready | failed | removing
+  status    String @default("installing") @db.VarChar(20)
+
+  databaseName    String    @map("database_name") @db.VarChar(63)
+  // This feature created the database: only then may it be loaded, or dropped
+  databaseOwned   Boolean   @default(false) @map("database_owned")
+  dataLoadedAt    DateTime? @map("data_loaded_at") @db.Timestamptz
+  connectionId    String?   @map("connection_id") @db.Uuid
+  semanticModelId String?   @map("semantic_model_id") @db.Uuid
+  ontologyId      String?   @map("ontology_id") @db.Uuid
+  installedAt     DateTime? @map("installed_at") @db.Timestamptz
+
+  /// install | remove
+  kind            String    @db.VarChar(20)
+  /// running | completed | partial | failed
+  jobStatus       String    @default("running") @map("job_status") @db.VarChar(20)
+  // Entries { key, state, done, total, errorCode }: codes and counts only
+  steps           Json      @db.JsonB
+  errorCode       String?   @map("error_code") @db.VarChar(50)
+  startedByUserId String?   @map("started_by_user_id") @db.Uuid
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life and claim of the process that runs it
+  heartbeatAt     DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz
+  claimToken      String?   @map("claim_token") @db.Uuid
+
+  connection    DataConnection? @relation("SampleDataConnection", fields: [connectionId], references: [id], onDelete: SetNull)
+  semanticModel SemanticModel?  @relation("SampleDataSemanticModel", fields: [semanticModelId], references: [id], onDelete: SetNull)
+  ontology      Ontology?       @relation("SampleDataOntology", fields: [ontologyId], references: [id], onDelete: SetNull)
+  startedByUser User?           @relation("UserSampleDataInstalls", fields: [startedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("sample_data_installs")
+}
+
 model Benchmark {
   id                   String    @id @default(uuid()) @db.Uuid
   userId               String?   @map("user_id") @db.Uuid
@@ -2050,4 +2101,47 @@ model BenchmarkCheckRun {
 
   @@index([suiteKey, startedAt])
   @@map("benchmark_check_runs")
+}
+
+// =============================================================================
+// AI usage ledger (#989)
+// =============================================================================
+// One row per model call: token counts, the person and the feature. Never a
+// prompt, an answer, a question, SQL or a data value. The five token counts do
+// not overlap; two CHECK constraints added by hand in the migration keep them
+// at 0 or more and their sum equal to total_tokens. Written only by
+// AiUsageRecorder (src/ai-usage)
+
+model AiUsageEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  occurredAt        DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+  /// The UTC day of `occurredAt`
+  usageDate         DateTime @map("usage_date") @db.Date
+  userId            String?  @map("user_id") @db.Uuid
+  /// A code of AI_FEATURES (src/ai-usage/ai-usage-features.ts)
+  feature           String   @db.VarChar(40)
+  /// `chat` or `embedding`
+  kind              String   @db.VarChar(10)
+  provider          String   @db.VarChar(30)
+  model             String   @db.VarChar(100)
+  inputTokens       Int      @default(0) @map("input_tokens")
+  cachedInputTokens Int      @default(0) @map("cached_input_tokens")
+  outputTokens      Int      @default(0) @map("output_tokens")
+  reasoningTokens   Int      @default(0) @map("reasoning_tokens")
+  embeddingTokens   Int      @default(0) @map("embedding_tokens")
+  totalTokens       Int      @map("total_tokens")
+  countsTowardCap   Boolean  @map("counts_toward_cap")
+  /// The provider reported no usage: 1 token per 4 characters
+  estimated         Boolean  @default(false)
+  sourceType        String?  @map("source_type") @db.VarChar(40)
+  /// No foreign key: the row stays when its answer, run or job is deleted
+  sourceId          String?  @map("source_id") @db.Uuid
+
+  // Relations
+  user User? @relation("UserAiUsageEvents", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, usageDate])
+  @@index([usageDate])
+  @@index([occurredAt])
+  @@map("ai_usage_events")
 }

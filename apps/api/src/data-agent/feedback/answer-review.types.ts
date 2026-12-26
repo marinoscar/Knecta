@@ -11,6 +11,8 @@
  * The web types mirror these in apps/web/src/types/index.ts.
  */
 
+import type { Prisma } from '@prisma/client';
+
 export const ANSWER_REVIEW_CAUSES = [
   'wrong_dataset',
   'missing_concept',
@@ -60,6 +62,36 @@ export interface AnswerReviewView {
   updatedBy: AnswerReviewPerson | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** What a stored review is read with, for `toAnswerReviewView`. */
+export const ANSWER_REVIEW_INCLUDE = {
+  createdBy: { select: { id: true, displayName: true } },
+  updatedBy: { select: { id: true, displayName: true } },
+} satisfies Prisma.DataAgentAnswerReviewInclude;
+
+type ReviewRow = Prisma.DataAgentAnswerReviewGetPayload<{ include: typeof ANSWER_REVIEW_INCLUDE }>;
+
+export function toAnswerReviewView(row: ReviewRow): AnswerReviewView {
+  const person = (p: { id: string; displayName: string | null } | null) => (p ? { id: p.id, displayName: p.displayName ?? null } : null);
+  return {
+    messageId: row.messageId,
+    chatId: row.chatId,
+    ontologyId: row.ontologyId,
+    rootCause: row.rootCause,
+    expectedOutcome: row.expectedOutcome,
+    expectedDatasets: row.expectedDatasets,
+    expectedConcepts: row.expectedConcepts,
+    correctedSql: row.correctedSql,
+    correctedSqlCheckedAt: row.correctedSqlCheckedAt,
+    note: row.note,
+    keepTraces: row.keepTraces,
+    keepTracesSetAt: row.keepTracesSetAt,
+    createdBy: person(row.createdBy),
+    updatedBy: person(row.updatedBy),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 
 /** 409 code: benchmark trial chats take no review. */

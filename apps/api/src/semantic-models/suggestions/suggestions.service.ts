@@ -11,6 +11,7 @@ import {
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
+import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, PhaseModelInfo } from '../../llm/llm.service';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
@@ -200,6 +201,12 @@ export class SuggestionsService {
 
   /** `POST /api/semantic-models/:id/elements/:elementId/suggestions`. */
   async suggestForElement(modelId: string, elementId: string, req: ElementSuggestionRequest, userId: string): Promise<SuggestionsResponse> {
+    return startAiUsage({ userId, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.elementSuggestions(modelId, elementId, req, userId),
+    );
+  }
+
+  private async elementSuggestions(modelId: string, elementId: string, req: ElementSuggestionRequest, userId: string): Promise<SuggestionsResponse> {
     const model = await this.loadModel(modelId);
     const row = await this.prisma.semanticModelElement.findFirst({
       where: { id: elementId, semanticModelId: modelId },
@@ -327,6 +334,12 @@ export class SuggestionsService {
    * `semantic_model.suggestions_requested` entry; 502 when the call fails.
    */
   async suggestFieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, userId: string): Promise<BulkSynonymSuggestionsResult> {
+    return startAiUsage({ userId, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.fieldSynonyms(modelId, datasetName, req, userId),
+    );
+  }
+
+  private async fieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, userId: string): Promise<BulkSynonymSuggestionsResult> {
     const model = await this.loadModel(modelId);
     const batch = await this.runFieldSynonymBatch(model, datasetName, req, await this.factsOptions(), new ModelTermIndex(model.model));
     const auditBase = {

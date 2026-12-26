@@ -35,6 +35,7 @@ import { errorKind } from '../../common/utils/error-kind';
 import { ConnectionsService } from '../../connections/connections.service';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
 import { OntologiesService } from '../../ontologies/ontologies.service';
+import { embeddingCoverage } from '../../ontologies/embedding-coverage';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { ValueIndexService } from '../../ontologies/value-index/value-index.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -415,7 +416,7 @@ export class SuiteInstallService {
   // ─── Background tasks ─────────────────────────────────────────────────────
 
   private launch(key: string, op: Operation, userId: string, rowId: string, job: SuiteJob, task: () => Promise<void>): void {
-    this.jobs.start(key, job, task, async (error) => {
+    this.jobs.start(key, userId, job, task, async (error) => {
       this.logger.error(`Benchmark suite ${key}: ${op} failed: ${errorText(error)}`);
       const code = suiteErrorCode(error);
       const data = { status: 'failed', errorMessage: installErrorMessage(error) };
@@ -893,13 +894,11 @@ export class SuiteInstallService {
 
   /** OntologiesService logs a failed embedding run and goes on: here it is a failure, never a silent pass. */
   async assertOntologyEmbedded(ontologyId: string): Promise<void> {
-    const catalog = await this.neoOntology.getGroundingCatalog(ontologyId);
-    const datasets = catalog.datasets.length;
-    const embedded = catalog.datasets.filter((d) => d.embedded).length;
-    if (datasets === 0 || embedded < datasets || catalog.embeddedFieldCount < catalog.fieldCount) {
+    const { complete, counts } = embeddingCoverage(await this.neoOntology.getGroundingCatalog(ontologyId));
+    if (!complete) {
       throw new SuiteStepError(
         'embeddings_incomplete',
-        `The ontology was built without complete embeddings (${embedded}/${datasets} datasets, ${catalog.embeddedFieldCount}/${catalog.fieldCount} fields). ` +
+        `The ontology was built without complete embeddings (${counts}). ` +
           'Check the embedding provider and press Retry.',
       );
     }

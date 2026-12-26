@@ -454,7 +454,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 ### Users (Admin-only)
 - `GET /api/users` - List users (paginated)
 - `GET /api/users/{id}` - Get user by ID
-- `PATCH /api/users/{id}` - Update user (roles, activation)
+- `PATCH /api/users/{id}` - Update user (display name, activation, `dailyTokenCap`: a whole number from 1,000 to 2,000,000,000, or `null` for no cap of their own; audited `user:update`)
 - `PUT /api/users/{id}/roles` - Update user roles
 
 Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while password sign-in is off. Never a password (except `generate`) or a hash in a response, log or audit row.
@@ -599,7 +599,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/ontologies/:id/business/domains/suggest` - Suggest domains `{ scope?: unassigned|all }`: from the semantic model with no model call, then one structured call for at most 400 concepts (`ontologies:write`; **writes nothing**, apply with `assign`; the model sees concept names and first sentences, never a dataset or value; 409 `LLM_NOT_CONFIGURED`, 429 `RATE_LIMITED` at 10 per user per minute; audited `ontology.business_domains_suggested`, counts only)
 - `GET /api/ontologies/:id/business/search?q=&types=concept,relationship,kpi,rule&limit=&conceptKind=entity|value` - Search by meaning over concepts, relationship sentences, KPIs and rules (`ontologies:read`; one embedding call, no chat model; `mode: "lexical"` when meaning search is unavailable; `q` 2-200, `limit` ≤ 50, 60 per user per minute; the query text is never logged: request URLs carry `q=[redacted]`)
 
-A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`); the installs of a benchmark suite and of the sample data add their shipped ones through that controller, as the administrator who started them. Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
@@ -644,18 +644,23 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
-- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`; 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens at the daily cap, the message ending `budget_exceeded`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
-- `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics` (`data_agent:read`)
+- `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics`, `feedback` (`data_agent:read`)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics?format=json|md&level=shareable|full` - Download the diagnostics of one answer (`data_agent:read`, chat owner; default `json`, `shareable`; `full` can hold data values; 404 when `dataAgent.diagnostics.enabled` is off; 20 per user per minute across both routes; audited `data_agent.diagnostics_exported`, ids, level, format, count and scope only)
-- `GET /api/data-agent/chats/:chatId/diagnostics?format=json|jsonl|md&level=shareable|full` - The same for every finished assistant message of a chat, oldest first (`data_agent:read`, chat owner; 404 when off; same rate limit and audit, ids only). Web: the Insights panel and the chat's More menu; administrators use Administration → Diagnostics (`/admin/settings/diagnostics`)
+- `GET /api/data-agent/chats/:chatId/diagnostics?format=json|jsonl|md&level=shareable|full` - The same for every finished assistant message of a chat, oldest first (`data_agent:read`, chat owner; 404 when off; same rate limit and audit, ids only). Web: the Insights panel and the chat's More menu; administrators use Administration → Answers (`/admin/settings/answers`)
 - `GET /api/ontologies/:id/diagnostics?from=&to=&outcome=&mode=&rating=&signal=&userId=&page=&pageSize=` - Every user's answers on an ontology as summaries (ids, codes and numbers, never question text or SQL; `outcome` `answer|clarification|cannot_answer|error|stopped`), newest first, 50 per page, at most 100 (`data_agent:diagnostics`; no benchmark chats; 404 when `dataAgent.diagnostics.enabled` is off; not audited)
-- `GET /api/ontologies/:id/diagnostics/export?format=jsonl|md&level=shareable|full` - Their bundles with the same filters, streamed, newest 500 at most, `X-Diagnostics-Truncated`, `-Count`, `-Total` (`data_agent:diagnostics`; 10 per user per minute; audited `data_agent.diagnostics_exported`, ids, filters and counts only)
+- `GET /api/ontologies/:id/diagnostics/export?format=jsonl|md&level=shareable|full` - Their bundles with the same filters, streamed, newest 500 at most, `X-Diagnostics-Truncated`, `-Count`, `-Total` (`data_agent:diagnostics`; 10 per user per minute, one count with the Answers downloads; audited `data_agent.diagnostics_exported`, ids, filters and counts only)
 - `GET /api/ontologies/:id/diagnostics/:messageId?format=json|md&level=shareable|full` - One answer's bundle, whoever owns the chat (`data_agent:diagnostics`; 20 per user per minute; audited `data_agent.diagnostics_viewed`, ids only)
+- `GET /api/ontologies/:id/answers` - Every user's answers on an ontology with the question and `userName` (display name, never an email): outcome, rating, `verified` `saved|matched|null` (a disabled verified query does not count), provider, model, tokens (null when absent or 0), duration (`data_agent:diagnostics`; the diagnostics list filters plus `verified=yes|no` and `model=<exact name of the default model>`; 50 per page, at most 100; no free-text search; no benchmark chats or running answers; 404 when `dataAgent.diagnostics.enabled` is off; 120 per user per minute; audited `data_agent.answers_listed`, ids, filters and counts only; no cost). History: the list, summary, one answer (404 `ANSWER_OUTSIDE_HISTORY`), Insights and both exports leave out answers older than `dataAgent.diagnostics.retentionDays` (0: no limit), except those whose review has `keepTraces`; the list's `historyFrom` is the cutoff when it cuts the period, else null
+- `GET /api/ontologies/:id/answers/summary?from=&to=` - Counts of answers: `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify` (`data_agent:diagnostics`; 404 when off; 120 per user per minute; not audited)
+- `GET /api/ontologies/:id/answers/:messageId` - One answer with question, message, feedback, review, conversation, `verifiedQuery` (with `createdByUserName`) and `canSaveVerified` (`data_agent:diagnostics`, any answer; or `ontologies:write` for an answer with feedback or a review, else 403, and then only such answers in `conversation`; with the switch off only the `ontologies:write` path remains, 404 for an administrator otherwise; 404 for benchmark chats and running answers; 20 per user per minute; audited `data_agent.answer_viewed`, ids only; `docs/API.md`, "Answers")
+- `GET /api/ontologies/:id/answers/export?format=xlsx|csv` and `GET /api/data-agent/answers/export?format=xlsx|csv&from=&to=` - Answers as a spreadsheet (default `xlsx`), of one ontology (list filters, no paging) or of every one not being deleted (`data_agent:diagnostics`; 404 when off; newest 10,000, `X-Answers-Count`, `-Total`, `-Truncated`; no comment, SQL, answer text or cost, never an email; text is never a formula; 10 per user per minute, one count with the diagnostics export; audited `data_agent.answers_exported`, ids, filters, format and counts only; `docs/API.md`, "Answers")
+- `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=` - Counts for the Insights tab: totals, outcomes, ratings per ISO week, reasons, by dataset and by model, what could not be answered; never a rate, question or cost (`data_agent:diagnostics`; default last 30 days, `to` exclusive; `allTime=true` for every answer the history shows, from the oldest counted, up to `to`, 400 with `from`; newest 50,000 answers, `truncated`; no benchmark chats or running answers; 404 when off; 30 per user per minute; not audited; `docs/API.md`, "Answers")
 - `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
-- `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204)
+- `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204). `dataAgent.feedback.enabled` off: `PUT` answers 403 `FEEDBACK_DISABLED`; this route still works and stored feedback is still shown
 
 Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; one the API ended as interrupted or abandoned (#819) writes `data_agent.answer_interrupted` instead. No MCP tool reads or writes feedback.
 - `POST /api/data-agent/chats/:id/share` - Create public share link
@@ -702,7 +707,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`, or the error `budget_exceeded` at the daily cap, with no chat created; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -743,11 +748,28 @@ No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.s
 
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
+### Sample data
+The Adventure Works sample an administrator installs to try Knecta; both changes are background jobs. Spec: `docs/specs/SAMPLE-DATA.md`.
+- `GET /api/sample-data` - State (`not_installed|installing|ready|failed|removing`), `complete`, what the sample is, `blocker` (privilege or a foreign database, with the administrator SQL), job `progress`, `errorCode` and the parts made (`system_settings:read`)
+- `POST /api/sample-data/install` - Install, or go on with what is missing; a complete one is returned unchanged (`system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`; 202; 409 `SAMPLE_DATA_BUSY`, `DATABASE_EXISTS`, `INSUFFICIENT_PRIVILEGE` with `details.missing` and `adminSql`, `SEMANTIC_MODEL_NAME_TAKEN`; 429 `TOKEN_BUDGET_EXCEEDED` when it has something to embed; audited `sample_data.installed` or `sample_data.install_failed`, ids, codes and counts)
+- `DELETE /api/sample-data` - Remove the ontology (with every person's chats on it), model, connection, database and login (`system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`; 202; 404 `SAMPLE_DATA_NOT_INSTALLED`; 409 `SAMPLE_DATA_BUSY`, `SAMPLE_DATA_IN_USE`, `RUN_IN_PROGRESS`, `BENCHMARK_RUNNING`, checked before anything is removed; audited `sample_data.removed`)
+
 ### Home
 - `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, `stopped` for an answer the owner stopped, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
 
 ### Work in progress
 - `GET /api/jobs/mine` - The caller's own background jobs that run, or ended in the last 24 hours: `{ items: [{ type, id, subject: { kind, id, name }, progress, href }], unavailable }`, newest first, at most 20 (any signed-in user; a job type only with the permission to read its subject; an administrator's own only; no scheduled or triggered check-ups, no Data Agent answers; a type that cannot be read is named in `unavailable`; never a question, SQL, value or description; not audited, no MCP tool; a new job type joins with `mine` in its registration, `common/jobs/my-jobs.ts`)
+
+### AI usage
+Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
+- `GET /api/ai-usage/summary?from=&to=&userId=&feature=&model=` - Token statistics (`ai_usage:read`; UTC days, both included, default the last 30 days, at most 366): `totals`, `previousTotalTokens`, `byDay` (every day), `byFeature`, `byModel`, `activeUsers`, `totalUsers`, `capsToday` (never filtered), `historyStartsOn` (the day of the oldest recorded usage, when `from` is before it; else `null`), and with `userId` `person` (its budget and `daysAtCap`; 404 unknown)
+- `GET /api/ai-usage/users?from=&to=&feature=&model=&page=&pageSize=` - The same by person, most tokens first, with today's use, cap and state (`ai_usage:read`; 25 per page, at most 100; calls without a person are one last item with null ids)
+- `GET /api/ai-usage/export?from=&to=&userId=&feature=&model=&detail=daily|daily_feature_model|calls&format=csv|json` - The figures as a file (`ai_usage:read`; attachment, streamed; default `daily`, `csv`; `calls` at most 100,000 rows, newest first; headers `X-AI-Usage-Count`, `-Total`, `-Truncated`; 404 unknown person; 20 per user per minute, 429; audited `ai_usage.exported`, codes, ids, days and the row count only)
+- `GET /api/ai-usage/me?from=&to=&feature=&model=` - The caller's own statistics and `budget` (any signed-in user; `userId` is ignored)
+- `GET /api/ai-usage/me/budget` - The caller's daily token budget: `{ limit, source: user|default|none, used, remaining, resetsAt, warnAtPercent, state: none|ok|warning|reached }` (any signed-in user; UTC day; no cap is the default)
+- `GET /api/ai-usage/users/:userId/budget` - The same for one user (`ai_usage:read`; 404 unknown)
+
+At the daily cap every route that calls a model, or starts a job that does, answers 429 `TOKEN_BUDGET_EXCEEDED` (`details: { limit, used, resetsAt }`, `Retry-After`) and creates nothing; a running generation run, synonym job, ontology build step or sample data install ends with that code before its next call. Business search falls back to `mode: "lexical"`; business concepts stay open to read and edit; benchmarks are never refused.
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
@@ -778,7 +800,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `semantic_models:read/write/delete/generate` - Semantic model management
 - `ontologies:read/write/delete` - Ontology management (the Ontology Doctor uses `read` and `write`)
 - `data_agent:read/write/delete` - Data Agent chat management
-- `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics (Admin only)
+- `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics and answers (Admin only)
+- `ai_usage:read` - Read the AI usage and token budget of every user (Admin only)
 - `data_imports:read/write/delete` - Data import management
 - `llm_providers:read/write/delete` - LLM provider management
 - `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
@@ -786,7 +809,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ## Database Tables
 
-- `users` - User accounts with profile info
+- `users` - User accounts with profile info (`daily_token_cap`: most tokens in a UTC day, null means no cap of their own)
 - `user_identities` - OAuth provider identities (provider + subject)
 - `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
@@ -829,6 +852,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
 - `data_agent_answer_reviews` - One review per assistant message (root cause, expected outcome, datasets and concepts, corrected SQL, note, `keep_traces`; cascade with message, chat and ontology)
 - `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion or draft call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values; a dataset query draft's trace holds the request, history and query); traces of Data Agent messages are deleted after `dataAgent.diagnostics.retentionDays`, those of suggestions and drafts (`semantic_model_id`) after `semanticModel.traces.retentionDays`; those of generation runs are kept with their run
+- `ai_usage_events` - AI usage ledger: one row per model call (UTC day, person, feature, `chat` or `embedding`, provider, model, five token counts and their total, `counts_toward_cap`, `estimated`, type and id of what it worked on, with no foreign key; never content; the person is set null when deleted)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress with steps and counts; `heartbeat_at` and `claim_token` of the process running it, #819)
@@ -844,6 +868,16 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
 - `benchmark_suite_jobs` - Latest background operation per suite install and slot (`suite|generated`: kind, status, steps with keys, counts and codes, who started it, claim token and heartbeat; never a message or value; cascade with the install)
 - `benchmark_check_runs` - Component-check runs (per check and per question results; steps, error code, who started it, claim token and heartbeat)
+- `sample_data_installs` - The installed sample data and its latest background operation, one row per sample (state, `database_owned`, `data_loaded_at`, links to connection, semantic model and ontology set null on delete, kind, steps, error code, who started it, claim token and heartbeat; ids, codes and counts only)
+
+## Sample data rules
+
+Read `docs/specs/SAMPLE-DATA.md` before changing `apps/api/src/sample-data/` or `apps/api/src/common/managed-database/`.
+
+- **The sample database is written to or dropped only when it is ours:** the row has `database_owned` and the database has the comment with the row's id (`sample-database.ts`; the one exception, an empty unmarked database, is in the spec). `managed-database.ts` is shared with the benchmark suites.
+- **The kit files are copies of `examples/adventure-works/`** (test `same-as-example.spec.ts`): change the example and the copy together.
+- **Verified questions are created through `VerifiedQueriesController` as the signed-in administrator** who started the install, as suite installs do; the model through `ModelFromFileService`. No other write path.
+- **Only `app.module.ts` imports the module:** no MCP tool and no Data Agent code reaches it (`apps/api/test/architecture/sample-data.spec.ts`).
 
 ## Semantic model authoring rules
 
@@ -869,6 +903,18 @@ Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work t
 - **A new job registers a type** (`jobs.register`) in its service and keeps its own table and step keys; no line in `main.ts`.
 - **Job rows hold ids, codes, counts and times only**, as do their logs and audit.
 - **Polling a `GET` is the source of truth** for progress; a stream is optional.
+
+## AI usage rules
+
+Read `docs/specs/AI-USAGE.md` ("How usage is counted") before adding or changing code that calls a model (`apps/api/src/ai-usage/`, epic #984). `apps/api/test/architecture/ai-usage-ledger.spec.ts` enforces the first three.
+
+- **A chat model is built only in `apps/api/src/llm/`**, where the recorder is attached: one row of `ai_usage_events` per call.
+- **Only `AiUsageRecorder` writes a usage row.** It never fails the model call.
+- **Work that calls a model says who and what**: `startAiUsage` at the top of the work (inside the function given to `JobRunner.start`, with `checkEachCall: true`), `withAiUsageDefault` in code that several features share. List a new caller in the test.
+- **The daily cap is checked in `ai-usage-context.ts` only** (`docs/specs/AI-USAGE.md`, "Daily caps"): `startAiUsage` once for work inside a request, before each call for `checkEachCall`. A start route of a job that calls a model calls `assertAiBudget` before it creates anything. Work that must stay open at the cap says `countOnly: true`.
+- **Code that catches model errors lets `TokenBudgetExceededException` through**: never a fallback, a retry or another error code.
+- **Benchmark work is recorded as `benchmarks`** and never counts toward a cap or is refused.
+- **Ids, codes, counts and times only** in a usage row, its logs and its audit: never a prompt, an answer, a question, SQL or a value. Tokens only, never a cost.
 
 ## MCP and OAuth rules
 
@@ -981,7 +1027,7 @@ Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/dat
 - **Every answer-time guard has a `dataAgent.guards.<name>.enabled` switch and records its outcome in message metadata.** A guard that cannot run is `inconclusive` or `checked: false`, never a pass; with the switch off the agent behaves as before the guard.
 - **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
 - **The benchmark's schema-only control arm is benchmark-only** (`apps/api/src/benchmarks/control/`, `docs/specs/BENCHMARKS.md` §14): one model call on the question and the suite's frozen schema dump (no tools, ontology, semantic model, verified examples or value index), its SQL through `runValidatedQuery`, traces in `llm_traces`; only the trial executor calls it, and no chat, SSE route or MCP tool reaches it (`apps/api/test/architecture/benchmark-control-arm.spec.ts`). Output rules shared with the agent live in `prompts/output-rules.prompt.ts`.
-- **Diagnostics are read only through the diagnostics routes** (owner: own chats; administrator: `data_agent:diagnostics`). No MCP tool, share view or public route returns them. A bundle, question, SQL or prompt is never logged or audited (audit meta holds ids, level, format, filters and counts). `shareable` redaction fails closed; `full` is for use inside the deployment. `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` enforces the MCP part. From the CLI (`tools/app/README.md`, "Data Agent diagnostics"; after `app auth login`):
+- **Diagnostics are read only through the diagnostics routes** (owner: own chats; administrator: `data_agent:diagnostics`), and other users' questions and answers through the Answers routes (`data_agent:diagnostics`, or `ontologies:write` for one answer with feedback or a review; `docs/specs/ANSWERS.md`). No MCP tool, share view or public route returns either. A bundle, question, SQL or prompt is never logged or audited (audit meta holds ids, level, format, filters and counts). `shareable` redaction fails closed; `full` is for use inside the deployment. `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` enforces the MCP part, for the Answers code too. From the CLI (`tools/app/README.md`, "Data Agent diagnostics"; after `app auth login`):
 
   ```bash
   app data-agent diagnostics list --ontology <id> --outcome error                              # find the answers (administrator)
@@ -1154,8 +1200,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true) and `.lookAgain.enabled` (true, #852: before a refusal, grounding runs once more on the missing phrases), `ambiguousDate.enabled` (true; on the Router's query and, #853, on the Planner's plan), `competingMeasures.enabled` (false, #853: ask which dataset to use when several hold the measure; editable at Administration > Agent configuration), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true), `sourceChanges.enabled` (false) and `.maxAgeHours` (48, 1-720; OD.17: refuse with reason `source_changed` a question that needs an element an open breaking Ontology Doctor finding names; read only through `DoctorReadService.openBreakingSubjects`); `datasetsOnly.enabled` (true, #736: agent SQL reads datasets only; a safety rule checked in code, no model call; editable at Administration > Agent configuration); `periodCoverage.enabled` (true, #855: the answer says when the data has nothing, or only a part, for the period; no model call, never changes the SQL; same page); `competingMeasures`, `requirementsCheck`, `answerNumbers` and `sourceChanges` stay off until benchmarked
 - `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
-- `dataAgent.diagnostics.enabled` (true) - Diagnostics downloads for the chat owner (DIAG.3); off, both routes answer 404; recording `metadata.diagnostics` is not affected
-- `dataAgent.diagnostics.retentionDays` (90; 0 keeps everything, else 7-3650) - A daily job deletes Data Agent message traces older than this, with `metadata.activity`; runs whether or not `diagnostics.enabled` is on (DIAG.5); an answer whose review has `keep_traces` is exempt (DIAG2.3)
+- `dataAgent.diagnostics.enabled` (true) - Answers for administrators and diagnostics downloads (DIAG.3, ANS.4); off, those routes answer 404 (a reviewer can still open one answer with feedback or a review); recording `metadata.diagnostics` is not affected
+- `dataAgent.feedback.enabled` (true) - Feedback buttons in chats (ANS.4, ANS.9); off, none are shown and saving a rating is refused; stored ratings are kept
+- `dataAgent.diagnostics.retentionDays` (90; 0 keeps everything, else 7-3650; also the history window of Answers; the three `diagnostics` and `feedback` keys are edited at Administration > Answers > Settings) - A daily job deletes Data Agent message traces older than this, with `metadata.activity`; runs whether or not `diagnostics.enabled` is on (DIAG.5); an answer whose review has `keep_traces` is exempt (DIAG2.3), from the history window too; no chat, message, rating or review is deleted by age
 - `dataAgent.activity.enabled` (true), `activity.slowCallSeconds` (30, 5-600), `activity.reasoningSummary.enabled` (false) - `activity` stream events, streamed structured calls and `metadata.activity` (DA5.1); off behaves as before. `dataAgent.llm.callTimeoutSeconds` (120; 0 off, else 10-1800), `callMaxSeconds` (300; 0 off, else 30-3600) and `degenerateOutputChars` (4000; 0 off, else 500-100000) - Longest silence and longest total time of one attempt of a model call, and blank characters in a row in a streamed reply that stop it (DA6.2); the last attempt stopped fails the step with `llm_timeout` (a Deep research sub-question ends `not_answerable` instead). `dataAgent.llm.maxOutputTokens` (16000; 0 none, else 1000-128000) - Most output tokens of one model call, reasoning included (DA6.1); an answer cut at it carries a caveat
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000; also the most rows one table of a dataset query over several connections may have, for every reader: test, checks, proofs, metric dry runs, profile, value index, Ontology Doctor, Data Agent; over it nothing is joined, `input_too_large`; read by the discovery service and kept 30 seconds), `investigation.mode` (`pipeline`|`tools`, default `tools`; §11, #859, default since #970), `investigation.maxToolCallsPerSubQuestion` (24, 4-60), `investigation.maxProbesPerSubQuestion` (10, 0-30), `investigation.probeRowCap` (100, 10-500)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`, `research_scope`, `research_reflect`, `research_investigate`); see `docs/specs/SETTINGS.md`
@@ -1173,6 +1220,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 
 **API reference system setting** (block `apiDocs`):
 - `apiDocs.enabled` (true) - The API reference and the OpenAPI document; switched at Administration > API reference (`/admin/settings/api-reference`)
+
+**AI usage system settings** (block `aiUsage`, epic #984; `docs/specs/SETTINGS.md`):
+- `aiUsage.defaultDailyTokenCap` (null: no limit; else 1000-2000000000), `warnAtPercent` (80, 50-95), `retentionDays` (365; 0 keeps everything, else 7-3650) - Daily token cap of everyone without one of their own, warning level, and days usage is kept
 
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column

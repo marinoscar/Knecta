@@ -633,7 +633,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     });
     const exec = this.executor
       .run(trial, {
-        benchmark: { id: benchmark.id, suiteKey: benchmark.suiteKey, settingsSnapshot: benchmark.settingsSnapshot },
+        benchmark: { id: benchmark.id, suiteKey: benchmark.suiteKey, userId: benchmark.userId, settingsSnapshot: benchmark.settingsSnapshot },
         arm,
         question,
         timeoutMs,

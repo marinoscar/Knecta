@@ -66,7 +66,8 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     const onDomainChanged = vi.fn();
     const { user, drawer } = await open({ onDomainChanged });
     const picker = within(drawer).getByRole('combobox', { name: 'Domain of Well' });
-    expect(picker).toHaveValue('Wells');
+    // The Autocomplete writes its input text in an effect, after the first render.
+    await waitFor(() => expect(picker).toHaveValue('Wells'));
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     await user.click(picker);
     await user.click(await screen.findByRole('option', { name: 'HSE' }));

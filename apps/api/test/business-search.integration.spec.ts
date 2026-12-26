@@ -5,6 +5,11 @@ import { resetPrismaMock } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { EmbeddingService } from '../src/embedding/embedding.service';
+import { currentAiUsage } from '../src/ai-usage/ai-usage-context';
+import { AiUsageRecorder } from '../src/ai-usage/ai-usage-recorder';
+import { RecordingEmbeddingProvider } from '../src/ai-usage/recording-embedding-provider';
+import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
+import { fakeEmbeddingProvider } from './helpers/recording-embeddings';
 import { NeoGraphService } from '../src/neo-graph/neo-graph.service';
 import { BusinessSearchService } from '../src/ontologies/business/business-search.service';
 
@@ -82,6 +87,42 @@ describe('Business search API (Integration)', () => {
       concept: 'Well',
     });
     expect(res.body.data.results.map((r: any) => r.key)).toContain('Well');
+  });
+
+  it('records the embedding call for the signed-in person (#990)', async () => {
+    const viewer = await createMockViewerUser(context);
+    const embeddings = context.module.get(EmbeddingService);
+    jest.spyOn(embeddings, 'getEnabledProviders').mockReturnValue([{ name: 'openai', enabled: true, dimensions: 2, isDefault: true }]);
+    jest
+      .spyOn(embeddings, 'getProvider')
+      .mockReturnValue(new RecordingEmbeddingProvider(fakeEmbeddingProvider(), context.module.get(AiUsageRecorder, { strict: false })));
+    await request(server()).get(url('q=well')).set(authHeader(viewer.accessToken)).expect(200);
+    expect(context.prismaMock.aiUsageEvent.create.mock.calls.map(([arg]: any) => arg.data)).toEqual([
+      expect.objectContaining({
+        kind: 'embedding',
+        userId: viewer.id,
+        feature: 'business_search',
+        sourceType: 'ontology',
+        sourceId: ontologyId,
+        embeddingTokens: 1,
+        totalTokens: 1,
+        countsTowardCap: true,
+      }),
+    ]);
+  });
+
+  it('a route of the business layer that embeds a stale layer again does it as the signed-in person (#990)', async () => {
+    const viewer = await createMockViewerUser(context);
+    let usage: unknown;
+    jest.spyOn(context.module.get(BusinessProjectionService), 'retryIfStale').mockImplementation(async () => {
+      usage = currentAiUsage();
+      return true;
+    });
+    const pm = context.prismaMock;
+    pm.ontology.findUnique.mockResolvedValue({ id: ontologyId, name: 'Sales', description: null } as any);
+    pm.ontologyBusinessModel.findUnique.mockResolvedValue({ requires: [], projectionStale: true } as any);
+    await request(server()).get(`/api/ontologies/${ontologyId}/business`).set(authHeader(viewer.accessToken)).expect(200);
+    expect(usage).toEqual({ userId: viewer.id, feature: 'ontology_build', sourceType: 'ontology', sourceId: ontologyId, countOnly: true });
   });
 
   it('validates q, limit and types', async () => {

@@ -18,6 +18,7 @@ import {
   ApiBody,
 } from '@nestjs/swagger';
 
+import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { OntologiesService } from './ontologies.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -79,6 +80,7 @@ export class OntologiesController {
   @ApiData(OntologySchema, { status: 201, description: 'Ontology created in status "creating"; the build continues in the background' })
   @ApiResponse({ status: 400, description: 'Invalid request data, or the semantic model is not ready or has no data' })
   @ApiResponse({ status: 404, description: 'Semantic model not found' })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async create(
     @Body() dto: CreateOntologyDto,
     @CurrentUser('id') userId: string,
@@ -172,6 +174,7 @@ export class OntologiesController {
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING: a create, a rebuild or a retry of the ontology is running. ONTOLOGY_DELETING: it is being deleted' })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async rebuild(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
@@ -196,6 +199,7 @@ export class OntologiesController {
     status: 409,
     description: 'ONTOLOGY_BUILDING: a build of the ontology is running. NOTHING_TO_RETRY: no step of the last build failed. ONTOLOGY_DELETING: it is being deleted',
   })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async retryBuild(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,

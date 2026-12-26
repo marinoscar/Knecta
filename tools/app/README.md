@@ -10,6 +10,7 @@ A cross-platform CLI for managing the Knecta development environment and interac
 - **Database** - Prisma migrations, seeding, and Prisma Studio
 - **Authentication** - Login via device authorization flow (like GitHub CLI)
 - **API Commands** - Manage users, allowlist, and settings
+- **AI usage** - See and download the tokens used
 - **Storage** - Upload, download, and manage cloud storage objects
 - **Folder Sync** - Synchronize local folders to cloud storage with change detection
 - **Interactive Mode** - Menu-driven interface for easy navigation
@@ -428,6 +429,50 @@ if [ "$code" -le 1 ] && [ "$(jq -r .status doctor-run.json)" = completed ]; then
 fi
 
 exit "$code"
+```
+
+### AI usage
+
+The tokens Knecta used, from the terminal (`docs/specs/AI-USAGE.md`). Tokens only, never money. Log in first with `app auth login`.
+
+| Command | Description | Permission |
+|---------|-------------|------------|
+| `app ai-usage me` | Your tokens today against your daily cap (or "No daily limit"), when the count starts again, your totals by token type and your top five features | none |
+| `app ai-usage summary` | Totals, the five token types, by feature, by model, and the 25 people with the most tokens, with today's use and cap | `ai_usage:read` |
+| `app ai-usage export` | Save the figures as a CSV or JSON file | `ai_usage:read` |
+
+**Options**
+
+| Option | Commands | Meaning and default |
+|--------|----------|---------------------|
+| `--from <day>`, `--to <day>` | all | UTC days `YYYY-MM-DD`, both included, at most 366. Default: the last 30 days |
+| `--user <email or id>` | `summary`, `export` | Only this person. An email must be the whole address, and also needs `users:read`. `summary` then shows that person's budget in place of the list of people |
+| `--feature <code>` | `summary`, `export` | Only this feature; `--help` lists the codes |
+| `--model <name>` | `summary`, `export` | Only this model (the exact name) |
+| `--json` | `me`, `summary` | Print the data the API returned. For `summary` it leaves out the list of people |
+| `--detail <detail>` | `export` | One row per person and day (`daily`, default), also per feature and model (`daily_feature_model`), or per model call (`calls`, the newest 100,000) |
+| `--format <format>` | `export` | `csv` (default) or `json`; `json` when `--out` ends in `.json` |
+| `--out <file>` | `export` | File to write. Default: the name the API gives, in the current directory. `-` writes to stdout |
+| `--force` | `export` | Overwrite an existing file |
+
+```bash
+# Your own use this month
+app ai-usage me --from 2026-12-01
+
+# One person's Deep research tokens
+app ai-usage summary --user lucia.vargas@example.com --feature deep_research
+
+# Every model call of December as JSON
+app ai-usage export --detail calls --from 2026-12-01 --to 2026-12-31 --out december.json
+```
+
+`export` prints the path and the number of rows, and says so when the file was cut. Errors go to stderr and the exit code is 1. Without the permission the CLI prints the sentence of the API, such as "Missing permissions: ai_usage:read".
+
+**When your daily budget is used up**, a command that the API refuses for it prints when you can go on, on two lines. No command starts such work today (benchmarks are never refused), so this is for commands to come:
+
+```
+Daily AI budget reached (2,000,000 of 2,000,000 tokens).
+You can try again at 12:00 AM UTC, in 2 h 14 min.
 ```
 
 ## Configuration

@@ -41,8 +41,8 @@ describe('deletion of an ontology (architecture)', () => {
     expect(offending).toEqual([]);
   });
 
-  it('only the benchmark suites wait for a deletion', () => {
-    expect(matching(/\.deleteAndWait\(/)).toEqual(['benchmarks/suites/suite-install.service.ts', 'ontologies/ontologies.service.ts']);
+  it('only the removal of a benchmark suite or of the sample data waits for a deletion', () => {
+    expect(matching(/\.deleteAndWait\(/)).toEqual(['benchmarks/suites/suite-install.service.ts', 'ontologies/ontologies.service.ts', 'sample-data/sample-data.service.ts']);
   });
 
   it('an ontology row is deleted in one place, the end of a deletion', () => {

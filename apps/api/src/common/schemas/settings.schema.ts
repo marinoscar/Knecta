@@ -239,7 +239,8 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
 
 /**
  * Days LLM traces are kept: 0 keeps everything, otherwise 7-3650. Used by
- * `semanticModel.traces` (#741) and `dataAgent.diagnostics` (DIAG.5, #519).
+ * `semanticModel.traces` (#741) and `dataAgent.diagnostics` (DIAG.5, #519),
+ * and for usage rows by `aiUsage` (#991).
  */
 export const TRACE_RETENTION_DAYS_MIN = 7;
 export const TRACE_RETENTION_DAYS_MAX = 3650;
@@ -252,6 +253,9 @@ export const traceRetentionDaysSchema = z
   .refine((v) => v === 0 || v >= TRACE_RETENTION_DAYS_MIN, {
     message: `retentionDays is 0 (keep everything) or ${TRACE_RETENTION_DAYS_MIN}-${TRACE_RETENTION_DAYS_MAX}`,
   });
+
+/** `aiUsage.retentionDays` (#994): how long AI usage rows are kept. */
+export const AI_USAGE_RETENTION_DAYS_DEFAULT = 365;
 
 /**
  * Most output tokens of one model call (DA6.1, #845): 0 = no limit, else
@@ -766,15 +770,19 @@ export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
 
 /**
  * Diagnostics (epic #514, DIAG.3 #517): the owner of a chat can download the
- * diagnostics of an answer or of the whole chat. Off: both download routes
- * answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
+ * diagnostics of an answer or of the whole chat, and an administrator can read
+ * the answers of every user (Answers, epic #971). Off: the download routes and
+ * the administrator's Answers routes answer 404 and
+ * `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
  * Recording `metadata.diagnostics` does not depend on this switch.
  *
  * `retentionDays` (DIAG.5, #519): the LLM traces of Data Agent answers
  * (`llm_traces` rows with a `message_id`) are deleted once older than this
  * many days, with `metadata.activity` of the same messages. 0 keeps
  * everything; otherwise 7-3650. Retention does not depend on `enabled`:
- * it is about storage, not about the downloads.
+ * it is about storage, not about the downloads. It is also the history window
+ * of the Answers routes (ANS.4, #975): they leave out older answers, except
+ * those a review keeps. No chat, message, rating or review is deleted by age.
  */
 export const DIAGNOSTICS_RETENTION_DAYS_DEFAULT = 90;
 
@@ -784,6 +792,16 @@ export const diagnosticsSettingsSchema = z.object({
 });
 
 export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
+
+/**
+ * Rating an answer in a chat (ANS.4, #975). Off: saving a rating answers 403
+ * `FEEDBACK_DISABLED` and `GET /api/data-agent/features` reports
+ * `feedback: { enabled: false }`. Stored ratings are kept and shown, and their
+ * owner can still remove them.
+ */
+export const feedbackSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
 
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
@@ -798,6 +816,7 @@ export const dataAgentSettingsSchema = z.object({
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
   diagnostics: diagnosticsSettingsSchema.default({}),
+  feedback: feedbackSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -828,6 +847,7 @@ export const dataAgentSettingsPatchSchema = z.object({
       retentionDays: traceRetentionDaysSchema.optional(),
     })
     .optional(),
+  feedback: feedbackSettingsSchema.partial().optional(),
 });
 
 /**
@@ -953,6 +973,39 @@ export function resolveApiDocsSettings(raw: unknown): ApiDocsSettings {
   return parsed.success ? parsed.data : { enabled: false };
 }
 
+/** Limits of a daily token cap (#991), of a person and the default one. `users.daily_token_cap` has the same as a CHECK. */
+export const DAILY_TOKEN_CAP_MIN = 1_000;
+export const DAILY_TOKEN_CAP_MAX = 2_000_000_000;
+export const WARN_AT_PERCENT_MIN = 50;
+export const WARN_AT_PERCENT_MAX = 95;
+
+/** Tokens in one UTC day; null: no cap. */
+export const dailyTokenCapSchema = z.number().int().min(DAILY_TOKEN_CAP_MIN).max(DAILY_TOKEN_CAP_MAX).nullable();
+
+/**
+ * AI usage settings (#991, `docs/specs/AI-USAGE.md`). Optional block with
+ * defaults so settings rows written before it existed still parse.
+ */
+export const aiUsageSettingsSchema = z.object({
+  /** The cap of everyone without one of their own; null: no limit. */
+  defaultDailyTokenCap: dailyTokenCapSchema.default(null),
+  /** Percent of the cap at which a person is warned. */
+  warnAtPercent: z.number().int().min(WARN_AT_PERCENT_MIN).max(WARN_AT_PERCENT_MAX).default(80),
+  /** Days usage is kept; 0 keeps everything. */
+  retentionDays: traceRetentionDaysSchema.default(AI_USAGE_RETENTION_DAYS_DEFAULT),
+});
+
+export type AiUsageSettings = z.infer<typeof aiUsageSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const aiUsageSettingsPatchSchema = aiUsageSettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `aiUsage` block to full settings. */
+export function resolveAiUsageSettings(raw: unknown): AiUsageSettings {
+  const parsed = aiUsageSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : aiUsageSettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -977,6 +1030,7 @@ export const systemSettingsSchema = z.object({
   semanticModel: semanticModelSettingsSchema.optional(),
   ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
+  aiUsage: aiUsageSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

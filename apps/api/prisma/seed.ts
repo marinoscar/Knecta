@@ -67,7 +67,10 @@ const PERMISSIONS = [
   { name: 'data_agent:read', description: 'View data agent chats and messages' },
   { name: 'data_agent:write', description: 'Create chats and send messages to data agent' },
   { name: 'data_agent:delete', description: 'Delete data agent chats' },
-  { name: 'data_agent:diagnostics', description: 'Read and export Data Agent diagnostics of all users' },
+  { name: 'data_agent:diagnostics', description: 'Read every user\'s answers and export answers and diagnostics' },
+
+  // AI usage
+  { name: 'ai_usage:read', description: 'View and export the AI usage of all users' },
 
   // Data import management
   { name: 'data_imports:read', description: 'View data imports' },
@@ -118,6 +121,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'data_agent:write',
     'data_agent:delete',
     'data_agent:diagnostics',
+    'ai_usage:read',
     'data_imports:read',
     'data_imports:write',
     'data_imports:delete',

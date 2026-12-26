@@ -257,7 +257,7 @@ export async function getUsers(params?: {
 
 export async function updateUser(
   id: string,
-  data: { displayName?: string; isActive?: boolean },
+  data: { displayName?: string; isActive?: boolean; dailyTokenCap?: number | null },
 ): Promise<UserListItem> {
   return api.patch<UserListItem>(`/users/${id}`, data);
 }

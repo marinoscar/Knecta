@@ -16,6 +16,7 @@ import { invokeStructured } from '../agent/nodes/verify-model';
 import { orAborted } from '../catalog/catalog-listing';
 import { extractTokenUsage } from '../agent/utils';
 import { modelWindowTokens } from '../../llm/model-windows';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
 import { lengthWithoutContext } from '../context/context-block';
 
@@ -65,7 +66,8 @@ function endingWith(signal: AbortSignal, llm: BaseChatModel): BaseChatModel {
 /**
  * Throws `ContextExceedsModelWindowError` (422) when the context does not fit
  * the model: before the call when its window is known, else when the provider
- * refuses the prompt. Any other provider error is returned.
+ * refuses the prompt. At the daily cap of the person (#991) it throws too, and
+ * there is no trace: nothing was sent. Any other provider error is returned.
  */
 export async function tracedStructuredCall(
   prisma: Pick<PrismaService, 'llmTrace'>,
@@ -91,6 +93,7 @@ export async function tracedStructuredCall(
   try {
     ({ candidate, raw } = await invokeStructured(llm, schema, purpose, prompt, contextCall));
   } catch (err) {
+    if (err instanceof TokenBudgetExceededException) throw err;
     if (err instanceof ContextExceedsModelWindowError) tooLarge = err;
     error = err instanceof Error ? err.message : String(err);
   }

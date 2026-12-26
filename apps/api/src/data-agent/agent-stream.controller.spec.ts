@@ -2,6 +2,8 @@
  * The SSE route for Data Agent answers (DA2.10): unbuffered, and every agent
  * event (including message_chunk and step_result) is written as it happens.
  */
+import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
+import { capReached } from '../../test/helpers/budget-gate';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { ChatDeletedError } from './chat-deleted';
 import { OntologyNotAvailableException } from './ontology-availability';
@@ -123,6 +125,59 @@ describe('AgentStreamController', () => {
       const { events, calls } = await run(new Error('boom'));
       expect(events).toEqual([{ type: 'message_error', message: 'boom' }]);
       expect(calls.error).toHaveLength(1);
+    });
+  });
+
+  describe('the daily token cap (#991)', () => {
+    afterEach(() => setAiBudgetGate(null));
+
+    function setup(claimed = true) {
+      const dataAgentService = {
+        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+        assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
+        claimMessage: jest.fn().mockResolvedValue(claimed),
+        getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
+        getMessageMode: jest.fn().mockResolvedValue('standard'),
+        failAnswer: jest.fn().mockResolvedValue(undefined),
+      };
+      const agentService = { executeAgent: jest.fn().mockResolvedValue(undefined) };
+      const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
+      const reply = fakeReply();
+      return { dataAgentService, agentService, ...reply, stream: () => controller.streamResponse(chatId, messageId, 'user-1', reply.reply) };
+    }
+
+    it('refuses before the stream opens and ends the answer as budget_exceeded', async () => {
+      const gate = capReached();
+      const t = setup();
+      await expect(t.stream()).rejects.toMatchObject({ status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } });
+      expect(gate.mock.calls).toEqual([['user-1']]);
+      expect(t.dataAgentService.failAnswer.mock.calls).toEqual([[messageId, 'budget_exceeded']]);
+      expect(t.reply.hijack).not.toHaveBeenCalled();
+      expect(t.raw.writeHead).not.toHaveBeenCalled();
+      expect(t.agentService.executeAgent).not.toHaveBeenCalled();
+    });
+
+    it('checks once: an answer that started is not checked again', async () => {
+      const gate = capReached(1);
+      const t = setup();
+      await t.stream();
+      expect(t.agentService.executeAgent).toHaveBeenCalledTimes(1);
+      expect(gate).toHaveBeenCalledTimes(1);
+    });
+
+    it('an answer already taken stays 409 and is not ended', async () => {
+      capReached();
+      const t = setup(false);
+      await expect(t.stream()).rejects.toMatchObject({ status: 409 });
+      expect(t.dataAgentService.failAnswer).not.toHaveBeenCalled();
+    });
+
+    it('a check that cannot run ends the answer as setup_failed', async () => {
+      setAiBudgetGate(async () => Promise.reject(new Error('no database')));
+      const t = setup();
+      await expect(t.stream()).rejects.toThrow('no database');
+      expect(t.dataAgentService.failAnswer.mock.calls).toEqual([[messageId, 'setup_failed']]);
     });
   });
 

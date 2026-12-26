@@ -301,7 +301,7 @@ export class PublicPackService implements OnApplicationBootstrap {
   }
 
   private launch(key: string, action: string, userId: string, rowId: string, job: SuiteJob, task: () => Promise<void>): void {
-    this.jobs.start(key, job, task, async (error) => {
+    this.jobs.start(key, userId, job, task, async (error) => {
       this.logger.error(`Public pack ${key}: ${action} failed: ${errorText(error)}`);
       const data = { status: 'failed', errorMessage: installErrorMessage(error) };
       if (!(await endSuiteJob(job, 'failed', (tx) => tx.benchmarkSuiteInstall.update({ where: { id: rowId }, data }), suiteErrorCode(error)))) {

@@ -12,6 +12,7 @@
  *   reviewer's form, which saves through the normal edit path.
  */
 import { api, ApiError } from './api';
+import { isTooManyRequests } from './errorCodes';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from './semanticModelElements';
 
 export interface ContextUser {
@@ -160,7 +161,7 @@ export function suggestionErrorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'Suggestions could not be loaded';
   const size = contextSizeMessage(err);
   if (size) return size;
-  if (err.status === 429) {
+  if (isTooManyRequests(err)) {
     const s = retryAfterSeconds(err);
     return s ? `Too many suggestion requests. Try again in ${s} ${s === 1 ? 'second' : 'seconds'}.` : 'Too many suggestion requests. Try again in a minute.';
   }

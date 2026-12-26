@@ -253,8 +253,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `auth` | Password sign-in | [Password settings](#password-settings-authpassword-auth8-epic-381) |
 | `ontologyDoctor` | Ontology Doctor | [Ontology Doctor](#ontology-doctor-ontologydoctor-epic-565) |
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
+| `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor` and `apiDocs` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs` and `aiUsage` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -541,13 +542,14 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
-### Diagnostics downloads and trace retention (`dataAgent.diagnostics`, DIAG.3, DIAG.5)
+### Answers, diagnostics downloads, feedback and history (`dataAgent.diagnostics`, `dataAgent.feedback`)
 
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
-| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. Edited in the web at Administration > Agent configuration, **Diagnostics**, with `retentionDays` (DIAG.6, #520). | Both download routes answer 404 and `features` reports `false`. |
+| `diagnostics.enabled` | `true` | DIAG.3, #517; ANS.4, #975 | Answers for administrators and diagnostics downloads: the Answers routes and the administrator diagnostics routes work, the owner of a chat can download diagnostics, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Those routes answer 404 (a reviewer can still open one answer with feedback or a review), `features` reports `false`, and nothing stored is deleted. |
+| `feedback.enabled` | `true` | ANS.4, #975; ANS.9, #980 | Chat answers offer Helpful, Not right and Request review (the owner of the chat only), and `features` reports `feedback: { enabled: true }`. | The chat shows no buttons, saving a rating is refused (403 `FEEDBACK_DISABLED`) and `features` reports `false`. Stored ratings are kept and shown, and their owner can still remove them. |
 
-The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+All of `dataAgent.diagnostics` and `dataAgent.feedback` is edited at Administration > Answers > Settings (ANS.9, #980; [ANSWERS.md](ANSWERS.md#settings)). `metadata.diagnostics` is recorded on each run whether `diagnostics.enabled` is on or off. PATCH merges the blocks: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [ANSWERS.md](ANSWERS.md#settings-1) and [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
 
 | Key | Default | Range | Issue | Meaning |
 |-----|---------|-------|-------|---------|
@@ -555,8 +557,10 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
 - **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
-- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
-- Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed. Such an answer is also exempt from the history window of Answers.
+- Retention runs whether `diagnostics.enabled` is on or off.
+- It is also the history window of Answers: older answers leave the Answers screens and downloads ([ANSWERS.md](ANSWERS.md#settings-1)).
+- No chat, message, rating or review is ever deleted by age.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
 - PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
 
@@ -691,6 +695,37 @@ The optional `apiDocs` block of system settings (`apiDocsSettingsSchema` in `app
 ```json
 { "apiDocs": { "enabled": false } }
 ```
+
+### Token budgets (`aiUsage`, #991)
+
+The optional `aiUsage` block of system settings (`aiUsageSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the default daily token cap, the warning level and how long usage is kept. What a cap does is in [AI-USAGE.md](AI-USAGE.md#daily-caps).
+
+| Key | Default | Type and range | Effect |
+|-----|---------|----------------|--------|
+| `defaultDailyTokenCap` | `null` | `null`, or a whole number, 1,000 to 2,000,000,000 | Most tokens a UTC day for everyone without a cap of their own. `null`: no limit |
+| `warnAtPercent` | `80` | whole number, 50 to 95 | Percent of the cap at which a person's budget is in the state `warning` |
+| `retentionDays` | `365` | `0`, or 7 to 3650 | Days usage is kept. `0` keeps everything |
+
+- **No cap is the default.** A row without the block, or without a key, reads the defaults above, so nobody is limited until an administrator sets a cap.
+- The cap of one person is not a setting: it is `dailyTokenCap` of the user (`PATCH /api/users/:id`), and it wins over the default, also when it is larger.
+- A changed cap applies at once.
+- PATCH merges the block: a patch of one key keeps the others. `null` removes the default cap. A PUT that leaves `aiUsage` out returns it to the defaults.
+- A stored block that is invalid falls back to the defaults as a whole.
+
+```json
+{ "aiUsage": { "defaultDailyTokenCap": 2000000 } }
+```
+
+#### Retention (`aiUsage.retentionDays`, #994)
+
+A daily job (05:20, in the API process's time zone; `apps/api/src/ai-usage/retention/`) deletes the rows of the UTC days before today minus `retentionDays`.
+
+- A row of the current UTC day is never deleted, so a run does not change what a person has used of today's budget.
+- Without a stored value the job uses 365. When the settings cannot be read, or the stored value is not valid, nothing is deleted and a warning is logged.
+- A change applies from the next run. Raising the value does not bring deleted rows back.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `ai_usage.purged` (no actor; `cutoff`, `deleted`).
+
+See [`AI-USAGE.md`](AI-USAGE.md), "Retention".
 
 ### Audit Trail
 
@@ -941,7 +976,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel` and `ontologyDoctor` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs` and `aiUsage` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 
@@ -1004,13 +1039,13 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **AI clients (MCP)** and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **Token budgets**, **AI clients (MCP)**, **Answers** (its Settings tab) and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*
@@ -1086,6 +1121,19 @@ If-Match: 13
 **Features**:
 - One switch, **Allow web search**
 - **Save Changes** sends `PATCH { features: { webSearchEnabled } }`; the server merges `features`, so other stored keys are kept
+
+---
+
+### Token Budgets Component
+
+**Location**: `apps/web/src/components/admin/TokenBudgetsForm.tsx`
+
+**Purpose**: Set the `aiUsage` group (Administration > AI > Token budgets, `/admin/settings/token-budgets`, `TokenBudgetsPage.tsx`; [`AI-USAGE.md`](AI-USAGE.md))
+
+**Features**:
+- **Default daily cap (tokens)**, **Warn people at (% of the cap)** and **Keep usage for (days)**. An empty default cap is saved as `null`: no limit
+- A value outside its range shows the range under the field and keeps **Save Changes** off. The web keeps the limits in `apps/web/src/config/aiUsageLimits.ts`
+- **Save Changes** sends `PATCH { aiUsage: { defaultDailyTokenCap, warnAtPercent, retentionDays } }`
 
 ---
 

@@ -575,9 +575,10 @@ erDiagram
 | `system_settings:read` | View system-wide settings | ✅ | ❌ | ❌ |
 | `system_settings:write` | Modify system-wide settings | ✅ | ❌ | ❌ |
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
-| `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
+| `users:write` | Modify user accounts (activate/deactivate, assign roles, set a daily token cap) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
-| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users (see "Diagnostics downloads") | ✅ | ❌ | ❌ |
+| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users, and read every user's answers and questions (see "Diagnostics downloads" and "Answers") | ✅ | ❌ | ❌ |
+| `ai_usage:read` | Read the AI usage and the daily token budget of all users ([`AI-USAGE.md`](specs/AI-USAGE.md)). Everyone reads their own without it | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
@@ -1160,8 +1161,11 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Ontology deletion (`ontology.deletion_started`, `.deletion_stopped` with step and code, `.deletion_continued` with step, and `ontology.deleted` with the name and the items deleted per step; never a chat title, question, description, person's name or value)
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
+- Answers reads and downloads (`data_agent.answers_listed`, `data_agent.answer_viewed`, `data_agent.answers_exported`), with ids, filters, page numbers, format and counts only (see "Answers")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
+- AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
+- AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
 
 **Audit Event Structure:**
 ```typescript
@@ -1580,6 +1584,14 @@ These rules hold for every statement `read-only-sql.ts` checks, not only dataset
 
 **S3 credentials of a data lake session.** They are a DuckDB secret, not session settings ([#741](https://github.com/marinoscar/knecta/issues/741)). DuckDB shows settings in clear, and redacts the secret access key of a secret. When DuckDB loads `httpfs`, it copies `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` of the API's environment (Knecta's own storage keys) into its settings, so the session resets these three settings right after the load, and does not open when a reset fails. The refusal of the functions above stays as the first layer. When DuckDB does not accept the credentials, its message can quote the statement with the key, so only the kind of the error is kept. Details: [CLOUD-STORAGE-CONNECTIONS.md](specs/CLOUD-STORAGE-CONNECTIONS.md#s3-credentials).
 
+### The sample data database
+
+The sample data install ([SAMPLE-DATA.md](specs/SAMPLE-DATA.md)) creates a database on Knecta's own PostgreSQL server, as the Knecta database user.
+
+- **Ownership.** It writes to or drops that database only when the install row says it created it and the database carries the comment with the row's id. A database or login of the same name that is not ours is refused and never changed.
+- **Read-only login.** The connection uses a login of its own: no superuser, database or role rights, read-only transactions by default, `SELECT` on the sample's tables only, and a random password stored only in the encrypted connection. The install checks that it cannot write. There is no fallback to a read-write login.
+- **Downloads.** Only on an administrator's request, from one pinned GitHub commit, each file checked by SHA-256 before anything is created.
+
 ### Validation before execution (Data Agent v2)
 
 The Data Agent adds two checks in front of the read-only layers above. Neither replaces them.
@@ -1693,7 +1705,7 @@ A verified query is a saved question and SQL pair that the Data Agent shows to t
 Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`). The rating, reason and optional comment (at most 1,000 characters) are stored in `data_agent_answer_feedback`, one row per message and user, deleted with the message, chat, ontology or user.
 
 - **Who writes it.** Only the chat's owner, with `data_agent:write`, through `PUT` and `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback`. Another user's chat answers 404. Benchmark trial chats take no feedback (409).
-- **Who reads it.** The owner sees their own feedback on their messages. The review queue (`GET /api/ontologies/:id/answer-feedback`) and the review status (`PATCH .../:feedbackId`) need `ontologies:write`. **A reviewer sees the question, the final SQL, an evidence summary, the rating, the reason and the comment of answers other people received on that ontology**, and the display name of who left the feedback. They see this because they administer the ontology: they can already read and change its verified queries and business layer, which shape every answer on it. A Viewer cannot open the queue. Benchmark trial chats are never listed.
+- **Who reads it.** The owner sees their own feedback on their messages. The review queue (`GET /api/ontologies/:id/answer-feedback`) and the review status (`PATCH .../:feedbackId`) need `ontologies:write`. **A reviewer sees the question, the final SQL, an evidence summary, the rating, the reason and the comment of answers other people received on that ontology**, and the display name of who left the feedback. They see this because they administer the ontology: they can already read and change its verified queries and business layer, which shape every answer on it. A Viewer cannot open the queue. Benchmark trial chats are never listed. An administrator with `data_agent:diagnostics` also reads feedback, with its comment, through the [Answers](#answers) routes.
 - **No automatic change.** Feedback is a signal. Nothing creates a verified query from it: "Save as verified query" opens the existing verified-query dialog prefilled, and the reviewer saves it through `POST /api/ontologies/:id/verified-queries` with the same validation as any other. `apps/api/test/architecture/verified-queries.spec.ts` is unchanged, and `apps/api/test/architecture/answer-feedback.spec.ts` checks that only the feedback service writes the table, that the feedback code never touches verified queries, and that no MCP, OAuth or job code reaches it. No MCP tool reads or writes feedback.
 - **Audited with ids only.** `data_agent.feedback_recorded` (ids, the rating, whether a review was asked), `data_agent.feedback_removed` (ids) and `data_agent.feedback_reviewed` (ids, old and new review status). Never the comment, the question, SQL or a value.
 
@@ -1707,6 +1719,20 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Retention exemption.** `keepTraces` keeps the answer's traces, which can hold data values, past `retentionDays`. It is off by default, set per answer, audited when it changes, and reversible (turn it off or remove the review). Deleting the chat still removes everything.
 - **In diagnostics.** A bundle has a `review` section with no person. `full` holds the SQL and note as written, so the owner of the chat can read them in their own download. `shareable` keeps the cause, the outcome, dataset and concept names, `tracesKept` and `reviewedAt`, replaces the SQL's literals and omits the note.
 - **Never logged or audited:** the note, the SQL, a name, the question or a check message. Audit meta holds ids, the cause and outcome codes, counts and booleans.
+
+### Answers
+
+`GET /api/ontologies/:id/answers`, `.../answers/summary` and `.../answers/:messageId` (ANS.2, `apps/api/src/data-agent/answers/`; design: [`specs/ANSWERS.md`](specs/ANSWERS.md)). A web session or a personal access token may use them.
+
+- **What an administrator sees.** With `data_agent:diagnostics`: every user's question text, display name (never an email), outcome, rating, model, tokens and duration, and for one answer its content and metadata (which hold SQL and result rows as stored), the feedback comments, the answer review and the conversation's other questions.
+- **Downloads.** `.../answers/export` and `GET /api/data-agent/answers/export` (ANS.3) need `data_agent:diagnostics`; a reviewer has no download. The Excel or CSV file holds questions and display names (never an email) of up to 10,000 answers, but no comment, SQL, answer text, review note or cost. Text is never read as a formula. Sent with `Cache-Control: no-store`; file names hold ids only. 404 while the switch is off.
+- **What a reviewer sees.** With `ontologies:write` only: one answer, when it has feedback or a review (else 403), with the same content, metadata, comments and review as an administrator. This is more than the review queue shows. Of its chat they see only the answers that have feedback or a review. The other questions of that chat are not returned. No list and no summary.
+- **The switch.** `dataAgent.diagnostics.enabled` off closes the administrator's path: the list, the summary and one answer answer 404. A reviewer keeps the access above, so the ontology's Review tab keeps working. A caller with both permissions is then treated as a reviewer, and gets 404 for an answer without feedback or a review.
+- **Never returned.** Benchmark trial chats and answers still being written.
+- **Limits.** 120 lists, 120 summaries and 20 opened answers per user per minute, and 10 downloads, one count shared with the diagnostics export (429, in memory, per API process).
+- **Audited with ids only.** `data_agent.answers_listed`: `ontologyId`, `filters` (codes, ids, times and a model name without spaces), `page`, `pageSize`, `count`, `total`. `data_agent.answer_viewed`: `ontologyId`, `chatId`, `messageId`. The summary is not audited. `data_agent.answers_exported`: `scope` (`ontology` or `all`), `ontologyId`, `filters`, `format`, `count`, `truncated`. No question, comment, SQL, answer or value is ever logged or audited. A failed audit write never fails the request.
+- **No MCP, no share view.** `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` forbids `src/mcp` importing the Answers code.
+- **Writes nothing** but its audit rows. A verified query is still created only through the verified-query endpoints.
 
 ### Answer audit
 
@@ -1730,6 +1756,7 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
   - No part of either is free text copied from a message, so a value quoted in an error or printed in a prompt is not carried over. Lengths and names still say something about the data.
   - Categories also appear for older messages, because they are derived at download time. First-attempt errors exist only for answers given after #544 shipped; they are stored without their text.
 - **Limits.** 20 downloads per user per minute across both routes. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **Question text.** The [Answers](#answers) routes return it to administrators and, for an answer with feedback or a review, to reviewers.
 - **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
 - **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 
@@ -1740,7 +1767,7 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 - **Routes.** `GET /api/ontologies/:id/diagnostics` (list), `.../diagnostics/export` and `.../diagnostics/:messageId` (DIAG.4). A web session or a personal access token may use them. Benchmark trial chats are excluded. With `dataAgent.diagnostics.enabled` off all three answer 404.
 - **List.** Ids, times, codes and numbers only: no question, SQL, prompt or answer. It is not audited.
 - **Downloads.** Same levels and redaction as for the owner. `shareable` is the default; `full` is for use inside the deployment.
-- **Limits.** 10 exports and 20 single-answer downloads per user per minute. An export holds at most 500 answers. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **Limits.** 10 exports (one count with the Answers downloads) and 20 single-answer downloads per user per minute. An export holds at most 500 answers. Responses carry `Cache-Control: no-store`, and file names hold ids only.
 - **No MCP.** There is no MCP scope for this permission and no MCP tool that returns diagnostics.
 - **Audited.** `data_agent.diagnostics_exported` with `scope: ontology`, `ontologyId`, `level`, `format`, `count`, `truncated` and `filters` (codes, ids and times; there is no free-text filter). `data_agent.diagnostics_viewed` for one answer: `ontologyId`, `messageId`, `chatId`, `level` and `format`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 

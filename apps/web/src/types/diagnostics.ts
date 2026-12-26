@@ -1,6 +1,6 @@
 // Data Agent diagnostics (epic #514, docs/specs/DATA_AGENT.md section 17):
-// the downloads of the chat owner (DIAG.3) and the administrator's list and
-// export (DIAG.4, #518).
+// the downloads of the chat owner (DIAG.3) and the administrator's export
+// (DIAG.4, #518). The administrator's list is in `types/answers.ts`.
 
 /** `shareable` is redacted; `full` is the stored record and can hold data values. */
 export type DiagnosticsLevel = 'shareable' | 'full';
@@ -29,35 +29,7 @@ export type DiagnosticsOutcome = 'answer' | 'clarification' | 'cannot_answer' | 
 export type DiagnosticsMode = 'standard' | 'deep_research';
 export type DiagnosticsRating = 'up' | 'down';
 
-/** One answer in the administrator's list. Never the question text. */
-export interface DiagnosticsSummary {
-  messageId: string;
-  chatId: string;
-  userId: string;
-  createdAt: string;
-  mode: DiagnosticsMode;
-  outcome: DiagnosticsOutcome;
-  /** The message's status (`complete`, `failed`, ...). */
-  status: string;
-  tier: string | null;
-  durationMs: number | null;
-  llmCalls: number | null;
-  costUsd: number | null;
-  rating: DiagnosticsRating | null;
-  reviewRequested: boolean;
-  /** Signal codes; a code this build does not know is shown as it is. */
-  signals: string[];
-}
-
-export interface DiagnosticsListResponse {
-  items: DiagnosticsSummary[];
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-}
-
-/** The filters of the administrator's list and export. Dates are local days, `YYYY-MM-DD`, both included. */
+/** The filters of the administrator's export, and of the Answers list. Dates are local days, `YYYY-MM-DD`, both included; `from` can be an instant (ISO 8601) in the diagnostics export. */
 export interface DiagnosticsFilters {
   from?: string;
   to?: string;

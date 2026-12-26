@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import type { RunProgress } from '../../../services/semanticModelRunProgress';
 import { StepProgressCard } from '../../../ui';
+import { isBudgetStop } from '../../ai-usage/budgetText';
 import { cardStatus, cardTitle, currentStepTitle, footerText, isProgressLive, stepDetail, stepStateText, stepTitle } from './runText';
 
 export interface RunProgressCardProps {
@@ -20,6 +21,7 @@ export function RunProgressCard({ progress, notice, lastUpdateAt, canStartAgain,
   const live = isProgressLive(progress);
   // A run that stopped keeps the percentage it reached
   const stopped = status === 'failed' || status === 'cancelled';
+  const failedTone = isBudgetStop(progress.errorCode) ? 'warning' : 'error';
   return (
     <StepProgressCard
       label="Generation run"
@@ -28,7 +30,7 @@ export function RunProgressCard({ progress, notice, lastUpdateAt, canStartAgain,
       title={cardTitle(progress)}
       status={cardStatus(progress, canStartAgain)}
       statusDetail={status === 'running' ? currentStepTitle(progress) : null}
-      tone={status === 'failed' ? 'error' : status === 'partial' ? 'warning' : null}
+      tone={status === 'failed' ? failedTone : status === 'partial' ? 'warning' : null}
       percent={live || stopped ? progress.percent : undefined}
       percentLabel="Progress of the run"
       steps={steps.map((step) => ({
