@@ -444,21 +444,25 @@ describe('Real responses match the API reference', () => {
       await send('put', `${at}/Client/mapping`).send({ object_mappings: [{ expression: 'gone.id' }] }).expect(200);
       await send('post', at).send({ ...order, relationships: [{ name: 'placed_by', roles: [{ concept: 'Client' }], verbalizes: ['{Order} is placed by {Client}'] }] }).expect(201);
       const { id: lineageId } = store.concepts[0];
-      await send('put', `${at}/Order`).set('If-Match', '"1"').send(order).expect(200);
+      const subject = { expression: 'orders.id' };
+      const link = { relationship: 'placed_by', object_mapping: { expression: 'orders.client_id' } };
+      await send('put', `${at}/Order/mapping`).send({ object_mappings: [subject], link_mappings: [{ object_mapping: subject, children: [link] }] }).expect(200);
+      await send('put', `${at}/Order/mapping`).send({}).expect(200);
+      await send('put', `${at}/Order`).set('If-Match', '"3"').send(order).expect(200);
       await send('delete', `${at}/Client`).expect(204);
 
       const element = '/api/ontologies/{id}/business/history/{version}/elements/{lineageId}/restore';
       const whole = '/api/ontologies/{id}/business/history/{version}/restore';
       const post = async (path: string, version: string, layer: number, body: object = {}) =>
         (await matches('post', path, 200, { params: { id: ID, version, lineageId }, body, credential: { ...authHeader(admin.accessToken), 'If-Match': `"${layer}"` } })).data;
-      const dry = await post(element, '3', 5, { dryRun: true });
-      expect([dry.canRestore, dry.changes.length, dry.changesTotal, dry.impact.dependents.length, dry.impact.warnings.length]).toEqual([true, 3, 3, 1, 1]);
+      const dry = await post(element, '3', 7, { dryRun: true });
+      expect([dry.canRestore, dry.changes.length, dry.changesTotal, dry.impact.dependents.length, dry.impact.warnings.map((w: any) => w.code)]).toEqual([true, 3, 3, 1, ['LINK_MAPPING_NOT_RESTORED', 'MAPPING_TARGET_MISSING']]);
       expect(dry.changes[0]).toMatchObject({ lineageId, parentLineageId: null, change: 'added', fields: [] });
-      expect((await post(element, '3', 5)).version).toBe(6);
-      expect((await post(element, '3', 6, { dryRun: true })).refusals).toHaveLength(1);
-      expect((await post(whole, '1', 6, { dryRun: true })).undone).toHaveLength(5);
-      expect((await post(whole, '1', 6)).version).toBe(7);
-      expect((await post(whole, '1', 7, { dryRun: true })).refusals).toHaveLength(1);
+      expect((await post(element, '3', 7)).version).toBe(8);
+      expect((await post(element, '3', 8, { dryRun: true })).refusals).toHaveLength(1);
+      expect((await post(whole, '1', 8, { dryRun: true })).undone).toHaveLength(7);
+      expect((await post(whole, '1', 8)).version).toBe(9);
+      expect((await post(whole, '1', 9, { dryRun: true })).refusals).toHaveLength(1);
     });
   });
 

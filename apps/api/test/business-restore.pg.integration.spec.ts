@@ -185,6 +185,60 @@ describeIfDb('Restore of a business layer (PostgreSQL and Neo4j integration, #11
     await holds(id, 8, 4);
   });
 
+  /** CH.19 (#1214) */
+  it('a deleted concept gets back what its deletion cost, linked to data as before, and nothing that an import had replaced', async () => {
+    const id = await clients();
+    const client = await lineageOf(id, 'Client');
+    const subject = { expression: 'orders.order_id' };
+    const link = (name: string, to: string) => ({ relationship: name, object_mapping: { concept: to, expression: 'orders.customer_id' } });
+    const linked = (...children: object[]) => ({ object_mappings: [subject], link_mappings: [{ object_mapping: subject, children }] });
+    const code = { name: 'number', roles: [{ concept: 'String' }], verbalizes: ['{Order} has {String}'] };
+    const mapOrder = (mapping: object) => api.putConceptMapping(id, 'Order', mapping as any, userId, undefined);
+    // v5: an import puts placed_by in the place of orders_to_customers
+    await put(id, 'Order', concept('Order', { relationships: [relationship('Order', 'orders_to_customers', 'Client')] }));
+    const { ontology, mappings } = await documents(id);
+    const order = concept('Order', { relationships: [relationship('Order', 'placed_by', 'Client'), code] });
+    await api.import(
+      id,
+      {
+        mode: 'replace',
+        ontology: { ...ontology, concepts: ontology.concepts.map((c) => (c.name === 'Order' ? order : c)) },
+        mapping: { version: '0.3.0.dev0', name: 'm', ontology_ref: { name: 'o' }, semantic_model_ref: { name: 's' }, concept_mappings: [...mappings, { concept: 'Order', ...linked(link('placed_by', 'Client'), link('number', 'String')) }] },
+      } as any,
+      userId,
+      await match(id),
+    );
+    const before = await documents(id);
+    expect(before.ontology.concepts.map((c) => c.relationships?.map((r) => r.name))).toEqual([['code'], ['placed_by', 'number'], ['made_by']]);
+
+    // v7 to v10: the link, the relationships and the concept go
+    await mapOrder(linked(link('number', 'String')));
+    await put(id, 'Order', concept('Order', { relationships: [code] }));
+    await put(id, 'Visit', concept('Visit'));
+    await api.deleteConcept(id, 'Client', userId);
+
+    const dry: any = await api.restoreElement(id, 6, client, { dryRun: true } as any, userId, undefined);
+    const done = await restoreElement(id, 6, client);
+    expect(done).toMatchObject({ version: 11, impact: dry.impact });
+    expect(dry.impact).toMatchObject({
+      dependents: expect.arrayContaining(['Order.placed_by', 'Visit.made_by'].map((key) => ({ kind: 'concept_relationship', key, effect: 'restored' }))),
+      warnings: [],
+    });
+    expect(dry.impact.dependents).toHaveLength(2);
+    // The place of a relationship and of the concept is not brought back
+    const sorted = ({ ontology: { concepts, ...root }, mappings: all }: typeof before) => ({
+      root,
+      concepts: concepts.map((c) => ({ ...c, relationships: [...(c.relationships ?? [])].sort((a, b) => a.name.localeCompare(b.name)) })).sort((a, b) => a.name.localeCompare(b.name)),
+      mappings: [...all].sort((a, b) => a.concept.localeCompare(b.concept)),
+    });
+    expect(sorted(await documents(id))).toEqual(sorted(before));
+    const items = await db.changeItem.findMany({ where: { version: { ontologyId: id, version: 11 } } });
+    expect(items.find((i) => i.lineageId === mappingLineage(items.find((x) => x.key === 'placed_by')!.parentLineageId!))).toMatchObject({ kind: 'mapping', key: 'Order', change: 'changed' });
+    expect(items).toHaveLength(dry.changesTotal);
+    await holds(id, 11, 6);
+    await expect(restoreElement(id, 6, client)).rejects.toMatchObject({ status: 409 });
+  });
+
   it('a renamed concept gets its name, texts and mapping back; what names it follows', async () => {
     const id = await clients();
     const client = await lineageOf(id, 'Client');

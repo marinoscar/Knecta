@@ -178,9 +178,10 @@ const RestoreWarningSchema = component(
         'rows_without_match',
         'MAPPING_TARGET_MISSING',
         'RELATIONSHIP_NOT_RESTORED',
+        'LINK_MAPPING_NOT_RESTORED',
         'VERSION_NOT_LISTED',
       ])
-      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer; `MAPPING_TARGET_MISSING` is also of a whole model.'),
+      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer; `MAPPING_TARGET_MISSING` is also of a whole model. `RELATIONSHIP_NOT_RESTORED`: a relationship of another concept did not come back; `LINK_MAPPING_NOT_RESTORED`: it came back without its link in the mapping of its concept (`details.relationship`, as `Concept.relationship`, for both).'),
     message: z.string(),
     details: openObject('Names, codes and counts').optional(),
   }),
@@ -200,7 +201,7 @@ export const RestoreImpactSchema = component(
     dependents: z
       .array(z.object({ kind, key: z.string(), effect: z.enum(['rewritten', 'check_reset', 'needs_edit', 'reference_rewritten', 'restored']) }))
       .describe(
-        'Other elements of the same subject that change with it. In a model: `rewritten`, `check_reset`, `needs_edit` (a person has to look at its formula). In a business layer: `reference_rewritten`, `restored` (a relationship that came back with its concept).',
+        'Other elements of the same subject that change with it. In a model: `rewritten`, `check_reset`, `needs_edit` (a person has to look at its formula). In a business layer: `reference_rewritten`, `restored` (a relationship of another concept that came back with the one it names).',
       ),
     verifiedQueries: z
       .array(z.object({ ontologyId: z.string(), id: z.string(), question: z.string() }))

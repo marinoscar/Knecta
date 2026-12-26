@@ -421,7 +421,7 @@ Both layers answer this shape; the schemas are in `apps/api/src/change-history/h
 | `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
 | `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
 | `impact.concepts[].effect` | `mapping_affected`; `not_connected` for a whole model | `not_connected` |
-| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `VERSION_NOT_LISTED` |
+| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `LINK_MAPPING_NOT_RESTORED`, `VERSION_NOT_LISTED` |
 | `changes` | The element and its own parts. What else changes is in `impact.dependents` only | Every element that changes |
 | `element` of a done restore | The element row with its `fragment`, and `lineageId`, `kind`, `key`; `null` for the model, the domains and the context | `lineageId`, `kind`, `key` |
 
@@ -506,7 +506,12 @@ A **context** restore replaces the whole context with the list of parts of that 
 
 A concept restore covers the concept, its relationships and its mapping. A single relationship or mapping can be restored the same way.
 
-`includeReferences` (default true): relationships of **other** concepts that named the restored concept and were removed within the 10 versions before the deletion come back too. One that cannot come back is listed as a warning and skipped.
+`includeReferences` (default true): the relationships of **other** concepts that the deletion cost come back too, each with its link in the mapping of its concept (CH.19, #1214). A relationship that named the restored concept counts when it was removed:
+
+- in the version that deleted the concept, whatever the action; or
+- in one of the 10 versions before it, by a person's edit or deletion (`concept_edited`, `concept_deleted`). The action of the version decides, not its author: an import has an author too.
+
+One that an import, the seed or a restore removed before the deletion was replaced, so it stays out, without a warning. The last removal of a relationship decides. What cannot come back is listed as a warning and skipped.
 
 | Refusal | Status | When |
 |---|---|---|
@@ -523,7 +528,8 @@ How it is built (`ontologies/business/business-restore.ts`, pure; `change-histor
 
 - **Names follow lineage.** An old document names other concepts as they were called then. Each is brought to the name that its concept has now, so a rename since, or two concepts that swapped names, does not break a restore. When the concept itself is gone and another has its name, that one is taken; when none has it, the restore is refused.
 - **Place.** A concept that is added again goes to the end of the list. A relationship goes to its old place.
-- **A relationship of another concept that comes back** has no link mapping: that is part of the other concept's mapping, which is restored by itself. Warnings: `RELATIONSHIP_NOT_RESTORED` (its concept or another one it names is gone, its name is taken, or the validator refuses it), `VERSION_NOT_LISTED` (a version in the range has `detail_omitted`), `MAPPING_TARGET_MISSING`.
+- **A relationship of another concept that comes back** goes to the end of the list. It stays out with `RELATIONSHIP_NOT_RESTORED` when its concept or another one it names is gone, its name is taken, or the validator refuses it. `VERSION_NOT_LISTED`: a version looked at has `detail_omitted`.
+- **Its link to data** (`business-links.ts`). A mapping cannot name a relationship that is gone, so a person takes the link out first. The link is read from the version that took it out: the one that removed the relationship, whatever the action, or one of the 10 before it with `mapping_edited`, `concept_edited` or `concept_deleted`. It goes into the mapping as it is now, at its old place under the same subject; every other link and later edit stays. The mapping of the other concept is then one of the changed elements (`changes`, `counts` in the audit, the new version). The relationship comes back alone, with `LINK_MAPPING_NOT_RESTORED`, when its concept has no mapping now, that mapping finds the objects of the concept in another way, the link was a part of how the objects are found, or the validator refuses it. `details.relationship` is `Concept.relationship`, as for `RELATIONSHIP_NOT_RESTORED`. A relationship that had no link gives no warning. A link to data that is gone comes back, with `MAPPING_TARGET_MISSING`.
 - **What the seed wrote is not brought back.** A concept that still exists keeps its `seed_description_hash`: a restored text that a person wrote differs from it, so `refresh_descriptions` skips it as `edited`. A concept that is added again has no hash and starts at concept version 2, so it is skipped as `no_seed_record`, also with `includeUnrecorded`. A restored text is never replaced by the seed unless it is the seed's own text on a concept that never went away.
 - **Audit** `ontology.business_restored`: `ontologyId`, `fromVersion`, `layerVersion`, `concepts` (at most 100 names) and `counts` per kind. The reason is only in the version.
 
@@ -753,7 +759,7 @@ Below `sm`: the version list is cards (`ResponsiveList`); filters open in a shee
 - The ontology page has the tabs Graph, Glossary, Verified queries, Review and Doctor. `History` is added before Doctor; the tab names in mock 07 are not those of the product.
 - "Verified queries that use this metric" means: verified queries that read a field the metric reads (F18). A restore does not validate them by itself; the web offers it.
 - "A business concept maps to this metric" means a concept mapping over a field the metric reads.
-- In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so it was removed in an earlier version; `includeReferences` brings it back.
+- In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so a person removed it in an earlier version; `includeReferences` brings it back.
 
 ## Command line
 
