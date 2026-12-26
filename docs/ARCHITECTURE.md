@@ -551,6 +551,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
 | Question usage rebuild (interrupted, not resumed, after a restart) | After the request returns | `data-agent/usage/`, `common/jobs/` |
 | AI usage retention | Daily | `ai-usage/retention/` |
+| Change history retention | Daily | `change-history/retention/` |
 | Question usage retention, and rebuilds that ended 30 days ago | Daily | `data-agent/usage/` |
 
 #### The job module
