@@ -1,20 +1,24 @@
 # Verified answers and usage analytics: answering repeated questions from approved patterns
 
-This is a research record (issue #1033). It asks whether Knecta should count what people ask about each ontology, and answer a repeated question from a pattern that a person approved: compiled to SQL in code and run on live data. It says what other products do, what published evidence supports the idea and what speaks against it, what Knecta already has, and how the feature could be built. It is a record, not a specification: how the Data Agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md), and everything proposed here is a proposal, not a filed issue. Nothing here is built. It builds on epic #971 "Answers" ([ANSWERS.md](../specs/ANSWERS.md)) and on [the ontology landscape record](ontology-landscape-2026-12.md), which already covers NVIDIA Auto Ontology in depth.
+This is a research record (issue #1033). It asks whether Knecta should count what people ask about each ontology, and answer a repeated question from a pattern that a person approved: compiled to SQL in code and run on live data. It says what other products do, what published evidence supports the idea and what speaks against it, what Knecta already has, and how the feature could be built. It is a record, not a specification: how the Data Agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md), and everything proposed here is a proposal, not a filed issue. The pattern, the compiler and the new analytics are not built. It builds on epic #971 "Answers" ([ANSWERS.md](../specs/ANSWERS.md)) and on [the ontology landscape record](ontology-landscape-2026-12.md), which already covers NVIDIA Auto Ontology in depth.
+
+**Status note (2026-12-26).** The record was first written at `00263f4`, before Answers (#971, PR #1006) and AI usage (#984, PR #1018) merged. It was updated after those merges.
 
 **What each date and commit refers to**
 
 | Item | Reference |
 |---|---|
-| Knecta | Read at commit `00263f4` on `main` (2026-12-26). |
-| Epic #971 | Issue text and sub-issue states read on 2026-12-26. Only the design (ANS.1, `docs/specs/ANSWERS.md`) was closed; ANS.2 and later were open. |
+| Knecta | Read at commit `89088ff` on `main` (2026-12-26). |
+| Answers, epic #971 | Closed as completed on 2026-12-26 and merged (PR #1006). |
+| AI usage, epic #984 | Merged (PR #1018). [AI-USAGE.md](../specs/AI-USAGE.md). |
 | Web sources | Read on 2026-12-25 and 2026-12-26 (section 12). |
 
 ## 1. Summary and recommendation
 
-- **Knecta can extend epic #971 into two things.** Usage analytics per ontology, and "verified answers": a repeated question is answered from a pattern a person approved, compiled to SQL in code, run on live data.
-- **Most of the foundation exists** (section 6). The missing piece is a typed query (the "pattern") and a compiler for it.
-- **Build in this order:** record a pattern with each answer; usage analytics; suggested verified queries; shadow comparison; then verified answers behind switches that are off by default.
+- **Knecta can still extend what it has into two things.** Usage analytics per ontology, and "verified answers": a repeated question is answered from a pattern a person approved, compiled to SQL in code, run on live data.
+- **The remaining proposal is smaller than when first written.** Answers and AI usage now provide reading what was asked, reviewing it, quality by dataset and model, unanswered demand and tokens per answer. What is left: patterns; usage by metric, dimension, concept and join; grouping of repeated questions; ranked suggestions; and the path that answers with no model writing SQL.
+- **The foundation is strong** (section 6). The main missing pieces are a typed query (the "pattern"), a compiler for it, and a usage table.
+- **Build in this order:** a usage table with patterns derived from each answer's evidence; the usage views Insights lacks; suggested verified queries; shadow comparison; then verified answers behind switches that are off by default.
 - **Cache the understanding of the question, never the result rows.**
 - **Base the pattern format on the Apache Ossie Wide Table Query Interface draft**, with Knecta extensions.
 - **Published evidence supports the direction but does not prove this step.** Studies report that curated definitions add roughly 15 to 30 points of accuracy. Most are vendor-run. No source found isolates the value of a deterministic path, or reports the share of repeated questions. Knecta's own usage data should decide the expensive step.
@@ -24,7 +28,7 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 
 **What was read.**
 
-- Knecta code, specs and epic #971: the paths in section 6. Each path was checked to exist at `00263f4`.
+- Knecta code and specs: the paths in section 6, re-read at `89088ff`. Each path was checked to exist there.
 - Read in full: the NVIDIA Auto Ontology README; Cube's documentation files from its GitHub repository (branch `master`, `docs-mintlify/`); dbt's documentation files from the `docs.getdbt.com` repository and the MetricFlow README; the Apache Ossie Wide Table Query Interface draft.
 - Everything else from the web was read **mostly as search summaries**, not as full pages. Treat those statements as leads to confirm before relying on them.
 
@@ -39,11 +43,9 @@ This is a research record (issue #1033). It asks whether Knecta should count wha
 
 ## 3. The problem
 
-**Today.** Epic #971 found that a rating changes nothing in the agent. Only a verified query improves answers, and only as an example in a prompt. The administrator's list does not show the question, and the feedback is never added up.
+**What is now possible.** With the Answers page an administrator reads each question and its answer, filters by outcome, rating, mode, model and whether it is verified, and saves a good answer as a verified query. Insights shows helpful rate, ratings per week, reasons for "not right", quality by dataset and by model, and what could not be answered ([ANSWERS.md](../specs/ANSWERS.md)). AI usage records the tokens of each model call, by person, feature and model, and can cap a person's tokens per day ([AI-USAGE.md](../specs/AI-USAGE.md)).
 
-**What #971 will add, and what it will not.** The Answers page lets a person read what was asked, save good answers as verified queries and measure quality, speed and tokens. Its Insights tab (ANS.7, ANS.8) plans: helpful rate, ratings per week, reasons, quality by dataset and by model, and what could not be answered ([ANSWERS.md](../specs/ANSWERS.md), "How Insights counts"). It does not plan top questions, or usage by concept, metric, field or join. Free-text search over questions is out of scope there.
-
-So after #971, nobody can yet say which questions users repeat per ontology, or which metrics and concepts carry the work.
+**What is still not.** Nobody can yet say which questions users repeat per ontology, or which metrics, dimensions, concepts and joins carry the work. There are no top questions, no grouping of similar questions and no list of definitions nobody uses. Free-text search over questions is out of scope for Answers. A rating still changes nothing in the agent: only a verified query does, as an example in a prompt.
 
 **Repeated work.** The same question can produce different SQL on different days. Every answer pays several model calls, also when the same question was answered and approved before.
 
@@ -135,14 +137,20 @@ Practitioners report that the same question giving different numbers is a core t
 
 ## 6. What Knecta already has
 
-This is why the work is an extension and not a new system. Paths are under `apps/api/src/` unless they start with another folder.
+This is why the work is an extension and not a new system. Knecta now records what each answer read, lets a person review and verify it, measures its quality and counts its tokens. Paths are under `apps/api/src/` unless they start with another folder.
 
 | Need | What exists | Where |
 |---|---|---|
-| Lineage per answer | `metadata.evidence`: concepts, mappings, metrics, datasets, columns, joins, filters, time window, grain, queries, verified query | `data-agent/agent/evidence/types.ts`, `data-agent/agent/evidence/build-evidence.ts`, `data-agent/agent/types.ts` |
+| Lineage per answer | `metadata.evidence`: concepts, mappings, metrics, datasets, columns (`dataset.field`), joins, structured filters, queries, verified query; time window and grain as strings | `data-agent/agent/evidence/types.ts`, `data-agent/agent/evidence/build-evidence.ts`, `data-agent/agent/types.ts` |
 | Run facts per answer | `executedQueries`, `routing` (tier), `tokensUsed`, `durationMs`, `llmCallCount`, `verifiedExamples`, `verifiedQueryUsed`, `cannotAnswer` with missing concepts, `discovery.decisions` with reasons `concept:<name>` | `data-agent/agent/types.ts`, `ontologies/grounding/decisions.ts` |
+| Reading answers | Answers page: list, one answer, spreadsheet downloads; for administrators (`data_agent:diagnostics`) at `/admin/settings/answers`, routes under `ontologies/:id/answers` | `data-agent/answers/`, `apps/web/src/components/answers/`, [ANSWERS.md](../specs/ANSWERS.md) |
+| Insights | Totals (with answers to verify, median duration, tokens per answer), outcomes, ratings per week, reasons, quality by evidence dataset and by model, refusals by missing concept or reason code | `data-agent/answers/insights.ts` |
+| Verified label | `verified` on each answer: `saved` (an active verified query was saved from it) or `matched` (its SQL equalled a retrieved example after normalisation). A label only | `data-agent/answers/answers.sql.ts`, [ANSWERS.md](../specs/ANSWERS.md) |
+| Review flow | "Save as verified query" in chat, on the answer page and in the Review tab; the question behind a clarification reply is put together | `data-agent/answer-question.ts`, `apps/web/src/components/answers/AnswerDetail.tsx` |
+| Token ledger | One `ai_usage_events` row per model call: tokens by type, user, feature, provider, model, `estimated`, source. For an answer the source id is the message id | `ai-usage/`, [AI-USAGE.md](../specs/AI-USAGE.md) |
+| Token budget | Optional daily cap per user; a new answer is refused with 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens | `ai-usage/token-budget.service.ts`, `data-agent/agent-stream.controller.ts` |
 | Question embedding | Computed for the question in grounding; not stored | `ontologies/grounding/grounding.service.ts` |
-| Approved questions | Verified queries with embeddings, re-validated at rebuild, written only by a person | `ontologies/verified-queries/verified-queries.service.ts` (`findSimilar`, `revalidateForOntology`), `apps/api/test/architecture/verified-queries.spec.ts` |
+| Approved questions | Verified queries with embeddings, re-validated at rebuild, written only by a person; indexed by source answer | `ontologies/verified-queries/verified-queries.service.ts` (`findSimilar`, `revalidateForOntology`), `apps/api/test/architecture/verified-queries.spec.ts` |
 | Similarity settings | Threshold 0.75, at most 3 examples; used only as prompt examples, never run as the answer | `common/schemas/settings.schema.ts` |
 | SQL fingerprint | `normalizeSql` replaces every literal: good for grouping, unsafe as a result-cache key | `ontologies/verified-queries/verified-query-match.ts`, `data-agent/agent/utils/verified-query-label.ts` |
 | Join tree and fan-out | Joins in join order; detection of joins that multiply a measure | `ontologies/join-paths/join-path-resolver.ts` (`resolveJoinTree`, `labelDirections`) |
@@ -154,8 +162,8 @@ This is why the work is an extension and not a new system. Paths are under `apps
 | Metric definitions | Expressions per SQL dialect in the Ossie model | `semantic-models/agent/osi/types.ts`, `examples/adventure-works/semantic-model.yaml` |
 | Comparing rows with reference SQL | Own-ontology benchmark suites compare results without storing rows | `benchmarks/own-ontology/`, [BENCHMARKS.md](../specs/BENCHMARKS.md) |
 | "{Metric} by {dimension}" templates | Starter questions and follow-ups built in code | `ontologies/suggestions/starter-questions.ts`, `data-agent/agent/suggestions/follow-ups.ts` |
+| A runner for a rollup job | Background jobs on PostgreSQL | `common/jobs/` |
 | Switches | Guards have `dataAgent.guards.<name>.enabled`; each ontology has "Available in the Data Agent" | `common/schemas/settings.schema.ts` |
-| Review flow | "Save as verified query" today; the Answers page planned by #971 (ANS.2 to ANS.6) | [ANSWERS.md](../specs/ANSWERS.md) |
 | A standard format | The semantic model is Apache Ossie 0.1.1, the business ontology 0.3.0.dev0 | `semantic-models/agent/osi/`, `ontologies/business/` |
 | Joins across connections | DuckDB sessions | `data-agent/agent/research/combine.ts`, `data-agent/agent/nodes/executor.node.ts` |
 
@@ -163,15 +171,19 @@ This is why the work is an extension and not a new system. Paths are under `apps
 
 | Gap | Detail |
 |---|---|
-| No usage rollup | Counts would be computed from messages, and deleting a chat deletes its history with it |
-| `datasetsUsed` is not usage | In Standard mode it lists the whole context pack. Prefer `evidence.datasets` |
+| Insights is computed on read | Raw SQL over `data_chat_messages.metadata`, the newest 50,000 answers (one more is read to say it was cut), aggregated in the API process. No rollup, no cache, no index on the metadata. This is the main argument for a usage table |
+| No usage history of its own | Deleting a chat removes its answers from Insights, and `dataAgent.diagnostics.retentionDays` (default 90) limits the history shown |
+| No ontology on the AI usage ledger | A row has no ontology id and no agent phase. Tokens per ontology need a join from message to chat, which no API does and which breaks when the chat is deleted |
+| Not in Insights | Top questions, grouping of similar questions, usage by metric, dimension, concept or join, unused elements |
+| `datasetsUsed` is not usage | In Standard mode it lists the whole context pack. Prefer `evidence.datasets`, as Insights does |
+| Business rules are not enforced | A concept's rules (`requires`) are never applied in SQL by code, and the SQL prompts' "Business terms" block leaves them out. They are rendered for the information route and returned by Deep research concept tools. `evidence.rulesApplied` copies the rules of the cited concepts and does not prove they were applied (`ontologies/grounding/business-terms.reader.ts`, `data-agent/agent/prompts/metrics.prompt.ts`, `data-agent/agent/utils/information.ts`, `data-agent/agent/evidence/build-evidence.ts`) |
 | Verified-query matching is in process | Embeddings are `Float[]`, compared in code; there is no pgvector |
 | No typed query | The Router emits finished SQL (`data-agent/agent/nodes/router.node.ts`); the Planner's metrics, dimensions, filters, time window and grain are free text (`planner.node.ts`) |
 | Relative dates | Resolved by the model from a "today" line in the prompt, not bound in code |
 | The metric builder is small | It joins by the shortest path with inner joins, not through the join path resolver, and quotes identifiers with double quotes only, like the other builders |
 | Fields have no additivity | No measure flag and no additive marker |
 | Verified queries are plain | No parameters and no usage counter |
-| No cache | No result, answer or context-pack cache was found |
+| No cache | No result, answer or context-pack cache was found; no Redis, queue or distributed cache |
 
 ## 7. The proposal
 
@@ -182,9 +194,24 @@ This is why the work is an extension and not a new system. Paths are under `apps
 | The feature | Verified answers |
 | The reusable form of a verified query | Pattern |
 | The technical format | Ossie query |
-| The analytics screen | Usage tab |
+| The analytics screen | Usage tab (or more blocks on Insights) |
 
-"Verified" is the term the market and Knecta already use. "Cache" is ruled out, because rows are always read live.
+"Verified" is the term the market uses and Knecta now ships. "Cache" is ruled out, because rows are always read live. "Usage" now also names the token screens (AI usage), so the tab may need another name.
+
+**The label collides.** Answers already shows "Verified", with two values: `saved` and `matched`. In chat a match is shown as "Based on a verified query". Two options:
+
+- **(a)** Keep the feature name "Verified answers" and add a third value for an answer built from a pattern.
+- **(b)** Name the feature differently; the runner-up was "Direct answers".
+
+(a) is recommended, with a distinct value (for example `pattern`) and distinct wording, so the three cases are told apart:
+
+| Value | Meaning | Wording |
+|---|---|---|
+| `saved` | A person saved a verified query from this answer | "Verified" (as today) |
+| `matched` | The model wrote SQL that equals a retrieved example | "Based on a verified query" (as in chat today) |
+| `pattern` (proposed) | Code compiled an approved pattern; no model wrote SQL | "Answered from a verified pattern" |
+
+This is the owner's decision (section 11).
 
 ### 7.2 The pattern
 
@@ -253,7 +280,7 @@ Cube's time dimension and structured filter are the reference for those shapes. 
 **First time (a miss).**
 
 1. Grounding and the agent answer as today.
-2. A pattern is recorded with the answer where code can derive one.
+2. When the answer ends, a pattern is derived from its evidence where code can (7.7).
 3. A person may save the answer as a verified query, with its pattern.
 
 **Later (a hit).**
@@ -263,7 +290,7 @@ Cube's time dimension and structured filter are the reference for those shapes. 
 3. If any part of the question is not accounted for, or a value is ambiguous, it is a miss.
 4. Code compiles the pattern.
 5. `runValidatedQuery` runs it.
-6. The answer is labelled "Verified answer" and states the metric, period and filters used.
+6. The answer is labelled as built from a verified pattern (7.1) and states the metric, period and filters used.
 
 | What | Reused? |
 |---|---|
@@ -288,7 +315,8 @@ Epic #971 records the reason: "One mistaken thumbs up must not teach the agent a
 ### 7.6 Storage
 
 - The pattern and its parameters are new fields on `data_agent_verified_queries`, beside the SQL: the same permission, lifecycle, re-validation and deletion.
-- The pattern of each answer goes in message metadata, and a usage table holds ids, names and counts.
+- The pattern of each answer goes in message metadata.
+- A usage table is written when an answer ends: ontology id, message id, names of metrics, dimensions, datasets, concepts and joins, and counts. No question text and no filter values.
 - Compiled SQL is stored nowhere.
 - Nothing goes into the business ontology document or Neo4j.
 
@@ -303,14 +331,17 @@ Patterns do not travel with the Ossie export. A pattern depends on metric and fi
 
 ### 7.7 Usage analytics
 
+**Most of a pattern is already in `metadata.evidence`.** Metrics (and whether the definition was applied as written), datasets, `dataset.field` columns, joins and structured filters need no new capture; the grouping columns are in the grain string. The missing part is a typed time grain and period: both are strings, and the time window is the Planner's free text. Order and limit are not in the evidence. An answer whose SQL could not be parsed (`source: declared`) gets no pattern.
+
 With a pattern per answer, "top questions" is a count by metric and dimension per ontology. It needs no text clustering and no question text. Answers with no pattern must be shown as their own share, or the list would mislead.
 
-The Usage tab would show:
+**The usage table** is fed at answer end. The new blocks read it instead of scanning message metadata. Insights' existing blocks could move onto it later, as an option, not a requirement. It holds the ontology id and the message id, so tokens per ontology can be summed from the AI usage ledger.
+
+The new views would show:
 
 - Top patterns.
-- Most used metrics, dimensions and datasets.
+- Most used metrics, dimensions, concepts and joins (Insights already counts answers per dataset).
 - Metrics, dimensions and datasets nobody uses.
-- What could not be answered (missing concepts), as the backlog for the ontology.
 - Share of verified answers, and tokens per answer by path.
 - The shadow agreement rate.
 
@@ -329,16 +360,16 @@ Off means the agent behaves exactly as today. Nothing is deleted.
 
 | Screen | Change |
 |---|---|
-| Answers page (#971) | One new tab, Usage |
+| Answers page | One new tab, or more blocks on Insights |
 | One answer | Shows the pattern; "Save as verified query" keeps it |
 | Ontology's verified queries | Shows which have a pattern, and its state |
 | Agent configuration | The system-wide switch |
 | Ontology page | The per-ontology switch |
-| Chat | One chip, "Verified answer" |
+| Chat | One chip for a pattern answer |
 
 No new administration card and no new navigation entry.
 
-The chip would cover both today's verified-query label and the new path. Its meaning must be stated exactly: **the query behind this answer has a shape a person approved.** Today's label already ignores literals when it compares SQL, and a reused pattern binds a new period and new values. The chip must therefore show those values. The Answers design also uses "Verified" for an answer a query was saved from, which is a third sense to keep apart.
+"Verified" must keep one exact meaning per value (7.1). For a pattern answer it is: **the query behind this answer has a shape a person approved.** It does not mean a person checked these rows. A reused pattern binds a new period and new values, so the chip must show them. Today's "Based on a verified query" already ignores literals when it compares SQL.
 
 ### 7.10 What is not proposed
 
@@ -357,15 +388,17 @@ The chip would cover both today's verified-query label and the new path. Its mea
 | Join and formula errors | The model writes joins and formulas; guards check them | On a hit, code takes both from the semantic model |
 | Speed and tokens | Several model calls per answer | On a hit, no Router, Planner, SQL or repair call. The embedding call remains; the written explanation is optional |
 | Explaining an answer | Evidence read from the SQL | The metric, period and filters are the query itself |
-| Knowing what is asked | Single answers; counts of quality after #971 | Top patterns, unused definitions, the missing-concept backlog |
-| Creating verified queries | One by one, when someone thinks of it | Suggested from what is asked often |
+| Knowing what is asked | Each question in Answers; quality by dataset and model; refusals by missing concept | Top patterns, usage by metric, dimension, concept and join, unused definitions |
+| Creating verified queries | From any answer; a count of helpful answers "to verify" | Suggestions ranked by how often a shape is asked |
 | Other clients | MCP asks a question in words | A tool could request a metric by name |
+
+**Tokens saved can be measured.** The AI usage ledger holds a row per model call with the answer's message id, so the tokens of a hit and of an agent answer can be summed and compared per answer (estimated where a provider reports none). Where a daily token cap is set, fewer calls per answer means more answers before a capped user is refused.
 
 **Where it does not help.** New or unusual questions. Deep research. A thin semantic model with few metrics.
 
 **Who benefits most.** Business audiences that need the same number every time, deployments with many routine users, and clients other than the chat.
 
-The size of the saving depends on the share of repeated questions. That is unknown until the Answers list (#971) and the Usage tab exist. The owner's main goal for the Data Agent, research-style answers with evidence, is served by Deep research. Verified answers serve the routine end.
+The size of the saving depends on the share of repeated questions. That is still unknown: the Answers list shows questions but does not group them. The owner's main goal for the Data Agent, research-style answers with evidence, is served by Deep research. Verified answers serve the routine end.
 
 ## 9. Risks and how they are contained
 
@@ -379,31 +412,36 @@ The size of the saving depends on the share of repeated questions. That is unkno
 | Question embeddings are sensitive, like question text | Same access and retention rules; never logged |
 | Reuse that ignores access rules | Every hit runs on the same connection with the same checks. dbt documents this caveat for its own cache (reference 23) |
 | The draft standard changes | Keep the format internal and versioned |
+| A business rule is missed. A rule such as "exclude test accounts" is free text on a concept; a compiled query skips it unless it is also in a metric formula or a filter, and a "verified" answer would suggest it was applied | Allow a pattern only when every rule of the concepts it touches is expressed in a metric or filter definition, confirmed by the person who approves it; otherwise the query stays SQL-only. Or first give rules a structured, enforceable form. A prerequisite to decide before the compiler |
+| More blocks on the on-read scan make Insights slow | Build new blocks on the usage table, not on message metadata |
 
 **Measurement.** `AGENTS.md` requires that a change to routing is measured before merge. The compiler can be proven with no model call, by comparing its rows with reference SQL. Shadow mode measures agreement on real questions at the cost of one read-only warehouse query per hit. It shows agreement, not which side is right.
 
 ## 10. Proposed order of work
 
-0. Finish epic #971.
-1. Record a pattern per answer, derived from the final SQL where code can.
-2. A usage table and the Usage tab.
-3. Suggested verified queries.
-4. A pattern on verified queries, with the compiler and the row comparison.
+Epics #971 and #984 are done.
+
+1. A usage table, fed at answer end, with patterns derived from the evidence.
+2. The usage views Insights lacks: top patterns, usage by metric, dimension, concept and join, unused definitions.
+3. Suggested verified queries, ranked. The "to verify" count exists; the ranking does not.
+4. A pattern on verified queries, with a typed grain and period, the compiler and the row comparison. Decide the business-rules question first.
 5. Shadow comparison.
 6. Verified answers behind the switches, on one ontology first.
 7. A separate decision: the simple tier emits a pattern.
 
 Later options: mining query history at generation time (already noted in the landscape record), pgvector for matching, rollups.
 
-Steps 1 to 3 change no answer and are worth building regardless. Step 6 is decided from the repetition rate that the Usage tab shows.
+Steps 1 to 3 change no answer and are worth building regardless. Step 6 is decided from the repetition rate that step 2 shows.
 
 ## 11. Open questions
 
+- Name and label: keep "Verified answers" with a third `verified` value (recommended), or rename the feature, for example "Direct answers"?
+- Business rules: only patterns whose rules are in a metric or filter definition, or a structured, enforceable rule form first?
 - Is the pattern format internal only, or also an API and MCP input?
 - Should usage counts outlive a deleted chat?
 - Is the written explanation kept on a hit?
 - What are the threshold values?
-- Who may see the Usage tab: administrators, as for Answers, or also Contributors?
+- Who may see the usage views: administrators, as for Answers, or also Contributors?
 
 ## 12. References
 
@@ -470,4 +508,4 @@ Unless "read in full" is stated, a web reference was read as a search summary.
 42. Testing a text-to-SQL agent, `https://agentic-analytics.io/blog/how-to-test-a-text-to-sql-agent/`.
 43. Execution-consistency convergence, `https://arxiv.org/pdf/2607.03991`.
 
-**Knecta**: `docs/specs/ANSWERS.md`, `docs/specs/DATA_AGENT.md`, `docs/specs/BENCHMARKS.md`, `docs/research/ontology-landscape-2026-12.md`, `AGENTS.md` (Data Agent rules); issues #971 and #1033.
+**Knecta**: `docs/specs/ANSWERS.md`, `docs/specs/AI-USAGE.md`, `docs/specs/DATA_AGENT.md`, `docs/specs/BENCHMARKS.md`, `docs/research/ontology-landscape-2026-12.md`, `AGENTS.md` (Data Agent rules); issues #971, #984 and #1033; PRs #1006 and #1018.
