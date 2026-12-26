@@ -468,7 +468,7 @@ app ai-usage export --detail calls --from 2026-12-01 --to 2026-12-31 --out decem
 
 `export` prints the path and the number of rows, and says so when the file was cut. Errors go to stderr and the exit code is 1. Without the permission the CLI prints the sentence of the API, such as "Missing permissions: ai_usage:read".
 
-**When your daily budget is used up**, any command the API refuses for it prints when you can go on:
+**When your daily budget is used up**, a command that the API refuses for it prints when you can go on, on two lines. No command starts such work today (benchmarks are never refused), so this is for commands to come:
 
 ```
 Daily AI budget reached (2,000,000 of 2,000,000 tokens).

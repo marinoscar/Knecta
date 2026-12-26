@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994) and, in the web, the Token budgets page and the cap on Users (#995). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994), in the web the Token budgets page and the cap on Users (#995), and the CLI (#999). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -354,8 +354,8 @@ The three settings are read and saved through the existing system settings route
 | `app ai-usage export [--detail --format --out --force] [filters]` | Saves the export file, prints its path and number of rows, and says when it was cut |
 
 - `--user` takes an id, or a whole email address, which is looked up with `GET /api/users?search=` (`users:read`). No match, or several, is an error; a near match is never taken.
-- The CLI checks days, the length of the period and the codes before it asks the API. A new feature code is also added to `FEATURES` in `tools/app/src/commands/ai-usage.ts`.
-- Without `ai_usage:read`, `summary` and `export` print the API's 403 sentence.
+- The CLI checks days, codes and, when both days are given, the length of the period before it asks the API. A new feature code is also added to `FEATURES` in `tools/app/src/commands/ai-usage.ts`; a CLI test compares the two lists.
+- Without `ai_usage:read`, `summary` and `export` print the API's 403 sentence. With an email in `--user`, the lookup comes first, so the sentence can name `users:read`.
 
 A command that the API refuses with `TOKEN_BUDGET_EXCEEDED` prints, in place of the code:
 
@@ -364,7 +364,7 @@ Daily AI budget reached (2,000,000 of 2,000,000 tokens).
 You can try again at 12:00 AM UTC, in 2 h 14 min.
 ```
 
-This is done once, in the CLI's API client (`tools/app/src/lib/api-client.ts`, text in `token-budget.ts`), so it covers every command, a download or a stream included. Another 429 prints as before. Options and examples: `tools/app/README.md`, "AI usage".
+This is done once, in the CLI's API client (`tools/app/src/lib/api-client.ts`, text in `token-budget.ts`), so it covers every command, a download or a stream included. Today no command starts work that a cap refuses: the CLI has no command to ask a question or to start a generation, and benchmarks are never refused. Another 429 prints as before. Options and examples: `tools/app/README.md`, "AI usage".
 
 ## Retention
 
