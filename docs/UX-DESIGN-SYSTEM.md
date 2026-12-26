@@ -1881,12 +1881,12 @@ Contract:
 `/admin/settings/answers` (`pages/admin/AnswersPage.tsx`, `components/answers/`, spec `docs/specs/ANSWERS.md`) is an admin card page: card "Answers" in the AI group, permission `data_agent:diagnostics`. It uses `SettingsPage` (`wide`) directly. The old address `/admin/settings/diagnostics` redirects here and keeps the query string.
 
 - **Header:** an **Ontology** picker and a **Period** picker (Last 7 days, Last 30 days by default, Last 90 days, All time, Choose days with From and To). An old link with `from` or `to` and no `period` counts as chosen days; one with no dates shows the last 30 days.
-- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`: **Answers**, **Insights** and **Settings** (only with `system_settings:read`). The first two read the ontology and period of the header; the pickers do not show on Settings. Without an ontology: `EmptyState` "Choose an ontology".
-- **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `outcome=answer`, `rating=up` and `verified=no`; pressed again it clears them. The period stays.
-- **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). Asked by leaves out pending invitations. A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. **Clear filters** appears with two or more.
+- **Tabs:** listed in `components/answers/tabs.ts`, kept in `?tab=`: **Answers**, **Insights**, **Questions** (only while question usage is on) and **Settings** (only with `system_settings:read`). The first three read the ontology and period of the header; the pickers do not show on Settings. Without an ontology: `EmptyState` "Choose an ontology".
+- **Tiles:** Answers, Helpful, Not right, To verify (`Tile.tsx`; two per row below `md`). They count the period, whatever the list filters. **To verify** is a button: it clears the other list filters and sets `outcome=answer`, `rating=up`, `verified=no` and `savable=yes`; pressed again it clears them. The period stays.
+- **Filters:** one button each (`FilterButton.tsx`): Outcome, Rating, Verified, Mode, Asked by, Signal, Model (offers the models seen so far; another name can be typed). Asked by leaves out pending invitations. A set filter reads "Outcome: Failed" and a click removes it. Below `md` only the filters in use show, until **Filters** is pressed. While the address holds `savable`, a remove-only button "Can be saved: Yes" (or "No") shows next to Verified. **Clear filters** appears with two or more.
 - **List:** a `ResponsiveList`: Question (at most three lines, with "asked by · time" and a Follow-up chip), Outcome, Rating (reason and "review asked" under "Not right"), Verified (a dash unless the outcome is an answer), Model ("+N" with a tooltip, or "Not recorded"), Tokens, Duration. Below `md` it is cards: the question in full, then the chips, then model, tokens and duration. 25, 50 or 100 rows per page. **No cost in money anywhere.**
 - **Open** on each row opens that answer (§9.7l). "Opening an answer is recorded in the audit log."
-- **Download** (`AnswersDownloadMenu.tsx`): **Answers** (Excel, CSV; the current filters) and **Diagnostics** (JSONL, Markdown, with the level choice of §9.5b; at most the newest 500 answers). The Verified and Model filters do not apply to the diagnostics files, and the menu says so. The menu says how many answers a file holds. When the history cuts the period, the diagnostics files start at the list's `historyFrom`: the menu says from which day, and that older answers marked "keep" are not in them, in place of a number. The two diagnostics items are disabled until the list has loaded. A cut file shows an info `Alert` ("Exported the newest 500 of 1,234 answers.").
+- **Download** (`AnswersDownloadMenu.tsx`): **Answers** (Excel, CSV; the current filters) and **Diagnostics** (JSONL, Markdown, with the level choice of §9.5b; at most the newest 500 answers). The Verified, Can be saved and Model filters do not apply to the diagnostics files; the menu's note says so. The menu says how many answers a file holds. When the history cuts the period, the diagnostics files start at the list's `historyFrom`: the menu says from which day, and that older answers marked "keep" are not in them, in place of a number. The two diagnostics items are disabled until the list has loaded. A cut file shows an info `Alert` ("Exported the newest 500 of 1,234 answers.").
 - **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
 - **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
 - **Answers off** (from `GET /api/data-agent/features`, not from a 404): the tabs other than Settings show `EmptyState` "Answers is off" with **Open Settings** (only for someone who can see that tab), and no pickers.
@@ -1924,13 +1924,13 @@ Contract:
 - **Sentences:** every code is worded in `usageText.ts` only; a code this build does not know shows as its own words.
 - **States:** each block has its own skeleton, `ErrorBanner` with retry and empty sentence. A period with no records shows `EmptyState` "No answers recorded in this period" with **Show all time** and, for someone who can see it, **Open Settings**.
 
-![The Questions tab with four figures, the questions people ask, the metrics used, why answers have no complete pattern, and the download, dark](ux/screenshots/web-admin-answers-questions-desktop-dark.png)
+![The Questions tab with suggested verified queries, four figures, the questions people ask, the metrics used, why answers have no complete pattern, and the download, dark](ux/screenshots/web-admin-answers-questions-desktop-dark.png)
 *The Questions tab (sample data).*
 
 ![Five suggested verified queries with their reasons, figures, Review and Dismiss, and one dismissed suggestion that can be restored, dark](ux/screenshots/web-admin-answers-suggestions-desktop-dark.png)
 *Suggested verified queries, with the dismissed list open (sample data).*
 
-![What is used with Fields and Never used selected, and the note that the list is cut, dark](ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
+![What is used with Fields and Never used selected, the line on the fields that are not counted and the note that the list is cut, dark](ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
 *Fields no answer used (sample data).*
 
 ### 9.7l One answer (admin drill-down and ontology page)
@@ -2620,7 +2620,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
 | `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
 | `admin-answers` | `/admin/settings/answers?ontology=o-1` (tall) | desktop, phone | dark |
-| `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&rating=up&verified=no` (tall) | desktop, phone | dark |
+| `admin-answers-to-verify` | `/admin/settings/answers?ontology=o-1&outcome=answer&rating=up&verified=no&savable=yes` (tall) | desktop, phone | dark |
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
 | `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
 | `admin-answers-insights` | `/admin/settings/answers?ontology=o-1&tab=insights` (tall) | desktop, phone | dark |

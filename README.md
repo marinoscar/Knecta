@@ -89,7 +89,7 @@ In short: a router reads the grounded context and, for a simple question, writes
 ## Answers
 
 <p align="center">
-  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answers-desktop-dark.png" alt="Answers list with each answer's question, outcome, rating, verified state, model, tokens and duration, with filters and a Download menu" width="70%"></a>
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answers-desktop-dark.png" alt="Answers list with each answer's question, outcome, rating, verified state, model, tokens and duration, with filters and a Download button" width="70%"></a>
   <br>
   <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answer-desktop-dark.png" alt="One answer with its result, query, conversation, feedback, run facts and the card to save it as a verified query" width="34%"></a>
   <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answers-insights-desktop-dark.png" alt="Insights tab with the helpful rate, ratings per week, reasons and quality by dataset and by AI model" width="34%"></a>
