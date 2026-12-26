@@ -367,7 +367,6 @@ test.describe('change history of the business ontology', () => {
     expect(was.get(CONCEPT)!.mapping).toBeTruthy();
     expect(was.get(CONCEPT)!.document.relationships.length).toBeGreaterThan(0);
 
-    let mappingEditedIn = 0;
     await test.step('remove what the API demands, then delete', async () => {
       const refused = await writeConcept(page, 'DELETE', CONCEPT, (await concept(page, CONCEPT)).version);
       expect(refused.status()).toBe(409);
@@ -379,7 +378,6 @@ test.describe('change history of the business ontology', () => {
         if (current.mapping) {
           const link_mappings = current.mapping.link_mappings.map((l: any) => ({ ...l, children: l.children.filter((c: any) => c.relationship !== relationship) }));
           expect((await writeConcept(page, 'PUT', `${name}/mapping`, current.version, { ...current.mapping, link_mappings })).status()).toBe(200);
-          mappingEditedIn = (await businessHistory(page)).currentVersion;
         }
         const next = await concept(page, name);
         const relationships = next.document.relationships.filter((r: any) => r.name !== relationship);
@@ -398,32 +396,18 @@ test.describe('change history of the business ontology', () => {
       const dialog = page.getByRole('dialog', { name: `Restore concept ${CONCEPT}` });
       await expect(dialog).toContainText('The concept is not there now.');
       await expect(dialog.getByRole('checkbox', { name: /Bring back the relationships/ })).toBeChecked();
+      // What the deletion cost comes back, with its link to data; not the relationship that the sample's import replaced long before
       for (const relationship of Object.values(REFERRING)) await expect(dialog).toContainText(relationship);
+      await expect(dialog).toContainText('mapping Order changes back');
+      await expect(dialog).not.toContainText('orders_to_customers');
       await dialog.getByRole('textbox', { name: /Reason/ }).fill('Lucía Ortega lo pidió de vuelta');
       await dialog.getByRole('button', { name: `Restore as version ${deletedIn + 1}` }).click();
       await expect(restoredNotice(page)).toContainText(`restored as version ${deletedIn + 1}`);
       await expect(historyRows(page).first()).toContainText('Lucía Ortega lo pidió');
     });
 
-    await test.step('the mapping of another concept is restored by itself', async () => {
-      // As the design says: a relationship that comes back has no link mapping of its own
-      const panel = await openBusinessVersion(page, mappingEditedIn);
-      await panel.getByRole('button', { name: /^Restore this mapping/ }).click();
-      await page.getByRole('menuitem', { name: `As in version ${mappingEditedIn - 1}, before this change` }).click();
-      const dialog = page.getByRole('dialog', { name: /^Restore .*mapping/i });
-      await dialog.getByRole('button', { name: `Restore as version ${deletedIn + 2}` }).click();
-      await expect(restoredNotice(page)).toContainText(`restored as version ${deletedIn + 2}`);
-    });
-
     await test.step('definition, mapping and relationships are as they were', async () => {
-      expect(await conceptSnapshot(page, CONCEPT)).toEqual(was.get(CONCEPT));
-      expect(await conceptSnapshot(page, 'CustomerSatisfaction')).toEqual(was.get('CustomerSatisfaction'));
-      // The restore also brings back relationships removed up to 10 versions before the deletion
-      // (CHANGE-HISTORY.md, "Business layer"): here one that the seed wrote and the sample's import replaced.
-      const order = await conceptSnapshot(page, 'Order');
-      const extra = 'orders_to_customers';
-      expect(order.document.relationships.filter((r: any) => r.name === extra)).toHaveLength(1);
-      expect({ ...order, document: { ...order.document, relationships: order.document.relationships.filter((r: any) => r.name !== extra) } }).toEqual(was.get('Order'));
+      for (const name of names) expect(await conceptSnapshot(page, name), name).toEqual(was.get(name));
     });
   });
 
