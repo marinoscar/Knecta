@@ -15,7 +15,7 @@ Loading the data, connecting it and getting the model in (steps 1 to 3) need no 
 
 ## What you need
 
-- Node 20 or later, and `psql`.
+- Node 24 or later, and `psql`.
 - A PostgreSQL server that the Knecta API can reach, where you can create a database and a role.
 - A running Knecta with:
   - an LLM provider (**Administration > LLM providers**);

@@ -216,7 +216,7 @@ All components served from the same base URL via Nginx reverse proxy:
 
 | Component | Technology | Version | Purpose |
 |-----------|------------|---------|---------|
-| **Runtime** | Node.js | 20 (images) | Server runtime |
+| **Runtime** | Node.js | 24 (images, CI) | Server runtime |
 | **Language** | TypeScript | 5.x | Type safety |
 | **Backend Framework** | NestJS | 11.x | API structure |
 | **HTTP Adapter** | Fastify (`@nestjs/platform-fastify`) | 11.x | High-performance HTTP |

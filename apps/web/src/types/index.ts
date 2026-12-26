@@ -2359,7 +2359,8 @@ export interface OutputTableInfo {
   rowCount: number;
   sizeBytes: number;
   connectionId?: string;
-  columns: Array<{ name: string; type: string }>;
+  /** `unfitValues`: values the column's type could not hold, left empty. */
+  columns: Array<{ name: string; type: string; unfitValues?: number }>;
 }
 
 export interface DataImportRun {
@@ -2385,6 +2386,8 @@ export interface DataImportProgress extends JobProgressView {
   rowsDone: number;
   /** Sheets, or chosen ranges, left out because they have no data (#907): no failure. Absent means 0. */
   sheetsWithoutData?: number;
+  /** Values left empty because their column's type cannot hold them (#1134). Absent means 0. */
+  unfitValues?: number;
 }
 
 export interface DataImportsResponse {

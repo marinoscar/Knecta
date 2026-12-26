@@ -38,7 +38,7 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 ## Development Setup
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 24
 - Docker Desktop
 - An external PostgreSQL server (there is no database container)
 - Optional: Google or Microsoft OAuth credentials
@@ -625,7 +625,7 @@ const response = await request(app.getHttpServer())
 
 The page at `/api/docs` is Scalar API Reference. The API serves it itself (`apps/api/src/openapi/reference-page.ts`): the settings of the page, the colours and the content security policy are in that file.
 
-The browser file is vendored in `apps/api/vendor/scalar-api-reference`, at the version in `vendor.json`. The npm package is not a dependency, because it needs Node 22 and only one file is served. Never edit the vendored files by hand. Use the script:
+The browser file is vendored in `apps/api/vendor/scalar-api-reference`, at the version in `vendor.json`. The npm package is not a dependency, because only one file is served. Never edit the vendored files by hand. Use the script:
 
 ```bash
 cd apps/api
