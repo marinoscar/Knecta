@@ -1,3 +1,4 @@
+import type { CanSaveVerified } from './answers';
 import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
@@ -331,6 +332,8 @@ export interface DataAgentSystemSettings {
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
+  /** Rating answers in chats (ANS.4, #975); absent on an older API: on. */
+  feedback?: { enabled: boolean };
   /** Answer-time guards; only those the web edits are typed. */
   guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
@@ -382,7 +385,7 @@ export interface SourceChangesGuardSettings {
  * apps/api/src/common/schemas/settings.schema.ts.
  */
 export interface DiagnosticsSettings {
-  /** Diagnostics downloads; default true. */
+  /** Answers for administrators and the diagnostics downloads; default true. */
   enabled: boolean;
   /** Days model traces are kept: 0 keeps everything, else 7 to 3650; default 90. */
   retentionDays: number;
@@ -1390,6 +1393,8 @@ export interface DataAgentFeatures {
   suggestions: { enabled: boolean };
   /** `dataAgent.diagnostics.enabled` (DIAG.3): hide the diagnostics downloads when false. Absent on an older API: off. */
   diagnostics?: { enabled: boolean };
+  /** `dataAgent.feedback.enabled` (ANS.4): no feedback buttons when false. Absent on an older API: on. */
+  feedback?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
@@ -1854,6 +1859,8 @@ export interface AnswerFeedbackQueueItem {
   question: string | null;
   /** The final SQL that ran (the last query), null for an answer without SQL. */
   sql: string | null;
+  /** Whether "Save as verified query" is offered, and the SQL it starts from: not always `sql` (#1017). */
+  canSaveVerified: CanSaveVerified;
   evidenceSummary: AnswerEvidenceSummary | null;
   /** The assistant message's outcome. */
   outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';

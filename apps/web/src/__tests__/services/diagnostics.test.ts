@@ -1,5 +1,5 @@
 // The diagnostics client (DIAG.6, #520): the owner's downloads (DIAG.3) and
-// the administrator's list, row download and export (DIAG.4).
+// the administrator's download of one answer and export (DIAG.4).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api, ApiError } from '../../services/api';
 import {
@@ -8,7 +8,6 @@ import {
   downloadMessageDiagnostics,
   downloadOntologyMessageDiagnostics,
   exportOntologyDiagnostics,
-  getOntologyDiagnostics,
 } from '../../services/diagnostics';
 
 const fetchMock = vi.fn();
@@ -18,8 +17,6 @@ const paramsOf = (call = 0) => new URL(urlOf(call), 'http://localhost').searchPa
 const file = (headers: Record<string, string> = {}) => new Response('{"a":1}', { status: 200, headers });
 const failure = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
-const list = () =>
-  new Response(JSON.stringify({ data: { items: [], total: 0, page: 1, pageSize: 25, totalPages: 0 } }), { status: 200 });
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -62,53 +59,23 @@ describe('paths, query strings and fallback names', () => {
     expect(pathOf()).toBe('/ontologies/o1/diagnostics/export?outcome=error&format=jsonl&level=shareable');
     expect(result.filename).toBe('diagnostics-ontology-o1-shareable.jsonl');
   });
-
-  it('lists with no query string when nothing is set', async () => {
-    fetchMock.mockImplementation(async () => list());
-    await getOntologyDiagnostics('o1');
-    expect(pathOf()).toBe('/ontologies/o1/diagnostics');
-  });
-
-  it('lists with every filter and the page', async () => {
-    fetchMock.mockImplementation(async () => list());
-    await getOntologyDiagnostics('o1', {
-      outcome: 'answer',
-      mode: 'deep_research',
-      rating: 'down',
-      signal: 'slow_call',
-      userId: 'u1',
-      page: 2,
-      pageSize: 50,
-    });
-    expect(Object.fromEntries(paramsOf())).toEqual({
-      outcome: 'answer',
-      mode: 'deep_research',
-      rating: 'down',
-      signal: 'slow_call',
-      userId: 'u1',
-      page: '2',
-      pageSize: '50',
-    });
-  });
-
-  it('never asks for more than 100 rows a page', async () => {
-    fetchMock.mockImplementation(async () => list());
-    await getOntologyDiagnostics('o1', { pageSize: 500 });
-    expect(paramsOf().get('pageSize')).toBe('100');
-  });
 });
 
 describe('the date range', () => {
   beforeEach(() => vi.stubEnv('TZ', 'America/Costa_Rica'));
 
+  it('sends a start that already is an instant as it is', async () => {
+    await exportOntologyDiagnostics('o1', { from: '2026-09-26T12:34:56.000Z' }, 'jsonl', 'shareable');
+    expect(paramsOf().get('from')).toBe('2026-09-26T12:34:56.000Z');
+  });
+
   it('runs from the local start of the first day to the start of the day after the last', async () => {
-    fetchMock.mockImplementation(async () => list());
-    await getOntologyDiagnostics('o1', { from: '2026-12-01', to: '2026-12-01' });
+    await exportOntologyDiagnostics('o1', { from: '2026-12-01', to: '2026-12-01' }, 'md', 'full');
     expect(paramsOf().get('from')).toBe('2026-12-01T06:00:00.000Z');
     expect(paramsOf().get('to')).toBe('2026-12-02T06:00:00.000Z');
   });
 
-  it('crosses the end of a year, in the export too', async () => {
+  it('crosses the end of a year', async () => {
     await exportOntologyDiagnostics('o1', { to: '2026-12-31' }, 'md', 'full');
     expect(paramsOf().get('to')).toBe('2027-01-01T06:00:00.000Z');
     expect(paramsOf().has('from')).toBe(false);

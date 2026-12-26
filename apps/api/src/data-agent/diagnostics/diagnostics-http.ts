@@ -32,12 +32,17 @@ export const DIAGNOSTICS_LEVEL_NOTE =
   '(the answer among them) is replaced by a marker; level full is the stored record unchanged and is sensitive.';
 
 /** One hit of the caller's limit; 429 `TOO_MANY_REQUESTS` with `Retry-After` when over it. */
-export function countDiagnosticsDownload(limiter: InMemoryRateLimiter, userId: string, res: FastifyReply): void {
+export function countDiagnosticsDownload(
+  limiter: InMemoryRateLimiter,
+  userId: string,
+  res: FastifyReply,
+  message = 'Too many diagnostics downloads; try again later',
+): void {
   const limit = limiter.hit(userId);
   if (limit.allowed) return;
   res.header('Retry-After', String(limit.retryAfterSeconds));
   throw new HttpException(
-    { code: 'TOO_MANY_REQUESTS', message: 'Too many diagnostics downloads; try again later' },
+    { code: 'TOO_MANY_REQUESTS', message },
     HttpStatus.TOO_MANY_REQUESTS,
   );
 }

@@ -1716,6 +1716,7 @@ model DataAgentVerifiedQuery {
 
   @@index([ontologyId, status])
   @@index([createdByUserId])
+  @@index([sourceMessageId])
   @@map("data_agent_verified_queries")
 }
 

@@ -327,3 +327,17 @@ export function AnswerFeedback({ chatId, messageId, initial = null, inline = fal
     </Box>
   );
 }
+
+/** The user's own rating as text, with nothing to press: what is left of the row while feedback is switched off (ANS.9). */
+export function GivenFeedback({ feedback }: { feedback: AnswerFeedbackValue }) {
+  const up = feedback.rating === 'up';
+  const Icon = up ? ThumbUpIcon : ThumbDownIcon;
+  const reason = up ? undefined : FEEDBACK_REASONS.find((r) => r.value === feedback.reason)?.label;
+  const said = [`Your rating: ${up ? 'Helpful' : 'Not right'}`, reason, feedback.reviewRequested ? 'Review requested' : undefined].filter(Boolean);
+  return (
+    <Stack direction="row" spacing={0.75} data-testid="given-feedback" sx={{ alignItems: 'center', justifyContent: 'flex-end', minHeight: 32, ml: 'auto', color: 'text.secondary' }}>
+      <Icon aria-hidden fontSize="small" />
+      <Typography variant="body2">{said.join(' · ')}</Typography>
+    </Stack>
+  );
+}

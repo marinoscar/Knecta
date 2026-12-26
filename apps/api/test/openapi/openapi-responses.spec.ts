@@ -17,9 +17,9 @@ const WITHOUT_SCHEMA: string[] = [];
 /** Text downloads and streams: their content type says what is sent, and there is no JSON to describe. */
 const isText = (type: string) => type.startsWith('text/') || ['application/yaml', 'application/x-yaml', 'application/x-ndjson'].includes(type);
 
-/** A named schema, a list, an object with stated fields, or one declared open with the reason. A bare `type: object` says nothing. */
+/** A named schema, a list, a binary file, an object with stated fields, or one declared open with the reason. A bare `type: object` says nothing. */
 const isDescribed = (schema: any) =>
-  Boolean(schema && (schema.$ref || schema.items || schema.properties || (schema.additionalProperties && schema.description)));
+  Boolean(schema && (schema.$ref || schema.format === 'binary' || schema.items || schema.properties || (schema.additionalProperties && schema.description)));
 
 /** Handlers that set the status on the raw reply. */
 const SETS_STATUS_ITSELF: Record<string, string> = {

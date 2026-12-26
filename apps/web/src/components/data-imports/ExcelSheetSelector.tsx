@@ -128,6 +128,15 @@ export function ExcelSheetSelector({
     [loadPreview],
   );
 
+  // Drop pending previews on unmount. The object is only mutated, never replaced,
+  // so this reference also holds the timers added later.
+  useEffect(() => {
+    const timers = debounceTimers.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
+
   // Auto-load preview when a sheet is selected
   useEffect(() => {
     for (const config of sheetConfigs) {

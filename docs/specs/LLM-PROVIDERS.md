@@ -918,7 +918,7 @@ Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` pr
 | Route | Page | Content |
 |---|---|---|
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `LlmProviderSettings`; needs `llm_providers:read` and the Admin role |
-| `/admin/settings/agents` | `AgentConfigPage` | `AgentConfigSettings` for `dataAgent` and `semanticModel`, and the live activity, datasets-only guard and diagnostics forms; needs `system_settings:read` |
+| `/admin/settings/agents` | `AgentConfigPage` | `AgentConfigSettings` for `dataAgent` and `semanticModel`, and the live activity, competing-measures, datasets-only and period-coverage forms (the diagnostics settings are at Administration → Answers → Settings); needs `system_settings:read` |
 
 Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs `system_settings:write`.
 

@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
-      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics', 'AI usage', 'Token budgets']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Answers', 'AI usage', 'Token budgets']],
       ['Platform', ['Interface', 'Sample data', 'API reference', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
@@ -145,7 +145,7 @@ describe('the app registries', () => {
     expect(byTitle('Deep research')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/deep-research' });
     expect(byTitle('Web search')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/web-search' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
-    expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
+    expect(byTitle('Answers')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/answers' });
     expect(byTitle('AI usage')).toMatchObject({ permission: 'ai_usage:read', path: '/admin/settings/ai-usage' });
     expect(byTitle('Token budgets')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/token-budgets', description: 'Daily token caps and how long usage is kept.' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
@@ -221,8 +221,8 @@ describe('the Access tokens card (#153)', () => {
   });
 });
 
-describe('the Diagnostics card (#520)', () => {
-  const card = () => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Diagnostics')!;
+describe('the Answers card (#976)', () => {
+  const card = () => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Answers')!;
 
   it('shows only with data_agent:diagnostics, the admin role alone or system settings not being enough', () => {
     expect(viewer(['data_agent:diagnostics'])(card())).toBe(true);
@@ -230,8 +230,8 @@ describe('the Diagnostics card (#520)', () => {
   });
 
   it('is the only card someone with just that permission sees, and titles its page', () => {
-    expect(titles(visibleSettingsSections(ADMIN_SECTIONS, viewer(['data_agent:diagnostics'])))).toEqual([['AI', ['Diagnostics']]]);
-    expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/diagnostics')).toBe('Diagnostics');
+    expect(titles(visibleSettingsSections(ADMIN_SECTIONS, viewer(['data_agent:diagnostics'])))).toEqual([['AI', ['Answers']]]);
+    expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/answers')).toBe('Answers');
   });
 });
 

@@ -1,15 +1,21 @@
-export type CsvValue = string | number | boolean | null | undefined;
-
 /**
- * One cell of a CSV file, quoted when needed. A text that starts with `=`,
- * `+`, `-`, `@`, tab or carriage return is prefixed with `'`, so a spreadsheet
- * does not run it as a formula.
+ * CSV cells for the downloads (benchmark scorecard, answers).
+ *
+ * Cells are quoted when needed, and a text cell that starts with `=`, `+`,
+ * `-`, `@`, tab or carriage return is prefixed with `'` so a spreadsheet does
+ * not run it as a formula.
+ *
+ * So is a formula character that follows `;`, a tab or a line break inside the
+ * text, with only spaces or quotes between (#1040): a spreadsheet set to
+ * another separator can start a new cell there. Numbers stay as they are.
  */
-export function csvCell(value: CsvValue): string {
+export type CsvCell = string | number | boolean | null | undefined;
+
+export function csvCell(value: CsvCell): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  let text = value;
+  let text = value.replace(/([;\t\r\n][ "]*)([=+\-@])/g, "$1'$2");
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }

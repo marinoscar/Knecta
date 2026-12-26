@@ -500,6 +500,8 @@ export default function DataAgentPage() {
               activityLogOpen={activityLogOpen}
               onActivityLogOpenChange={setActivityLogOpen}
               diagnosticsEnabled={diagnosticsFeatureEnabled}
+              // Only a stated "off" hides it: an older API does not say.
+              feedbackEnabled={features?.feedback?.enabled !== false}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>

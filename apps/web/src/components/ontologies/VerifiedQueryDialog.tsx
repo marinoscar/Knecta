@@ -36,6 +36,8 @@ export interface VerifiedQueryDialogProps {
   submitLabel?: string;
   /** The model of the ontology: gives the connections their names. */
   semanticModelId?: string | null;
+  /** What to look at before saving, from the pair as it is edited. It never blocks saving. */
+  warningsFor?: (pair: Pick<VerifiedQueryFormValues, 'question' | 'sql'>) => string[];
 }
 
 /** Why the server refused the save: the message and, for a failed check, the warehouse's reason. */
@@ -51,7 +53,7 @@ export function describeSaveError(err: unknown): string {
  * Add or edit a verified question and SQL pair (DA2.15). Used by "Mark as
  * verified" on a chat answer and by the ontology's Verified queries tab.
  */
-export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, submitLabel = 'Save', semanticModelId }: VerifiedQueryDialogProps) {
+export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, submitLabel = 'Save', semanticModelId, warningsFor }: VerifiedQueryDialogProps) {
   const [values, setValues] = useState<VerifiedQueryFormValues>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -119,6 +121,11 @@ export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, s
               {refusal ? sourceRefusalText(refusal, sources.nameOf) : describeSaveError(error)}
             </Alert>
           )}
+          {warningsFor?.(values).map((warning) => (
+            <Alert key={warning} severity="warning" variant="outlined">
+              {warning}
+            </Alert>
+          ))}
           <TextField
             label="Question"
             value={values.question}

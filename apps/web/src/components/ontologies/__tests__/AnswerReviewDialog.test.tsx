@@ -33,6 +33,7 @@ const item: AnswerFeedbackQueueItem = {
   ontologyId: 'ont-1',
   question: 'Overdue work orders by region',
   sql: 'SELECT region FROM work_orders',
+  canSaveVerified: { allowed: true, reason: null, sql: 'SELECT region FROM work_orders' },
   evidenceSummary: null,
   outcome: 'answer',
   user: { id: 'u-4', displayName: 'Lucía Fernández' },

@@ -1,6 +1,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeContextProvider, useThemeContext } from './contexts/ThemeContext';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -63,7 +63,9 @@ const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage
 const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
-const DiagnosticsPage = lazy(() => import('./pages/admin/DiagnosticsPage'));
+const AnswerPage = lazy(() => import('./pages/admin/AnswerPage'));
+const OntologyAnswerPage = lazy(() => import('./pages/OntologyAnswerPage'));
+const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
 const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage'));
 const AiUsagePersonPage = lazy(() => import('./pages/admin/AiUsagePersonPage'));
 const TokenBudgetsPage = lazy(() => import('./pages/admin/TokenBudgetsPage'));
@@ -78,6 +80,12 @@ const DataImportDetailPage = lazy(() => import('./pages/DataImportDetailPage'));
 const TestLoginPage = import.meta.env.PROD
   ? null
   : lazy(() => import('./pages/TestLoginPage'));
+
+/** An old address whose filters live in the query string: `<Navigate to="…">` alone drops them. */
+function RedirectKeepingQuery({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} replace />;
+}
 
 function AppRoutes() {
   const { theme } = useThemeContext();
@@ -136,6 +144,7 @@ function AppRoutes() {
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+                <Route path="/ontologies/:id/answers/:messageId" element={<OntologyAnswerPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />
                 <Route path="/agent/:chatId" element={<DataAgentPage />} />
                 <Route path="/data-imports" element={<DataImportsPage />} />
@@ -165,7 +174,8 @@ function AppRoutes() {
                   <Route path="/admin/settings/web-search" element={<WebSearchSettingsPage />} />
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/ontology-doctor" element={<OntologyDoctorSettingsPage />} />
-                  <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
+                  <Route path="/admin/settings/answers" element={<AnswersPage />} />
+                  <Route path="/admin/settings/answers/:ontologyId/:messageId" element={<AnswerPage />} />
                   <Route path="/admin/settings/ai-usage" element={<AiUsagePage />} />
                   <Route path="/admin/settings/ai-usage/users/:userId" element={<AiUsagePersonPage />} />
                   <Route path="/admin/settings/token-budgets" element={<TokenBudgetsPage />} />
@@ -176,6 +186,7 @@ function AppRoutes() {
                 {/* Old addresses */}
                 <Route path="/admin" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
                 <Route path="/admin/users" element={<Navigate to="/admin/settings/users" replace />} />
+                <Route path="/admin/settings/diagnostics" element={<RedirectKeepingQuery to="/admin/settings/answers" />} />
                 <Route path="/admin/settings/feature-flags" element={<Navigate to="/admin/settings/web-search" replace />} />
                 <Route path="/admin/settings/advanced" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
               </Route>

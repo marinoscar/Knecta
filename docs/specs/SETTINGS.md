@@ -542,13 +542,14 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
-### Diagnostics downloads and trace retention (`dataAgent.diagnostics`, DIAG.3, DIAG.5)
+### Answers, diagnostics downloads, feedback and history (`dataAgent.diagnostics`, `dataAgent.feedback`)
 
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
-| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. Edited in the web at Administration > Agent configuration, **Diagnostics**, with `retentionDays` (DIAG.6, #520). | Both download routes answer 404 and `features` reports `false`. |
+| `diagnostics.enabled` | `true` | DIAG.3, #517; ANS.4, #975 | Answers for administrators and diagnostics downloads: the Answers routes and the administrator diagnostics routes work, the owner of a chat can download diagnostics, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Those routes answer 404 (a reviewer can still open one answer with feedback or a review), `features` reports `false`, and nothing stored is deleted. |
+| `feedback.enabled` | `true` | ANS.4, #975; ANS.9, #980 | Chat answers offer Helpful, Not right and Request review (the owner of the chat only), and `features` reports `feedback: { enabled: true }`. | The chat shows no buttons, saving a rating is refused (403 `FEEDBACK_DISABLED`) and `features` reports `false`. Stored ratings are kept and shown, and their owner can still remove them. |
 
-The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+All of `dataAgent.diagnostics` and `dataAgent.feedback` is edited at Administration > Answers > Settings (ANS.9, #980; [ANSWERS.md](ANSWERS.md#settings)). `metadata.diagnostics` is recorded on each run whether `diagnostics.enabled` is on or off. PATCH merges the blocks: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [ANSWERS.md](ANSWERS.md#settings-1) and [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
 
 | Key | Default | Range | Issue | Meaning |
 |-----|---------|-------|-------|---------|
@@ -556,8 +557,10 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
 - **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
-- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
-- Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed. Such an answer is also exempt from the history window of Answers.
+- Retention runs whether `diagnostics.enabled` is on or off.
+- It is also the history window of Answers: older answers leave the Answers screens and downloads ([ANSWERS.md](ANSWERS.md#settings-1)).
+- No chat, message, rating or review is ever deleted by age.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
 - PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
 
@@ -1042,7 +1045,7 @@ If-Match: 13
 
 ### Administration Pages
 
-`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **Token budgets**, **AI clients (MCP)** and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
+`/admin/settings` is the Administration hub (`apps/web/src/config/adminSections.ts`), with the groups **People & access**, **AI** and **Platform**. Pages that edit system settings share `SystemSettingsFrame.tsx` or use `useSystemSettings()` directly: **Agent configuration**, **Semantic models**, **Ontology Doctor**, **Value index**, **Deep research**, **Web search**, **Token budgets**, **AI clients (MCP)**, **Answers** (its Settings tab) and **Interface**. The password rules are on **Authentication**. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 ![The Administration hub with its cards](../ux/screenshots/web-admin-hub-desktop-dark.png)
 *The Administration hub; the other cards are further down the page.*

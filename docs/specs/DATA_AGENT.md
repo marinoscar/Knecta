@@ -1259,8 +1259,9 @@ An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id
 A user can mark an answer as right or wrong and ask for a review; reviewers see the ontology's queue. Code: `apps/api/src/data-agent/feedback/`; routes in [API.md](../API.md) ("Answer feedback", "Answer feedback review queue").
 
 - **Feedback.** On a finished assistant message of their own chat, the owner (`data_agent:write`) records `up` or `down` (`PUT .../messages/:messageId/feedback`); `down` carries a reason (`wrong_number`, `wrong_data`, `misunderstood`, `incomplete`, `other`) and an optional comment of at most 1,000 characters. "Ask for a review" sets `review_status` to `open`. One row per message and user in `data_agent_answer_feedback`; `DELETE` removes it. `GET /api/data-agent/chats/:id` adds `feedback` (the user's own `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or null) to each assistant message. Benchmark trial chats take none.
-- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab.
-- **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
+- **Switch.** `dataAgent.feedback.enabled` (default true; ANS.4, #975). Off, `PUT` answers 403 `FEEDBACK_DISABLED` and `GET /api/data-agent/features` reports `feedback: { enabled: false }`. `DELETE` of one's own feedback still works, `GET /api/data-agent/chats/:id` still returns it, and stored feedback stays in the review queue and in [Answers](ANSWERS.md#settings-1).
+- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer; a reply to a clarification with the question it completes, [ANSWERS.md](ANSWERS.md#the-question-of-a-reply)), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment, and `canSaveVerified`: whether its query can be saved as a verified query (#1017). `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab. Each item there has **Open the answer**, which leads to `/ontologies/:id/answers/:messageId` (`ontologies:write`): the answer, its query, conversation, feedback and verified query ([ANSWERS.md](ANSWERS.md#one-answer), ANS.6).
+- **From feedback to a verified query.** "Save as verified query" is not offered for an answer that did not finish, ran no query, failed its verification or joined several connections, nor for a Deep research report. The Review tab and the answer page read this from `canSaveVerified` of the API, the chat from `savableSqlOf`, which follows the same rule. It opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. The chat and the answer page share that step (`useSaveVerifiedQuery`); the Review tab has its own dialog. All three send the answer as `sourceMessageId`, also when the reviewer edited the SQL, which is how the answer counts as verified. Queries saved from the Review tab before #1017 have no `sourceMessageId`. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
 - **Review of an answer (DIAG2.3, #545).** A user with `ontologies:write` records one diagnosis per assistant message in `data_agent_answer_reviews`, shared by every reviewer (last write wins): a root cause, and optionally the expected outcome, datasets and concepts, corrected SQL, a note and `keep_traces`. It is separate from the owner's rating, and only an answer with feedback (or already reviewed) can get one. Routes, values, checks, errors and audit events: [API.md](../API.md#answer-reviews-diag23). Queue items carry `review` and `tracesPurged`. A review never creates or changes a verified query, concept or model, calls no model and feeds nothing back into retrieval; no agent node or tool, MCP tool or job writes one (`apps/api/test/architecture/answer-review.spec.ts`).
 - **Corrected SQL** is checked read-only and dry-run with the same calls verified queries use (`validateReadOnly`, then `DiscoveryService.validateQuery`), not `runValidatedQuery`, which would execute it. `corrected_sql_checked_at` is null when the engine cannot dry-run; an unreachable warehouse gives `SQL_CHECK_FAILED`. Only changed names and SQL are checked again.
 - **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
@@ -1280,9 +1281,9 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
 | `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
-| `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)) |
+| `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)), and read every user's answers with their questions, Insights and spreadsheet downloads ([ANSWERS.md](ANSWERS.md)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
-| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews |
+| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews, opening one answer that has feedback or a review |
 
 ### Provider and model selection
 
@@ -1373,7 +1374,7 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
 | DIAG.4 (#518): list and export for administrators, permission `data_agent:diagnostics` | done |
 | DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
-| DIAG.6 (#520): downloads in the chat, the Administration > Diagnostics page and the settings form ([Web](#web)) | done |
+| DIAG.6 (#520): downloads in the chat, the Administration > Diagnostics page (now **Answers**, #976) and the settings form ([Web](#web)) | done |
 | DIAG.7 (#521): the `app data-agent diagnostics` CLI commands ([CLI](#cli)) | done |
 
 A bundle is returned only by the owner's routes and the administrator routes (see "Endpoints").
@@ -1469,7 +1470,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 
 ### Who sees it
 
-The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it. An administrator with `data_agent:diagnostics` sees its signal codes in the list and reads it inside a bundle.
+The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it. An administrator with `data_agent:diagnostics` sees its signal codes in the list and reads it inside a bundle. The one-answer route of [Answers](ANSWERS.md#routes) leaves `metadata.diagnostics` and `metadata.activity` out for a reviewer of another person's answer.
 
 ### Known gaps
 
@@ -1701,11 +1702,11 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 
 ### Web
 
-![The Administration Diagnostics page with an ontology selector, filters, an export button and a table of answers with their signals](../ux/screenshots/web-admin-diagnostics-desktop-dark.png)
+![The Administration Answers page with an ontology and a period selector, four figures, filters, a Download button and a table of answers](../ux/screenshots/web-admin-answers-desktop-dark.png)
 
-*Administration, Diagnostics. Sample data.*
+*Administration, Answers. Sample data.*
 
-The downloads and the administrator page (DIAG.6, #520). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `services/diagnostics.ts`, `pages/admin/DiagnosticsPage.tsx`.
+The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5, #976; [`ANSWERS.md`](ANSWERS.md)). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `components/answers/`, `services/diagnostics.ts`, `services/answers.ts`, `pages/admin/AnswersPage.tsx`.
 
 **Choosing a file.** Every download opens the same menu: first the level, "Safe to share" (`shareable`, selected on each opening) or "Full" (with the warning that the file can hold data values), then the format.
 
@@ -1720,15 +1721,9 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 - Neither is offered on a benchmark trial chat or on the public share view.
 - The Insights button is hidden while an answer is being written. The menu item stays; the API leaves out a message that is still `generating`.
 
-**Administrator** (`/admin/settings/diagnostics`, `data_agent:diagnostics`; uses the administrator routes of DIAG.4, #518).
+**Administrator** (Administration > **Answers**, `/admin/settings/answers`, `data_agent:diagnostics`). The list of an ontology's answers has a **Download** menu with the diagnostics of the filtered answers (JSON Lines or Markdown, at most the newest 500; the page says when it was cut). The page is specified in [`ANSWERS.md`](ANSWERS.md). The old address `/admin/settings/diagnostics` redirects there.
 
-- Pick an ontology. Filter by date range (local days, both included), outcome, mode, rating and signal. The ontology, filters and page are kept in the address.
-- Columns: time, asked by, mode, outcome, tier, duration, model calls, cost, rating, signals. No question text. "Asked by" shows a name only to a viewer with `users:read`, else the start of the user id.
-- 25 (default), 50 or 100 rows per page.
-- A row's icon downloads that answer's bundle (JSON or Markdown).
-- **Export** downloads the filtered set (JSON Lines or Markdown). It holds at most the newest 500 answers; when the response says it was cut (`X-Diagnostics-Truncated`), the page says how many of how many were exported.
-
-**Settings.** Administration > Agent configuration has a **Diagnostics** section that saves `dataAgent.diagnostics`: the switch "Diagnostics downloads" and "Keep model traces for (days)" (`retentionDays`: 0 keeps everything, else 7 to 3650; DIAG.5, #519). Saving needs `system_settings:write`.
+**Settings.** `dataAgent.diagnostics` (the switch and `retentionDays`) is edited at Administration > Answers > **Settings** ([`ANSWERS.md`](ANSWERS.md#settings)). Saving needs `system_settings:write`.
 
 **Purged traces.** When a message carries `metadata.diagnostics.tracesPurgedAt`, the Insights panel's LLM Traces section says "Traces deleted after N days" (or "after the retention period"), above any traces that are left.
 
@@ -1774,7 +1769,7 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 - **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
 - **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces, feedback and reviews are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
-- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes. An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
+- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes; the export count is shared with the [Answers downloads](ANSWERS.md#the-spreadsheet). An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
 
 ### CLI
 

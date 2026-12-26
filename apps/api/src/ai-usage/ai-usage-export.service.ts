@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { csvCell, type CsvValue } from '../common/utils/csv';
+import { csvCell, type CsvCell } from '../common/utils/csv';
 import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AiUsageExportDetail, AiUsageExportFormat, AiUsageExportQuery, AiUsageFilters } from './dto/ai-usage-query.dto';
@@ -21,7 +21,7 @@ const COLUMNS: Record<AiUsageExportDetail, string[]> = {
 
 const CONTENT_TYPES: Record<AiUsageExportFormat, string> = { csv: 'text/csv; charset=utf-8', json: 'application/json; charset=utf-8' };
 
-type ExportRow = Record<string, CsvValue>;
+type ExportRow = Record<string, CsvCell>;
 /** A row as the database gives it: `cursorTime` and `cursorId` place a call exactly and are not in the file. */
 type ReadRow = ExportRow & { cursorTime?: string; cursorId?: string };
 
@@ -156,7 +156,7 @@ export class AiUsageExportService {
   }
 }
 
-const line = (cells: CsvValue[]) => `${cells.map(csvCell).join(',')}\r\n`;
+const line = (cells: CsvCell[]) => `${cells.map(csvCell).join(',')}\r\n`;
 
 /** `usageWhere` as SQL, up to a moment. */
 function usageSql({ from, to, userId, feature, model }: AiUsageFilters, until: Date): Prisma.Sql {

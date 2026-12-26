@@ -25,8 +25,8 @@ import {
   diagnosticsListSql,
   diagnosticsScopeSql,
   type DiagnosticsSummaryRow,
-  type RatingScope,
 } from './admin-diagnostics.sql';
+import { ratingScope } from './rating-scope';
 import { totalPagesOf } from '../../common/utils/paging';
 
 /** Most answers in one export; `X-Diagnostics-Truncated: true` when more match. */
@@ -81,7 +81,8 @@ const SIGNAL_CODES = new Set<string>(DIAGNOSTIC_SIGNAL_CODES);
 /** A tier is a name defined in code; anything else stored there is not shown. */
 const CODE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
-const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+/** A stored number, or null: a value that was not recorded is never 0. */
+export const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 /**
  * The administrator's view of every user's diagnostics on one ontology
@@ -112,7 +113,7 @@ export class AdminDiagnosticsService {
     await this.assertOntology(ontologyId);
     const started = Date.now();
 
-    const scope = diagnosticsScopeSql(ontologyId, query, await this.ratingScope(ontologyId, query.rating));
+    const scope = diagnosticsScopeSql(ontologyId, query, await ratingScope(this.prisma, ontologyId, query.rating));
     const [rows, counted] = await Promise.all([
       this.prisma.$queryRaw<DiagnosticsSummaryRow[]>(
         diagnosticsListSql(scope, query.pageSize, (query.page - 1) * query.pageSize),
@@ -138,7 +139,7 @@ export class AdminDiagnosticsService {
     await this.exportService.assertEnabled();
     await this.assertOntology(ontologyId);
 
-    const scope = diagnosticsScopeSql(ontologyId, query, await this.ratingScope(ontologyId, query.rating));
+    const scope = diagnosticsScopeSql(ontologyId, query, await ratingScope(this.prisma, ontologyId, query.rating));
     const selected = await this.prisma.$queryRaw<Array<{ id: string }>>(
       diagnosticsIdsSql(scope, ADMIN_DIAGNOSTICS_EXPORT_MAX + 1),
     );
@@ -236,28 +237,6 @@ export class AdminDiagnosticsService {
     }
   }
 
-  /**
-   * The rating filter as message ids, read through Prisma. The rating of a
-   * message is `down` when any feedback on it is down, else `up` when any is
-   * up. Ratings and ids only: never a comment.
-   */
-  private async ratingScope(ontologyId: string, rating: AdminDiagnosticsFilters['rating']): Promise<RatingScope> {
-    if (!rating) return {};
-    const rows = await this.prisma.dataAgentAnswerFeedback.findMany({
-      where: { ontologyId, ...(rating === 'down' ? { rating: 'down' as const } : {}) },
-      select: { messageId: true, rating: true },
-    });
-    const down = new Set<string>();
-    const any = new Set<string>();
-    for (const row of rows ?? []) {
-      any.add(row.messageId);
-      if (row.rating === 'down') down.add(row.messageId);
-    }
-    if (rating === 'none') return { exclude: [...any] };
-    if (rating === 'down') return { include: [...down] };
-    return { include: [...any].filter((id) => !down.has(id)) };
-  }
-
   /** The summarised feedback of the listed messages: rating and "review requested" only. */
   private async feedbackOf(messageIds: string[]): Promise<Map<string, FeedbackSummary>> {
     const out = new Map<string, FeedbackSummary>();
@@ -300,7 +279,7 @@ export class AdminDiagnosticsService {
 }
 
 /** The filters as the audit row holds them: every key present, null when not used. All are codes, ids or times. */
-function auditFilters(filters: AdminDiagnosticsFilters) {
+export function auditFilters(filters: AdminDiagnosticsFilters) {
   return {
     from: filters.from ? filters.from.toISOString() : null,
     to: filters.to ? filters.to.toISOString() : null,
@@ -312,6 +291,20 @@ function auditFilters(filters: AdminDiagnosticsFilters) {
   };
 }
 
+/** The distinct known signal codes of `metadata.diagnostics.signals`, in the stored order. */
+export function signalCodesOf(stored: unknown): DiagnosticSignalCode[] {
+  const signals: DiagnosticSignalCode[] = [];
+  for (const signal of Array.isArray(stored) ? stored : []) {
+    const code = (signal as { code?: unknown } | null)?.code;
+    if (typeof code === 'string' && SIGNAL_CODES.has(code) && !signals.includes(code as DiagnosticSignalCode)) {
+      signals.push(code as DiagnosticSignalCode);
+    }
+  }
+  return signals;
+}
+
+export const tierOf = (stored: unknown): string | null => (typeof stored === 'string' && CODE_NAME.test(stored) ? stored : null);
+
 interface FeedbackSummary {
   rating: 'up' | 'down' | null;
   reviewRequested: boolean;
@@ -320,13 +313,6 @@ interface FeedbackSummary {
 function toSummary(row: DiagnosticsSummaryRow, feedback?: FeedbackSummary): DiagnosticsSummary {
   const budget =
     row.budget && typeof row.budget === 'object' && !Array.isArray(row.budget) ? (row.budget as Record<string, unknown>) : null;
-  const signals: DiagnosticSignalCode[] = [];
-  for (const signal of Array.isArray(row.signals) ? row.signals : []) {
-    const code = (signal as { code?: unknown } | null)?.code;
-    if (typeof code === 'string' && SIGNAL_CODES.has(code) && !signals.includes(code as DiagnosticSignalCode)) {
-      signals.push(code as DiagnosticSignalCode);
-    }
-  }
   const traceCount = Number(row.traceCount ?? 0);
   return {
     messageId: row.messageId,
@@ -336,13 +322,13 @@ function toSummary(row: DiagnosticsSummaryRow, feedback?: FeedbackSummary): Diag
     mode: deriveMode({ mode: row.deepResearch ? 'deep_research' : undefined }),
     outcome: deriveOutcome(row.status, { cannotAnswer: row.hasCannotAnswer === true, error: row.hasError === true }),
     status: row.status,
-    tier: typeof row.tier === 'string' && CODE_NAME.test(row.tier) ? row.tier : null,
+    tier: tierOf(row.tier),
     durationMs: finite(row.durationMs),
     // As the bundle counts them: the stored count, else the trace rows that are left
     llmCalls: finite(row.llmCallCount) ?? (traceCount > 0 ? traceCount : null),
     costUsd: budget && budget.costKnown === true ? finite(budget.costUsd) : null,
     rating: feedback?.rating ?? null,
     reviewRequested: feedback?.reviewRequested === true,
-    signals,
+    signals: signalCodesOf(row.signals),
   };
 }

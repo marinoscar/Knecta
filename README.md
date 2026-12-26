@@ -74,7 +74,7 @@ Why an ontology:
 - **Starter questions and follow-ups** are offered without extra model calls. Users can rate answers and ask for a review.
 - **Answers across connections:** code decides the split. Each connection gets its own validated read-only query, and Knecta joins the results (DuckDB) only on a declared relationship that passed its check or that a person accepted. It refuses rather than answer from one connection when the question needs two.
 - **Live activity:** while it works, the agent shows its steps and model calls, and says when a model call is slow.
-- **Diagnostics:** a portable record of each answer, with a redacted level for sharing. Chat owners download their own; administrators find and export every user's (**Administration** → **Diagnostics**, or `app data-agent diagnostics`).
+- **Diagnostics:** a portable record of each answer, with a redacted level for sharing. Chat owners download their own; administrators find and export every user's (**Administration** → **Answers**, or `app data-agent diagnostics`).
 - **Answer reviews:** for a rated or flagged answer, a reviewer can record the root cause and corrected SQL.
 
 <p align="center">
@@ -86,20 +86,25 @@ Why an ontology:
 
 In short: a router reads the grounded context and, for a simple question, writes the single query (2 model calls in total). Analytical questions go through a planner, SQL builder, executor and verifier. An explainer streams the answer with its caveats and lineage. The full pipeline is in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
 
-<p align="center">
-  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-admin-diagnostics-desktop-dark.png" alt="Administrator Diagnostics page listing answers with mode, outcome, duration, rating and signals, with export" width="70%"></a>
-  <br>
-  <sub>Diagnostics: every answer, ready to filter and export.</sub>
-</p>
-
-**Planned: Answers.** Diagnostics becomes Answers: read what people asked, check the answer, save the good ones as verified queries, and see quality, speed and token use. It is designed in epic [#971](https://github.com/marinoscar/knecta/issues/971) and is not built yet; see [docs/specs/ANSWERS.md](docs/specs/ANSWERS.md).
+## Answers
 
 <p align="center">
-  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/mocks/answers/01-answers-list-dark.png" alt="Design mock of the planned Answers list, with each answer's question, outcome, rating, verified state, model, tokens and duration" width="49%"></a>
-  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/mocks/answers/05-insights-dark.png" alt="Design mock of the planned Insights tab, with the helpful rate, ratings per week, reasons and quality by dataset and model" width="49%"></a>
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answers-desktop-dark.png" alt="Answers list with each answer's question, outcome, rating, verified state, model, tokens and duration, with filters and a Download menu" width="70%"></a>
   <br>
-  <sub>Design mocks with invented data, not product screenshots.</sub>
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answer-desktop-dark.png" alt="One answer with its result, query, conversation, feedback, run facts and the card to save it as a verified query" width="34%"></a>
+  <a href="docs/specs/ANSWERS.md"><img src="docs/ux/screenshots/web-admin-answers-insights-desktop-dark.png" alt="Insights tab with the helpful rate, ratings per week, reasons and quality by dataset and by AI model" width="34%"></a>
+  <br>
+  <sub>The list, one answer, and Insights (sample data).</sub>
 </p>
+
+For administrators (**Administration** → **Answers**): see what people asked and improve what Knecta answers.
+
+- **Read and check** every answer with its query, conversation, feedback and run facts.
+- **Save good ones as verified queries**, which guide similar questions. A person approves each one.
+- **Insights:** helpful rate, reasons for wrong answers, quality by dataset and AI model, and what could not be answered. Tokens and duration, no cost in money.
+- **Download** as Excel or CSV. Switches turn off Answers or feedback in chats, and a history length limits how far back it goes.
+
+Details: [docs/specs/ANSWERS.md](docs/specs/ANSWERS.md).
 
 ## Deep research
 
@@ -355,7 +360,7 @@ cd apps/web && npm test
 
 **Specs** (`docs/specs/`)
 
-- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers (planned)](docs/specs/ANSWERS.md)
+- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)

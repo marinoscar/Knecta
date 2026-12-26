@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -18,11 +19,18 @@ import {
 } from './answer-feedback.types';
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
 import { AnswerReviewService } from './answer-review.service';
+import { isClarificationReply, questionsOfAnswers } from '../answer-question';
+import { canSaveVerified } from '../answers/answers.types';
 import { readTracesPurged } from '../diagnostics/types';
+import { errorKind } from '../../common/utils/error-kind';
 import { totalPagesOf } from '../../common/utils/paging';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 
 /** 409 code: benchmark trial chats take no feedback. */
 export const BENCHMARK_CHAT_NO_FEEDBACK = 'BENCHMARK_CHAT_NO_FEEDBACK';
+/** 403 code: `dataAgent.feedback.enabled` is off (ANS.4, #975). */
+export const FEEDBACK_DISABLED = 'FEEDBACK_DISABLED';
 /** 409 code: the answer is still being written. */
 export const MESSAGE_NOT_FINISHED = 'MESSAGE_NOT_FINISHED';
 
@@ -38,7 +46,9 @@ type QueueRow = Prisma.DataAgentAnswerFeedbackGetPayload<{ include: typeof QUEUE
  * Answer feedback (DA4.18, #351).
  *
  * - The chat owner (`data_agent:write`) records or removes their own rating
- *   of an assistant message. Benchmark trial chats take none.
+ *   of an assistant message. Benchmark trial chats take none. While
+ *   `dataAgent.feedback.enabled` is off (ANS.4, #975) none is recorded; what
+ *   is stored stays, is still shown, and its owner can still remove it.
  * - A user with `ontologies:write` reads the ontology's review queue (the
  *   question, the final SQL, an evidence summary, the rating, reason and
  *   comment) and sets the review status.
@@ -57,12 +67,14 @@ export class AnswerFeedbackService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly answerReviews: AnswerReviewService,
+    private readonly systemSettings: SystemSettingsService,
   ) {}
 
   // ─── Chat owner ───
 
   /** Create or replace the user's feedback on one assistant message of their own chat. */
   async upsert(chatId: string, messageId: string, userId: string, dto: PutAnswerFeedbackDto): Promise<AnswerFeedbackView> {
+    await this.assertEnabled();
     const { chat } = await this.ownMessage(chatId, messageId, userId);
 
     const existing = await this.prisma.dataAgentAnswerFeedback.findUnique({
@@ -213,6 +225,19 @@ export class AnswerFeedbackService {
 
   // ─── Helpers ───
 
+  /** 403 while the switch is off. The default (on) when the settings cannot be read, as `getFeatures` reports it. */
+  private async assertEnabled(): Promise<void> {
+    let stored: unknown;
+    try {
+      stored = (await this.systemSettings.getSettings())?.dataAgent;
+    } catch (error) {
+      this.logger.warn(`Could not read dataAgent.feedback.enabled, using the default (${errorKind(error)})`);
+    }
+    if (!resolveDataAgentSettings(stored).feedback.enabled) {
+      throw new ForbiddenException({ code: FEEDBACK_DISABLED, message: 'Feedback on answers is switched off' });
+    }
+  }
+
   /** The chat (owned by the user, not a benchmark chat) and its finished assistant message, or 404/409/400. */
   private async ownMessage(chatId: string, messageId: string, userId: string) {
     const chat = await this.prisma.dataChat.findFirst({
@@ -244,28 +269,17 @@ export class AnswerFeedbackService {
   }
 
   /**
-   * Adds the question each answer replied to (the last user message of the
-   * chat at or before the answer) and the answer's review.
+   * Adds the question each answer replied to (`questionsOfAnswers`) and the
+   * answer's review.
    */
   private async toQueueItems(rows: QueueRow[]): Promise<AnswerFeedbackQueueItem[]> {
     if (rows.length === 0) return [];
-    const chatIds = [...new Set(rows.map((r) => r.chatId))];
-    const latest = rows.reduce((max, r) => (r.message.createdAt > max ? r.message.createdAt : max), rows[0].message.createdAt);
-    const userMessages = await this.prisma.dataChatMessage.findMany({
-      where: { chatId: { in: chatIds }, role: 'user', createdAt: { lte: latest } },
-      select: { chatId: true, content: true, createdAt: true },
-      orderBy: { createdAt: 'asc' },
-    });
+    const questions = await questionsOfAnswers(
+      this.prisma,
+      rows.map((r) => ({ messageId: r.messageId, chatId: r.chatId, createdAt: r.message.createdAt, isReply: isClarificationReply(r.message.metadata) })),
+    );
     const reviews = await this.answerReviews.forMessages([...new Set(rows.map((r) => r.messageId))]);
-    const byChat = new Map<string, Array<{ content: string; createdAt: Date }>>();
-    for (const m of userMessages ?? []) {
-      const list = byChat.get(m.chatId) ?? [];
-      list.push(m);
-      byChat.set(m.chatId, list);
-    }
     return rows.map((r) => {
-      const candidates = (byChat.get(r.chatId) ?? []).filter((m) => m.createdAt <= r.message.createdAt);
-      const question = candidates.length ? candidates[candidates.length - 1].content : null;
       return {
         id: r.id,
         chatId: r.chatId,
@@ -276,8 +290,9 @@ export class AnswerFeedbackService {
         comment: r.comment,
         reviewRequested: r.reviewRequested,
         reviewStatus: r.reviewStatus,
-        question,
+        question: questions.get(r.messageId)?.question ?? null,
         sql: finalSql(r.message.metadata),
+        canSaveVerified: canSaveVerified(r.message),
         evidenceSummary: evidenceSummary(r.message.metadata),
         outcome: answerOutcome(r.message.status, r.message.metadata),
         user: r.user ? { id: r.user.id, displayName: r.user.displayName ?? null } : null,
