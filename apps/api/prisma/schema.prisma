@@ -23,6 +23,8 @@ model User {
   profileImageUrl         String?   @map("profile_image_url")
   providerProfileImageUrl String?   @map("provider_profile_image_url")
   isActive                Boolean   @default(true) @map("is_active")
+  /// Most tokens in a UTC day (#991); null: no cap of their own. CHECK 1,000 to 2,000,000,000 in the migration.
+  dailyTokenCap           Int?      @map("daily_token_cap")
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 

@@ -1,9 +1,11 @@
+import { capReached } from '../../test/helpers/budget-gate';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { z } from 'zod';
-import { startAiUsage, type AiUsageContext } from '../ai-usage/ai-usage-context';
+import { setAiBudgetGate, startAiUsage, type AiUsageContext } from '../ai-usage/ai-usage-context';
 import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
+import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
 import { PrismaService } from '../prisma/prisma.service';
 import { PhaseTracker } from '../semantic-models/agent/report/phase-tracker';
@@ -131,6 +133,7 @@ describe('the usage of the models LlmService builds (#989)', () => {
   });
   afterEach(() => {
     globalThis.fetch = realFetch;
+    setAiBudgetGate(null);
     warn.mockRestore();
   });
 
@@ -151,6 +154,29 @@ describe('the usage of the models LlmService builds (#989)', () => {
         }),
       ]);
     });
+
+    it.each(WAYS)('%s in a background job is refused at the daily cap: no request and no row (#991)', async (_way, call) => {
+      capReached(1);
+      const model = service().getChatModelFromConfig(provider, CONFIGS[provider]);
+      const refused = startAiUsage({ ...context, checkEachCall: true }, async () => {
+        await call(model);
+        await call(model);
+      });
+      await expect(refused).rejects.toBeInstanceOf(TokenBudgetExceededException);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rows()).toHaveLength(1);
+    });
+  });
+
+  it('work that started in a request makes all its calls (#991)', async () => {
+    const gate = capReached(1);
+    const model = service().getChatModelFromConfig('openai', CONFIGS.openai);
+    await startAiUsage(context, async () => {
+      await model.invoke(PROMPT);
+      await model.invoke(PROMPT);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(gate).toHaveBeenCalledTimes(1);
   });
 
   it.each(['openai', 'azure_openai'])('%s: the Responses API reports the same, streamed or not', async (provider) => {

@@ -790,6 +790,7 @@ List all users with pagination and filtering.
         "providerDisplayName": "John Doe",
         "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
         "isActive": true,
+        "dailyTokenCap": null,
         "createdAt": "2024-01-01T00:00:00.000Z",
         "roles": [
           {
@@ -830,6 +831,7 @@ Get user by ID.
   "providerDisplayName": "John Doe",
   "providerProfileImageUrl": "https://lh3.googleusercontent.com/...",
   "isActive": true,
+  "dailyTokenCap": null,
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "roles": [
@@ -856,7 +858,7 @@ Get user by ID.
 ---
 
 #### PATCH /users/:id
-Update user properties (activation status, display name).
+Update user properties (activation status, display name, daily token cap).
 
 **Requires:** `users:write` permission
 
@@ -867,7 +869,8 @@ Update user properties (activation status, display name).
 ```json
 {
   "isActive": false,
-  "displayName": "New Name"
+  "displayName": "New Name",
+  "dailyTokenCap": 2000000
 }
 ```
 
@@ -876,6 +879,7 @@ Update user properties (activation status, display name).
 |-------|------|----------|-------------|
 | `isActive` | boolean | No | Activate or deactivate user |
 | `displayName` | string | No | Update user's display name |
+| `dailyTokenCap` | integer or null | No | Most AI tokens the user may use in a UTC day, 1,000 to 2,000,000,000; `null` removes the cap, so the default cap (`aiUsage.defaultDailyTokenCap`) applies if there is one. A change takes effect at once. See [AI usage](#ai-usage) |
 
 **Response:**
 ```json
@@ -884,6 +888,7 @@ Update user properties (activation status, display name).
   "email": "user@example.com",
   "displayName": "New Name",
   "isActive": false,
+  "dailyTokenCap": 2000000,
   "roles": [
     {
       "id": "uuid",
@@ -894,6 +899,7 @@ Update user properties (activation status, display name).
 ```
 
 **Error Cases:**
+- 400 Bad Request - Invalid body, for example a `dailyTokenCap` outside its range or not a whole number
 - 404 Not Found - User not found
 
 ---
@@ -2888,7 +2894,7 @@ Synonyms for many fields. The request answers at once; the job goes on without t
 | POST | `/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }`; answered batches are kept |
 
 - **Body:** `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[], mode?: grounded|creative (default grounded), context? (any length, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated` true when more matched).
-- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `interrupted` (the API restarted) or `internal`.
+- **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up during the job), `interrupted` (the API restarted) or `internal`.
 - **`result`:** null while the job runs. `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found|not_a_field|not_in_model|dataset_not_found|llm_error|llm_timeout|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`. A job that failed, was cancelled or was interrupted holds what was answered until then.
 - A job and its suggestions are deleted 24 hours after it ended. One audit entry `semantic_model.suggestions_requested` (`bulk: true`, ids, counts and outcome) when it ends.
 
@@ -3230,7 +3236,7 @@ Every ontology object also carries `deletion`: `null` unless the status is `dele
 | `steps` | Always five, in this order: `load_graph`, `embed_graph`, `seed_concepts`, `project_concepts`, `embed_concepts` |
 | `steps[].state` | `waiting`, `running`, `done`, `failed` or `skipped` |
 | `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
-| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
+| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up; retry the build once the count starts again), `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
 | `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
 | `updatedAt` | Last progress or sign of life of the build |
 | `startedBy` | `{ id, name }` of who started it; `null` when nobody is recorded or their name is not known |
@@ -4562,8 +4568,9 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | 404 | The chat is unknown or belongs to another user | unchanged |
 | 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
+| 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -5414,6 +5421,59 @@ The background jobs the caller started: those that run, and those that ended in 
 
 ---
 
+### AI usage
+
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes, and reading a budget is not audited.
+
+**At the daily cap** these routes answer 429 `TOKEN_BUDGET_EXCEEDED` with `details: { limit, used, resetsAt }` and `Retry-After`. No model is called and nothing is created:
+
+- `POST /semantic-models/runs`, `POST /semantic-models/:id/runs`, `POST /semantic-models/:id/suggestions/synonyms`
+- `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
+- `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `POST /ontologies/:id/business/domains/suggest`
+- `POST /llm/providers/:id/test`
+- `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
+
+A generation run, a synonym job or an ontology build that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
+
+#### GET /ai-usage/me/budget
+The caller's own daily budget. **Any signed-in user** (JWT or personal access token).
+
+**Response:**
+```json
+{
+  "data": {
+    "limit": 2000000,
+    "source": "user",
+    "used": 1640000,
+    "remaining": 360000,
+    "resetsAt": "2026-12-26T00:00:00.000Z",
+    "warnAtPercent": 80,
+    "state": "warning"
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `limit` | The cap that applies: the user's own (`dailyTokenCap`), else the default (`aiUsage.defaultDailyTokenCap`), else `null` (no limit) |
+| `source` | Where it comes from: `user`, `default` or `none` |
+| `used` | Tokens counted toward the cap today, a UTC day. Benchmarks do not count |
+| `remaining` | `limit` minus `used`, never below 0; `null` without a limit |
+| `resetsAt` | The next 12:00 AM UTC, when the count starts again |
+| `warnAtPercent` | The warning level (`aiUsage.warnAtPercent`) |
+| `state` | `none` without a limit; `ok`; `warning` from `warnAtPercent` of the limit; `reached` at the limit |
+
+#### GET /ai-usage/users/:userId/budget
+The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Error Cases:**
+- 400 Bad Request - `userId` is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown user
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.
@@ -5639,6 +5699,7 @@ The common codes; routes with their own codes list them in their sections.
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
+| `TOKEN_BUDGET_EXCEEDED` | 429 | The person reached their daily token cap; `details` has `limit`, `used` and `resetsAt`, and `Retry-After` the seconds until then. See [AI usage](#ai-usage) |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |

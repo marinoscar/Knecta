@@ -1,5 +1,6 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -51,7 +52,7 @@ export class DraftsController {
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, MODEL_EMPTY, or ELEMENT_NOT_IN_MODEL (a rejected element without a fragment)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
-  @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds)` })
+  @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser('id') userId: string) {
     this.service.checkRateLimit(userId);

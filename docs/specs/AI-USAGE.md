@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -237,6 +237,9 @@ A new feature that calls a model adds its code here and in `apps/api/src/ai-usag
 - **Check, work in the background:** when the job starts, and again before each of its model calls. A model call is never cut off halfway.
 - **A refused call uses no tokens** and writes no usage row.
 - **Benchmarks** are never refused and never counted. They keep their own spend limit (`budgetUsd`, [`BENCHMARKS.md`](BENCHMARKS.md)).
+- **Business concepts** are never refused: they can be read and edited at the cap. The embeddings a read or an edit makes on the side are counted.
+- **Business search** at the cap makes no call and answers with `mode: "lexical"`, as it does when meaning search is unavailable.
+- **Saving a verified query** is counted, not checked: its one embedding is a side effect of the save.
 - **Administrators** have no exemption.
 - A change to a cap takes effect at the next model call.
 - Retention never changes today's count.
@@ -251,6 +254,36 @@ The refusal:
   "details": { "limit": 2000000, "used": 2000000, "resetsAt": "2026-12-26T00:00:00.000Z" }
 }
 ```
+
+The answer has a `Retry-After` header with the seconds until the count starts again.
+
+**In the code:** `TokenBudgetService` (`apps/api/src/ai-usage/token-budget.service.ts`) reads a budget and refuses at the cap. Without a cap it does not read the usage rows. The rules are pure functions in `token-budget.ts` (`effectiveCap`, `budgetState`, `utcToday`, `nextUtcMidnight`, `tokenBudget`), so code that shows many people computes them the same way.
+
+`TokenBudgetService` registers itself as the gate of the usage context when the application starts (`setAiBudgetGate`, `ai-usage-context.ts`), because the functions there have no dependency injection. A process without the service, such as the developer benchmark runner, refuses nothing.
+
+| Function | What it does |
+|---|---|
+| `assertAiBudget(ctx)` | Refuses now. In every route that starts work in the background, an answer or an MCP question, before anything is created |
+| `startAiUsage(ctx, fn)` | Refuses before `fn` starts, once. With `checkEachCall` it does not: the calls are checked instead |
+| `assertAiBudgetForCall()` | Refuses a model call inside a `checkEachCall` context. Called by the recorder of chat models and by `RecordingEmbeddingProvider`, before the request is sent |
+| `withAiUsageDefault(ctx, fn)` | Never refuses |
+
+A context with `countOnly: true` is counted and never refused (`BusinessUsageInterceptor`, the search route, the MCP tool `get_concept`). A context that does not count (`benchmarks`, or no person) is never refused either.
+
+Where a job that calls a model is refused before it starts:
+
+| Route | Check | What stops it later |
+|---|---|---|
+| `POST /semantic-models/runs` | `SemanticRunJobs.start`, before the run is stored | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; the run is `failed` and no model is saved |
+| `POST /semantic-models/:id/runs` | `SemanticModelRegenerationService.createRun`, before the context of the request is saved | The same; the model is unchanged |
+| `POST /semantic-models/:id/suggestions/synonyms` | `SynonymJobsService.start` | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; the answered batches are kept |
+| `POST /ontologies` | `OntologiesService.createInBackground` | The embedding step fails with `TOKEN_BUDGET_EXCEEDED`; the build is `partial`, the ontology `ready`; retry goes on from that step |
+| `POST /ontologies/:id/rebuild` | `OntologiesService.rebuildInBackground` | The same |
+| `POST /ontologies/:id/build/retry` | `OntologiesService.retryBuild` | The same |
+| `POST /data-agent/chats/:chatId/messages/:messageId/stream` | `AgentStreamController`, after the claim and before the stream opens; the message ends `failed` with `budget_exceeded` | Nothing: an answer that started finishes |
+| MCP `ask_question` | `McpToolsService.askQuestion`, before the chat is created; the error is `budget_exceeded` | Nothing |
+
+The routes of benchmarks and their suites are never refused. The jobs that call no model (value index refresh, Ontology Doctor, data imports, deletions) have no check. A new job that calls a model calls `assertAiBudget` in its start and gives its work `checkEachCall: true`; code that turns model errors into another result lets `TokenBudgetExceededException` through.
 
 ## Data
 
@@ -277,7 +310,7 @@ Indexes: `(user_id, usage_date)`, `(usage_date)`, `(occurred_at)`. Rows are only
 
 ### `users.daily_token_cap` (new)
 
-Integer, null. Null means the person has no cap of their own.
+Integer, null. Null means the person has no cap of their own. A CHECK allows 1,000 to 2,000,000,000.
 
 ## API
 
@@ -290,7 +323,7 @@ All under `/api/ai-usage`, tag "AI usage". `from` and `to` are UTC days (`YYYY-M
 | `GET /api/ai-usage/export?from&to&userId&feature&model&detail&format` | `ai_usage:read` | A file. `detail`: `daily`, `daily_feature_model` or `calls`. `format`: `csv` or `json` |
 | `GET /api/ai-usage/me?from&to` | signed in | The caller's own summary and budget |
 | `GET /api/ai-usage/users/:userId/budget` | `ai_usage:read` | One person's budget, in the same shape as `me/budget` |
-| `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
+| `GET /api/ai-usage/me/budget` | signed in | The caller's budget only: `limit`, `source` (`user`, `default` or `none`), `used`, `remaining`, `resetsAt`, `warnAtPercent`, `state` (`none`, `ok`, `warning` or `reached`) |
 | `PATCH /api/users/:id` | `users:write` | Existing route; it gains `dailyTokenCap` (a whole number from 1,000 to 2,000,000,000, or null) |
 
 The three settings are read and saved through the existing system settings routes (`aiUsage` group, [`SETTINGS.md`](SETTINGS.md)).

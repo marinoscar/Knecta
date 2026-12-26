@@ -97,6 +97,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
       this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${status}: ${logMessage ?? message}`);
     }
 
+    const { retryAfterSeconds } = (exception ?? {}) as { retryAfterSeconds?: unknown };
+    if (typeof retryAfterSeconds === 'number') {
+      response.header('Retry-After', String(retryAfterSeconds));
+    }
+
     // Fastify response - use code() and send()
     response.code(status).send(errorResponse);
   }

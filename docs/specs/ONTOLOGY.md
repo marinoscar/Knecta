@@ -299,7 +299,7 @@ The data graph and the business projection embed through one helper, `embedInBat
 - **Retries.** A rate limit, a timeout, a lost connection or a server error is tried again up to 3 times: **4 attempts in all**. The waits are 1, 2 and 4 seconds, or the provider's retry-after when it is longer, plus up to a quarter at random, at most 60 seconds. The provider's own client does not retry these calls (`generateEmbeddings(texts, { retry: false })`), so the two do not multiply. One attempt lasts at most 60 seconds. A Neo4j write that failed for a passing reason is tried once more, with the vectors at hand.
 - **One failed batch costs that batch only.** The others are stored. A batch with another number of vectors than texts fails.
 - **When it stops.** A refused key, an exhausted quota or an invalid request stops the run at once. So do 5 failed batches in a row (`EMBEDDING_MAX_FAILURES_IN_A_ROW`), each already retried: the provider is down. Batches already sent may still be stored; the texts never sent count as failed.
-- **Outcome.** Both callers return an `EmbeddingOutcome`: `total`, `stored`, `failed`, `noProvider` and `errorCode`. Any failure is `embedding_failed`, which makes the step `failed` and the [build](#builds-ob4-694) `partial`. Progress counts stored texts and never goes back.
+- **Outcome.** Both callers return an `EmbeddingOutcome`: `total`, `stored`, `failed`, `noProvider` and `errorCode`. Any failure is `embedding_failed`, except the daily token cap of the person, `TOKEN_BUDGET_EXCEEDED`, which stops the pass without a retry. Either makes the step `failed` and the [build](#builds-ob4-694) `partial`. Progress counts stored texts and never goes back.
 - **Logs** hold counts and the kind of error, never a message: a provider may repeat its input in one.
 
 An ontology created before DA2.6 has dataset embeddings only (from the YAML): the Data Agent falls back to dataset-level search for it and logs a hint to rebuild.
@@ -1088,7 +1088,7 @@ Besides the progress, `build` in a response has `updatedAt` (last progress or si
 
 - One text without a vector fails its embedding step.
 - Without an embedding provider the two embedding steps are `skipped` (`no_embedding_provider`). A new ontology whose semantic model has no datasets skips steps 3 to 5 (`no_datasets`). Skips do not make a build `partial`.
-- A failed step holds a code only: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. `buildErrorCode` derives it from the class or code of the error and its causes, never from the message.
+- A failed step holds a code only: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `TOKEN_BUDGET_EXCEEDED`, `interrupted` or `internal`. `buildErrorCode` derives it from the class or code of the error and its causes, never from the message.
 - `ontology_builds`, the build logs and the audit meta hold keys, codes, ids and counts: no description, expression, value or provider message. `ontologies.error_message` still holds the message of a failed `load_graph`.
 
 ### Storage and order

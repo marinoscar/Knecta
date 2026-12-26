@@ -63,6 +63,9 @@ export const PERMISSIONS = {
   // Admin only: diagnostics of all users' answers
   DATA_AGENT_DIAGNOSTICS: 'data_agent:diagnostics',
 
+  // AI usage of all users (Admin only)
+  AI_USAGE_READ: 'ai_usage:read',
+
   // Data Imports
   DATA_IMPORTS_READ: 'data_imports:read',
   DATA_IMPORTS_WRITE: 'data_imports:write',

@@ -21,7 +21,7 @@ import {
 } from '../prompts/propose-metrics-prompt';
 import { extractTokenUsage } from '../utils';
 import { lengthWithoutContext } from '../../context/context-block';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
@@ -194,7 +194,7 @@ export function createProposeMetricsNode(
         }
         answers.push(candidate);
       } catch (error) {
-        if (error instanceof ContextExceedsModelWindowError) throw error;
+        if (endsAllCalls(error)) throw error;
         failure ??= 'llm_error';
         logger.warn(`Run ${runId}: metrics call ${calls} of ${prompts.length} failed (${(error as Error)?.name ?? 'Error'})`);
       }

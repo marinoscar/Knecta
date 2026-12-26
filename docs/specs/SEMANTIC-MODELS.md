@@ -1705,6 +1705,7 @@ A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `er
 | `merge_failed` | The regenerated part no longer fits the model, which is unchanged |
 | `model_not_found` | The model being regenerated is gone |
 | `context_exceeds_model_window` | The generation context does not fit; the numbers are in `errorDetails` |
+| `TOKEN_BUDGET_EXCEEDED` | The person who started the run reached their daily token cap before its next model call ([AI-USAGE.md](AI-USAGE.md#daily-caps)) |
 | `interrupted`, `abandoned` | Ended by the API, see below |
 | `internal` | Anything else |
 
@@ -3062,7 +3063,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **One live job per person and model:** a second `POST` is 409 `SUGGESTIONS_RUNNING` with `details.jobId`.
 - **Cancel:** the job ends as `cancelled`; answered batches stay in `result`, and the fields of the others are in neither list. 409 `SUGGESTIONS_NOT_RUNNING` once ended.
 - **Restart:** a job whose process stopped is ended as `failed` with `interrupted` (`cancelled` when a cancel was waiting), with its answered batches. It is not resumed: asking again would spend the tokens again.
-- **Failures:** `suggestions_failed` (every batch failed), `llm_timeout` (every batch took too long), `context_exceeds_model_window` (the provider refused the prompt), `internal`, `interrupted`.
+- **Failures:** `suggestions_failed` (every batch failed), `llm_timeout` (every batch took too long), `context_exceeds_model_window` (the provider refused the prompt), `TOKEN_BUDGET_EXCEEDED` (the daily token cap; the answered batches are kept), `internal`, `interrupted`.
 - **Kept 24 hours** after it ends: an hourly task (`synonym-job-retention`) then deletes the job and its suggestions. Deleting the model or the user deletes their jobs; the deletion of a model asks a running one to stop first.
 - **Errors of the job routes:** 404 `SUGGESTIONS_NOT_FOUND` for no such job, or one that is not the caller's to read.
 

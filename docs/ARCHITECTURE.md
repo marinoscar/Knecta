@@ -881,7 +881,7 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 | `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
 | `storage` | read, write, delete_any | read, write | read |
 | `llm_providers` | read, write, delete | read | read |
-| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics` | all | none | none |
+| `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics`, `ai_usage:read` | all | none | none |
 
 ### 7.4 Access Control Layers
 

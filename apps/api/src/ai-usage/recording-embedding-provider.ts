@@ -3,13 +3,14 @@ import type {
   EmbeddingsWithUsage,
   GenerateEmbeddingsOptions,
 } from '../embedding/providers/embedding-provider.interface';
+import { assertAiBudgetForCall } from './ai-usage-context';
 import type { AiUsageRecorder } from './ai-usage-recorder';
 import { estimateTokens } from './token-usage';
 
 /**
  * An embedding provider that writes a usage row for each request it answered
  * (#990). `EmbeddingService.getProvider` wraps every provider in one, so no
- * caller can forget it. Every call passes `generateEmbeddingsWithUsage`.
+ * caller can forget it. In a background job a request over the daily cap is refused before it is sent (#991). Every call passes `generateEmbeddingsWithUsage`.
  */
 export class RecordingEmbeddingProvider implements EmbeddingProvider {
   constructor(
@@ -26,6 +27,7 @@ export class RecordingEmbeddingProvider implements EmbeddingProvider {
   }
 
   async generateEmbeddingsWithUsage(texts: string[], options?: GenerateEmbeddingsOptions): Promise<EmbeddingsWithUsage> {
+    if (texts.length > 0) await assertAiBudgetForCall();
     const result = await this.provider.generateEmbeddingsWithUsage(texts, options);
     // Without a text nothing was sent
     if (texts.length > 0) {

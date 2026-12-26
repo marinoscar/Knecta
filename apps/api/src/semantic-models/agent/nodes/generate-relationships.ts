@@ -12,7 +12,7 @@ import {
   sanitiseSelection,
 } from '../relationships/relationship-proposals';
 import { extractJson, extractTokenUsage } from '../utils';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
 import { Logger } from '@nestjs/common';
 
@@ -45,7 +45,7 @@ export function createGenerateRelationshipsNode(
       const result = await runWithContext(llmInstance, prompt, call, (message) => structured.invoke([message]));
       return { parsed: parseSelection(result.parsed as Record<string, any>), rawResponse: result.raw };
     } catch (err) {
-      if (err instanceof ContextExceedsModelWindowError) throw err;
+      if (endsAllCalls(err)) throw err;
       // The name only: the message can quote the prompt or the answer
       logger.warn(`withStructuredOutput failed, falling back to plain invoke (${(err as Error)?.name ?? 'error'})`);
       const response = await runWithContext(llmInstance, prompt, call, (message) => llmInstance.invoke([message]));
@@ -109,7 +109,7 @@ export function createGenerateRelationshipsNode(
     try {
       ({ parsed, rawResponse } = await invokeAndParse(llm, prompt, call));
     } catch (err) {
-      if (err instanceof ContextExceedsModelWindowError) throw err;
+      if (endsAllCalls(err)) throw err;
       logger.warn(`Relationship selection call failed (${(err as Error)?.name ?? 'error'})`);
     }
 
@@ -145,7 +145,7 @@ export function createGenerateRelationshipsNode(
         tokensUsed.total += retryTokens.total;
         if (retryResult.parsed) parsed = retryResult.parsed;
       } catch (err) {
-        if (err instanceof ContextExceedsModelWindowError) throw err;
+        if (endsAllCalls(err)) throw err;
         logger.warn(`Relationship selection retry failed (${(err as Error)?.name ?? 'error'})`);
       }
       emitProgress({ type: 'token_update', tokensUsed });

@@ -1,4 +1,5 @@
 import type {
+  AiUsageSettings,
   ApiDocsSettings,
   AuthSettings,
   BenchmarksSettings,
@@ -82,6 +83,7 @@ export interface SystemSettingsValue {
   semanticModel?: SemanticModelSettings;
   ontologyDoctor?: OntologyDoctorSettings;
   apiDocs?: ApiDocsSettings;
+  aiUsage?: AiUsageSettings;
 }
 
 /**

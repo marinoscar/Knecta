@@ -1,7 +1,19 @@
 import { JobRecorder, type JobState } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JobSteps } from '../../common/jobs/job-steps';
-import { countsTowardCap, currentAiUsage, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage-context';
+import {
+  assertAiBudget,
+  assertAiBudgetForCall,
+  clearAiBudgetGate,
+  countsTowardCap,
+  currentAiUsage,
+  setAiBudgetGate,
+  startAiUsage,
+  withAiUsageDefault,
+  type AiUsageContext,
+} from '../ai-usage-context';
+import { TokenBudgetExceededException } from '../token-budget.exception';
+import { capReached } from '../../../test/helpers/budget-gate';
 import { AI_FEATURES } from '../ai-usage-features';
 
 const outer: AiUsageContext = { userId: 'user-1', feature: 'benchmarks', countsTowardCap: false };
@@ -66,5 +78,66 @@ describe('AI usage context', () => {
     expect(countsTowardCap({ ...inner, userId: null })).toBe(false);
     expect(countsTowardCap({ userId: 'user-1', feature: 'benchmarks', countsTowardCap: true })).toBe(false);
     expect(countsTowardCap(undefined)).toBe(false);
+  });
+
+  describe('the daily cap (#991)', () => {
+    afterEach(() => setAiBudgetGate(null));
+    const work = () => jest.fn(async () => 'done');
+
+    it('refuses work inside a request before it starts, once', async () => {
+      const gate = capReached();
+      const fn = work();
+      await expect(startAiUsage(inner, fn)).rejects.toBeInstanceOf(TokenBudgetExceededException);
+      expect(fn).not.toHaveBeenCalled();
+      expect(gate.mock.calls).toEqual([[inner.userId]]);
+    });
+
+    it('work inside a request that has started always finishes', async () => {
+      capReached(1);
+      await expect(startAiUsage(inner, async () => (await assertAiBudgetForCall(), 'done'))).resolves.toBe('done');
+    });
+
+    it('checks the work of a background job before each call, not at its start', async () => {
+      const gate = capReached(1);
+      const calls: number[] = [];
+      const job = startAiUsage({ ...inner, checkEachCall: true }, async () => {
+        for (const n of [1, 2]) {
+          await assertAiBudgetForCall();
+          calls.push(n);
+        }
+      });
+      await expect(job).rejects.toBeInstanceOf(TokenBudgetExceededException);
+      expect(calls).toEqual([1]);
+      expect(gate).toHaveBeenCalledTimes(2);
+    });
+
+    it.each<[string, AiUsageContext]>([
+      ['a benchmark', { userId: 'user-1', feature: 'benchmarks', checkEachCall: true }],
+      ['work marked as not counting', { ...inner, countsTowardCap: false, checkEachCall: true }],
+      ['a read or edit that only counts', { ...inner, countOnly: true, checkEachCall: true }],
+      ['work of nobody', { ...inner, userId: null, checkEachCall: true }],
+    ])('never refuses %s', async (_name, ctx) => {
+      const gate = capReached();
+      await assertAiBudget(ctx);
+      await expect(startAiUsage({ ...ctx, checkEachCall: false }, work())).resolves.toBe('done');
+      await expect(startAiUsage(ctx, async () => (await assertAiBudgetForCall(), 'done'))).resolves.toBe('done');
+      expect(gate).not.toHaveBeenCalled();
+    });
+
+    it('withAiUsageDefault never refuses, and neither does a process without a gate', async () => {
+      capReached();
+      await expect(withAiUsageDefault(inner, work())).resolves.toBe('done');
+      setAiBudgetGate(null);
+      await expect(startAiUsage(inner, work())).resolves.toBe('done');
+    });
+
+    it('an application that closes removes its own gate only', async () => {
+      const first = capReached();
+      const second = capReached();
+      clearAiBudgetGate(first);
+      await expect(startAiUsage(inner, work())).rejects.toBeInstanceOf(TokenBudgetExceededException);
+      clearAiBudgetGate(second);
+      await expect(startAiUsage(inner, work())).resolves.toBe('done');
+    });
   });
 });

@@ -1,7 +1,8 @@
+import { capReached } from '../../../test/helpers/budget-gate';
 import { HttpException, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { fakeEmbeddingProvider, recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
-import { startAiUsage } from '../../ai-usage/ai-usage-context';
+import { setAiBudgetGate, startAiUsage } from '../../ai-usage/ai-usage-context';
 import { fakeFindMany } from '../../../test/helpers/business-concept-reads.fake';
 import { buildCandidates, rankBusinessSearch, type NestedConceptRow as ConceptRow } from '../../../test/helpers/whole-layer-search';
 import { ANN_CANDIDATES, BusinessSearchService, MIN_VECTOR_SCORE, SEARCH_CYPHER, SEARCH_PAGE_SIZE } from './business-search.service';
@@ -259,6 +260,17 @@ describe('BusinessSearchService (BO.8)', () => {
         await service.search(ONTOLOGY_ID, query('staff'));
       });
       expect(rows).toEqual([expect.objectContaining(answer), expect.objectContaining(answer)]);
+    });
+
+    it('at the daily cap it answers from words, with no call, and is not refused (#991)', async () => {
+      const gate = capReached();
+      const { service, rows, embeddingService } = recorded();
+      const res = await service.searchFor('user-1', ONTOLOGY_ID, query('staff'));
+      setAiBudgetGate(null);
+      expect(res.mode).toBe('lexical');
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(embeddingService.getProvider).not.toHaveBeenCalled();
+      expect(rows).toEqual([]);
     });
 
     it('is a business search of nobody without a context', async () => {

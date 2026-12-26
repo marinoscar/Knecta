@@ -1,11 +1,13 @@
 /** OB.4 (#694) and OB.6 (#696): the five steps of a build, how each one can end, what a reader sees meanwhile, and the retry. */
+import { capReached } from '../../test/helpers/budget-gate';
 import { Logger, UnprocessableEntityException } from '@nestjs/common';
 import { initialSteps, toBuildView, type BuildStatus, type BuildStep } from './build/build-steps';
 import { OntologyBuildService } from './build/ontology-build.service';
+import { embeddingOutcome } from './build/embedding-outcome';
 import type { ProjectionHooks } from './business/business-projection.service';
 import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
-import { startAiUsage } from '../ai-usage/ai-usage-context';
+import { setAiBudgetGate, startAiUsage } from '../ai-usage/ai-usage-context';
 import { embedInBatches } from '../embedding/embed-in-batches';
 import { recordingEmbeddings } from '../../test/helpers/recording-embeddings';
 import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
@@ -253,6 +255,58 @@ describe('OntologiesService: the steps of a build', () => {
       const { t, rows } = embedding();
       await startAiUsage({ userId: USER, feature: 'benchmarks', countsTowardCap: false }, () => t[kind]());
       expect(rows.map((r) => [r.feature, r.countsTowardCap])).toEqual([['benchmarks', false], ['benchmarks', false]]);
+    });
+  });
+
+  describe('at the daily cap of the person (#991)', () => {
+    afterEach(() => setAiBudgetGate(null));
+    const failed = initialSteps().map((s, i): BuildStep => ({ ...s, state: i === 0 ? 'done' : i === 1 ? 'failed' : 'waiting' }));
+    const refused = { status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } };
+
+    it.each<[string, (t: Setup) => Promise<unknown>]>([
+      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER)],
+      ['a rebuild', (t) => t.service.rebuildInBackground(ID, USER)],
+      ['a retry', (t) => t.service.retryBuild(ID, USER)],
+    ])('%s is refused and changes nothing', async (_name, start) => {
+      const gate = capReached();
+      const t = setup();
+      t.stored('ready', { status: 'partial', steps: failed });
+      await expect(start(t)).rejects.toMatchObject(refused);
+      expect(gate.mock.calls).toEqual([[USER]]);
+      expect(t.seen).toEqual([]);
+      expect(t.prisma.ontology.create).not.toHaveBeenCalled();
+      expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+      expect(t.row.status).toBe('ready');
+    });
+
+    it('one that reaches it while running ends partial with the code, the work before kept', async () => {
+      // The start and the first request pass
+      capReached(2);
+      const t = setup();
+      const { embeddings, rows } = recordingEmbeddings();
+      const embed = async (items: string[]) =>
+        embeddingOutcome(await embedInBatches({ provider: embeddings.getProvider(), items, textOf: (x) => x, batchSize: 1, storeBatch: async () => undefined }));
+      t.neo.embedGraph.mockImplementation(async () => embed(['a', 'b']));
+      t.projection.refresh.mockImplementation(async (_id, _names, hooks) => {
+        hooks.onProjected!();
+        return { embedding: await embed(['c']) };
+      });
+      await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER);
+      await t.idle();
+      expect(t.row.status).toBe('ready');
+      expect(t.buildRow.status).toBe('partial');
+      expect(t.buildRow.steps.map((s: BuildStep) => [s.state, s.errorCode ?? null])).toEqual([
+        ['done', null], ['failed', 'TOKEN_BUDGET_EXCEEDED'], ['done', null], ['done', null], ['failed', 'TOKEN_BUDGET_EXCEEDED'],
+      ]);
+      expect(rows).toHaveLength(1);
+    });
+
+    it.each(['create', 'rebuild'] as const)('%s with a wait, as part of a benchmark, is not refused', async (kind) => {
+      const gate = capReached();
+      const t = setup();
+      await startAiUsage({ userId: USER, feature: 'benchmarks', countsTowardCap: false }, () => t[kind]());
+      expect(t.buildRow.status).toBe('completed');
+      expect(gate).not.toHaveBeenCalled();
     });
   });
 

@@ -21,7 +21,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { candidateFromRaw } from '../describe/describe-table';
 import { buildRepairMetricsPrompt } from '../prompts/repair-metrics-prompt';
 import { extractTokenUsage } from '../utils';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { CheckMetricsOptions, checkMetric, MetricCheckContext, MetricOutcome, ProposedMetric, resolvedColumns } from './metric-checks';
 import { MAX_EXPRESSION_LENGTH } from './propose-metrics-output';
 
@@ -115,7 +115,7 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
       failure = 'invalid_response';
     }
   } catch (err) {
-    if (err instanceof ContextExceedsModelWindowError) throw err;
+    if (endsAllCalls(err)) throw err;
     failure = 'llm_error';
   }
 

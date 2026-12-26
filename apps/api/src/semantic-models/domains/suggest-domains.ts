@@ -12,7 +12,7 @@ import { SystemMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { candidateFromRaw } from '../agent/describe/describe-table';
 import { extractTokenUsage } from '../agent/utils';
-import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../context/context-window';
+import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../context/context-window';
 import type { RunDomainsReport } from '../agent/report/run-report';
 import type { DomainAssignments, DomainDatasetInfo, DomainEntry } from './domain-document';
 import { schemaDomains } from './schema-domains';
@@ -116,7 +116,7 @@ export async function suggestDomains(input: SuggestDomainsInput): Promise<Sugges
       calls += 1;
       call = await invokeSuggestDomains(input.llm, prompt, { phase: 'domains', ...input.window, context: input.instructions });
     } catch (err) {
-      if (err instanceof ContextExceedsModelWindowError) throw err;
+      if (endsAllCalls(err)) throw err;
       failure = 'llm_error';
       previousError = undefined; // a provider error: ask the same again
       continue;

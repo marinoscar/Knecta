@@ -10,8 +10,9 @@ import { interruptSteps, isFinished, JOB_STARTER_SELECT, resumeSteps, type JobOu
 import { ago } from '../../common/jobs/job-timing';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
-import { startAiUsage } from '../../ai-usage/ai-usage-context';
+import { assertAiBudget, startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { ContextExceedsModelWindowError } from '../context/context-window';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import type { BulkSynonymsResponse } from './suggestion-types';
@@ -67,6 +68,7 @@ const toProgress = (row: ViewRow): JobProgressView =>
 
 function codeOf(error: unknown): SynonymJobCode {
   if (error instanceof SuggestionsFailedError) return error.code;
+  if (error instanceof TokenBudgetExceededException) return TOKEN_BUDGET_EXCEEDED;
   return error instanceof ContextExceedsModelWindowError ? 'context_exceeds_model_window' : 'internal';
 }
 
@@ -125,9 +127,11 @@ export class SynonymJobsService {
    * Checks what can be checked at once (404, 409 `MODEL_EMPTY` and
    * `SEMANTIC_MODEL_DELETING`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then asks
    * the model in the background.
+   * 429 `TOKEN_BUDGET_EXCEEDED` at the user's daily cap, before anything else.
    * 409 `SUGGESTIONS_RUNNING` while a job of this user on this model runs.
    */
   async start(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<{ jobId: string; progress: JobProgressView }> {
+    await assertAiBudget({ userId, feature: 'semantic_model_suggestions' });
     const work = await this.suggestions.prepareBulk(modelId, req);
     const claimToken = randomUUID();
     const state: SynonymJobState = {

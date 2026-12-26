@@ -239,7 +239,8 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
 
 /**
  * Days LLM traces are kept: 0 keeps everything, otherwise 7-3650. Used by
- * `semanticModel.traces` (#741) and `dataAgent.diagnostics` (DIAG.5, #519).
+ * `semanticModel.traces` (#741) and `dataAgent.diagnostics` (DIAG.5, #519),
+ * and for usage rows by `aiUsage` (#991).
  */
 export const TRACE_RETENTION_DAYS_MIN = 7;
 export const TRACE_RETENTION_DAYS_MAX = 3650;
@@ -956,6 +957,39 @@ export function resolveApiDocsSettings(raw: unknown): ApiDocsSettings {
   return parsed.success ? parsed.data : { enabled: false };
 }
 
+/** Limits of a daily token cap (#991), of a person and the default one. `users.daily_token_cap` has the same as a CHECK. */
+export const DAILY_TOKEN_CAP_MIN = 1_000;
+export const DAILY_TOKEN_CAP_MAX = 2_000_000_000;
+export const WARN_AT_PERCENT_MIN = 50;
+export const WARN_AT_PERCENT_MAX = 95;
+
+/** Tokens in one UTC day; null: no cap. */
+export const dailyTokenCapSchema = z.number().int().min(DAILY_TOKEN_CAP_MIN).max(DAILY_TOKEN_CAP_MAX).nullable();
+
+/**
+ * AI usage settings (#991, `docs/specs/AI-USAGE.md`). Optional block with
+ * defaults so settings rows written before it existed still parse.
+ */
+export const aiUsageSettingsSchema = z.object({
+  /** The cap of everyone without one of their own; null: no limit. */
+  defaultDailyTokenCap: dailyTokenCapSchema.default(null),
+  /** Percent of the cap at which a person is warned. */
+  warnAtPercent: z.number().int().min(WARN_AT_PERCENT_MIN).max(WARN_AT_PERCENT_MAX).default(80),
+  /** Days usage is kept; 0 keeps everything. */
+  retentionDays: traceRetentionDaysSchema.default(AI_USAGE_RETENTION_DAYS_DEFAULT),
+});
+
+export type AiUsageSettings = z.infer<typeof aiUsageSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const aiUsageSettingsPatchSchema = aiUsageSettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `aiUsage` block to full settings. */
+export function resolveAiUsageSettings(raw: unknown): AiUsageSettings {
+  const parsed = aiUsageSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : aiUsageSettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -980,6 +1014,7 @@ export const systemSettingsSchema = z.object({
   semanticModel: semanticModelSettingsSchema.optional(),
   ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
+  aiUsage: aiUsageSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

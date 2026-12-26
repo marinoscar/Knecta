@@ -10,6 +10,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { startAiUsage } from '../ai-usage/ai-usage-context';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -119,6 +120,7 @@ export class LlmProvidersController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(LlmProviderTestResultSchema, { status: 201, description: 'Test result' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async test(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     const settings = await this.systemSettingsService.getSettings();
     const result = await startAiUsage({ userId, feature: 'provider_test', sourceType: 'llm_provider', sourceId: id }, () =>

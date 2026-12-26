@@ -1,9 +1,10 @@
+import { capReached } from '../../../test/helpers/budget-gate';
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { recordingEmbeddings, fakeEmbeddingProvider } from '../../../test/helpers/recording-embeddings';
-import { embedInBatches } from '../../embedding/embed-in-batches';
+import { EMBEDDING_CONCURRENCY, embedInBatches } from '../../embedding/embed-in-batches';
 import { EmbeddingService } from '../../embedding/embedding.service';
-import { startAiUsage } from '../ai-usage-context';
+import { setAiBudgetGate, startAiUsage } from '../ai-usage-context';
 import { AiUsageRecorder } from '../ai-usage-recorder';
 import { RecordingEmbeddingProvider } from '../recording-embedding-provider';
 
@@ -94,5 +95,27 @@ describe('RecordingEmbeddingProvider (#990)', () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it('in a background job the daily cap stops embedInBatches before the next request, without a retry (#991)', async () => {
+    const gate = capReached(2);
+    const provider = fakeEmbeddingProvider(vectorOf);
+    const sent = jest.spyOn(provider, 'generateEmbeddingsWithUsage');
+    const { embeddings, rows } = recordingEmbeddings(provider);
+    const items = Array.from({ length: 100 }, (_, i) => `t${i}`);
+    const stored: string[] = [];
+    const result = await startAiUsage({ userId: USER, feature: 'ontology_build', checkEachCall: true }, () =>
+      embedInBatches({
+        provider: embeddings.getProvider(), items, textOf: (t) => t, batchSize: 2,
+        storeBatch: async (batch) => void stored.push(...batch), sleep: async () => { throw new Error('retried'); },
+      }),
+    );
+    setAiBudgetGate(null);
+    expect(result).toMatchObject({ total: 100, stored: 4, failed: 96, stopped: true, errorKind: 'budget_exceeded' });
+    expect(stored).toHaveLength(4);
+    expect(sent).toHaveBeenCalledTimes(2);
+    expect(rows).toHaveLength(2);
+    // The batches under way are each refused once; no other is tried
+    expect(gate.mock.calls.length).toBeLessThanOrEqual(2 + 2 * EMBEDDING_CONCURRENCY);
   });
 });
