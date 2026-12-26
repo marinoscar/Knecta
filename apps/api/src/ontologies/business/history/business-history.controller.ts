@@ -27,6 +27,7 @@ const ELEMENT_MISSING = { status: 404, description: 'Ontology not found, or HIST
  * The budget is for the first read, which may have to record a large first version.
  */
 @ApiTag('BUSINESS_HISTORY')
+@ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the first version took too long to record, and nothing was recorded' })
 @Controller('ontologies/:id/business')
 export class BusinessHistoryController {
   constructor(private readonly service: BusinessHistoryService) {}
