@@ -253,6 +253,15 @@ describe('the Verified query card', () => {
     expect(within(c).queryByRole('button', SAVE)).not.toBeInTheDocument();
   });
 
+  // #1062: the API then says the answer takes no second one
+  it('shows an active one as "Verified", with no save and no reason, when the API says already_verified', async () => {
+    open(detail({ verifiedQuery: saved, summary: { verified: 'saved' }, canSaveVerified: { allowed: false, reason: 'already_verified', sql: null } }));
+    const c = await card('Verified query');
+    expect(c).toHaveTextContent('VerifiedSaved by Diego Herrera, just now');
+    expect(c).not.toHaveTextContent('already saved');
+    expect(within(c).queryByRole('button', SAVE)).not.toBeInTheDocument();
+  });
+
   it('says a disabled one is disabled, without a save', async () => {
     open(detail({ verifiedQuery: { ...saved, status: 'disabled' } }));
     const c = await card('Verified query');
@@ -274,6 +283,7 @@ describe('the Verified query card', () => {
     ['verification_failed', /checks of this answer failed/],
     ['cross_connection', /several connections/],
     ['not_finished', /did not finish/],
+    ['already_verified', /A verified query was already saved from this answer\./],
   ] as const)('says why it cannot be saved: %s', async (reason, text) => {
     open(detail({ canSaveVerified: { allowed: false, reason, sql: null } }));
     const c = await card('Verified query');
@@ -289,6 +299,8 @@ describe('the Verified query card', () => {
     ['Deep research that was stopped', { mode: 'deep_research', outcome: 'stopped', status: 'cancelled' }, 'not_finished', 'This answer did not finish, so its query cannot be saved.'],
     ['a clarification', { outcome: 'clarification', status: 'clarification_needed' }, 'not_finished', 'Knecta asked a question back instead of answering, so there is no query to save.'],
     ['a clarification of Deep research', { mode: 'deep_research', outcome: 'clarification', status: 'clarification_needed' }, 'not_finished', 'Knecta asked a question back instead of answering, so there is no query to save.'],
+    ['a Deep research report that already has one (#1062)', { mode: 'deep_research' }, 'already_verified', 'A verified query was already saved from this answer.'],
+    ['a clarification that already has one (#1062)', { outcome: 'clarification', status: 'clarification_needed' }, 'already_verified', 'A verified query was already saved from this answer.'],
   ] as const)('has its own sentence for %s', async (_name, summary, reason, text) => {
     open(detail({ summary, canSaveVerified: { allowed: false, reason, sql: null } }));
     const c = await card('Verified query');
@@ -350,6 +362,20 @@ describe('the Verified query card', () => {
     expect(await screen.findByText(/could not be refreshed/)).toBeInTheDocument();
     expect(screen.getByText('Saved by you, just now')).toBeInTheDocument();
     expect(screen.queryByRole('button', SAVE)).not.toBeInTheDocument();
+  });
+
+  it('says the API\'s sentence when someone saved one meanwhile, and reads the answer again (#1062)', async () => {
+    const user = open();
+    await user.click(await screen.findByRole('button', SAVE));
+    vi.mocked(createVerifiedQuery).mockRejectedValueOnce(new ApiError('A verified query was already saved from this answer', 409, 'ANSWER_ALREADY_VERIFIED', { verifiedQueryId: 'vq0' }));
+    vi.mocked(getOntologyAnswer).mockResolvedValue(detail({ verifiedQuery: saved, summary: { verified: 'saved' }, canSaveVerified: { allowed: false, reason: 'already_verified', sql: null } }));
+    await user.click(await screen.findByRole('button', { name: 'Save as verified' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('A verified query was already saved from this answer')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Saved by Diego Herrera, just now')).toBeInTheDocument();
+    expect(screen.queryByRole('button', SAVE)).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved as a verified query for this ontology')).not.toBeInTheDocument();
   });
 
   it('asks which connection to use after a 422, as the chat does', async () => {

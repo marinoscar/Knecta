@@ -258,6 +258,46 @@ describe('ChatView "Save as verified query"', () => {
     await waitFor(() => expect(body).not.toBeNull());
     expect(body).toMatchObject({ ontologyId: 'ont-1', question: 'Revenue per region', sql: SQL, sourceMessageId: 'a1' });
     expect(await screen.findByText(/saved as a verified query/i)).toBeInTheDocument();
+    // #1062: an answer takes one verified query, so the save is not offered again
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^save as verified query$/i })).not.toBeInTheDocument());
+  });
+
+  it("says the API's sentence when the answer already has one, and offers the save no longer (#1062)", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/ontologies/:id/verified-queries', () =>
+        HttpResponse.json(
+          { code: 'ANSWER_ALREADY_VERIFIED', message: 'A verified query was already saved from this answer', details: { verifiedQueryId: 'vq-0' } },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderView(['ontologies:write']);
+    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^save as verified$/i }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A verified query was already saved from this answer');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /^save as verified query$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/saved as a verified query for this ontology/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the save action after a refusal for another reason', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/ontologies/:id/verified-queries', () =>
+        HttpResponse.json({ code: 'BAD_REQUEST', message: 'The SQL failed the warehouse dry run', details: { stage: 'dry_run', error: 'no such column' } }, { status: 400 }),
+      ),
+    );
+    renderView(['ontologies:write']);
+    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^save as verified$/i }));
+    await within(dialog).findByRole('alert');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
   });
 
   it('keeps the dialog open with the reason when the dry run fails', async () => {
