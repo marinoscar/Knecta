@@ -2,6 +2,7 @@
  * What changed between two states (CH.2, #1163; docs/specs/CHANGE-HISTORY.md,
  * "Diff rules"). Pure: no database, no logging.
  */
+import { runToEnd, runYielding, type Steps } from '../common/utils/yield-to-event-loop';
 import { detachKnectaValues, KNECTA_IDENTITY_KEYS } from '../semantic-models/agent/osi/knecta-extensions';
 import { definitionOf, ELEMENT_KINDS, elementContent, stableJson, type ElementKind } from '../semantic-models/elements/element-document';
 import {
@@ -26,10 +27,16 @@ const same = (a: unknown, b: unknown) => a === b || stableJson(a) === stableJson
 
 export const SUMMARY_LABELS = 3;
 
-export function diffStates(before: HistoryState, after: HistoryState): StateDiff {
+export const diffStates = (before: HistoryState, after: HistoryState): StateDiff => runToEnd(diffSteps(before, after));
+
+/** `diffStates` in slices, so a large state does not hold the main thread. */
+export const diffStatesYielding = (before: HistoryState, after: HistoryState): Promise<StateDiff> => runYielding(diffSteps(before, after));
+
+function* diffSteps(before: HistoryState, after: HistoryState): Steps<StateDiff> {
   const items: ChangeItemData[] = [];
   const domains = carryDomains(before, after.items);
   for (const [lineageId, now] of after.items) {
+    yield;
     // The domains are compared with what they are anyway once their datasets changed
     const was = before.items.get(lineageId);
     const compared = domains?.lineageId === lineageId ? domains.item : was;
