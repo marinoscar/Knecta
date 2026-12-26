@@ -407,7 +407,8 @@ export interface MappedSources {
   unmapped: { dataset: string; source: string }[];
 }
 
-const datasetsOf = (doc: unknown): Obj[] => {
+/** The datasets of a document that have a name, in its order. */
+export const datasetsOf = (doc: unknown): Obj[] => {
   const datasets = definitionOf(doc)?.datasets;
   return Array.isArray(datasets) ? datasets.filter((d) => isObj(d) && typeof d.name === 'string') : [];
 };

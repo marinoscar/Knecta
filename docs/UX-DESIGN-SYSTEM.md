@@ -1151,7 +1151,7 @@ Never colour a status any other way. A new backend status is added to the table 
 
 ### 8.5 `EmptyState`
 
-`{ Icon?: ElementType; title: string; body?: ReactNode; action?: PageAction }`. Centred, `role="status"`, 48 px icon at 70% opacity, title as `h6`-sized text, optional contained button (min height 44 on phone).
+`{ Icon?: ElementType; title: string; body?: ReactNode; action?: PageAction; secondary?: PageAction }`. Centred, `role="status"`, 48 px icon at 70% opacity, title as `h6`-sized text, optional contained button (min height 44 on phone). `secondary` is another way to the same end: an outlined button beside the main one (on Semantic Models, **From a file** beside **New semantic model**). The two wrap on a narrow screen.
 
 - Two kinds per list: **nothing yet** (with the create action) and **no matches** (with "Clear filters").
 - Show it only after the first load finishes, so an empty list never flashes.
@@ -1266,6 +1266,7 @@ A new thing with a long form, such as a connection, has its own page (`/connecti
 </tr>
 <tr>
 <td align="center"><b>Semantic models, dark</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="Semantic models, dark"></td>
+<td align="center"><b>Empty list, two ways to start, dark</b><br><img src="ux/screenshots/web-semantic-models-empty-desktop-dark.png" width="420" alt="Empty Semantic Models list with New semantic model and From a file, dark"></td>
 </tr>
 <tr>
 <td align="center"><b>Ontologies, desktop</b><br><img src="ux/screenshots/web-ontologies-desktop-dark.png" width="420" alt="Ontologies, desktop"></td>

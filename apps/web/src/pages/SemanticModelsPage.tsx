@@ -28,6 +28,7 @@ import {
   Delete as DeleteIcon,
   Replay as ReplayIcon,
   AccountTree as AccountTreeIcon,
+  UploadFileOutlined as FileIcon,
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
@@ -43,6 +44,7 @@ import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../compon
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { runErrorText, runJobStatus } from '../components/semantic-models/runs/runText';
 import { useLiveRuns } from '../components/semantic-models/runs/useLiveRuns';
+import { NewModelFromFileDialog } from '../components/semantic-models/interchange/NewModelFromFileDialog';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -58,6 +60,7 @@ import {
   statusLabel,
   useConfirm,
   type Column,
+  type PageAction,
 } from '../ui';
 
 const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed', 'deleting'];
@@ -97,6 +100,10 @@ export default function SemanticModelsPage() {
   const { hasPermission } = usePermissions();
   const canGenerate = hasPermission('semantic_models:generate');
   const canDelete = hasPermission('semantic_models:delete');
+
+  // #958: a model from a file; its datasets are put on connections the person can read
+  const canImport = hasPermission('semantic_models:write') && hasPermission('connections:read');
+  const [importing, setImporting] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -564,11 +571,14 @@ export default function SemanticModelsPage() {
   const modelsEmpty = firstLoadDone && !isLoading && rows.length === 0;
   const runsEmpty = runsLoaded && !runsLoading && runs.length === 0;
 
+  const fromFile: PageAction = { key: 'from-file', label: 'From a file', Icon: FileIcon, onClick: () => setImporting(true), hidden: !canImport };
+
   return (
     <PageContainer width="wide">
       <PageHeader
         title="Semantic Models"
         subtitle="Generate and manage semantic models for natural language queries"
+        actions={[fromFile]}
         primary={{
           key: 'new',
           label: 'New semantic model',
@@ -631,6 +641,7 @@ export default function SemanticModelsPage() {
                 onClick: () => navigate('/semantic-models/new'),
                 hidden: !canGenerate,
               }}
+              secondary={fromFile}
             />
           )}
 
@@ -737,6 +748,7 @@ export default function SemanticModelsPage() {
         </Box>
       )}
 
+      {importing && <NewModelFromFileDialog onClose={() => setImporting(false)} onCreated={(model) => navigate(`/semantic-models/${model.id}`)} />}
       {inUseDialog}
 
       <Snackbar

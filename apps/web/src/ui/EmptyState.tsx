@@ -9,11 +9,31 @@ export interface EmptyStateProps {
   title: string;
   body?: ReactNode;
   action?: PageAction;
+  /** Another way to the same end, as an outlined button beside it. */
+  secondary?: PageAction;
+}
+
+function ActionButton({ action, variant }: { action: PageAction; variant: 'contained' | 'outlined' }) {
+  const ActionIcon = action.Icon;
+  return (
+    <Button
+      variant={variant}
+      color={action.color ?? 'primary'}
+      disabled={action.disabled}
+      startIcon={ActionIcon ? <ActionIcon /> : undefined}
+      sx={{ minHeight: { xs: 44, sm: 'auto' } }}
+      {...(action.to !== undefined ? { component: RouterLink, to: action.to } : {})}
+      onClick={action.onClick}
+    >
+      {action.label}
+    </Button>
+  );
 }
 
 /** What a list shows when it has nothing: "no tasks yet", "nothing waiting", "no runs match". */
-export function EmptyState({ Icon, title, body, action }: EmptyStateProps) {
-  const ActionIcon = action?.Icon;
+export function EmptyState({ Icon, title, body, action, secondary }: EmptyStateProps) {
+  const main = action && !action.hidden ? action : null;
+  const other = secondary && !secondary.hidden ? secondary : null;
   return (
     <Box role="status" sx={{ textAlign: 'center', py: { xs: 4, sm: 6 }, px: 2, color: 'text.secondary' }}>
       {Icon && <Icon aria-hidden sx={{ fontSize: 48, mb: 1, opacity: 0.7 }} />}
@@ -21,18 +41,11 @@ export function EmptyState({ Icon, title, body, action }: EmptyStateProps) {
         {title}
       </Typography>
       {body && <Typography sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{body}</Typography>}
-      {action && !action.hidden && (
-        <Button
-          variant="contained"
-          color={action.color ?? 'primary'}
-          disabled={action.disabled}
-          startIcon={ActionIcon ? <ActionIcon /> : undefined}
-          sx={{ mt: 2, minHeight: { xs: 44, sm: 'auto' } }}
-          {...(action.to !== undefined ? { component: RouterLink, to: action.to } : {})}
-          onClick={action.onClick}
-        >
-          {action.label}
-        </Button>
+      {(main || other) && (
+        <Box sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 1 }}>
+          {main && <ActionButton action={main} variant="contained" />}
+          {other && <ActionButton action={other} variant="outlined" />}
+        </Box>
       )}
     </Box>
   );
