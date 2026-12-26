@@ -1354,6 +1354,26 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/user-settings', 200);
     });
 
+    it('user settings with a time zone', async () => {
+      db.userSettings.findUnique.mockResolvedValue(
+        prismaRow('UserSettings', { value: { ...DEFAULT_USER_SETTINGS, timeZone: 'America/Mexico_City' } }),
+      );
+      const body = await matches('get', '/api/user-settings', 200);
+      expect(body.data.timeZone).toBe('America/Mexico_City');
+    });
+
+    it('the current user, without and with a time zone', async () => {
+      db.refreshToken.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/auth/me', 200)).data.timeZone).toBeNull();
+
+      const found = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => ({
+        ...(await found(args)),
+        userSettings: { value: { ...DEFAULT_USER_SETTINGS, timeZone: 'Europe/Madrid' } },
+      }));
+      expect((await matches('get', '/api/auth/me', 200)).data.timeZone).toBe('Europe/Madrid');
+    });
+
     it('state of the API reference', async () => {
       db.systemSettings.findUnique.mockResolvedValue(settings());
       await matches('get', '/api/api-docs/status', 200);

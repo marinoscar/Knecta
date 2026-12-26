@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react';
 import { Alert, Link, type SxProps, type Theme } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { TokenBudget } from '../../types/aiUsage';
+import { useDisplayTimeZone, zonedDateKey } from '../../ui';
 import { formatTimeUntil } from '../../utils/timeUntil';
-import { RESETS_AT } from './budgetText';
+import { resetText } from './budgetText';
 
 export const MY_USAGE_PATH = '/settings/ai-usage';
 /** The UTC day on which the person closed the warning. */
 export const WARNING_CLOSED_KEY = 'knecta.aiBudget.warningClosed';
 
-const utcDay = (now: Date) => now.toISOString().slice(0, 10);
+const utcDay = (now: Date) => zonedDateKey(now, 'UTC')!;
 
 function readClosedDay(): string | null {
   try {
@@ -43,6 +44,7 @@ export function AiBudgetNotice({ budget, sx }: AiBudgetNoticeProps) {
   const shown = state === 'warning' || state === 'reached';
   const [now, setNow] = useState(() => new Date());
   const [closedDay, setClosedDay] = useState(readClosedDay);
+  const timeZone = useDisplayTimeZone();
 
   // The time left, and the day on which a closed warning ends
   useEffect(() => {
@@ -63,7 +65,7 @@ export function AiBudgetNotice({ budget, sx }: AiBudgetNoticeProps) {
   if (state === 'reached') {
     return (
       <Alert severity="error" role="status" sx={sx}>
-        <strong>You reached today&apos;s AI budget.</strong> You can ask again at {RESETS_AT}, in{' '}
+        <strong>You reached today&apos;s AI budget.</strong> You can ask again at {resetText(budget.resetsAt, timeZone)}, in{' '}
         {/* Not read out again each minute */}
         <span aria-live="off">{formatTimeUntil(budget.resetsAt, now)}</span>, or when an administrator raises your cap. {usage}
       </Alert>
@@ -79,7 +81,7 @@ export function AiBudgetNotice({ budget, sx }: AiBudgetNoticeProps) {
   };
   return (
     <Alert severity="warning" role="status" onClose={close} sx={sx}>
-      <strong>You used {percent}% of today&apos;s AI budget.</strong> It starts again at {RESETS_AT}. {usage}
+      <strong>You used {percent}% of today&apos;s AI budget.</strong> It starts again at {resetText(budget.resetsAt, timeZone)}. {usage}
     </Alert>
   );
 }

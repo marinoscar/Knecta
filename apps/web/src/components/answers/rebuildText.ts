@@ -1,8 +1,7 @@
 // The words of a usage rebuild (QU.8, #1059; docs/specs/QUESTION-USAGE.md, "Rebuild").
 import type { UsageRebuild } from '../../types/answers';
 import { isJobLive } from '../../types/jobProgress';
-import { CATCHES_UP } from '../../ui';
-import { dateTimeText } from './format';
+import { CATCHES_UP, formatDateTime } from '../../ui';
 
 const number = (n: number) => n.toLocaleString();
 
@@ -29,7 +28,7 @@ export interface RebuildCardText {
 export function rebuildCardText({ progress }: UsageRebuild): RebuildCardText {
   const { status, errorCode, counts, finishedAt } = progress;
   if (isJobLive(progress)) return { title: 'Reading the stored answers', status: progress.canCancel ? 'In progress' : 'Cancelling', tone: null };
-  const on = finishedAt ? ` on ${dateTimeText(finishedAt)}` : '';
+  const on = finishedAt ? ` on ${formatDateTime(finishedAt)}` : '';
   // Also when question usage was switched off while it ran.
   if (status === 'cancelled') return { title: 'The rebuild was stopped', status: `Stopped${on}. The records it wrote stay.`, tone: 'warning' };
   if (status !== 'completed') return { title: 'The rebuild did not finish', status: `${(errorCode && ERROR_TEXT[errorCode]) || FAILED}${counts.recordsWritten > 0 ? ' The records it wrote stay.' : ''}`, tone: 'error' };

@@ -6,6 +6,7 @@ import {
   SEMANTIC_MODEL_PHASES,
   SemanticModelPhase,
 } from '../types/agent-phases';
+import { timeZoneSchema } from '../time/time-zone';
 
 // =============================================================================
 // User Settings Schema
@@ -33,6 +34,8 @@ export const userSettingsSchema = z.object({
       activityLogOpen: z.boolean().optional(),
     })
     .optional(),
+  /** IANA zone id or `UTC`; absent: not chosen (TZ.1). Personal data. */
+  timeZone: timeZoneSchema.optional(),
 });
 
 export type UserSettingsDto = z.infer<typeof userSettingsSchema>;

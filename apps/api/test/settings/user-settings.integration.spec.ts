@@ -466,4 +466,63 @@ describe('User Settings Integration', () => {
     });
   });
 
+
+  describe('time zone (TZ.1)', () => {
+    let stored: any;
+    let user: Awaited<ReturnType<typeof createMockTestUser>>;
+
+    beforeEach(async () => {
+      user = await createMockTestUser(context);
+      stored = { ...DEFAULT_USER_SETTINGS };
+      const row = () => ({ id: 'settings-1', userId: user.id, value: stored, version: 1, updatedAt: new Date() });
+      context.prismaMock.userSettings.findUnique.mockImplementation((async () => row()) as any);
+      context.prismaMock.userSettings.update.mockImplementation((async ({ data }: any) => {
+        stored = data.value;
+        return row();
+      }) as any);
+      context.prismaMock.userSettings.upsert.mockImplementation((async ({ update }: any) => {
+        stored = update.value;
+        return row();
+      }) as any);
+    });
+
+    const send = (method: 'patch' | 'put', body: object) =>
+      request(context.app.getHttpServer())[method]('/api/user-settings').set(authHeader(user.accessToken)).send(body);
+
+    it('sets, keeps and removes the zone with PATCH', async () => {
+      const set = await send('patch', { timeZone: 'America/Bogota' }).expect(200);
+      expect(set.body.data.timeZone).toBe('America/Bogota');
+
+      const kept = await send('patch', { theme: 'dark' }).expect(200);
+      expect(kept.body.data.timeZone).toBe('America/Bogota');
+
+      const removed = await send('patch', { timeZone: null }).expect(200);
+      expect(removed.body.data).not.toHaveProperty('timeZone');
+      expect(stored).not.toHaveProperty('timeZone');
+    });
+
+    it('takes the zone with PUT and removes it when the body has none', async () => {
+      const set = await send('put', { ...DEFAULT_USER_SETTINGS, timeZone: 'Asia/Kolkata' }).expect(200);
+      expect(set.body.data.timeZone).toBe('Asia/Kolkata');
+
+      const removed = await send('put', DEFAULT_USER_SETTINGS).expect(200);
+      expect(removed.body.data).not.toHaveProperty('timeZone');
+    });
+
+    it('drops a stored value that is not a zone on the next PATCH', async () => {
+      stored = { ...DEFAULT_USER_SETTINGS, timeZone: 'Mars/Olympus' };
+      await send('patch', { theme: 'dark' }).expect(200);
+      expect(stored).not.toHaveProperty('timeZone');
+    });
+
+    it.each(['+02:00', 'CST', 'Mars/Olympus', ''])('answers 400 for %p', async (timeZone) => {
+      await send('patch', { timeZone }).expect(400);
+      await send('put', { ...DEFAULT_USER_SETTINGS, timeZone }).expect(400);
+      expect(stored).toEqual(DEFAULT_USER_SETTINGS);
+    });
+
+    it('does not take null with PUT', async () => {
+      await send('put', { ...DEFAULT_USER_SETTINGS, timeZone: null }).expect(400);
+    });
+  });
 });

@@ -11,10 +11,10 @@ import { ANSWERS_EXPORT_MAX, exportOntologyAnswers } from '../../services/answer
 import { DIAGNOSTICS_EXPORT_MAX, exportOntologyDiagnostics } from '../../services/diagnostics';
 import type { AnswersExportFormat, AnswersFilters } from '../../types/answers';
 import type { DiagnosticsFile, DiagnosticsLevel } from '../../types/diagnostics';
-import { formatDay } from '../benchmarks/format';
 import { FULL_LEVEL_WARNING, LEVELS } from '../diagnostics/DiagnosticsDownloadMenu';
 import { TOUCH_BUTTON } from './FilterButton';
 import { truncationText } from './format';
+import { formatDate, useDisplayTimeZone } from '../../ui';
 
 export interface AnswersDownloadMenuProps {
   ontologyId: string;
@@ -43,6 +43,7 @@ function holds(total: number | null, max: number, which = 'listed'): string {
 const SUBHEADER = { lineHeight: '32px', bgcolor: 'transparent' } as const;
 
 export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, disabled, run, onNote, dataOnly = false }: AnswersDownloadMenuProps) {
+  const timeZone = useDisplayTimeZone();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [level, setLevel] = useState<DiagnosticsLevel>('shareable');
   // The diagnostics export has no Verified, "Can be saved" or Model filter: it holds more than the list then.
@@ -50,7 +51,7 @@ export function AnswersDownloadMenu({ ontologyId, filters, total, historyFrom, d
 
   // The spreadsheets apply the history on the server; the diagnostics routes have none,
   // so its start is sent as theirs. Older answers marked "keep" fall out of these files.
-  const historyDay = historyFrom ? formatDay(historyFrom) : null;
+  const historyDay = historyFrom ? formatDate(historyFrom, { timeZone }) : null;
 
   const download = async (fetchFile: () => Promise<DiagnosticsFile>, noun: string, max: number) => {
     setAnchor(null);

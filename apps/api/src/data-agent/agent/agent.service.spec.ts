@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { DataAgentAgentService } from './agent.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
@@ -826,6 +826,8 @@ describe('DataAgentAgentService', () => {
         userPreferences: expect.any(Array),
         clarificationRound: 0,
         today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        todayKind: 'utc',
+        todayZone: 'UTC',
       });
     });
 
@@ -1020,6 +1022,70 @@ describe('DataAgentAgentService', () => {
       expect(onEvent).toHaveBeenCalledWith({
         type: 'message_error',
         message: 'Graph execution failed',
+      });
+    });
+
+    describe('whose today the run counts from (#1160)', () => {
+      /** 23:30 UTC on the 25th: already the 26th in Tokyo. */
+      const NOW = Date.parse('2026-12-25T23:30:00.000Z');
+      let now: jest.SpyInstance;
+
+      beforeEach(() => {
+        now = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+      });
+      afterEach(() => now.mockRestore());
+
+      const saved = (timeZone: unknown) => mockPrisma.userSettings.findUnique.mockResolvedValue({ value: { timeZone } } as any);
+
+      async function ask(options?: { todayZone: 'UTC' }) {
+        const events: any[] = [];
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, (e) => events.push(e), undefined, undefined, false, options);
+        const [, , metadata] = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+        return { events, metadata: metadata as any, state: mockGraph.invoke.mock.calls.at(-1)![0] };
+      }
+
+      it('takes the day in the zone of the asker profile, and names the zone nowhere in the answer', async () => {
+        saved('Asia/Tokyo');
+        const { events, metadata, state } = await ask();
+
+        expect(mockPrisma.userSettings.findUnique).toHaveBeenCalledWith({ where: { userId: mockUserId }, select: { value: true } });
+        expect(state).toMatchObject({ today: '2026-12-26', todayKind: 'local_differs', todayZone: 'Asia/Tokyo' });
+        expect(metadata.today).toEqual({ day: '2026-12-26', source: 'profile' });
+        expect(JSON.stringify(metadata)).not.toContain('Tokyo');
+        expect(JSON.stringify(events)).not.toContain('Tokyo');
+      });
+
+      it.each([
+        ['no settings row', null],
+        ['no saved zone', { value: {} }],
+        ['a zone that is not one', { value: { timeZone: 'Mars/Olympus' } }],
+      ])('counts in UTC with %s', async (_name, row) => {
+        mockPrisma.userSettings.findUnique.mockResolvedValue(row as any);
+        const { metadata, state } = await ask();
+        expect(state).toMatchObject({ today: '2026-12-25', todayKind: 'utc', todayZone: 'UTC' });
+        expect(metadata.today).toEqual({ day: '2026-12-25', source: 'utc' });
+      });
+
+      it('counts in UTC when the profile cannot be read, with a warning of the user id only', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+          mockPrisma.userSettings.findUnique.mockRejectedValue(new Error('SECRET_DB_DETAIL'));
+          const { metadata, state } = await ask();
+          expect(state).toMatchObject({ today: '2026-12-25', todayKind: 'utc', todayZone: 'UTC' });
+          expect(metadata.today).toEqual({ day: '2026-12-25', source: 'utc' });
+          const warnings = warn.mock.calls.filter((c) => String(c[0]).includes('time zone'));
+          expect(warnings).toEqual([[`Could not read the time zone of user ${mockUserId}; today is counted in UTC`]]);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it('todayZone UTC (benchmarks) does not read the profile, whatever is saved', async () => {
+        saved('Asia/Tokyo');
+        const { metadata, state } = await ask({ todayZone: 'UTC' });
+        expect(mockPrisma.userSettings.findUnique).not.toHaveBeenCalled();
+        expect(state).toMatchObject({ today: '2026-12-25', todayKind: 'utc', todayZone: 'UTC' });
+        expect(metadata.today).toEqual({ day: '2026-12-25', source: 'utc' });
       });
     });
 

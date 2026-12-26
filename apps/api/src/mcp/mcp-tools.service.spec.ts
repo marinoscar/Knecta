@@ -443,6 +443,20 @@ describe('McpToolsService', () => {
       }
     });
 
+    it.each([undefined, 'deep_research' as const])(
+      "asks the agent as the token's user and leaves the zone to their profile (mode %p, #1160)",
+      async (mode) => {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
+        });
+        const auth = makeMcpAuth({ userId: 'user-of-the-token' });
+        await register(auth).ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Last month?', ...(mode ? { mode } : {}) }, {});
+        const args = agent.executeAgent.mock.calls[0];
+        expect(args[3]).toBe('user-of-the-token');
+        expect(args[8]?.todayZone).toBeUndefined();
+      },
+    );
+
     it('creates a chat named with the client, sends progress and returns the answer', async () => {
       agent.executeAgent.mockImplementation(
         async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {

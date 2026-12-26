@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 
 import { getOntologies } from '../../services/api';
 import type { Ontology } from '../../types';
-import { ConnectionNotice, ErrorBanner, StepProgressCard, useConfirm } from '../../ui';
+import { ConnectionNotice, ErrorBanner, StepProgressCard, useConfirm, useDisplayTimeZone } from '../../ui';
 import { Elapsed } from '../ontologies/build/OntologyBuildCard';
 import { Count } from './QuestionGroups';
 import { REBUILD_TEXT, rebuildCardText, rebuildCounts } from './rebuildText';
@@ -14,6 +14,8 @@ import { useAnswersAddress } from './useAnswersAddress';
 import { useUsageRebuild, type UsageRebuilds } from './useUsageRebuild';
 
 function RebuildCard({ rebuild }: { rebuild: UsageRebuilds }) {
+  // The status names a time as text: render again when the zone changes.
+  useDisplayTimeZone();
   const confirm = useConfirm();
   const { job, live, busy, failing, lastSuccessAt, cancel } = rebuild;
   if (!job) return null;

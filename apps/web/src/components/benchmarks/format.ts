@@ -33,22 +33,6 @@ export function formatSpend(b: Pick<BenchmarkListItem, 'spentUsd' | 'budgetUsd' 
   return b.budgetUsd !== null && b.budgetUsd !== undefined ? `${spent} of ${formatUsd(b.budgetUsd, true)}` : spent;
 }
 
-/** "21 Dec, 09:14"; null for a missing or malformed time. */
-export function formatStarted(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const time = new Date(iso);
-  if (Number.isNaN(time.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(time);
-}
-
-/** "21 Dec 2026"; null for a missing or malformed time. */
-export function formatDay(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const time = new Date(iso);
-  if (Number.isNaN(time.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(time);
-}
-
 /** 800943648 → "801 MB"; 177458 → "177 kB" (decimal units, as publishers state them). */
 export function formatDownloadSize(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;

@@ -4,6 +4,7 @@ import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
 import { GLYPHS, c } from '../utils/brand.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, localTimeOptions, type CliTimeOptions } from '../utils/time.js';
 
 /**
  * `app benchmarks …`: the Benchmarks feature from the command line (BM.23,
@@ -194,7 +195,6 @@ const pct = (v: number | null | undefined): string => (v == null ? '-' : `${(v *
 const usd = (v: number | null | undefined, atLeast = false): string =>
   v == null ? '-' : `${atLeast ? '≥ ' : ''}$${v.toFixed(v < 1 ? 4 : 2)}`;
 const secs = (ms: number | null | undefined): string => (ms == null ? '-' : `${(ms / 1000).toFixed(1)}s`);
-const when = (iso: string | null | undefined): string => (iso ? new Date(iso).toLocaleString() : '-');
 
 /** A benchmark status in its colour. */
 export function statusText(status: string): string {
@@ -361,11 +361,11 @@ export interface ChecksOptions extends SuiteOpOptions {
   latest?: boolean;
 }
 
-export function printCheckRun(run: CheckRun): void {
+export function printCheckRun(run: CheckRun, time: CliTimeOptions = localTimeOptions()): void {
   output.header(`Component checks ${GLYPHS.dot} ${run.suiteKey} v${run.suiteVersion}`);
   output.keyValue('Run', run.id);
   output.keyValue('Status', statusText(run.status));
-  output.keyValue('Started', when(run.startedAt));
+  output.keyValue('Started', formatCliTime(run.startedAt, time));
   if (run.status === 'running' && run.progress) output.keyValue('Progress', stepText(run.progress));
   if (run.results?.error) output.error(run.results.error);
   const checks = run.results?.checks ?? [];
@@ -401,7 +401,7 @@ export async function runChecks(suite: string, options: ChecksOptions = {}): Pro
   }
   if (options.json) console.log(JSON.stringify(run, null, 2));
   else {
-    printCheckRun(run);
+    printCheckRun(run, await cliTimeOptions());
     if (!options.latest && !options.wait && run.status === 'running') {
       output.blank();
       output.dim(`Follow it with: app benchmarks checks ${suite} --latest`);
@@ -701,6 +701,7 @@ export async function showBenchmark(id: string, options: { json?: boolean } = {}
     console.log(JSON.stringify({ benchmark, scorecard }, null, 2));
     return { benchmark, scorecard };
   }
+  const time = await cliTimeOptions();
   output.header(`Benchmark ${GLYPHS.dot} ${benchmark.name}`);
   output.keyValue('ID', benchmark.id);
   output.keyValue('Status', statusText(benchmark.status));
@@ -708,8 +709,8 @@ export async function showBenchmark(id: string, options: { json?: boolean } = {}
   output.keyValue('Progress', progressText(benchmark));
   output.keyValue('Spend', `${usd(benchmark.spentUsd, !benchmark.costKnown)} of ${usd(benchmark.budgetUsd)}`);
   output.keyValue('Commit', benchmark.commit ?? 'Not recorded');
-  output.keyValue('Started', when(benchmark.startedAt));
-  if (benchmark.completedAt) output.keyValue('Ended', when(benchmark.completedAt));
+  output.keyValue('Started', formatCliTime(benchmark.startedAt, time));
+  if (benchmark.completedAt) output.keyValue('Ended', formatCliTime(benchmark.completedAt, time));
   if (benchmark.errorMessage) output.error(benchmark.errorMessage);
   printScorecard(scorecard);
   return { benchmark, scorecard };

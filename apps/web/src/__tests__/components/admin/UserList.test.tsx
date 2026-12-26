@@ -31,6 +31,7 @@ import { getSignInMethods } from '../../../services/accountSecurity';
 import { requirePasswordChange, revokeUserSessions, unlockUser } from '../../../services/adminAuth';
 import { api, removeFromAllowlist, updateUser as patchUser } from '../../../services/api';
 import { UserList, userState } from '../../../components/admin/UserList';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const BOTH: SignInMethods = { password: true, sso: ['google', 'microsoft'] };
 const SSO_ONLY: SignInMethods = { password: false, sso: ['google'] };
@@ -318,5 +319,20 @@ describe('UserList', () => {
     expect(await screen.findByText('Google or Microsoft, at first sign-in')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when a user was added', async () => {
+    vi.mocked(getSignInMethods).mockResolvedValue(BOTH);
+    vi.spyOn(api, 'get').mockResolvedValue({ auth: { password: { minLength: 12 } } });
+    mockUsers([{ ...maria, createdAt: EVENING_BEFORE }]);
+    const restore = mockViewportWidth(1600);
+    renderList();
+    await screen.findByRole('table', { name: 'Users' });
+    expect(within(row('maria.lopez@example.com')).getByText('Dec 19, 20:00')).toBeInTheDocument();
+    restore();
   });
 });

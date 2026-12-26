@@ -3,14 +3,15 @@
 // model against gold), the last run line and "Run checks". Each tile shows its
 // outcome as a word plus colour; an inconclusive check shows its reason. While
 // the checks run, or when they failed, their steps take the place of the tiles (#829).
+import type { ReactNode } from 'react';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import { Box, Button, Paper, Stack, Typography } from '@mui/material';
 
 import type { BenchmarkCheck, BenchmarkCheckOutcome, BenchmarkCheckRun, BenchmarkCheckRunResults } from '../../types/benchmarks';
 import { BENCHMARK_CHECK_NAMES, isCheckRunLive } from '../../types/benchmarks';
-import { ErrorBanner, ListSkeleton, StatusChip } from '../../ui';
+import { ErrorBanner, ListSkeleton, StatusChip, DateTime, toValidDate } from '../../ui';
 import { BenchmarkJobCard } from './jobs/BenchmarkJobCard';
-import { formatDay, formatDuration, formatShare } from './format';
+import { formatDuration, formatShare } from './format';
 
 interface Tile {
   key: string;
@@ -119,21 +120,25 @@ function CheckTile({ tile, live }: { tile: Tile; live: boolean }) {
   );
 }
 
-/** "No chat model calls · last run 21 Dec 2026 on commit 1473ff3 · 48 s". */
-function lastRunLine(run: BenchmarkCheckRun | null, suiteTitle: string): string {
-  const parts = ['No chat model calls'];
-  if (!run) {
-    parts.push(`never run on ${suiteTitle}`);
-    return parts.join(' · ');
-  }
-  const day = formatDay(run.completedAt ?? run.startedAt);
-  let last = day ? `last run ${day}` : 'last run';
-  if (run.commit) last += ` on commit ${run.commit.slice(0, 7)}`;
-  parts.push(last);
+/** "No chat model calls · last run Dec 21, 2026 on commit 1473ff3 · 48 s". */
+function lastRunLine(run: BenchmarkCheckRun | null, suiteTitle: string): ReactNode {
+  if (!run) return `No chat model calls · never run on ${suiteTitle}`;
+  const at = run.completedAt ?? run.startedAt;
   let ms: number | null = run.results?.durationMs ?? null;
   if (ms === null && run.startedAt && run.completedAt) ms = new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime();
-  if (ms !== null && Number.isFinite(ms) && ms >= 0) parts.push(formatDuration(ms));
-  return parts.join(' · ');
+  return (
+    <>
+      No chat model calls · last run
+      {toValidDate(at) && (
+        <>
+          {' '}
+          <DateTime value={at} format="date" />
+        </>
+      )}
+      {run.commit ? ` on commit ${run.commit.slice(0, 7)}` : ''}
+      {ms !== null && Number.isFinite(ms) && ms >= 0 ? ` · ${formatDuration(ms)}` : ''}
+    </>
+  );
 }
 
 export interface ComponentChecksSectionProps {

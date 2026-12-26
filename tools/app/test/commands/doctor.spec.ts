@@ -154,6 +154,8 @@ describe('doctor commands', () => {
     const brand = await import('../../src/utils/brand.js');
     brand.setColorEnabled(false);
     cmd = await import('../../src/commands/doctor.js');
+    // As with --utc: the times do not depend on the machine, and no call reads the profile.
+    (await import('../../src/utils/time.js')).setUtc(true);
     ({ Command } = await import('commander'));
   });
 
@@ -834,8 +836,8 @@ describe('doctor commands', () => {
       );
       expect(await cli(['history', '--ontology', 'o1'])).toBe(0);
       expect(api.calls[0].path).toBe(`${BASE}/runs?page=1&pageSize=20`);
-      expect(printed()).toMatch(/r1\s+quick\s+manual\s+completed\s+Healthy\s+0\s+0\s+0\s+2026-12-22 06:00 UTC\s+1m 4s/);
-      expect(printed()).toMatch(/r0\s+quick\s+manual\s+failed\s+timeout\s+-\s+-\s+-\s+2026-12-22 06:00 UTC\s+2h 1m/);
+      expect(printed()).toMatch(/r1\s+quick\s+manual\s+completed\s+Healthy\s+0\s+0\s+0\s+2026-12-22 06:00\s+1m 4s/);
+      expect(printed()).toMatch(/r0\s+quick\s+manual\s+failed\s+timeout\s+-\s+-\s+-\s+2026-12-22 06:00\s+2h 1m/);
       expect(printed()).toContain('2 of 2 check-ups');
     });
 

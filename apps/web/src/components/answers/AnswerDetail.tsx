@@ -25,8 +25,7 @@ import { downloadOntologyMessageDiagnostics } from '../../services/diagnostics';
 import { ANSWER_OUTSIDE_HISTORY, hasErrorCode, hasErrorStatus } from '../../services/errorCodes';
 import type { AnswerReview, Ontology } from '../../types';
 import type { AnswerConversationItem, AnswerDetail as Detail, AnswerFeedbackEntry, CannotSaveReason } from '../../types/answers';
-import { CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip, DateTime, RelativeTime } from '../../ui';
 import { SqlBlock } from '../benchmarks/trial/SqlBlock';
 import { ChatMessage } from '../data-agent/ChatMessage';
 import { answerErrorText } from '../data-agent/answerError';
@@ -38,7 +37,7 @@ import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { AnswerReviewDialog } from '../ontologies/AnswerReviewDialog';
 import { AnswerReviewSummary } from '../ontologies/AnswerReviewSummary';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
-import { dateTimeText, durationText, NOT_RECORDED, OUTCOME_STATUS, personName, RATING_LABELS, REASON_LABELS, timeText, tokensText } from './format';
+import { durationText, NOT_RECORDED, OUTCOME_STATUS, personName, RATING_LABELS, REASON_LABELS, tokensText } from './format';
 import { useUserNames } from './useUserNames';
 
 export interface AnswerDetailProps {
@@ -115,7 +114,7 @@ function FeedbackEntry({ entry, names }: { entry: AnswerFeedbackEntry; names: Re
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontWeight: 500 }}>{RATING_LABELS[entry.rating]}</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-            {personName(entry, names)} · {timeText(entry.createdAt)}
+            {personName(entry, names)} · <RelativeTime value={entry.createdAt} />
           </Typography>
         </Box>
       </Stack>
@@ -225,7 +224,7 @@ function VerifiedCard({ detail, ontologyId, ontologyName, onSave }: { detail: De
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
           <Chip size="small" variant="outlined" color="success" label="Verified" />
           <Typography variant="body2">
-            Saved{by ? ` by ${by}` : ''}, {formatRelativeTime(saved.createdAt)}
+            Saved{by ? ` by ${by}` : ''}, <RelativeTime value={saved.createdAt} />
           </Typography>
         </Box>
         {link}
@@ -413,14 +412,19 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
   const failure = summary.outcome === 'error' ? (answerErrorText(message.metadata?.error) ?? 'The answer ended with an error.') : null;
   // The API takes a review only for an answer that has feedback or a review
   const canRecord = canWrite && (feedback.length > 0 || review !== null);
-  const facts = [`Asked by ${personName(summary, names)}`, dateTimeText(summary.createdAt), MODE_LABELS[summary.mode] ?? summary.mode, ...(ontology ? [`Ontology: ${ontology.name}`] : [])];
+  const facts: [key: string, fact: ReactNode][] = [
+    ['by', `Asked by ${personName(summary, names)}`],
+    ['at', <DateTime key="at" value={summary.createdAt} />],
+    ['mode', MODE_LABELS[summary.mode] ?? summary.mode],
+    ...(ontology ? [['ontology', `Ontology: ${ontology.name}`] as [string, ReactNode]] : []),
+  ];
 
   return (
     <>
       <PageHeader title={detail.question || 'Question not available'} variant="h5" back={back}>
         <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', columnGap: 2.5, rowGap: 0.25 }}>
-          {facts.map((fact) => (
-            <Typography key={fact} variant="body2" color="text.secondary" component="span" sx={{ overflowWrap: 'anywhere' }}>
+          {facts.map(([key, fact]) => (
+            <Typography key={key} variant="body2" color="text.secondary" component="span" sx={{ overflowWrap: 'anywhere' }}>
               {fact}
             </Typography>
           ))}

@@ -185,6 +185,8 @@ async function main(): Promise<number> {
               provider,
               providerConfig,
               false,
+              // #1160: a benchmark counts today in UTC, so results compare
+              { todayZone: 'UTC' },
             ),
           );
         } catch (err) {

@@ -2,12 +2,13 @@
 // name, status with progress, suite, arms, top accuracy with its interval (or
 // "Headline withheld"), ontology lift (or "Not measured"), spend against budget,
 // start time. A table from `md` up, cards below.
+import type { ReactNode } from 'react';
 import { Box, LinearProgress, Link, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import type { BenchmarkListItem } from '../../types/benchmarks';
-import { ResponsiveList, StatusChip, type Column } from '../../ui';
-import { formatInterval, formatLift, formatShare, formatSpend, formatStarted, suiteName, type SuiteTitle } from './format';
+import { ResponsiveList, StatusChip, type Column, RelativeTime, toValidDate } from '../../ui';
+import { formatInterval, formatLift, formatShare, formatSpend, suiteName, type SuiteTitle } from './format';
 import { benchmarkPath } from './paths';
 
 /** The status in words and colour: "Running · 212 of 498", "Headline withheld", "Completed". */
@@ -111,8 +112,9 @@ function SuiteText({ b, suites }: { b: BenchmarkListItem; suites: readonly Suite
   );
 }
 
-function started(b: BenchmarkListItem): string {
-  return formatStarted(b.startedAt) ?? (b.status === 'queued' ? 'Not started' : '—');
+function started(b: BenchmarkListItem): ReactNode {
+  if (toValidDate(b.startedAt)) return <RelativeTime value={b.startedAt} interactive={false} />;
+  return b.status === 'queued' ? 'Not started' : '—';
 }
 
 export interface BenchmarksTableProps {

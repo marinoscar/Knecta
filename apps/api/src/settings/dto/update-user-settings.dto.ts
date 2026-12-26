@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { timeZoneSchema } from '../../common/time/time-zone';
 
 // Full replacement (PUT)
 export const updateUserSettingsSchema = z.object({
@@ -22,6 +23,7 @@ export const updateUserSettingsSchema = z.object({
       activityLogOpen: z.boolean().optional(),
     })
     .optional(),
+  timeZone: timeZoneSchema.optional(),
 });
 
 export class UpdateUserSettingsDto extends createZodDto(
@@ -51,6 +53,8 @@ export const patchUserSettingsSchema = z.object({
       activityLogOpen: z.boolean().optional(),
     })
     .optional(),
+  /** `null` removes the saved zone; absent keeps it. */
+  timeZone: timeZoneSchema.nullable().optional(),
 });
 
 export class PatchUserSettingsDto extends createZodDto(
