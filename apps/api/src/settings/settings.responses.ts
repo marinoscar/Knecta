@@ -322,6 +322,10 @@ export const SystemSettingsSchema = component(
       warnAtPercent: z.number(),
       retentionDays: z.number().describe('Days AI usage is kept; 0 keeps everything.'),
     }),
+    changeHistory: z.object({
+      retentionDays: z.number().describe('Days a version of a semantic model or of a business ontology is kept; 0 keeps everything.'),
+      fullCopyEvery: z.number().describe('A full copy every this many versions.'),
+    }),
     updatedAt: dateTime(),
     updatedBy: z.object({
       id: z.string(),

@@ -54,6 +54,8 @@ import { SemanticModelTraceRetentionTask } from './trace-retention/semantic-mode
 import { HistoryPinsService } from '../change-history/history-pins.service';
 import { ElementRestoreController } from './history/element-restore.controller';
 import { ElementRestoreService } from './history/element-restore.service';
+import { ModelRestoreController } from './history/model-restore.controller';
+import { ModelRestoreService } from './history/model-restore.service';
 import { SemanticModelHistoryController } from './history/semantic-model-history.controller';
 import { SemanticModelHistoryService } from './history/semantic-model-history.service';
 
@@ -77,6 +79,7 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
     DatasetQueryTestController,
     SemanticModelHistoryController,
     ElementRestoreController,
+    ModelRestoreController,
   ],
   providers: [
     SemanticModelDeletionStore,
@@ -113,6 +116,7 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
     SemanticModelTraceRetentionTask,
     SemanticModelHistoryService,
     ElementRestoreService,
+    ModelRestoreService,
     HistoryPinsService,
   ],
   exports: [

@@ -62,6 +62,18 @@ describe('Reading change history (architecture)', () => {
     expect(text.match(/\bmeta: \{[^}]*\}/g)).toEqual(['meta: { version }']);
   });
 
+  it('only retention deletes versions, and only its daily task starts it (CH.10, #1171)', () => {
+    expect(naming(/\bdeleteVersions\b/).sort()).toEqual(['change-history/change-store.ts', 'change-history/retention/change-history-retention.service.ts']);
+    expect(naming(/\bChangeHistoryRetentionService\b/).sort()).toEqual([
+      'change-history/change-history.module.ts',
+      'change-history/retention/change-history-retention.service.ts',
+      'change-history/retention/change-history-retention.task.ts',
+    ]);
+    const { text } = files.find((f) => f.path === 'change-history/retention/change-history-retention.service.ts')!;
+    expect(text).not.toMatch(/error\.(message|stack)/);
+    expect(text.match(/\bmeta: \{[^}]*\}/g)).toEqual(['meta: { retentionDays, cutoff, versions, semanticModels, ontologies }']);
+  });
+
   it('writes no audit row, and logs in one place, without a message of an error', () => {
     const reads = files.filter((f) => READS.includes(f.path));
     expect(reads.filter((f) => /auditEvent|AuditService|audit_events/.test(f.text)).map((f) => f.path)).toEqual([]);

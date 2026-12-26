@@ -11,7 +11,7 @@ import { ApiData } from '../../openapi/response-schema';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
 import { RestoreElementDto } from './element-restore.dto';
 import { ElementRestoreService } from './element-restore.service';
-import { RestoreAnswerSchema } from './restore.responses';
+import { ModelElementRestoreSchema } from './restore.responses';
 
 /** CH.6 (#1167): a person brings one element of a semantic model back from an older version. */
 @ApiTag('CHANGE_HISTORY')
@@ -29,12 +29,12 @@ export class ElementRestoreController {
       'Brings a dataset, field, relationship or metric back as it was after version `version`; for the model, the domains or a context part, its own properties, all domains or the whole context. ' +
       'The element is checked against the data source first, read-only, and the outcome is stored with it. The restore is one new version; the older ones stay. ' +
       'A dataset in the model gets its own properties back and keeps its fields; a removed one comes back with the fields it had. Verified queries and concepts are listed, never changed. ' +
-      'With `dryRun` nothing is written: the answer has `canRestore`, `refusals`, `changes` and `impact`. At most 30 requests per user per minute, dry runs included.',
+      'With `dryRun` nothing is written: the answer has `canRestore`, `refusals`, `changes` (at most 200; `changesTotal` counts all) and `impact`. At most 30 requests per user per minute, dry runs included.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'lineageId', type: String, format: 'uuid', description: 'The element, from any history route' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Current model version. Required to restore; optional on a dry run, which a stale one refuses too' })
-  @ApiData(RestoreAnswerSchema, { description: 'The preview of a dry run, or the restored element' })
+  @ApiData(ModelElementRestoreSchema, { description: 'Dry run: { canRestore, refusals, fromVersion, nextVersion, changes, changesTotal, impact }. Restored: { version, element, impact }' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED' })
   @ApiResponse({ status: 404, description: 'Model not found, HISTORY_VERSION_NOT_FOUND or HISTORY_ELEMENT_NOT_FOUND' })
   @ApiResponse({

@@ -1536,21 +1536,34 @@ The library that turns a semantic model into a state, compares two states and re
 
 `test/change-history-pins.pg.integration.spec.ts` (#1170) pins, renames and unpins a version of both layers, with the locks of the writers, and builds ontologies: the model version that is stored and marked, also when the model is edited during the build or a build is retried. It needs `CHANGE_HISTORY_PINS_IT_DATABASE`.
 
-The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`.
+`test/business-restore.pg.integration.spec.ts` (#1169) restores a deleted, a renamed and a seeded concept, single elements and the whole layer, on PostgreSQL and Neo4j; after each restore the rows, the history and the graph must agree. It runs with `CHANGE_HISTORY_IT_DATABASE` and needs Neo4j (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`, and those that restore a business layer, with every refusal, in `test/business-restore.integration.spec.ts`.
 
 The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
+
+The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
+
+`test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
+```
+
+The other specs on PostgreSQL:
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
-  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?)\.pg'
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
 ```
 
 ### Change history scale check
 
-`scripts/change-history-scale-check.mjs` (#1178) measures change history on a large semantic model against the limits of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#limits). Run it after a change to `apps/api/src/change-history/`.
+`scripts/change-history-scale-check.mjs` (#1209) measures change history on a large semantic model against the limits of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#limits). Run it after a change to `apps/api/src/change-history/`.
 
 It drives the API's own services from `apps/api/dist`, so a time is that of the service call, without HTTP. It calls no model. It needs:
 

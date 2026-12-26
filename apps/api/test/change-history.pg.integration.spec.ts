@@ -358,7 +358,7 @@ describeIfDb('Change history (PostgreSQL integration, #1163)', () => {
     expect(await db.changeBlob.count({ where: { semanticModelId: id } })).toBe(0);
   });
 
-  it('stores the same item rows as Prisma does, whatever the texts hold (#1178)', async () => {
+  it('stores the same item rows as Prisma does, whatever the texts hold (#1209)', async () => {
     const subject = { semanticModelId: await model() };
     const texts = [
       '', ' ', `it's "quoted" and \\"escaped\\"`, 'back\\slash \\\\ \\n \\u0000 \\', 'line\nbreak\r\n\ttab \b\f\u0001\u001f\u007f', '{"a":[1,null]}', '[]', 'null',
@@ -396,7 +396,7 @@ describeIfDb('Change history (PostgreSQL integration, #1163)', () => {
     await write(1, null, before);
     const { id } = await write(2, before, after);
 
-    // As it was done before #1178, and as a client of Prisma would do it
+    // As it was done before #1209, and as a client of Prisma would do it
     const { items } = diffStates(before, after);
     expect(new Set(items.map((i) => i.change))).toEqual(new Set(['added', 'removed', 'changed']));
     const { id: reference } = await db.changeVersion.create({ data: { ...subject, version: 3, action: 'element_edited', stateHash: 'none' } });
@@ -427,7 +427,7 @@ describeIfDb('Change history (PostgreSQL integration, #1163)', () => {
     expect(stableJson([...(await loadState(db, subject, 2)).items].sort())).toBe(stableJson([...after.items].sort()));
   });
 
-  it('keeps a number exactly, so its version can be rebuilt (#1178)', async () => {
+  it('keeps a number exactly, so its version can be rebuilt (#1209)', async () => {
     // `createMany` rounds a number of 17 digits, which a document written as SQL can hold: the hash then differed
     const subject = { semanticModelId: await model() };
     const lineage = randomUUID();

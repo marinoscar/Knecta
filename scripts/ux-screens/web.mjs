@@ -1984,6 +1984,8 @@ const systemSettings = {
   apiDocs: { enabled: true },
   // Token budgets (#995): as the API starts, with no default cap.
   aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
+  // Change history (#1172): as the API starts.
+  changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -3009,6 +3011,7 @@ function respond(method, path) {
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
+    [/^\/change-history\/stats$/, () => ({ versions: 1284, semanticModels: 6, ontologies: 4, bytes: 38 * 1024 * 1024, pinnedVersions: 17 })],
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
@@ -4024,6 +4027,9 @@ const SHOTS = [
   { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
   // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
   { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // Change history (#1172, mock 08 of docs/ux/mocks/change-history), and the question before a shorter one.
+  { name: 'admin-change-history', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, action: async (p) => { await p.mouse.move(0, 0); await p.waitForTimeout(300); } },
+  { name: 'admin-change-history-shorten', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByLabel('Keep history for (days)').fill('90'); await p.getByRole('button', { name: 'Save Changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },

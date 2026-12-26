@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Measures change history on a large semantic model against the limits of
-// docs/specs/CHANGE-HISTORY.md ("Limits", #1178). Exit 1 on a missed target.
+// docs/specs/CHANGE-HISTORY.md ("Limits", #1209). Exit 1 on a missed target.
 //
 //   POSTGRES_HOST=... POSTGRES_DB=<throwaway> \
 //     node scripts/change-history-scale-check.mjs --yes-throwaway-database

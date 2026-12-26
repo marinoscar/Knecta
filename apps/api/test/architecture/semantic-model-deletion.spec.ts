@@ -39,6 +39,7 @@ const LOCKING: Record<string, { outside?: string[] }> = {
   'semantic-models/elements/relationship-recheck.service.ts': {},
   'semantic-models/elements/semantic-model-elements.service.ts': {},
   'semantic-models/history/element-restore.service.ts': {},
+  'semantic-models/history/model-restore.service.ts': {},
   'semantic-models/interchange/semantic-model-interchange.service.ts': {},
   'semantic-models/regeneration/persist-regeneration.ts': {},
   'semantic-models/runs/semantic-run-jobs.service.ts': {

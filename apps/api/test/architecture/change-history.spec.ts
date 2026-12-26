@@ -53,6 +53,7 @@ const RECORDED: Record<string, { outside?: string[] }> = {
     outside: ['createFirstRows('],
   },
   'semantic-models/history/element-restore.service.ts': {},
+  'semantic-models/history/model-restore.service.ts': {},
   'semantic-models/interchange/model-from-file.service.ts': {},
   'semantic-models/interchange/semantic-model-interchange.service.ts': {
     // `validate` of the stored model: the result of the check (`spec_*`), which is not in a version
@@ -159,7 +160,7 @@ describe('the change history of semantic models (architecture)', () => {
   });
 
   /**
-   * One exception (#1178): `insertVersion` stores the items of a version as one JSON
+   * One exception (#1209): `insertVersion` stores the items of a version as one JSON
    * parameter, because `createMany` took 1.4 s for 5,000 of them.
    */
   it('no raw SQL writes a model or its history, but the insert of the items of a version', () => {

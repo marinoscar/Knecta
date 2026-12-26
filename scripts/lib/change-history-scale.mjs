@@ -1,4 +1,4 @@
-// Pure parts of scripts/change-history-scale-check.mjs (#1178): the options, the
+// Pure parts of scripts/change-history-scale-check.mjs (#1209): the options, the
 // targets of docs/specs/CHANGE-HISTORY.md ("Limits") and the report. No I/O
 // here, so node:test can cover it.
 

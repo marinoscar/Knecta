@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { installConceptReads } from './business-concept-reads.fake';
 import { insertedChangeItems } from './change-history-tables';
+import { prismaRow } from './prisma-row.helper';
 
 /**
  * In-memory stand-in for the four business layer tables on the shared Prisma
@@ -83,25 +84,34 @@ function table(rows: any[], defaults: () => Record<string, any>) {
 function installHistory(prismaMock: any, store: BusinessStore): void {
   const fits = (value: any, cond: any) =>
     cond && typeof cond === 'object' && !Array.isArray(cond)
-      ? (cond.in ? cond.in.includes(value) : true) && (cond.lte === undefined || value <= cond.lte) && (cond.gt === undefined || value > cond.gt) && (!('isNot' in cond) || value !== cond.isNot)
+      ? (cond.in ? cond.in.includes(value) : true) && (cond.lte === undefined || value <= cond.lte) && (cond.gt === undefined || value > cond.gt) && (cond.gte === undefined || value >= cond.gte) && (!('not' in cond) || value !== cond.not) && (!('isNot' in cond) || value !== cond.isNot)
       : value === cond;
-  const find = (where: any) => store.versions.filter((v) => Object.entries(where).every(([k, cond]) => fits(v[k] ?? null, cond)));
+  const find = ({ ontologyId, ...where }: any) => store.versions.filter((v) => v.ontologyId === ontologyId && Object.entries(where).every(([k, cond]) => fits(v[k] ?? null, cond)));
   const versionOf = (id: string) => store.versions.find((v) => v.id === id);
 
   prismaMock.changeVersion.findFirst.mockImplementation(async ({ where, orderBy }: any) => {
     const sorted = find(where).sort((a, b) => a.version - b.version);
     return (orderBy?.version === 'desc' ? sorted.pop() : sorted[0]) ?? null;
   });
-  prismaMock.changeVersion.findMany.mockImplementation(async ({ where }: any) => find(where).sort((a, b) => a.version - b.version));
+  prismaMock.changeVersion.findMany.mockImplementation(async ({ where, orderBy, take }: any) =>
+    find(where).sort((a, b) => (orderBy?.version === 'desc' ? b.version - a.version : a.version - b.version)).slice(0, take),
+  );
+  prismaMock.changeVersion.count.mockImplementation(async ({ where }: any) => find(where).length);
   prismaMock.changeVersion.create.mockImplementation(async ({ data }: any) => {
-    const row = { id: randomUUID(), beforeImport: false, items: [], snapshot: null, ...data };
+    const row = {
+      ...prismaRow('ChangeVersion', { id: randomUUID(), beforeImport: false, beforeRestore: false, builtOntology: false, actorUser: null, pinnedByUser: null, createdAt: new Date(), ...data }),
+      listOrder: data.listOrder === Prisma.DbNull ? null : data.listOrder,
+      items: [],
+      snapshot: null,
+    };
     store.versions.push(row);
     return row;
   });
   prismaMock.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => ({ count: find(where).map((v) => Object.assign(v, data)).length }));
-  prismaMock.changeItem.findMany.mockImplementation(async ({ where: { version, ...where } }: any) =>
-    find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version } }))),
-  );
+  const findItems = ({ where: { version, ...where } }: any) =>
+    find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version } })));
+  prismaMock.changeItem.findMany.mockImplementation(async (args: any) => findItems(args));
+  prismaMock.changeItem.findFirst.mockImplementation(async (args: any) => findItems(args)[0] ?? null);
   prismaMock.changeSnapshot.create.mockImplementation(async ({ data }: any) => (versionOf(data.versionId).snapshot = data));
 }
 
@@ -180,7 +190,7 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
       insert[1] === 'ontology_concepts'
         ? [prismaMock.ontologyConcept, { origin: rest[0], reviewStatus: rest[1], version: 1 }]
         : [insert[1] === 'ontology_concept_relationships' ? prismaMock.ontologyConceptRelationship : prismaMock.ontologyConceptMapping, {}];
-    const data = rows.map((r: any) => ({ ...r, ...extra, ontologyId, createdByUserId: userId, updatedByUserId: userId }));
+    const data = rows.map((r: any) => ({ ...extra, ...r, ontologyId, createdByUserId: userId, updatedByUserId: userId }));
     return (await delegate.createMany({ data })).count;
   });
   installConceptReads(prismaMock, store);

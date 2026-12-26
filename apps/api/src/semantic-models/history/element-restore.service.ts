@@ -3,9 +3,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { contextTexts, newestItems, readLatestState } from '../../change-history/change-reads';
 import { getBlobs, loadState } from '../../change-history/change-store';
-import type { ChangedField, ChangeMeta, ElementRowSide, ElementSide, HistoryItem, HistoryState, ModelItemKind } from '../../change-history/change-types';
+import type { ChangedField, ChangeMeta, ElementRowSide, ElementSide, HistoryItem, HistoryState } from '../../change-history/change-types';
 import { changedFields } from '../../change-history/diff';
 import { answered, elementNotFound } from '../../change-history/history-read.service';
+import { shownChanges, type RestoreChange } from '../../change-history/history-view';
 import { lineageKey } from '../../change-history/lineage';
 import { openModelHistory, withModelHistory } from '../../change-history/model-history';
 import { contextFromState, documentFromState, fieldsOrder, metricsOrder, type DomainsFragment } from '../../change-history/model-state';
@@ -18,7 +19,7 @@ import { GenerationContextService, type ContextPartInput } from '../context/gene
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 import { ElementAuthoringService, type AuthoredElement } from '../elements/element-authoring.service';
 import { runBulkTransaction } from '../elements/element-batch';
-import { ElementCheckService, type CandidateCheck } from '../elements/element-check.service';
+import { ElementCheckService, type CandidateCheck, type CandidateWarning } from '../elements/element-check.service';
 import { definitionOf, extractElements, metricKey, type ElementKind, type ElementProposal } from '../elements/element-document';
 import type { PlannedWrite, PreparedWrite } from '../elements/prepared-write';
 import { recheckedElement } from '../elements/recheck-response';
@@ -35,7 +36,7 @@ type Obj = Record<string, any>;
 const RESTORES_PER_MINUTE = 30;
 
 export interface RestoreWarning {
-  code: string;
+  code: 'CHECK_FAILED' | 'CHECK_NOT_RUN' | 'DATASET_GONE' | CandidateWarning['code'];
   message: string;
   details?: Obj;
 }
@@ -49,7 +50,7 @@ export interface RestoreCheck {
 export interface RestoreImpact extends ElementUsersImpact {
   /** Null for an element that nothing is checked for. */
   check: RestoreCheck | null;
-  dependents: { kind: string; key: string; effect: 'rewritten' | 'check_reset' | 'needs_edit' }[];
+  dependents: { kind: ElementKind; key: string; effect: 'rewritten' | 'check_reset' | 'needs_edit' }[];
   ontologiesOutOfDate: { id: string; name: string; builtFromVersion: number | null }[];
   warnings: RestoreWarning[];
 }
@@ -59,28 +60,21 @@ interface ElementUsersImpact {
   concepts: (ElementUsers['concepts'][number] & { effect: 'mapping_affected' })[];
 }
 
-export interface RestoreChange {
-  kind: ModelItemKind;
-  key: string;
-  previousKey: string | null;
-  fields: ChangedField[];
-  before: ElementSide | null;
-  after: ElementSide;
-}
-
 export interface RestorePreview {
   canRestore: boolean;
   refusals: RestoreRefusal[];
   fromVersion: number;
   nextVersion: number;
   changes: RestoreChange[];
+  /** Also those that `changes` leaves out. */
+  changesTotal: number;
   impact: RestoreImpact;
 }
 
 export interface RestoredElement {
   version: number;
   /** Null for the model's own properties, the domains and the context. */
-  element: AuthoredElement | null;
+  element: (AuthoredElement & { lineageId: string }) | null;
   impact: RestoreImpact;
 }
 
@@ -160,12 +154,20 @@ export class ElementRestoreService {
 
     if (dryRun) {
       const { refusals, changes, impact } = outcome;
-      return { canRestore: refusals.length === 0, refusals, fromVersion: from, nextVersion: r.version + 1, changes: await this.withTexts(id, changes), impact };
+      return {
+        canRestore: refusals.length === 0,
+        refusals,
+        fromVersion: from,
+        nextVersion: r.version + 1,
+        changes: await this.withTexts(id, shownChanges(changes, lineageId)),
+        changesTotal: changes.length,
+        impact,
+      };
     }
     if (outcome.refusals.length > 0) throw refusalException(outcome.refusals[0]);
     if (!outcome.written) throw refusalException(nothingToChange());
     this.logger.log(`Model ${id}: element ${lineageId} restored from version ${from} (version ${r.version + 1})`);
-    return { version: r.version + 1, element: outcome.element, impact: outcome.impact };
+    return { version: r.version + 1, element: outcome.element && { ...outcome.element, lineageId }, impact: outcome.impact };
   }
 
   private checkRateLimit(userId: string): void {
@@ -227,7 +229,7 @@ export class ElementRestoreService {
     const name = String(then.side.fragment!.name);
     const key = kind === 'field' ? `${parent}.${name}` : kind === 'metric' ? metricKey(name, parent) : name;
     const fragment = this.fragmentToWrite(r, then, now, inModel);
-    out.changes.push(changeOf(kind, key, now, { fragment: then.side.fragment, row: then.side.row }));
+    out.changes.push(changeOf({ ...then, key }, r.lineageId, now, then.side));
 
     if (this.heldByAnother(r, kind, key)) out.refusals.push(refuseTakenName(kind, key));
     out.refusals.push(...missingParts(r.document, kind, fragment, parent), ...(kind === 'dataset' ? missingSource(fragment, r.sources) : []));
@@ -314,8 +316,8 @@ export class ElementRestoreService {
     const document = (checked ?? planned.checked).document as Obj;
 
     out.changes = [
-      changeOf(kind, key, now, { fragment: relationshipWithProof(kind, then.side.fragment!, check), row }),
-      ...children.map(({ lineageId, item }) => changeOf(item.kind, item.key, r.current.items.get(lineageId), { ...item.side, row: childRow(item, r.userId) })),
+      changeOf({ ...then, key }, r.lineageId, now, { fragment: relationshipWithProof(kind, then.side.fragment!, check), row }),
+      ...children.map(({ lineageId, item }) => changeOf(item, lineageId, r.current.items.get(lineageId), { ...item.side, row: childRow(item, r.userId) })),
     ];
     const query = kind === 'dataset' && isQueryDataset(then.side.fragment, r.sources);
     Object.assign(out.impact, {
@@ -371,7 +373,7 @@ export class ElementRestoreService {
     const { key } = then;
     // Nothing is checked: the element is not in the model. Its check is the one it had
     const row = { ...then.side.row!, ...decisionOf(then.side.row!.reviewStatus, r.userId) };
-    out.changes.push(changeOf(kind, key, now, { fragment: null, row }));
+    out.changes.push(changeOf(then, r.lineageId, now, { fragment: null, row }));
     if (this.heldByAnother(r, kind, key)) return refuse(out, refuseTakenName(kind, key));
     if (r.dryRun) return;
     const stored = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, r.id, this.metaOf(r), async () => {
@@ -397,7 +399,7 @@ export class ElementRestoreService {
     const fragment = then.kind === 'domains' ? this.domainsNow(r, then, out) : rootWithListsOf(then.side.fragment, now.side.fragment);
     const side = { fragment, row: null };
     if (changedFields(then.kind, now.side, side).length === 0) return refuse(out, nothingToChange());
-    out.changes.push(changeOf(then.kind, then.key, now, side));
+    out.changes.push(changeOf(then, r.lineageId, now, side));
 
     const state: HistoryState = { items: new Map(r.current.items).set(r.lineageId, { ...now, side }), order: r.current.order };
     let checked: CheckedOssieDocument;
@@ -442,14 +444,13 @@ export class ElementRestoreService {
     const now = contextFromState(r.current);
     const contentOf = (parts: typeof then) => JSON.stringify(parts.map((p) => [p.kind, p.title, p.blob]));
     if (contentOf(then) === contentOf(now)) return refuse(out, nothingToChange());
-    const gone = { fragment: null, row: null };
     for (const { lineageId } of then) {
       const [item, own] = [r.target.items.get(lineageId)!, r.current.items.get(lineageId)];
-      if (!own || changedFields('context', own.side, item.side).length > 0) out.changes.push(changeOf('context', item.key, own, item.side));
+      if (!own || changedFields('context', own.side, item.side).length > 0) out.changes.push(changeOf(item, lineageId, own, item.side));
     }
     for (const { lineageId } of now) {
       const item = r.current.items.get(lineageId)!;
-      if (!r.target.items.has(lineageId)) out.changes.push(changeOf('context', item.key, item, gone));
+      if (!r.target.items.has(lineageId)) out.changes.push(changeOf(item, lineageId, item, null));
     }
     const texts = await getBlobs(this.prisma, r.id, then.map((p) => p.blob));
     if (then.some((p) => !texts.has(p.blob))) return refuse(out, refusal('HISTORY_UNREADABLE', 'A text of the context is no longer stored'));
@@ -503,7 +504,7 @@ export class ElementRestoreService {
 
   private async withTexts(id: string, changes: RestoreChange[]): Promise<RestoreChange[]> {
     const withText = await contextTexts(this.prisma, id, changes.filter((c) => c.kind === 'context').flatMap((c) => [c.before, c.after]));
-    return changes.map((c) => (c.kind === 'context' ? { ...c, before: withText(c.before), after: withText(c.after)! } : c));
+    return changes.map((c) => (c.kind === 'context' ? { ...c, before: withText(c.before), after: withText(c.after) } : c));
   }
 }
 
@@ -527,12 +528,15 @@ const keptFragment = (item: HistoryItem): Obj | null => (item.side.row?.proposal
 /** What differs, but for the check alone: it says how the element fared, not what it is. */
 const changedContent = (then: HistoryItem, now: HistoryItem): ChangedField[] => changedFields(then.kind, now.side, then.side).filter((f) => f !== 'check_status');
 
-const changeOf = (kind: HistoryItem['kind'], key: string, now: HistoryItem | undefined, after: ElementSide): RestoreChange => ({
-  // The history of a semantic model holds no other kinds
-  kind: kind as ModelItemKind,
+/** `after` is null for an element that the restore removes. As the version will list it: only a changed element has `fields`. */
+const changeOf = ({ kind, key, parentLineageId }: HistoryItem, lineageId: string, now: HistoryItem | undefined, after: ElementSide | null): RestoreChange => ({
+  kind,
+  lineageId,
+  parentLineageId,
   key,
   previousKey: now && now.key !== key ? now.key : null,
-  fields: changedFields(kind, now?.side ?? { fragment: null, row: null }, after),
+  change: !after ? 'removed' : now ? 'changed' : 'added',
+  fields: now && after ? changedFields(kind, now.side, after) : [],
   before: now?.side ?? null,
   after,
 });

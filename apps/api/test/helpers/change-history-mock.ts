@@ -8,7 +8,7 @@ const matchesNumber = (value: number, want: any): boolean =>
   want === undefined ||
   (typeof want === 'number'
     ? value === want
-    : (want.lt === undefined || value < want.lt) && (want.lte === undefined || value <= want.lte) && (want.gt === undefined || value > want.gt));
+    : (want.lt === undefined || value < want.lt) && (want.gte === undefined || value >= want.gte) && (want.lte === undefined || value <= want.lte) && (want.gt === undefined || value > want.gt));
 
 const selected = (row: any, select?: object) => (select ? Object.fromEntries(Object.keys(select).map((column) => [column, row[column]])) : row);
 
@@ -33,6 +33,7 @@ export function historyTables(db: any, subject: HistorySubject) {
     const found = versions
       .flatMap((v) => v.items.map((i: any) => ({ ...i, version: v })))
       .filter((i) => ['versionId', 'lineageId', 'elementId', 'kind', 'key'].every((c) => where[c] === undefined || where[c] === i[c]))
+      .filter((i) => matchesNumber(i.version.version, where.version?.version))
       .filter((i) => (where.NOT ? !affected(i) : where.fields ? affected(i) : true));
     if (orderBy?.version?.version === 'desc') found.reverse();
     return found.slice(skip, take === undefined ? undefined : skip + take).map((row) => selected(row, select));

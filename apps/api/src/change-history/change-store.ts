@@ -295,7 +295,7 @@ const sidesOf = (items: readonly ChangeItemData[]) =>
   ]);
 
 /**
- * One JSON parameter for all the rows, not a bound parameter per value (#1178):
+ * One JSON parameter for all the rows, not a bound parameter per value (#1209):
  * for 5,000 elements `createMany` took 1.4 s, and this takes 0.3 s. The names in the JSON are those of `ChangeItemData`; the columns
  * must match `ChangeItem` in schema.prisma. A side that is null is a null of the
  * column; a null inside a side stays JSON. A number is stored exactly, which
@@ -370,3 +370,20 @@ export async function getBlobs(db: HistoryDb, semanticModelId: string, hashes: r
   return new Map(rows.map((r) => [r.sha256, r.text]));
 }
 
+// ---------------------------------------------------------------- retention
+
+/**
+ * Deletes versions with their items and full copies, and the context texts
+ * that no version left names. The caller holds the lock of the subject and has
+ * given a full copy to each version that stood on one of these.
+ */
+export async function deleteVersions(tx: HistoryDb, subject: HistorySubject, ids: readonly string[]): Promise<void> {
+  for (const some of chunked(ids)) await tx.changeVersion.deleteMany({ where: { ...subject, id: { in: some } } });
+  if (!('semanticModelId' in subject)) return;
+  const stored = await tx.changeBlob.findMany({ where: { ...subject }, select: { id: true, sha256: true } });
+  if (stored.length === 0) return;
+  const naming = await tx.changeVersion.findMany({ where: { ...subject, blobHashes: { isEmpty: false } }, select: { blobHashes: true } });
+  const named = new Set(naming.flatMap((v) => v.blobHashes));
+  const unnamed = stored.filter((b) => !named.has(b.sha256)).map((b) => b.id);
+  for (const some of chunked(unnamed)) await tx.changeBlob.deleteMany({ where: { id: { in: some } } });
+}
