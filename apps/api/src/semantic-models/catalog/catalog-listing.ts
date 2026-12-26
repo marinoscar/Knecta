@@ -11,7 +11,7 @@
  * `ontologies` share them without a module cycle.
  */
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
+import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableAccess, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
 import { datasetTable, tableKey } from '../sources/dataset-source';
 import type { CatalogRead, LiveColumn } from '../regeneration/schema-drift';
@@ -41,6 +41,10 @@ export interface CatalogDiscovery {
   listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: ColumnInfo[] }>;
   /** Many tables in one statement; a table without a row in the answer was not answered for. */
   listColumnsOfTables?(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<{ data: TableColumn[] }>;
+  /** To find a schema that the model stores in another letter case (#1135). */
+  listSchemas?(connectionId: string, database: string): Promise<{ data: SchemaInfo[] }>;
+  /** Which tables exist and what the login may read of them; null when the engine cannot tell (#1135). */
+  listTableAccess?(connectionId: string, database: string, tables: readonly { schema: string; table: string }[]): Promise<TableAccess[] | null>;
 }
 
 export interface CatalogTarget {
@@ -174,6 +178,26 @@ export function catalogUnavailable(reason: string): ServiceUnavailableException 
   });
 }
 
+/**
+ * The tables of a schema as the model stores it. An engine answers for the
+ * exact name, so a schema that lists nothing is looked up without letter case
+ * and listed again by the warehouse's name (#1135).
+ */
+async function readSchemaAsListed(
+  discovery: CatalogDiscovery,
+  target: CatalogTarget,
+  schema: string,
+  options: CatalogReadOptions,
+): Promise<CatalogRead<TableInfo>> {
+  const read = await readTables(discovery, target, schema, options);
+  if (read.status !== 'checked' || read.items.length > 0 || !discovery.listSchemas) return read;
+  const schemas = await readCatalog(() => discovery.listSchemas!(target.connectionId, target.databaseName), options);
+  // Not knowing the schema's name is not knowing that its tables are gone
+  if (schemas.status !== 'checked') return schemas;
+  const listed = matchName(schemas.items.map((s) => s.name), schema);
+  return listed === undefined || listed === schema ? read : readTables(discovery, target, listed, options);
+}
+
 /** The tables of each schema, keyed by the schema in lower case. */
 export async function readSchemaTables(
   discovery: CatalogDiscovery,
@@ -186,14 +210,29 @@ export async function readSchemaTables(
   await Promise.all(
     [...schemas.entries()].map(([key, schema]) =>
       limit(async () => {
-        out.set(key, await readTables(discovery, target, schema, options));
+        out.set(key, await readSchemaAsListed(discovery, target, schema, options));
       }),
     ),
   );
   return out;
 }
 
-/** The columns of one table; `schema` and `table` in their stored letter case. */
+/**
+ * The names of a table as the warehouse lists them, which is what a column read
+ * takes; as asked when the schema was not listed or does not hold the table.
+ */
+export function listedSource(
+  schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
+  source: { schema: string; table: string },
+): { schema: string; table: string } {
+  const read = schemaReads.get(source.schema.toLowerCase());
+  if (read?.status !== 'checked') return source;
+  const name = matchName(read.items.map((t) => t.name), source.table);
+  if (name === undefined) return source;
+  return { schema: read.items.find((t) => t.name === name)!.schema || source.schema, table: name };
+}
+
+/** The columns of one table; `schema` and `table` as the warehouse lists them. */
 export function readTableColumns(
   discovery: CatalogDiscovery,
   target: CatalogTarget,
@@ -221,7 +260,7 @@ export async function readModelColumns(
     [...modelSources(doc, notRead)].map(([table, s]) =>
       limit(async () => {
         if (isTableMissing(schemaReads, s)) return;
-        out.set(table, await readTableColumns(discovery, target, s, options));
+        out.set(table, await readTableColumns(discovery, target, listedSource(schemaReads, s), options));
       }),
     ),
   );
@@ -243,11 +282,13 @@ export async function readModelColumnTypes(
   options: CatalogReadOptions = {},
 ): Promise<Map<string, CatalogRead<LiveColumn>>> {
   const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
-  const wanted = [...modelSources(doc)].filter(([, s]) => !isTableMissing(schemaReads, s));
+  const wanted = [...modelSources(doc)]
+    .filter(([, s]) => !isTableMissing(schemaReads, s))
+    .map(([key, s]) => [key, listedSource(schemaReads, s)] as const);
   const out = new Map<string, CatalogRead<LiveColumn>>();
 
   if (discovery.listColumnsOfTables) {
-    /** Per schema, as stored: its tables, as stored, to their key in `out`. */
+    /** Per schema, as listed: its tables, as listed, to their key in `out`. */
     const bySchema = new Map<string, [table: string, key: string][]>();
     for (const [key, { schema, table }] of wanted) {
       const tables = bySchema.get(schema);
@@ -299,4 +340,65 @@ export function isTableMissing(
 ): boolean {
   const read = schemaReads.get(schema.toLowerCase());
   return read?.status === 'checked' && !read.items.some((t) => t.name.toLowerCase() === table.toLowerCase());
+}
+
+/**
+ * What exists among the model's tables whatever was granted, by `schema.table`
+ * in lower case. Null when the engine cannot tell (or there is no table to ask
+ * about); `failed` when it could not be asked.
+ */
+export async function readTableAccess(
+  discovery: CatalogDiscovery,
+  target: CatalogTarget,
+  doc: unknown,
+  options: CatalogReadOptions = {},
+  notRead?: ReadonlySet<string>,
+): Promise<Map<string, TableAccess> | null | 'failed'> {
+  const sources = modelSources(doc, notRead);
+  options.signal?.throwIfAborted();
+  if (!discovery.listTableAccess || sources.size === 0) return null;
+  try {
+    const rows = await orAborted(discovery.listTableAccess(target.connectionId, target.databaseName, [...sources.values()]), options.signal);
+    if (!rows) return null;
+    const out = new Map<string, TableAccess>();
+    for (const row of rows) {
+      const key = tableKey(row);
+      const stored = sources.get(key);
+      // Two tables can differ in letter case only: the one spelled as in the model wins
+      if (!out.has(key) || (row.schema === stored?.schema && row.table === stored.table)) out.set(key, row);
+    }
+    return out;
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    options.onReadFailed?.((error as Error)?.name ?? 'Error', 'discovery_failed');
+    return 'failed';
+  }
+}
+
+/**
+ * Corrects the listing with what exists (the catalog lists only what the login
+ * has a privilege on): a table the login may not read, or that exists without
+ * being listed, is `inconclusive` and not gone. Changes `schemas` and
+ * `columns`; returns the columns the login may not read, for the tables read.
+ */
+export function applyTableAccess(
+  access: ReadonlyMap<string, TableAccess> | null,
+  target: CatalogTarget,
+  schemas: Map<string, CatalogRead<TableInfo>>,
+  columns: Map<string, CatalogRead<LiveColumn>>,
+): Map<string, string[]> {
+  const hidden = new Map<string, string[]>();
+  for (const [table, row] of access ?? []) {
+    if (isTableMissing(schemas, row)) {
+      const listing = schemas.get(row.schema.toLowerCase());
+      if (listing?.status === 'checked') listing.items.push({ name: row.table, schema: row.schema, database: target.databaseName, type: 'TABLE' });
+      // Readable but not listed: a kind of table the listing does not cover
+      columns.set(table, { status: 'inconclusive', reasonCode: row.readable ? 'discovery_failed' : 'permission_denied' });
+    } else if (!row.readable) {
+      columns.set(table, { status: 'inconclusive', reasonCode: 'permission_denied' });
+    } else if (row.unreadableColumns.length > 0 && columns.get(table)?.status === 'checked') {
+      hidden.set(table, row.unreadableColumns);
+    }
+  }
+  return hidden;
 }

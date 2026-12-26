@@ -228,7 +228,7 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-dark.png" width="420" alt="Glossary, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-glossary-phone-dark.png" width="200" alt="Glossary, phone, dark"></td></tr>
 </table>
 
-The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning, a letter index, "Read more" for the full description and other names, and a print layout.
+The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning (a value type with no domain shows none), a letter index, "Read more" for the full description and other names, and a print layout.
 
 ### 4.9 Long descriptions and concepts with no relationships
 

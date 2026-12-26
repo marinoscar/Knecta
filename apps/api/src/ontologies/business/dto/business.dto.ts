@@ -49,8 +49,27 @@ export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
    * the domain of their one mapped dataset; nothing else changes.
    * `map_unmapped` (#508): give entity concepts that have no mapping the
    * mapping the seed produces for them; nothing else changes.
+   * `refresh_descriptions` (#1139): give seeded draft concepts whose
+   * description nobody changed the current description of their dataset or
+   * field; nothing else changes.
    */
-  mode: z.enum(['initial', 'add_missing', 'fill_domains', 'map_unmapped']).default('initial'),
+  mode: z.enum(['initial', 'add_missing', 'fill_domains', 'map_unmapped', 'refresh_descriptions']).default('initial'),
+  /** `refresh_descriptions` only: write nothing and answer the same counts. */
+  dryRun: z.boolean().optional().describe('Only with mode refresh_descriptions: write nothing and answer the same counts.'),
+  /**
+   * `refresh_descriptions` only: also refresh concepts seeded before the seed
+   * recorded its text, when they were never written since (version 1).
+   */
+  includeUnrecorded: z
+    .boolean()
+    .optional()
+    .describe('Only with mode refresh_descriptions: also refresh concepts seeded before the seed recorded its text, when nothing has written them since (concept version 1).'),
+}).superRefine((v, ctx) => {
+  // Refused rather than ignored: a `dryRun` that another mode did not honour would write
+  if (v.mode === 'refresh_descriptions') return;
+  for (const key of ['dryRun', 'includeUnrecorded'] as const) {
+    if (v[key] !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is only for mode "refresh_descriptions"` });
+  }
 }));
 
 /** Loose on the domain name on purpose: the service answers 422 `DOMAIN_NAME_INVALID`. */

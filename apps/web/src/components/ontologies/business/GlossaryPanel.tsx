@@ -1,7 +1,8 @@
 /**
  * The Glossary tab of an ontology (BO.12): every concept in alphabetical
  * order, as a read view for business users: display name, other names,
- * description (clamped, expandable), domain. A letter index jumps to a
+ * description (clamped, expandable), domain (a value type with no domain
+ * shows none, rather than "Unassigned"). A letter index jumps to a
  * letter; search narrows by name, display name and other names; the page
  * prints as a plain document (Print expands every description it has).
  *
@@ -162,9 +163,11 @@ const Entry = memo(function Entry({ ontologyId, row, onOpenConcept }: { ontology
         )}
         {row.type === 'value' && <Chip size="small" variant="outlined" label="Value type" />}
         <Box sx={{ flex: 1 }} />
-        <Typography variant="body2" color="text.secondary">
-          {row.domain ?? 'Unassigned'}
-        </Typography>
+        {(row.domain != null || row.type !== 'value') && (
+          <Typography variant="body2" color="text.secondary">
+            {row.domain ?? 'Unassigned'}
+          </Typography>
+        )}
       </Box>
       {synonyms.length > 0 && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>

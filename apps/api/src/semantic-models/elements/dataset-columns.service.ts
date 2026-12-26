@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { readTableColumns } from '../catalog/catalog-listing';
+import { listedSource, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { QueryResultColumn } from '../dataset-queries/dataset-query-check';
 import { DatasetQueryCheckService, type QueryColumns } from '../dataset-queries/dataset-query-check.service';
 import { datasetTable, isQueryDataset } from '../sources/dataset-source';
@@ -103,9 +103,17 @@ export class DatasetColumnsService {
     const at = connectionOfDataset(dataset, sources);
     if (!at) this.unavailable('source_unknown');
     if (!(await this.discovery.supportsCatalog(at.connectionId))) this.unavailable('unsupported_engine');
-    const read = await readTableColumns(this.discovery, { connectionId: at.connectionId, databaseName: at.database }, table, {
-      onReadFailed: (errorName, reason) => this.logger.warn(`Catalog read failed for model ${semanticModelId} (${errorName}, ${reason})`),
-    });
+    const from = { connectionId: at.connectionId, databaseName: at.database };
+    const options = {
+      onReadFailed: (errorName: string, reason: string) => this.logger.warn(`Catalog read failed for model ${semanticModelId} (${errorName}, ${reason})`),
+    };
+    let read = await readTableColumns(this.discovery, from, table, options);
+    // #1135: nothing under the stored names may be another letter case; ask again by the listed ones
+    if (read.status === 'checked' && read.items.length === 0) {
+      const schemas = await readSchemaTables(this.discovery, from, new Map([[table.schema.toLowerCase(), table.schema]]), options);
+      const listed = listedSource(schemas, table);
+      if (listed.schema !== table.schema || listed.table !== table.table) read = await readTableColumns(this.discovery, from, listed, options);
+    }
     if (read.status !== 'checked') this.unavailable(read.reasonCode);
     // A table always has columns: an empty listing means it is gone or hidden from this login
     if (read.items.length === 0) this.unavailable('table_not_listed');

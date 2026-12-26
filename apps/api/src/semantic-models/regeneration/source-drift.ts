@@ -14,9 +14,12 @@ import {
   CatalogDiscovery,
   CatalogReadOptions,
   CATALOG_CONCURRENCY,
+  applyTableAccess,
   catalogSchemas,
+  orAborted,
   readModelColumnTypes,
   readSchemaTables,
+  readTableAccess,
   readTables,
 } from '../catalog/catalog-listing';
 import type { TableInfo } from '../../connections/drivers/driver.interface';
@@ -27,7 +30,7 @@ import { SourceRef, datasetTable, isQueryDataset, sourceOfDataset, tableKey } fr
 import type { RunSchema } from '../sources/run-selection';
 import { sourceOfPair } from '../sources/run-sources';
 import type { OutstandingFailedTable } from './regeneration-types';
-import { type FromQuery, type QueryDatasetDrift, readQueryDatasetDrift } from './query-drift';
+import { type FromQuery, type QueryDatasetDrift, type QueryDriftOptions, readQueryDatasetDrift } from './query-drift';
 import { type CatalogRead, SchemaDrift, computeSchemaDrift } from './schema-drift';
 
 /** Where an entry of the drift is; only with several sources, the database only when the source has several. */
@@ -164,10 +167,15 @@ export async function readModelDrift(
         ...(discovery.listColumnsOfTables
           ? { listColumnsOfTables: (...args) => reads.run(source, () => discovery.listColumnsOfTables!(...args)) }
           : {}),
+        ...(discovery.listSchemas ? { listSchemas: (...args) => reads.run(source, () => discovery.listSchemas!(...args)) } : {}),
+        ...(discovery.listTableAccess ? { listTableAccess: (...args) => reads.run(source, () => discovery.listTableAccess!(...args)) } : {}),
       };
       const schemaReads = await readSchemaTables(limited, target, catalogSchemas(document, schemas), options);
       const columns = await readModelColumnTypes(limited, target, document, schemaReads, options);
-      return computeSchemaDrift(document, { schemas: schemaReads, columns }, failedTables);
+      // The listing holds only what the login may see: what exists says which is not gone (#1135)
+      const access = await readTableAccess(limited, target, document, options);
+      const hiddenColumns = applyTableAccess(access === 'failed' ? null : access, target, schemaReads, columns);
+      return computeSchemaDrift(document, { schemas: schemaReads, columns, hiddenColumns, existenceUnknown: access === 'failed' }, failedTables);
     }),
   );
   const queries = await queryReads;
@@ -270,6 +278,17 @@ function readQueryDatasets(
     }
     return listing;
   };
+  const existingTables: QueryDriftOptions['existingTables'] = async (source, database, tables) => {
+    if (!discovery.listTableAccess) return [];
+    try {
+      const rows = await orAborted(reads.run(source, () => discovery.listTableAccess!(source.connectionId, database, tables)), options.signal);
+      return rows ?? [];
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      options.onReadFailed?.((error as Error)?.name ?? 'Error', 'discovery_failed');
+      return null;
+    }
+  };
   // Each query holds a session while it is read: a few at a time, apart from the listings
   const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
   return Promise.all(
@@ -280,6 +299,7 @@ function readQueryDatasets(
           sources: how.sources,
           statementTimeoutMs: how.statementTimeoutMs,
           listTables,
+          existingTables,
           onReadFailed: how.onReadFailed,
         }),
       ),

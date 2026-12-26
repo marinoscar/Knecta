@@ -784,12 +784,15 @@ All in `apps/web/src/components/data-imports/`: `DataImportFileUpload` (drag and
 
 The Review step of an Excel import (`ImportPreview`) and the Tables tab of an import's page (`DataImportDetailPage`) show each table's final name with "From sheet “…”" below it. The Review step takes the names from `plannedTables` of the saved import. `ExcelSheetSelector` proposes no name derived from the sheet: a blank table name field leaves the naming to the API ([rows and table names](#rows-and-table-names)).
 
+For each Excel table, the Review step also shows the columns, column count, row count and sample rows taken from the sheet preview for the chosen range and header option (`useSheetPreviews`). While that preview is loading, has failed or has no data, the step says so and shows no invented count.
+
 ### Hooks
 
 | Hook | Description |
 |------|-------------|
 | `useDataImports` | List, get and delete imports |
 | `useDataImportRun` | Create or follow a run: polls it until it ends, cancels |
+| `useSheetPreviews` | Preview each sheet of an Excel import for its range and header option; drops an outdated answer |
 
 ### Following a Run
 

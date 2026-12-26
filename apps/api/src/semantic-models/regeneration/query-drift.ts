@@ -51,6 +51,11 @@ export interface QueryDriftOptions {
   statementTimeoutMs: number;
   /** The tables of one schema, or why they could not be listed. Shared with the table drift. */
   listTables(source: RelationSource, database: string, schema: string): Promise<CatalogRead<TableInfo>>;
+  /**
+   * Those of the tables that exist, listed or not (#1135): empty when the engine cannot tell,
+   * null when it could not be asked.
+   */
+  existingTables?(source: RelationSource, database: string, tables: { schema: string; table: string }[]): Promise<{ schema: string; table: string }[] | null>;
   /** Told the name of an error, never its message. */
   onReadFailed?: (errorName: string, reasonCode: string) => void;
 }
@@ -111,16 +116,31 @@ export async function readQueryDatasetDrift(dataset: unknown, options: QueryDrif
       listings.set(key, await options.listTables(at.source, at.database, at.schema));
     }),
   );
+  const unseen = new Map<string, (typeof prepared.reads)[number][]>();
   for (const read of prepared.reads) {
     const listing = listings.get(placeOf(read))!;
     if (listing.status !== 'checked') {
       unlisted ??= listing.reasonCode;
       continue;
     }
-    const table = tableKey(read);
-    const live = listing.items.some((t) => t.name.toLowerCase() === read.table.toLowerCase());
-    const on = cross && read.sourceKey ? { sourceKey: read.sourceKey } : {};
-    if (!live && !out.removedTables.some((t) => t.table === table && t.sourceKey === on.sourceKey)) out.removedTables.push({ dataset: name, table, ...on });
+    if (listing.items.some((t) => t.name.toLowerCase() === read.table.toLowerCase())) continue;
+    const at = placeOf(read);
+    unseen.set(at, [...(unseen.get(at) ?? []), read]);
+  }
+  // The listing holds only what the login may see. A table that exists is not removed (#1135):
+  // the run of the query below says whether it can be read
+  for (const [place, missing] of unseen) {
+    const { source, database } = schemas.get(place)!;
+    const existing = options.existingTables ? await options.existingTables(source, database, missing) : [];
+    if (!existing) continue;
+    const exists = new Set(existing.map(tableKey));
+    for (const read of missing) {
+      const table = tableKey(read);
+      const on = cross && read.sourceKey ? { sourceKey: read.sourceKey } : {};
+      if (!exists.has(table) && !out.removedTables.some((t) => t.table === table && t.sourceKey === on.sourceKey)) {
+        out.removedTables.push({ dataset: name, table, ...on });
+      }
+    }
   }
   // Without one of its tables the query cannot run: the removed table is the finding
   if (out.removedTables.length > 0) return notChecked('query_table_missing');

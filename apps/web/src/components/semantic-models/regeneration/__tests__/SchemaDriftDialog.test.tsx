@@ -99,6 +99,45 @@ describe('SchemaDriftDialog', () => {
     expect(head.body).toContain('the rest is unknown');
   });
 
+  it('names each column the login may not read, and does not say the table is unreadable (#1135)', async () => {
+    const error = vi.spyOn(console, 'error');
+    serve({
+      ...EMPTY,
+      status: 'partial',
+      inconclusiveTables: [
+        { dataset: 'orders', table: 'public.orders', column: 'salary', reasonCode: 'permission_denied' },
+        { dataset: 'orders', table: 'public.orders', column: 'bonus', reasonCode: 'permission_denied' },
+      ],
+    });
+    open();
+    const list = await screen.findByRole('region', { name: 'Not checked' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map((i) => i.textContent)).toEqual([
+      'Column salary of public.orders (orders): Knecta may not read this column, so it was not compared.',
+      'Column bonus of public.orders (orders): Knecta may not read this column, so it was not compared.',
+    ]);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('listings');
+    expect(screen.getByRole('dialog')).toHaveTextContent('2 columns could not be checked.');
+    expect(error.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    error.mockRestore();
+  });
+
+  it('names a column that a failed read left out, and counts it with tables as parts', async () => {
+    serve({
+      ...EMPTY,
+      status: 'partial',
+      inconclusiveTables: [
+        { dataset: 'orders', table: 'public.orders', column: 'salary', reasonCode: 'discovery_failed' },
+        { dataset: 'payroll', table: 'public.payroll', reasonCode: 'permission_denied' },
+      ],
+    });
+    open();
+    const list = await screen.findByRole('region', { name: 'Not checked' });
+    expect(list).toHaveTextContent('Column salary of public.orders (orders): Reading from the warehouse failed, so it could not be checked.');
+    expect(list).toHaveTextContent('public.payroll (payroll): Knecta may not read this table.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('2 parts could not be checked.');
+  });
+
   it('hides the add and regenerate buttons without semantic_models:generate', async () => {
     serve(CHANGED);
     open(vi.fn(), false);
