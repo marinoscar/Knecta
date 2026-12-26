@@ -12,18 +12,27 @@ export interface HistoryPaths {
   element: (lineageId: string) => string;
 }
 
+/** `under`: the pages of a version, a comparison and an element. */
+const pathsOf = (list: string, under: string): HistoryPaths => ({
+  list,
+  version: (version, lineageId) => `${under}/${version}${lineageId ? `?element=${encodeURIComponent(lineageId)}` : ''}`,
+  compare: (from, to) => {
+    const query = [from === undefined ? '' : `from=${from}`, to === undefined ? '' : `to=${to}`].filter(Boolean).join('&');
+    return `${under}/compare${query ? `?${query}` : ''}`;
+  },
+  element: (lineageId) => `${under}/elements/${encodeURIComponent(lineageId)}`,
+});
+
 export function modelHistoryPaths(modelId: string): HistoryPaths {
   const list = `/semantic-models/${modelId}/history`;
-  return {
-    list,
-    version: (version, lineageId) => `${list}/${version}${lineageId ? `?element=${encodeURIComponent(lineageId)}` : ''}`,
-    compare: (from, to) => {
-      const query = [from === undefined ? '' : `from=${from}`, to === undefined ? '' : `to=${to}`].filter(Boolean).join('&');
-      return `${list}/compare${query ? `?${query}` : ''}`;
-    },
-    element: (lineageId) => `${list}/elements/${encodeURIComponent(lineageId)}`,
-  };
+  return pathsOf(list, list);
 }
+
+/** Of a business ontology: the list is a tab of the ontology page. */
+export const businessHistoryPaths = (ontologyId: string): HistoryPaths => pathsOf(`/ontologies/${ontologyId}?section=history`, `/ontologies/${ontologyId}/history`);
 
 /** For a panel, which knows the id of the element and not its lineage. The page goes on to the address above. */
 export const modelElementHistoryPath = (modelId: string, elementId: string) => `/semantic-models/${modelId}/elements/${encodeURIComponent(elementId)}/history`;
+
+/** The same for a concept, which its drawer knows by name. */
+export const conceptHistoryPath = (ontologyId: string, name: string) => `/ontologies/${ontologyId}/concepts/${encodeURIComponent(name)}/history`;

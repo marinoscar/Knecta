@@ -27,7 +27,7 @@ const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
-import { historyFixtures } from './history-fixtures.mjs';
+import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
@@ -965,6 +965,16 @@ const restoreShot = (name, over = {}) => ({
   name, path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.restoring(), action: (p) => openRestore(p), ...over,
 });
 
+/** #1176: a page of the business ontology's history. */
+const historyShot = (name, over = {}) => ({
+  name, path: '/ontologies/o-1?section=history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: BUSINESS_HISTORY, ...over,
+});
+async function openConceptRestore(p) {
+  await p.getByRole('button', { name: 'Restore this concept from version 111' }).click();
+  await p.getByRole('button', { name: 'Restore as version 113' }).waitFor();
+  await p.waitForTimeout(500);
+}
+
 /** Open a header action: a button from sm up, an item of the More menu on a phone. */
 async function headerAction(p, vp, name) {
   if (vp === 'phone') {
@@ -1256,6 +1266,7 @@ const smModel = (m) => (m.id === 'm-1'
 
 // #1173: the change history of the model m-1
 const HISTORY = historyFixtures({ ago, me, model: () => smModel(models[0]) });
+const BUSINESS_HISTORY = businessHistoryFixtures({ ago, me });
 
 // #624: the relationship editor (mocks 05 and 06, docs/ux/mocks/semantic-model-authoring). A document with the fields of
 // four datasets, a check result per shot and three AI candidates.
@@ -4001,6 +4012,14 @@ const SHOTS = [
   { name: 'ontology-doctor-full-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Full examination' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
   { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.failed },
   // OD.11 (#579, mock 3): the check-ups kept, one of them opened, and acknowledged findings.
+  // #1176: the history of the business ontology (mock 07): the list, a deleted concept, an edited one, what restoring brings back, and after it
+  historyShot('ontology-history'),
+  historyShot('ontology-history-deleted', { path: '/ontologies/o-1?section=history&version=112' }),
+  historyShot('ontology-history-changed', { path: '/ontologies/o-1?section=history&version=109', tall: false }),
+  historyShot('ontology-history-restore', { path: '/ontologies/o-1?section=history&version=112', action: openConceptRestore }),
+  historyShot('ontology-history-restored', { path: '/ontologies/o-1?section=history&version=112', action: async (p) => { await openConceptRestore(p); await p.getByRole('button', { name: 'Restore as version 113' }).click(); await p.getByRole('region', { name: 'Restored' }).waitFor(); await p.waitForTimeout(500); } }),
+  historyShot('ontology-history-version', { path: '/ontologies/o-1/history/109' }),
+  historyShot('ontology-history-concept', { path: '/ontologies/o-1/history/elements/l-tier' }),
   { name: 'ontology-doctor-history', path: '/ontologies/o-1?section=doctor&view=history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-past-run', path: '/ontologies/o-1?section=doctor&run=dr-past', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-acknowledged', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.acknowledged, action: async (p) => { await p.getByRole('button', { name: /^Acknowledged/ }).click(); await p.waitForTimeout(500); } },
@@ -4273,7 +4292,7 @@ try {
             return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
           }
           // A shot can answer some requests itself (e.g. a different home summary).
-          let body = shot.respond?.(req.method(), path);
+          let body = shot.respond?.(req.method(), path, req.postData());
           // Nobody asked for bulk synonyms (#827)
           if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           // Nobody rebuilt the question usage (#1059)

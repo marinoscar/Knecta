@@ -1423,7 +1423,23 @@ Below `md` the list of elements opens from **All N elements**, and the compariso
 </tr>
 </table>
 
-**Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
+**History tab of an ontology** (#1176; `components/ontologies/business/BusinessHistoryPanel.tsx`, `VersionPanel.tsx`). The same list, pages and restore, for the business layer. **View** opens a drawer from the right (640 px, full width below `sm`) that groups the version by concept: the name with "Added", "Changed" or "Deleted", the restore and history buttons, then Definition, Mapping and Relationships in `DiffView layout="single"`. When several concepts changed, they are listed first. The preview of a deleted concept has a switch for the relationships of other concepts; turning it makes the preview again.
+
+![The History tab of an ontology with six versions of the business layer, dark](ux/screenshots/web-ontology-history-desktop-dark.png)
+*The versions of the business layer.*
+
+<table>
+<tr>
+<td align="center"><b>A deleted concept, dark</b><br><img src="ux/screenshots/web-ontology-history-deleted-desktop-dark.png" width="420" alt="The panel of a deleted concept over the version list, dark"></td>
+<td align="center"><b>A changed concept, dark</b><br><img src="ux/screenshots/web-ontology-history-changed-desktop-dark.png" width="420" alt="The panel of a concept whose description changed, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Restore preview, dark</b><br><img src="ux/screenshots/web-ontology-history-restore-desktop-dark.png" width="420" alt="The preview of restoring a deleted concept, with the switch for the relationships of other concepts, dark"></td>
+<td align="center"><b>After it, dark</b><br><img src="ux/screenshots/web-ontology-history-restored-desktop-dark.png" width="420" alt="The list after a concept was restored as a new version, dark"></td>
+</tr>
+</table>
+
+**Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). The last tab, after History, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
 
@@ -1503,6 +1519,9 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | `/semantic-models/:id/history/compare?from=&to=` | Two versions compared; without `to` the current version, without both the last two |
 | `/semantic-models/:id/history/elements/:lineageId`, with `?version=` and `&page=` | One element through time, with that version compared with the current one |
 | `/semantic-models/:id/elements/:elementId/history` | Goes on to the address above, from the id a panel knows |
+| `/ontologies/:id?section=history`, with `&version=<n>` and `&lineage=<id>` | The History tab, with the panel of that version and concept open |
+| `/ontologies/:id/history/:version`, `.../history/compare`, `.../history/elements/:lineageId` | The three history pages of the business layer, as for a semantic model |
+| `/ontologies/:id/concepts/:name/history` | Goes on to the page of that concept through time |
 
 `regenerate`, `addTables` (with its `source` and `database`), `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
 
@@ -2684,6 +2703,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-run-failed` | `/ontologies/o-1?section=doctor&run=dr-failed` (the step a check-up failed at) | desktop, phone | light, dark |
 | `ontology-doctor-run-cancelled` | `/ontologies/o-1?section=doctor&run=dr-h7` (a check-up that was cancelled) | desktop, phone | light, dark |
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
+| `ontology-history` | `/ontologies/o-1?section=history` | desktop, phone | dark |
+| `ontology-history-deleted` | `/ontologies/o-1?section=history&version=112` | desktop, phone | dark |
+| `ontology-history-changed` | `/ontologies/o-1?section=history&version=109` | desktop, phone | dark |
+| `ontology-history-restore`, `ontology-history-restored` | `/ontologies/o-1?section=history&version=112` | desktop, phone | dark |
+| `ontology-history-version` | `/ontologies/o-1/history/109` | desktop, phone | dark |
+| `ontology-history-concept` | `/ontologies/o-1/history/elements/l-tier` | desktop, phone | dark |
 | `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | light, dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
 | `ontology-doctor-history` | `/ontologies/o-1?section=doctor&view=history` (the check-ups kept) | desktop, phone | light, dark |
@@ -3080,7 +3105,7 @@ Reference implementation paths (all verified to exist).
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |
-| Change history | `apps/web/src/components/history/`, `apps/web/src/services/changeHistory.ts` |
+| Change history | `apps/web/src/components/history/`, `apps/web/src/pages/historyPages.tsx`, `apps/web/src/services/changeHistory.ts` |
 | Chats and chat frame | `apps/web/src/pages/ChatsPage.tsx`, `apps/web/src/components/data-agent/{ChatHeader,ChatSidebar,ChatInput}.tsx`, `apps/web/src/utils/chatOutcome.ts` |
 | Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
 | Web tests | `apps/web/src/__tests__/components/shell/*`, `apps/web/src/__tests__/components/settings/*`, `apps/web/src/__tests__/ui/*`, `apps/web/src/__tests__/utils/viewport.ts` (`mockViewportWidth`), `apps/web/src/__tests__/AppSettingsRoutes.test.tsx` |

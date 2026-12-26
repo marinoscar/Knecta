@@ -47,6 +47,10 @@ const SemanticModelElementHistoryRedirect = lazy(() => import('./pages/SemanticM
 const SemanticModelRunPage = lazy(() => import('./pages/SemanticModelRunPage'));
 const OntologiesPage = lazy(() => import('./pages/OntologiesPage'));
 const OntologyDetailPage = lazy(() => import('./pages/OntologyDetailPage'));
+const OntologyVersionPage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyVersionPage })));
+const OntologyComparePage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyComparePage })));
+const OntologyElementHistoryPage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyElementHistoryPage })));
+const ConceptHistoryRedirect = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.ConceptHistoryRedirect })));
 const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
 const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
 const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
@@ -154,6 +158,10 @@ function AppRoutes() {
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+                <Route path="/ontologies/:id/history/compare" element={<OntologyComparePage />} />
+                <Route path="/ontologies/:id/history/elements/:lineageId" element={<OntologyElementHistoryPage />} />
+                <Route path="/ontologies/:id/history/:version" element={<OntologyVersionPage />} />
+                <Route path="/ontologies/:id/concepts/:name/history" element={<ConceptHistoryRedirect />} />
                 <Route path="/ontologies/:id/answers/:messageId" element={<OntologyAnswerPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />
                 <Route path="/agent/:chatId" element={<DataAgentPage />} />

@@ -24,6 +24,8 @@ export interface HistoryListProps {
   subject: HistorySubject;
   /** The version now: when it changes, the list is read again. */
   currentVersion?: number;
+  /** The same, for a page that does not know the version. */
+  reloadKey?: number;
   /** Beside the introduction, such as "Compare two versions". */
   tools?: ReactNode;
   /** The last cell of a row and the foot of a card, such as "View" or "Restore". */
@@ -71,12 +73,13 @@ function Kept({ page, layer }: { page: HistoryPage; layer: HistorySubject['layer
   );
 }
 
-export function HistoryList({ subject, currentVersion, tools, renderAction, selected = null }: HistoryListProps) {
+export function HistoryList({ subject, currentVersion, reloadKey, tools, renderAction, selected = null }: HistoryListProps) {
   const { layer } = subject;
   const noun = SUBJECT_NOUN[layer];
   const { filters, page, query, setFilters, clearFilters, setPage } = useHistoryAddress();
-  const { data, loading, error, reload } = useHistoryPage(subject, query, currentVersion);
-  const authors = useHistoryAuthors(subject, currentVersion);
+  const readKey = `${currentVersion} ${reloadKey}`;
+  const { data, loading, error, reload } = useHistoryPage(subject, query, readKey);
+  const authors = useHistoryAuthors(subject, readKey);
 
   // A page past the end, from an old link or after versions were removed.
   const lastPage = data && !loading && data.items.length === 0 && data.total > 0 ? data.totalPages : null;

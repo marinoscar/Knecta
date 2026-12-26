@@ -41,10 +41,12 @@ import { useDatasetConnections } from '../hooks/useDatasetConnections';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
+// The History tab (#1176), the same.
+const BusinessHistoryPanel = lazy(() => import('../components/ontologies/business/BusinessHistoryPanel'));
 
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
-type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
-const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
+type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'history' | 'doctor';
+const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'history', 'doctor'];
 import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction, useDisplayTimeZone } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -104,9 +106,9 @@ export default function OntologyDetailPage() {
   const [exporting, setExporting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
-  // The Review tab (DA4.18) is for users with ontologies:write only, the Doctor tab (OD.8) needs ontologies:read.
+  // The Review tab (DA4.18) is for users with ontologies:write only, the History (#1176) and Doctor (OD.8) tabs need ontologies:read.
   const tab: Section =
-    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) && (sectionParam !== 'doctor' || canRead) ? sectionParam : 'graph';
+    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) && ((sectionParam !== 'history' && sectionParam !== 'doctor') || canRead) ? sectionParam : 'graph';
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
@@ -114,7 +116,7 @@ export default function OntologyDetailPage() {
   const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
-  /** Bumped after an import and when a build ends: the graph panel loads everything again. */
+  /** Bumped after an import, a restore and when a build ends: the graph panel and the history load everything again. */
   const [businessKey, setBusinessKey] = useState(0);
   /** End time of the build whose report the person closed. */
   const [closedReport, setClosedReport] = useState<string | null>(null);
@@ -614,6 +616,7 @@ export default function OntologyDetailPage() {
           <Tab value="glossary" label="Glossary" />
           <Tab value="verified" label="Verified queries" />
           {canWrite && <Tab value="review" label="Review" />}
+          {canRead && <Tab value="history" label="History" />}
           {canRead && (
             <Tab
               value="doctor"
@@ -671,6 +674,12 @@ export default function OntologyDetailPage() {
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
           onVerifiedQuerySaved={() => setVerifiedReloadKey((k) => k + 1)}
         />
+      )}
+
+      {tab === 'history' && ontology.status !== 'creating' && (
+        <Suspense fallback={<CardSkeleton rows={6} />}>
+          <BusinessHistoryPanel ontologyId={ontology.id} canWrite={canWrite} reloadKey={businessKey} onRestored={() => setBusinessKey((k) => k + 1)} />
+        </Suspense>
       )}
 
       {tab === 'doctor' && ontology.status !== 'creating' && (

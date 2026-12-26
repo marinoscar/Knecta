@@ -2,8 +2,8 @@
  * The preview of restoring one element (#1175; docs/specs/CHANGE-HISTORY.md,
  * "Preview of a restore"), and its confirmation. For either layer.
  */
-import { Box, Typography } from '@mui/material';
-import { useState } from 'react';
+import { Box, FormControlLabel, Switch, Typography } from '@mui/material';
+import { useEffect, useRef, useState } from 'react';
 
 import { previewElementRestore, restoreElement, type ElementRestorePreview, type ElementRestored, type HistoryKind, type HistorySubject } from '../../services/changeHistory';
 import { DiffView } from './DiffView';
@@ -61,12 +61,26 @@ function OtherChanges({ preview, lineageId }: { preview: ElementRestorePreview; 
 export function RestoreElementDialog({ open, subject, element, onClose, onRestored }: RestoreElementDialogProps) {
   const { lineageId, kind, key, version, from, seen } = element;
   const [reason, setReason] = useState('');
+  const [references, setReferences] = useState(true);
+  const options = subject.layer === 'business' && kind === 'concept' ? { includeReferences: references } : {};
   const flow = useRestoreFlow({
-    preview: (v?: number) => previewElementRestore(subject, version, lineageId, v),
-    restore: (previewed) => restoreElement(subject, version, lineageId, previewed, reason),
+    preview: (v?: number) => previewElementRestore(subject, version, lineageId, v, options),
+    restore: (previewed) => restoreElement(subject, version, lineageId, previewed, reason, options),
     seen,
     onRestored,
   });
+  // The other answer is another preview, made after this render
+  const { look } = flow;
+  const previewed = useRef(references);
+  useEffect(() => {
+    if (previewed.current === references) return;
+    previewed.current = references;
+    look();
+  }, [references, look]);
+  // Only a concept that is not there now has lost relationships; asked until the next preview says otherwise
+  const comesBack = useRef(false);
+  if (flow.preview) comesBack.current = flow.preview.changes.some((c) => c.lineageId === lineageId && c.change === 'added');
+  const asksReferences = options.includeReferences !== undefined && comesBack.current;
   const title = hasOwnName(kind) ? (
     <>
       Restore {kindNoun(kind)}{' '}
@@ -79,7 +93,30 @@ export function RestoreElementDialog({ open, subject, element, onClose, onRestor
   );
 
   return (
-    <RestoreFrame open={open} title={title} of={{ layer: subject.layer, kind, version }} from={from} flow={flow} reason={reason} onReason={setReason} onClose={onClose}>
+    <RestoreFrame
+      open={open}
+      title={title}
+      of={{ layer: subject.layer, kind, version }}
+      from={from}
+      flow={flow}
+      reason={reason}
+      onReason={setReason}
+      onClose={onClose}
+      options={
+        asksReferences && (
+          <Box>
+            <FormControlLabel
+              control={<Switch checked={references} disabled={flow.saving} onChange={(e) => setReferences(e.target.checked)} />}
+              label="Bring back the relationships of other concepts that named it"
+              sx={{ minHeight: 44 }}
+            />
+            <Typography variant="body2" color="text.secondary">
+              They were removed shortly before it was deleted: a concept that others name cannot be deleted. Its own relationships always come back.
+            </Typography>
+          </Box>
+        )
+      }
+    >
       {(preview) => {
         const own = preview.changes.find((c) => c.lineageId === lineageId);
         return (
