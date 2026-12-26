@@ -652,6 +652,25 @@ private mapDuckDBColumnToColumnInfo(row: unknown[], columns: string[]): ColumnIn
 
 ---
 
+#### Columns of many tables (#1136)
+
+`listColumnsOfTables(params, database, schema, tables)` is the batch read of the [schema drift check](SEMANTIC-MODELS.md#schema-drift), for S3 and Azure Blob alike.
+
+- **One listing of the folder** says which tables are a folder of files and which a single file, as `listColumns` decides table by table. On Azure Blob, a folder beside a file of the same name is listed once more.
+- **Up to 8 DuckDB processes** (`LAKE_COLUMN_SESSIONS`, shared by all requests) read the tables, one `DESCRIBE SELECT * FROM read_parquet(...)` after the other: two requests to the store per single-file table. A process reads one table at a time, because the DuckDB binding runs the statements of a database one by one. A further process is opened only for four more tables.
+- **Memory.** Each of these processes has an eighth of `DUCKDB_MEMORY_LIMIT`. The limit covers DuckDB's buffers, not the process itself: eight of them used about 800 MB of resident memory.
+- **A table that cannot be read is left out** of the answer, and the caller reads it with `listColumns`, which gives it its own error. Each statement has the same 120 s limit; a session that passes it ends, and the other sessions read the remaining tables.
+
+Time for the column reads of a model of single-file tables with 20 columns, against a local fake S3 store that answers each request after a set delay (4 CPU cores):
+
+| Tables | Delay per request | Table by table | Batch |
+|--------|-------------------|----------------|-------|
+| 200 | 20 ms | 20 s | 2 s |
+| 2,000 | 20 ms | 191 s | 15 s |
+| 2,000 | 50 ms | not measured | 29 s |
+
+Azure Blob was not measured. Listing the tables of the schema comes before these reads and is not in the times.
+
 #### `listForeignKeys(params, bucket, schema)` → Always Returns Empty
 
 Parquet files have no foreign key constraints. The method returns an empty array.
