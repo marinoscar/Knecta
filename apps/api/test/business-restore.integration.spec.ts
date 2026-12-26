@@ -174,6 +174,123 @@ describe('Restore of a business layer (Integration, #1169)', () => {
     expect(rowOf('Client').id).toBe(client);
   });
 
+  /** CH.19 (#1214): only what the deletion cost, linked to data as it was. */
+  describe('what the deletion of a concept cost', () => {
+    const subject = { expression: 'orders.order_id' };
+    const link = (name: string, concept = 'Client', column = 'customer_id') => ({ relationship: name, object_mapping: { concept, expression: `orders.${column}` } });
+    const linked = (...children: object[]) => ({ object_mappings: [subject], link_mappings: [{ object_mapping: subject, children }] });
+    const mapOrder = (mapping: object) => send('put', `${base}/concepts/Order/mapping`, mapping).expect(200);
+    const mappingOfOrder = () => store.mappings.find((m) => m.conceptId === rowOf('Order')?.id)?.linkMappings;
+    const total = { name: 'total', roles: [{ concept: 'Decimal' }], verbalizes: ['{Order} has {Decimal}'] };
+    const order = (...relationships: object[]) => concept('Order', { relationships });
+    const importLayer = (concepts: object[], mappings: object[] = [], mode = 'replace') =>
+      send('post', `${base}/import`, {
+        mode,
+        ontology: { version: '0.3.0.dev0', name: 'Ventas', concepts },
+        mapping: { version: '0.3.0.dev0', name: 'm', ontology_ref: { name: 'Ventas' }, semantic_model_ref: { name: 'ventas' }, concept_mappings: mappings },
+      }, layerVersion()).expect(200);
+    /** The dry run and the restore say the same, and a second restore finds nothing to do. */
+    const bringBack = async (version: number, lineageId: string) => {
+      const dry = (await restoreElement(version, lineageId, { dryRun: true }).expect(200)).body.data;
+      const done = (await restoreElement(version, lineageId).expect(200)).body.data;
+      expect(done.impact).toEqual(dry.impact);
+      const items = store.versions.at(-1)!.items.map((i: any) => [i.change, i.kind, i.key]).sort();
+      expect(dry.changes.map((c: any) => [c.change, c.kind, c.key]).sort()).toEqual(items);
+      expect(dry.changesTotal).toBe(items.length);
+      const after = everything();
+      await restoreElement(version, lineageId).expect(409);
+      expect(everything()).toBe(after);
+      return { ...done.impact, changes: dry.changes };
+    };
+
+    it('one that a person took out comes back with its link; later edits of the mapping stay', async () => {
+      await create(concept('Client'));
+      await create(order(relationship('Order', 'placed_by', 'Client'), total));
+      await mapOrder(linked(link('placed_by'), link('total', 'Decimal', 'order_id')));
+      const client = rowOf('Client').id;
+      await mapOrder(linked(link('total', 'Decimal', 'order_id')));
+      await replace('Order', order(total));
+      await remove('Client');
+      await mapOrder(linked(link('total', 'Decimal', 'customer_id')));
+
+      const { dependents, warnings, changes } = await bringBack(3, client);
+      expect(dependents).toEqual([{ kind: 'concept_relationship', key: 'Order.placed_by', effect: 'restored' }]);
+      expect(warnings).toEqual([]);
+      expect(changes).toContainEqual(expect.objectContaining({ kind: 'mapping', key: 'Order', change: 'changed' }));
+      expect(mappingOfOrder()).toEqual(linked(link('placed_by'), link('total', 'Decimal', 'customer_id')).link_mappings);
+      expect(audits()[0].meta.counts.mapping).toEqual({ removed: 0, changedBack: 1, addedBack: 0 });
+      for (const secret of SECRETS) expect(JSON.stringify(audits()) + logged.join('\n')).not.toContain(secret);
+    });
+
+    it('one that an import replaced before does not come back; one removed with the concept does, with its link', async () => {
+      await create(concept('Client'));
+      await create(order(relationship('Order', 'orders_to_customers', 'Client')));
+      const client = rowOf('Client').id;
+      const placed = order(relationship('Order', 'placed_by', 'Client'));
+      await importLayer([concept('Client'), placed], [{ concept: 'Order', ...linked(link('placed_by')) }]);
+      await importLayer([concept('Order')], [{ concept: 'Order', object_mappings: [subject] }]);
+
+      const { dependents, warnings } = await bringBack(3, client);
+      expect(dependents.map((d: any) => d.key)).toEqual(['Order.placed_by']);
+      expect(warnings).toEqual([]);
+      expect(rowOf('Client').id).toBe(client);
+      expect(store.relationships.map((r) => r.name)).toEqual(['placed_by']);
+      expect(mappingOfOrder()).toEqual(linked(link('placed_by')).link_mappings);
+    });
+
+    it('neither does one that a person had taken out and an import took out again', async () => {
+      const { client } = await clientAndOrder();
+      await replace('Order', concept('Order'));
+      await replace('Order', order(relationship('Order', 'placed_by', 'Client')));
+      await importLayer([concept('Client'), concept('Order')]);
+      await remove('Client');
+      expect((await bringBack(3, client)).dependents).toEqual([]);
+      expect(store.relationships).toEqual([]);
+    });
+
+    it('nor one that a restore took out', async () => {
+      await create(concept('Client'));
+      await create(concept('Order'));
+      const client = rowOf('Client').id;
+      await replace('Order', order(relationship('Order', 'placed_by', 'Client')));
+      await restoreElement(2, rowOf('Order').id).expect(200);
+      await remove('Client');
+      expect((await bringBack(3, client)).dependents).toEqual([]);
+    });
+
+    it('says when the link stays out', async () => {
+      const { client } = await clientAndOrder();
+      await mapOrder(linked(link('placed_by')));
+      await mapOrder({});
+      await replace('Order', concept('Order'));
+      await remove('Client');
+      const { dependents, warnings } = await bringBack(4, client);
+      expect(dependents).toHaveLength(1);
+      expect(warnings).toEqual([
+        {
+          code: 'LINK_MAPPING_NOT_RESTORED',
+          message: 'The relationship "Order.placed_by" was restored without its link to data: its concept has no mapping now.',
+          details: { relationship: 'Order.placed_by' },
+        },
+      ]);
+      expect(mappingOfOrder()).toBeUndefined();
+    });
+
+    it('a link that the older concept makes invalid stays out, and the concept is restored', async () => {
+      await create(concept('Client'));
+      await create(order(relationship('Order', 'placed_by', 'Client')));
+      const client = rowOf('Client').id;
+      await replace('Client', concept('Client', { relationships: [{ name: 'code', roles: [{ concept: 'String' }], verbalizes: ['{Client} has {String}'] }] }));
+      await mapOrder(linked({ relationship: 'placed_by', object_mapping: { concept: 'Client', referent_mappings: [{ relationship: 'code', expression: 'orders.customer_id' }] } }));
+      await mapOrder({ object_mappings: [subject] });
+      await replace('Order', concept('Order'));
+      await remove('Client');
+      const { dependents, warnings } = await bringBack(2, client);
+      expect(dependents).toHaveLength(1);
+      expect(warnings).toEqual([expect.objectContaining({ code: 'LINK_MAPPING_NOT_RESTORED', message: expect.stringContaining('not valid') })]);
+    });
+  });
+
   it('a mapping over data that is gone is a warning, not a refusal', async () => {
     const { client } = await clientAndOrder();
     await send('put', `${base}/concepts/Client/mapping`, {}).expect(200);

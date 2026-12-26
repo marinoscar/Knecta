@@ -109,7 +109,7 @@ function installHistory(prismaMock: any, store: BusinessStore): void {
   });
   prismaMock.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => ({ count: find(where).map((v) => Object.assign(v, data)).length }));
   const findItems = ({ where: { version, ...where } }: any) =>
-    find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version } })));
+    find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version, action: v.action } })));
   prismaMock.changeItem.findMany.mockImplementation(async (args: any) => findItems(args));
   prismaMock.changeItem.findFirst.mockImplementation(async (args: any) => findItems(args)[0] ?? null);
   prismaMock.changeSnapshot.create.mockImplementation(async ({ data }: any) => (versionOf(data.versionId).snapshot = data));

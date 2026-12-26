@@ -22,6 +22,7 @@ import type { ReferenceHistory } from '../../change-history/business-references'
 import { diffStatesYielding } from '../../change-history/diff';
 import { shownChanges, type RestoreChange } from '../../change-history/history-view';
 import { conceptReferences, renameConcept, type BusinessProblem, type LayerDiff } from './business-edit';
+import { linksOf, withLink, type RelationshipLink } from './business-links';
 import type { BusinessLayer, StoredConcept } from './business-ontology-read.service';
 import { BUILT_IN_CONCEPTS, type ConceptDocument, type ConceptMapping, type OntologyDocument, type Problem, type RelationshipDocument } from './business.types';
 
@@ -54,7 +55,7 @@ const refuse = (code: RestoreRefusalCode, message: string, details?: Record<stri
 };
 
 export interface RestoreWarning {
-  code: 'MAPPING_TARGET_MISSING' | 'RELATIONSHIP_NOT_RESTORED' | 'VERSION_NOT_LISTED';
+  code: 'MAPPING_TARGET_MISSING' | 'RELATIONSHIP_NOT_RESTORED' | 'LINK_MAPPING_NOT_RESTORED' | 'VERSION_NOT_LISTED';
   message: string;
   details?: Record<string, unknown>;
 }
@@ -311,14 +312,14 @@ async function planConcept({ layer, state, references, validate }: ElementRestor
 
   const mappings = [...layer.mappings, ...old.mappings];
   const added: OntologyDocument = { ...layer.document, concepts: [...layer.document.concepts, document] };
-  const back = references ? await bringBack(layer, added, mappings, name, references, validate) : { ontology: added, dependents: [], warnings: [] };
-  const plan = await planOf(layer, { ontology: back.ontology, mappings, rows: [...layer.concepts.map(rowOf), row] });
+  const back = references ? await bringBack(layer, added, mappings, name, references, validate) : { ontology: added, mappings, dependents: [], warnings: [] };
+  const plan = await planOf(layer, { ontology: back.ontology, mappings: back.mappings, rows: [...layer.concepts.map(rowOf), row] });
   return { ...plan, dependents: back.dependents, warnings: back.warnings };
 }
 
 // ---------------------------------------------------------------- relationships of other concepts
 
-/** The relationships of other concepts that named the deleted one, in the layer that has it back. */
+/** The relationships of other concepts that named the deleted one, with their links to data, in the layer that has it back. */
 async function bringBack(
   layer: BusinessLayer,
   added: OntologyDocument,
@@ -326,22 +327,23 @@ async function bringBack(
   name: string,
   { deleted, removed, renames, notListed }: ReferenceHistory,
   validate: ElementRestoreInput['validate'],
-): Promise<{ ontology: OntologyDocument; dependents: RestoreDependent[]; warnings: RestoreWarning[] }> {
+): Promise<Part & { dependents: RestoreDependent[]; warnings: RestoreWarning[] }> {
   const warnings: RestoreWarning[] = [];
   if (!deleted || notListed.length > 0) {
     warnings.push({
       code: 'VERSION_NOT_LISTED',
-      message: 'Some versions changed too many elements to list them, so relationships of other concepts that named this one may be missing.',
+      message: 'Some versions changed too many elements to list them, so relationships of other concepts that named this one, or their links to data, may be missing.',
       ...(notListed.length > 0 ? { details: { versions: notListed } } : {}),
     });
   }
-  if (!deleted) return { ontology: added, dependents: [], warnings };
+  if (!deleted) return { ontology: added, mappings, dependents: [], warnings };
 
   const names = new Set(added.concepts.map((c) => c.name));
   const seen = new Set<string>();
-  const back: { concept: string; relationship: RelationshipDocument }[] = [];
+  const back: { key: string; concept: string; relationship: RelationshipDocument }[] = [];
+  const links = new LinksBack(mappings);
   let ontology = added;
-  for (const { version, item } of removed) {
+  for (const { version, item, mapping } of removed) {
     if (seen.has(item.lineageId) || !item.before?.fragment) continue;
     const relationship = followed(item.before.fragment as unknown as RelationshipDocument, version, deleted, renames, name);
     if (!relationship) continue;
@@ -354,22 +356,92 @@ async function bringBack(
     else if (lost.length > 0) warnings.push(notRestored(`${owner.name}.${item.key}`, `it names concepts that no longer exist: ${lost.join(', ')}`));
     else {
       ontology = withRelationship(ontology, owner.name, relationship);
-      back.push({ concept: owner.name, relationship });
+      const key = `${owner.name}.${relationship.name}`;
+      back.push({ key, concept: owner.name, relationship });
+      if (mapping) links.add(key, owner.name, relationship.name, mapping.version, followNames(partOf([], [mapping.before]), mapping.version, deleted, renames, name).mappings[0]);
     }
   }
 
-  // One that the rules of today refuse stays out; the concept still comes back
-  const invalid = back.length > 0 ? invalidRelationships(await validate(ontology, mappings), ontology) : new Set<string>();
+  // What the rules of today refuse stays out; the concept still comes back
+  const problems = back.length > 0 ? await validate(ontology, links.mappings()) : [];
+  const invalid = invalidRelationships(problems, ontology);
+  links.leaveOut(problems, invalid);
   const dependents: RestoreDependent[] = [];
-  for (const { concept, relationship } of back) {
-    const key = `${concept}.${relationship.name}`;
+  for (const { key, concept, relationship } of back) {
     if (!invalid.has(key)) dependents.push({ kind: 'concept_relationship', key, effect: 'restored' });
     else {
       warnings.push(notRestored(key, 'it is not valid in the business model as it is now'));
       ontology = withoutRelationship(ontology, concept, relationship.name);
     }
   }
-  return { ontology, dependents, warnings };
+  return { ontology, mappings: links.mappings(), dependents, warnings: [...warnings, ...links.warnings(invalid)] };
+}
+
+/** The links of the relationships that come back, in the mappings of now. All links of a relationship come back, or none. */
+class LinksBack {
+  private readonly links: { key: string; concept: string; relationship: string; version: number; link: RelationshipLink; before: ConceptMapping }[] = [];
+  /** By relationship, why its links stay out. */
+  private readonly out = new Map<string, string>();
+
+  constructor(private readonly now: ConceptMapping[]) {}
+
+  /** `before`: the mapping of the concept, with the names of now, before `version` took the relationship out of it. */
+  add(key: string, concept: string, relationship: string, version: number, before: ConceptMapping): void {
+    const found = linksOf(before, relationship);
+    if (!this.now.some((m) => m.concept === concept)) this.out.set(key, 'its concept has no mapping now');
+    else if (found.length === 0) this.out.set(key, 'the mapping of its concept found the objects with it');
+    this.links.push(...found.map((link) => ({ key, concept, relationship, version, link, before })));
+    // The last one taken out goes in first, and those of one version in their order: so each finds its old place
+    this.links.sort((a, b) => b.version - a.version || comparePlaces(a.link.at, b.link.at));
+  }
+
+  mappings(): ConceptMapping[] {
+    const mappings = [...this.now];
+    for (const { key, concept, link, before } of this.links) {
+      if (this.out.has(key)) continue;
+      const at = mappings.findIndex((m) => m.concept === concept);
+      const next = withLink(mappings[at], link, before);
+      if (!next) {
+        this.out.set(key, 'the mapping of its concept finds the objects in another way now');
+        return this.mappings();
+      }
+      mappings[at] = next;
+    }
+    return mappings;
+  }
+
+  /** Leaves out the links that the validator refuses in `mappings()`, and those of relationships that stay out. */
+  leaveOut(problems: Problem[], relationships: ReadonlySet<string>): void {
+    const errors = problems.filter((p) => p.severity === 'error' && p.document === 'mapping').map((p) => p.path);
+    const mappings = this.mappings();
+    for (const { key, concept, relationship } of this.links) {
+      const index = mappings.findIndex((m) => m.concept === concept);
+      const refused = () =>
+        linksOf(mappings[index], relationship).some(({ at }) => {
+          const paths = at.map((_, depth) => `/concept_mappings/${index}/link_mappings/${at.slice(0, depth + 1).join('/children/')}`);
+          const own = paths.at(-1)!;
+          return errors.some((e) => e === own || e.startsWith(`${own}/relationship`) || paths.some((p) => e.startsWith(`${p}/object_mapping`)));
+        });
+      if (this.out.has(key)) continue;
+      if (relationships.has(key) || refused()) this.out.set(key, 'it is not valid in the mapping as it is now');
+    }
+  }
+
+  /** Not for a relationship that stays out itself. */
+  warnings(relationships: ReadonlySet<string>): RestoreWarning[] {
+    return [...this.out]
+      .filter(([relationship]) => !relationships.has(relationship))
+      .map(([relationship, why]) => ({
+        code: 'LINK_MAPPING_NOT_RESTORED',
+        message: `The relationship "${relationship}" was restored without its link to data: ${why}.`,
+        details: { relationship },
+      }));
+  }
+}
+
+function comparePlaces(a: number[], b: number[]): number {
+  const depth = a.findIndex((n, i) => n !== b[i]);
+  return depth < 0 ? a.length - b.length : a[depth] - (b[depth] ?? -1);
 }
 
 const notRestored = (relationship: string, why: string): RestoreWarning => ({
@@ -381,11 +453,26 @@ const notRestored = (relationship: string, why: string): RestoreWarning => ({
 /** The value types of Ossie are no concepts of the layer. */
 const isBuiltIn = (name: string) => BUILT_IN_CONCEPTS.includes(name);
 
+/** While names are followed, the deleted concept. */
+const RESTORED = '__knecta_restored__';
+
 /**
- * A removed relationship with the names of now, or null when it did not name
- * the deleted concept. The names it holds are followed through the renames
- * since it was removed; from the deletion on, that of the concept is its own.
+ * A part of the history with the names of now. The names it holds are followed
+ * through the renames since `version`, which changed it; from the deletion on,
+ * that of the concept is its own.
  */
+function followNames(part: Part, version: number, deleted: { version: number; key: string }, renames: ReferenceHistory['renames'], name: string): Part {
+  return renameAll(toRestored(part, version, deleted, renames), [[RESTORED, name]]);
+}
+
+function toRestored(part: Part, version: number, deleted: { version: number; key: string }, renames: ReferenceHistory['renames']): Part {
+  const byVersion = new Map<number, [string, string][]>([[deleted.version, [[deleted.key, RESTORED]]]]);
+  for (const r of renames) if (r.version >= version) byVersion.set(r.version, [...(byVersion.get(r.version) ?? []), [r.from, r.to]]);
+  const steps = [...byVersion].sort(([a], [b]) => a - b).map(([, pairs]) => pairs);
+  return steps.reduce<Part>(renameAll, part);
+}
+
+/** A removed relationship with the names of now, or null when it did not name the deleted concept. */
 function followed(
   relationship: RelationshipDocument,
   removedIn: number,
@@ -393,11 +480,7 @@ function followed(
   renames: ReferenceHistory['renames'],
   name: string,
 ): RelationshipDocument | null {
-  const RESTORED = '__knecta_restored__';
-  const byVersion = new Map<number, [string, string][]>([[deleted.version, [[deleted.key, RESTORED]]]]);
-  for (const r of renames) if (r.version >= removedIn) byVersion.set(r.version, [...(byVersion.get(r.version) ?? []), [r.from, r.to]]);
-  const steps = [...byVersion].sort(([a], [b]) => a - b).map(([, pairs]) => pairs);
-  const last = steps.reduce<Part>(renameAll, partOf([{ name: '', type: 'EntityType', relationships: [relationship] }]));
+  const last = toRestored(partOf([{ name: '', type: 'EntityType', relationships: [relationship] }]), removedIn, deleted, renames);
   if (!last.ontology.concepts[0].relationships![0].roles?.some((r) => r.concept === RESTORED)) return null;
   return renameAll(last, [[RESTORED, name]]).ontology.concepts[0].relationships![0];
 }

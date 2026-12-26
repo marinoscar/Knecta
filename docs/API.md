@@ -4099,7 +4099,7 @@ A restore writes a new version; history is never rewritten. Rules: [`CHANGE-HIST
 
 Both need `ontologies:write` and count dry runs too. `If-Match` is the layer version: 428 when absent, 409 when stale. A dry run may leave it out. `reason` has at most 500 characters and is kept with the version, never logged or audited.
 
-The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept and were removed within the 10 versions before its deletion.
+The element is a concept (with its relationships and mapping), a relationship, a mapping or the root record, as it was **after** `:version`. `lineageId` comes from the history routes. `includeReferences` (default true) also brings back the relationships of other concepts that named a deleted concept: those removed in the version that deleted it, whatever wrote it, and those that a person's edit or deletion removed in the 10 versions before. One that an import, the seed or a restore removed before the deletion stays out. Each comes back with its link in the mapping of its concept; nothing else of that mapping changes.
 
 The answers have the shape of a [restore of a model element](#restoring-one-element).
 
@@ -4107,7 +4107,14 @@ The answers have the shape of a [restore of a model element](#restoring-one-elem
 
 **Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
 
-`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back.
+`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back: `[{ code, message, details? }]`.
+
+| Warning | When | `details` |
+|---|---|---|
+| `RELATIONSHIP_NOT_RESTORED` | A relationship of another concept stays out | `{ relationship: "Order.placed_by" }` (only its name when its concept is gone) |
+| `LINK_MAPPING_NOT_RESTORED` | It came back, but its link to data did not | `{ relationship: "Order.placed_by" }` |
+| `VERSION_NOT_LISTED` | Versions before the deletion list no elements, so something may be missing | `{ versions }`, when they are known |
+| `MAPPING_TARGET_MISSING` | A mapping that is written names data that the semantic model does not have | `{ concept }` |
 
 **Errors:**
 - 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
