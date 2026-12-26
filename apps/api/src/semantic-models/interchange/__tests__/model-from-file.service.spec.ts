@@ -1,3 +1,4 @@
+import { createdModelReads } from '../../../../test/helpers/change-history-tables';
 import { ConflictException } from '@nestjs/common';
 import { shopModel } from '../../elements/__tests__/fixtures';
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
@@ -11,7 +12,8 @@ const A = '11111111-1111-4111-8111-111111111111';
 function setup(tables = ['customers', 'orders', 'notes']) {
   const create = jest.fn(async ({ data }: any) => ({ id: 'model-1', name: data.name, modelVersion: 1 }));
   const rows = { findMany: jest.fn(async () => []), createMany: jest.fn(async (_args: any) => ({ count: 0 })) };
-  const tx = { semanticModel: { create }, semanticModelElement: rows };
+  const history = createdModelReads(create);
+  const tx = { semanticModel: { create, ...history.reads }, semanticModelElement: rows, semanticModelContextPart: { findMany: jest.fn(async () => []) }, ...history.tables };
   const prisma: any = {
     dataConnection: { findMany: jest.fn(async () => [{ id: A, name: 'Ventas', dbType: 'postgresql' }]) },
     auditEvent: { create: jest.fn(async (_args: any) => ({})) },
@@ -20,7 +22,7 @@ function setup(tables = ['customers', 'orders', 'notes']) {
   const listTables = jest.fn(async (..._args: any[]) => ({ data: tables.map((name) => ({ name })) }));
   const models = { assertNameFree: jest.fn(async (_name: string) => undefined), assertNewSources: jest.fn(async (_ids: string[]) => undefined) };
   const service = new ModelFromFileService(prisma, models as any, new SemanticModelInterchangeService(prisma, { listTables } as any));
-  return { service, prisma, create, rows, listTables, models };
+  return { service, prisma, create, rows, versions: history.tables.changeVersion.create, listTables, models };
 }
 
 function shop(): any {

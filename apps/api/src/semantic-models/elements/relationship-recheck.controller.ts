@@ -44,6 +44,7 @@ export class RelationshipRecheckController {
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, or the element is not in the document' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async recheck(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,

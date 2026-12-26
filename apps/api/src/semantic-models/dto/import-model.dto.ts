@@ -9,6 +9,9 @@ import { MAX_IMPORT_DOCUMENT_CHARS } from '../interchange/import-document';
  * (0.1.1, or 0.3.0.dev0, which is read as 0.1.1) is checked by the structural
  * validator and the Ossie schema of its version, which answer 422 with located problems; this schema only checks the envelope.
  */
+/** The name of the file the document came from, for the change history. */
+const fileName = z.string().trim().max(200).optional();
+
 const document = z.union([z.string().min(1).max(MAX_IMPORT_DOCUMENT_CHARS), z.record(z.unknown())]);
 
 export const importModelSchema = z.object({
@@ -23,6 +26,8 @@ export const importModelSchema = z.object({
     .record(z.string().min(1).max(255), z.string().min(1).max(100))
     .refine((map) => Object.keys(map).length <= 100, 'At most 100 entries')
     .optional(),
+  /** The name of the file the document came from; change history shows it. A dry run ignores it. */
+  fileName,
 });
 
 export class ImportModelDto extends createZodDto(importModelSchema) {}
@@ -59,6 +64,8 @@ export const importNewModelSchema = z
       .optional(),
     /** Where the datasets are that name neither a source key nor a database. */
     defaultSource: sourceTarget.optional(),
+    /** The name of the file the document came from; change history shows it. A dry run ignores it. */
+    fileName,
   })
   .superRefine(({ sourceMap = {}, defaultSource }, ctx) => {
     const targets = [...Object.values(sourceMap), ...(defaultSource ? [defaultSource] : [])];

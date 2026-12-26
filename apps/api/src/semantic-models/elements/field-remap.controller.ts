@@ -82,7 +82,7 @@ export class FieldRemapController {
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, ELEMENT_NOT_IN_MODEL, COLUMN_NOT_FOUND or COLUMN_IN_USE' })
   @ApiResponse({ status: 422, description: 'TYPE_INCOMPATIBLE, or the document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
-  @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE: the columns could not be read; nothing was changed' })
+  @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE: the columns could not be read, or BULK_TIMEOUT: the write took too long; nothing was changed' })
   async remap(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,

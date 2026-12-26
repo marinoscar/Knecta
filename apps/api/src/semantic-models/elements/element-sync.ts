@@ -67,6 +67,27 @@ export async function syncElements(
   };
 }
 
+/**
+ * Rows for a model that has a document and no row yet (one saved before the
+ * table existed): reconcile once from the document. Origin `generated` when a
+ * generation run produced the model, `imported` otherwise. The caller holds
+ * the lock of the model. Returns how many rows it created.
+ */
+export async function createFirstRows(
+  tx: Pick<Prisma.TransactionClient, 'semanticModel' | 'semanticModelElement' | 'semanticModelRun'>,
+  semanticModelId: string,
+): Promise<number> {
+  if ((await tx.semanticModelElement.count({ where: { semanticModelId } })) > 0) return 0;
+  const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
+  if (!model?.model) return 0;
+  const run = await tx.semanticModelRun.findFirst({ where: { semanticModelId, status: 'completed' }, select: { id: true } });
+  const { counts } = await syncElements(tx, semanticModelId, null, model.model, {
+    origin: run ? 'generated' : 'imported',
+    runId: run?.id ?? null,
+  });
+  return counts.created;
+}
+
 export async function applyReconcilePlan(
   db: ElementDb,
   semanticModelId: string,

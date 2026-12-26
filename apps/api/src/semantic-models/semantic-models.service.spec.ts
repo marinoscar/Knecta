@@ -1,3 +1,4 @@
+import { changeHistoryTables } from '../../test/helpers/change-history-tables';
 import { UnprocessableEntityException } from '@nestjs/common';
 import * as yaml from 'js-yaml';
 import { SemanticModelsService } from './semantic-models.service';
@@ -51,9 +52,12 @@ function setup(stored: Record<string, unknown> = {}) {
   };
   const prisma: any = {
     semanticModel: {
-      findUnique: jest.fn(async () => row),
-      update: jest.fn(async (args: any) => ({ ...row, ...args.data })),
+      findUnique: jest.fn(async () => ({ ...row })),
+      update: jest.fn(async ({ data }: any) =>
+        ({ ...Object.assign(row, data, data.modelVersion ? { modelVersion: row.modelVersion + data.modelVersion.increment } : {}) })),
     },
+    semanticModelContextPart: { findMany: jest.fn(async () => []) },
+    ...changeHistoryTables(),
     semanticModelRun: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
     auditEvent: { create: jest.fn(async () => ({})) },
     // SMQ.5: a new document reconciles the element rows in the same transaction
@@ -73,7 +77,7 @@ function setup(stored: Record<string, unknown> = {}) {
 
 describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
   it('PATCH stores the normalized document and its schema result', async () => {
-    const { service, prisma } = setup();
+    const { service, prisma, row } = setup();
     const result: any = await service.update('m-1', { model: legacyModel() }, 'u-1');
 
     const data = prisma.semanticModel.update.mock.calls[0][0].data;
@@ -82,7 +86,9 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     expect(ds.label).toBeUndefined();
     expect(readKnectaExtension(ds)).toEqual({ label: 'Orders' });
     expect(readKnectaExtension(ds.fields[0])).toEqual({ data_type: 'integer', is_primary_key: true });
-    expect(data).toMatchObject({ specVersion: '0.1.1', specValid: true, specProblems: [], modelVersion: 2 });
+    expect(data).toMatchObject({ specVersion: '0.1.1', specValid: true, specProblems: [], modelVersion: { increment: 1 } });
+    expect(row.modelVersion).toBe(2);
+    expect(result.modelVersion).toBe(2);
     expect(data.specValidatedAt).toBeInstanceOf(Date);
 
     expect(result).toMatchObject({ specVersion: '0.1.1', specValid: true });
@@ -114,6 +120,7 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     await service.update('m-1', { name: 'New' }, 'u-1');
     const data = prisma.semanticModel.update.mock.calls[0][0].data;
     expect(data).toEqual({ name: 'New' });
+    expect(prisma.changeVersion.create).not.toHaveBeenCalled();
   });
 
   it('POST validate returns the schema result without saving', async () => {
