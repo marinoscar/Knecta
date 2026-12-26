@@ -555,7 +555,7 @@ jobs:
       fail-fast: false
       matrix:
         # To change the number of shards, change only this list.
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
