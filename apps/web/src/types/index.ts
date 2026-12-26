@@ -1,3 +1,4 @@
+import type { CanSaveVerified } from './answers';
 import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
@@ -1844,6 +1845,8 @@ export interface AnswerFeedbackQueueItem {
   question: string | null;
   /** The final SQL that ran (the last query), null for an answer without SQL. */
   sql: string | null;
+  /** Whether "Save as verified query" is offered, and the SQL it starts from: not always `sql` (#1017). */
+  canSaveVerified: CanSaveVerified;
   evidenceSummary: AnswerEvidenceSummary | null;
   /** The assistant message's outcome. */
   outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error' | 'stopped';
