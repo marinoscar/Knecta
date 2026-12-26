@@ -1,6 +1,6 @@
 /** The addresses the Doctor links to open their target (OD.8). */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
 import { server } from '../../../mocks/server';
@@ -196,7 +196,8 @@ describe('?section=verified&query=', () => {
   it('shows the linked query first and opens its editor', async () => {
     panel({ linkedId: 'q-2', editLinked: true });
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toContainElement(screen.getByDisplayValue('Second question'));
+    // The dialog is there before it is filled
+    expect(await within(dialog).findByDisplayValue('Second question')).toBeInTheDocument();
     expect(onNotify).not.toHaveBeenCalled();
   });
 
