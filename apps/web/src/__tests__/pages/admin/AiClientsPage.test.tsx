@@ -29,6 +29,7 @@ vi.mock('../../../hooks/useSystemSettings', () => ({
 
 import { createOAuthClient, getMcpInfo, getOAuthClients, rotateOAuthClientSecret, updateOAuthClient } from '../../../services/oauth';
 import AiClientsPage, { connectFields, KNOWN_REDIRECT_URIS } from '../../../pages/admin/AiClientsPage';
+import { EVENING_BEFORE, useFixedZone } from '../../utils/zone';
 
 const admin: MockUser = {
   ...mockAdminUser,
@@ -254,5 +255,18 @@ describe('AiClientsPage', () => {
       { label: 'Refresh URL', value: 'https://knecta.example.com/api/oauth/token' },
       { label: 'Scopes', value: 'ontologies:read data_agent:read data_agent:write' },
     ]);
+  });
+});
+
+describe('times in the profile zone', () => {
+  useFixedZone();
+
+  it('shows when a client was last used', async () => {
+    sys.settings = settings;
+    vi.mocked(getMcpInfo).mockResolvedValue(info);
+    vi.mocked(getOAuthClients).mockResolvedValue([{ ...clients[1], lastUsedAt: EVENING_BEFORE }]);
+    visit();
+    const table = await screen.findByRole('table', { name: 'OAuth clients' });
+    expect(within(table).getByText('Dec 19, 20:00')).toBeInTheDocument();
   });
 });

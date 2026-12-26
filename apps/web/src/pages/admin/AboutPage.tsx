@@ -12,8 +12,7 @@ import { settingsCard } from '../../components/settings/registry';
 import { ADMIN_SECTIONS } from '../../config/adminSections';
 import { buildInfo, commitUrl } from '../../config/buildInfo';
 import { useAbout } from '../../hooks/useAbout';
-import { CardSkeleton, ErrorBanner, StatusChip, type PageAction } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { CardSkeleton, ErrorBanner, StatusChip, type PageAction, DateTime, toValidDate } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 export const ABOUT_PATH = '/admin/settings/about';
@@ -34,17 +33,9 @@ export function sameCommit(a: string, b: string): boolean {
   return a.length <= b.length ? b.startsWith(a) : a.startsWith(b);
 }
 
-function formatAbsolute(iso: string): string | null {
-  const time = new Date(iso);
-  if (Number.isNaN(time.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(time);
-}
-
-/** "12 Dec 2026, 10:04 (3h ago)", or null for a missing or malformed time. */
-function formatWhen(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const absolute = formatAbsolute(iso);
-  return absolute ? `${absolute} (${formatRelativeTime(iso)})` : null;
+/** The moment, or null (shown as "Not recorded") for a missing or malformed time. */
+function when(iso: string | null | undefined): ReactNode {
+  return toValidDate(iso) ? <DateTime value={iso} /> : null;
 }
 
 /** 93784 → "1d 2h 3m"; under a minute, seconds. */
@@ -196,7 +187,7 @@ export default function AboutPage() {
               facts={[
                 { label: 'Commit', value: <Commit commit={apiCommit} short={api?.commitShort} /> },
                 { label: 'Branch', value: api?.ref ?? null, mono: true },
-                { label: 'Built', value: formatWhen(api?.builtAt) },
+                { label: 'Built', value: when(api?.builtAt) },
               ]}
             />
           )
@@ -206,7 +197,7 @@ export default function AboutPage() {
           facts={[
             { label: 'Commit', value: <Commit commit={webCommit} short={buildInfo.commitShort} /> },
             { label: 'Branch', value: buildInfo.ref, mono: true },
-            { label: 'Built', value: formatWhen(buildInfo.builtAt) },
+            { label: 'Built', value: when(buildInfo.builtAt) },
           ]}
         />
         {firstLoad ? (
@@ -217,7 +208,7 @@ export default function AboutPage() {
               <FactsCard
                 title="API process"
                 facts={[
-                  { label: 'Started', value: formatWhen(api?.startedAt) },
+                  { label: 'Started', value: when(api?.startedAt) },
                   { label: 'Uptime', value: formatUptime(api?.uptimeSeconds) },
                   { label: 'Node.js', value: api?.nodeVersion ?? null, mono: true },
                   { label: 'Environment', value: api?.environment ?? null },

@@ -138,7 +138,7 @@ describe('BenchmarkDetailPage', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'DA3 guards, full suite' })).toBeInTheDocument();
     expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.getByText('Factory')).toBeInTheDocument();
-    expect(await screen.findByText(/Suite Knecta fixture v3 · 2 questions · 3 arms · 3 trials each · commit 1473ff3 · started .* · 1 h 52 min/)).toBeInTheDocument();
+    expect(await screen.findByText(/Suite Knecta fixture v3 · 2 questions · 3 arms · 3 trials each · commit 1473ff3/)).toHaveTextContent(/commit 1473ff3 · started .+ · 1 h 52 min/);
 
     const summary = screen.getByRole('region', { name: 'Summary' });
     expect(within(summary).getByText('747 of 747')).toBeInTheDocument();

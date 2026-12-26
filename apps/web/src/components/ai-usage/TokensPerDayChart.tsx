@@ -5,7 +5,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Box, Skeleton, Stack, Ta
 import { lazy, Suspense, useId } from 'react';
 
 import type { UsageDay } from '../../types/aiUsage';
-import { formatDayLong } from './period';
+import { formatCalendarDay } from '../../ui';
 import { TokenTypeSwatch } from './TokenTypeTiles';
 import { TOKEN_TYPES, useTokenTypeColor } from './tokenTypes';
 
@@ -60,7 +60,7 @@ export function TokensPerDayChart({ days, cap = null }: TokensPerDayChartProps) 
                 {days.map((day) => (
                   <TableRow key={day.date}>
                     <TableCell component="th" scope="row" sx={{ whiteSpace: 'nowrap' }}>
-                      {formatDayLong(day.date)}
+                      {formatCalendarDay(day.date)}
                     </TableCell>
                     {TOKEN_TYPES.map((type) => (
                       <TableCell key={type.key} align="right">

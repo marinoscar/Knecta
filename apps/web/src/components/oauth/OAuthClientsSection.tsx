@@ -10,8 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { createOAuthClient, getOAuthClients, rotateOAuthClientSecret, updateOAuthClient } from '../../services/oauth';
 import type { CreateOAuthClientBody, OAuthClient, OAuthClientSource } from '../../types/oauth';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column, RelativeTime } from '../../ui';
 import { ClientSecretDialog, type ClientSecretDialogProps } from './ClientSecretDialog';
 import { OAuthClientDialog } from './OAuthClientDialog';
 
@@ -137,7 +136,7 @@ export function OAuthClientsSection({ canWrite }: OAuthClientsSectionProps) {
       </Stack>
     ) : null;
 
-  const lastUsed = (c: OAuthClient) => (c.lastUsedAt ? formatRelativeTime(c.lastUsedAt) : 'Never');
+  const lastUsed = (c: OAuthClient) => (c.lastUsedAt ? <RelativeTime value={c.lastUsedAt} /> : 'Never');
 
   const columns: Column<OAuthClient>[] = [
     {
@@ -191,7 +190,7 @@ export function OAuthClientsSection({ canWrite }: OAuthClientsSectionProps) {
         <Chip size="small" variant="outlined" label={TYPE_LABELS[c.type] ?? c.type} />
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: canWrite ? 1.5 : 0 }}>
-        Last used {lastUsed(c).toLowerCase()} · {c.activeGrantCount} active {c.activeGrantCount === 1 ? 'grant' : 'grants'}
+        Last used {c.lastUsedAt ? <RelativeTime value={c.lastUsedAt} /> : 'never'} · {c.activeGrantCount} active {c.activeGrantCount === 1 ? 'grant' : 'grants'}
       </Typography>
       {actions(c, true)}
     </Paper>
