@@ -89,6 +89,7 @@ model User {
   startedSemanticModelDeletions SemanticModelDeletion[]     @relation("UserSemanticModelDeletions")
   startedValueRefreshes       OntologyValueRefresh[]        @relation("UserValueRefreshes")
   aiUsageEvents               AiUsageEvent[]                @relation("UserAiUsageEvents")
+  startedUsageRebuilds        DataAgentUsageRebuild[]       @relation("UserUsageRebuilds")
 
   @@map("users")
 }
@@ -958,6 +959,7 @@ model Ontology {
   answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
   answerReviews        DataAgentAnswerReview[]       @relation("OntologyAnswerReviews")
   answerUsage          DataAgentAnswerUsage[]        @relation("OntologyAnswerUsage")
+  usageRebuilds        DataAgentUsageRebuild[]       @relation("OntologyUsageRebuilds")
   doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")
@@ -1666,6 +1668,7 @@ model DataAgentAnswerUsage {
   @@index([ontologyId, answeredAt])
   @@index([ontologyId, patternKey])
   @@index([ontologyId, sqlFingerprint])
+  @@index([userId])
   @@map("data_agent_answer_usage")
 }
 
@@ -1687,6 +1690,44 @@ model DataAgentAnswerUsageElement {
   @@unique([usageId, kind, name, role])
   @@index([ontologyId, kind, name, answeredAt])
   @@map("data_agent_answer_usage_elements")
+}
+
+enum DataAgentUsageRebuildStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+// Building usage records from stored answers, in the background (#1055). Ids,
+// codes, counts and times only. At most one running rebuild per ontology: the
+// migration adds, by hand (Prisma cannot declare a partial index), the unique
+// index data_agent_usage_rebuilds_one_live on (ontology_id) WHERE status =
+// 'running'.
+model DataAgentUsageRebuild {
+  id                String                      @id @default(uuid()) @db.Uuid
+  ontologyId        String                      @map("ontology_id") @db.Uuid
+  startedById       String?                     @map("started_by_id") @db.Uuid
+  status            DataAgentUsageRebuildStatus @default(running)
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json                        @db.JsonB
+  // answersRead, recordsWritten, skipped
+  counts            Json                        @default("{}") @db.JsonB
+  errorCode         String?                     @map("error_code") @db.VarChar(40)
+  cancelRequestedAt DateTime?                   @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime                    @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?                     @map("claim_token") @db.Uuid
+  startedAt         DateTime                    @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?                   @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology  Ontology @relation("OntologyUsageRebuilds", fields: [ontologyId], references: [id], onDelete: Cascade)
+  startedBy User?    @relation("UserUsageRebuilds", fields: [startedById], references: [id], onDelete: SetNull)
+
+  @@index([ontologyId, startedAt(sort: Desc)])
+  @@index([finishedAt])
+  @@map("data_agent_usage_rebuilds")
 }
 
 model LlmTrace {
