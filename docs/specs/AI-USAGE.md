@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the daily caps in the API with every place they are checked (#991, [Daily caps](#daily-caps)), the statistics routes (#992), the export (#993), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), AI usage in a person's Settings (#997), and the notices near and at the cap (#998). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -348,10 +348,15 @@ The three settings are read and saved through the existing system settings route
 | `daily_feature_model` | Person, day, feature, provider and model | The same, with `feature`, `provider` and `model` after `user_email` |
 | `calls` | Model call | `occurred_at`, `user_email`, `feature`, `kind`, `provider`, `model`, the five token columns, `total_tokens`, `counts_toward_cap`, `estimated` |
 
-- A deleted person's rows have an empty `user_email`.
-- `calls` holds at most 100,000 rows, newest first. The headers `X-AI-Usage-Count`, `X-AI-Usage-Total` and `X-AI-Usage-Truncated` say when it was cut.
-- JSON holds the same fields in camelCase, with `from`, `to`, `detail` and `generatedAt` at the top.
-- CSV cells are written as the benchmark export writes them, so a cell cannot be read as a formula.
+- `daily` and `daily_feature_model` are ordered by date, then email (in the order of the bytes); `calls` newest first.
+- A deleted person's rows, and calls nobody started, have an empty `user_email` (`null` in JSON). They come first in their day.
+- `calls` holds at most 100,000 rows, the newest; the other two are never cut. Every file has the headers `X-AI-Usage-Count` (rows in the file), `X-AI-Usage-Total` (rows that matched) and `X-AI-Usage-Truncated` (`true` or `false`).
+- JSON holds the same fields in camelCase in `rows`, with `from`, `to`, `detail`, `generatedAt`, `filters` (`userId`, `feature` and `model`, `null` when not set) and `truncated` before them.
+- CSV cells are written with `csvCell` (`apps/api/src/common/utils/csv.ts`), as in the benchmark export, so a cell cannot be read as a formula. Lines end with CRLF.
+- The file name is `knecta-ai-usage-<detail>-<from>-to-<to>.<csv|json>`.
+- An unknown `userId` is a 404, as in `summary`.
+
+**In the code:** `AiUsageExportService` (`apps/api/src/ai-usage/ai-usage-export.service.ts`) counts the rows, writes the audit row and then reads at most 5,000 rows at a time, each batch from the last row of the one before. A batch is read only when the client took the one before, and a client that leaves ends the reads. Calls that end after the export started are not in the file. When a read fails, the connection is broken off, so a short file never looks whole.
 
 ## Command line
 

@@ -7,10 +7,10 @@
  * figure is copied from the scorecard unchanged (shares are fractions 0..1),
  * so the CSV and the JSON export always agree.
  *
- * Cells are quoted when needed, and a text cell that starts with `=`, `+`,
- * `-`, `@`, tab or carriage return is prefixed with `'` so a spreadsheet does
- * not run it as a formula (arm labels and categories are user text).
+ * Cells are written with `csvCell`, so a spreadsheet does not run one as a
+ * formula (arm labels and categories are user text).
  */
+import { csvCell, type CsvValue } from '../../common/utils/csv';
 import type { Scorecard, ScorecardGroupMetrics } from '../scorecard';
 
 export const SCORECARD_CSV_COLUMNS = [
@@ -50,18 +50,7 @@ export const SCORECARD_CSV_COLUMNS = [
   'headline_withheld',
 ] as const;
 
-type Cell = string | number | boolean | null | undefined;
-
-export function csvCell(value: Cell): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  let text = value;
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-function metricCells(m: ScorecardGroupMetrics): Cell[] {
+function metricCells(m: ScorecardGroupMetrics): CsvValue[] {
   return [
     m.trials,
     m.questions,
@@ -94,7 +83,7 @@ function metricCells(m: ScorecardGroupMetrics): Cell[] {
 export function scorecardCsvRows(scorecard: Scorecard): string[] {
   const withheld = scorecard.health.headlineWithheld;
   const rows: string[] = [SCORECARD_CSV_COLUMNS.join(',')];
-  const line = (cells: Cell[]) => rows.push(cells.map(csvCell).join(','));
+  const line = (cells: CsvValue[]) => rows.push(cells.map(csvCell).join(','));
   for (const arm of scorecard.arms) {
     line([
       'arm',

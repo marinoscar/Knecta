@@ -520,7 +520,7 @@ jobs:
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:
       # with CI set it never skips the steps that need Neo4j. The other specs
       # are opt-in PostgreSQL specs: two of the epic, the catalog (#640),
-      # the daily token caps (#991) and the usage statistics (#992).
+      # the daily token caps (#991), the usage statistics (#992) and their export (#993).
       - name: Run the semantic model authoring specs
         run: >-
           npx jest --config ./test/jest.config.js -w 1
@@ -532,6 +532,7 @@ jobs:
           'investigation-default-migration\.pg'
           'ai-usage-budget\.pg'
           'ai-usage-stats\.pg'
+          'ai-usage-export\.pg'
           'catalog-listing\.pg'
         working-directory: apps/api
         env:

@@ -5423,7 +5423,7 @@ The background jobs the caller started: those that run, and those that ended in 
 
 ### AI usage
 
-Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes, and reading them is not audited.
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes. Only the export is audited.
 
 **At the daily cap** these routes answer 429 `TOKEN_BUDGET_EXCEEDED` with `details: { limit, used, resetsAt }` and `Retry-After`. No model is called and nothing is created:
 
@@ -5475,12 +5475,12 @@ The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admi
 #### GET /ai-usage/summary
 The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
 
-**Query Parameters** (also of `me` and `users`, where they say so):
+**Query Parameters** (also of `me`, `users` and `export`, where they say so):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `from`, `to` | `YYYY-MM-DD` | UTC days, both included. Default: `to` is today and `from` 29 days before `to`. At most 366 days, none before 2000-01-01 |
-| `userId` | uuid | One person. `summary` only |
+| `userId` | uuid | One person. `summary` and `export` only |
 | `feature` | string | A code of [Features](specs/AI-USAGE.md#features) |
 | `model` | string | The exact name of a model, at most 100 characters |
 
@@ -5571,6 +5571,51 @@ The usage by person, most tokens first. **Permission:** `ai_usage:read` (Admin o
 `today` has the `used`, `limit` and `state` of the person's budget. No filter narrows it.
 
 **Error Cases:** 400 as `summary`, or a bad `page` or `pageSize`; 403 without `ai_usage:read`.
+
+#### GET /ai-usage/export
+Downloads the usage as a file. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `userId`, `feature` and `model` as `summary`, and:
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `detail` | `daily` (one row per person and day), `daily_feature_model` (also per feature, provider and model), `calls` (one row per model call, newest first, at most 100,000) | `daily` |
+| `format` | `csv`, `json` | `csv` |
+
+The columns are in [The export file](specs/AI-USAGE.md#the-export-file). The file holds token counts only: no prompt, answer or question.
+
+**Response:** an attachment named `knecta-ai-usage-<detail>-<from>-to-<to>.<csv|json>`, not in the `{ data }` envelope, streamed, with `Cache-Control: no-store` and:
+
+| Header | Description |
+|--------|-------------|
+| `X-AI-Usage-Count` | Rows in the file |
+| `X-AI-Usage-Total` | Rows that matched |
+| `X-AI-Usage-Truncated` | `true` when more rows matched than the file holds (`calls` only), else `false` |
+
+```csv
+date,user_email,calls,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens,embedding_tokens,total_tokens
+2026-12-25,lucia.fernandez@example.com,2,30000,8000,3500,1200,40,42740
+```
+
+```json
+{
+  "from": "2026-12-25",
+  "to": "2026-12-25",
+  "detail": "daily",
+  "generatedAt": "2026-12-25T18:00:00.000Z",
+  "filters": { "userId": null, "feature": null, "model": null },
+  "truncated": false,
+  "rows": [
+    { "date": "2026-12-25", "userEmail": "lucia.fernandez@example.com", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+  ]
+}
+```
+
+Audited as `ai_usage.exported` with the detail, the format, the filters and the number of rows.
+
+**Error Cases:**
+- 400 Bad Request - As `summary`, or an unknown `detail` or `format`
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+- 429 Too Many Requests - `TOO_MANY_REQUESTS`: more than 20 exports by one person in a minute; `Retry-After` says when to try again
 
 #### GET /ai-usage/me
 The caller's own usage. **Any signed-in user** (JWT or personal access token). Takes `from`, `to`, `feature` and `model` as above and ignores `userId`. The response is the one of `summary` for the caller only, without `activeUsers`, `totalUsers`, `capsToday` and `person`, and with `budget` as in `GET /ai-usage/me/budget`.

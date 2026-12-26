@@ -78,3 +78,38 @@ export const UsageUsersPageSchema = component(
     ),
   ),
 );
+
+const { totalTokens, calls, ...types } = totals;
+const exportTokens = { ...types, totalTokens };
+const exportEmail = z.string().nullable().describe('Null for the calls without a person.');
+
+export const AiUsageExportSchema = component(
+  'AiUsageExport',
+  z.object({
+    from: z.string(),
+    to: z.string(),
+    detail: z.enum(['daily', 'daily_feature_model', 'calls']),
+    generatedAt: dateTime(),
+    filters: z.object({ userId: z.string().nullable(), feature: z.string().nullable(), model: z.string().nullable() }),
+    truncated: z.boolean().describe('More calls matched than the file holds.'),
+    rows: z
+      .array(
+        z.union([
+          z.object({ date: z.string(), userEmail: exportEmail, calls, ...exportTokens }),
+          z.object({ date: z.string(), userEmail: exportEmail, feature: z.string(), provider: z.string(), model: z.string(), calls, ...exportTokens }),
+          z.object({
+            occurredAt: dateTime(),
+            userEmail: exportEmail,
+            feature: z.string(),
+            kind: z.enum(['chat', 'embedding']),
+            provider: z.string(),
+            model: z.string(),
+            ...exportTokens,
+            countsTowardCap: z.boolean(),
+            estimated: z.boolean(),
+          }),
+        ]),
+      )
+      .describe('One form for each `detail`: `daily`, `daily_feature_model` and `calls`.'),
+  }),
+);

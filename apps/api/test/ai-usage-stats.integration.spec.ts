@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { AiUsageStatsService } from '../src/ai-usage/ai-usage-stats.service';
 import { addDays, usageDayOf } from '../src/ai-usage/usage-day';
 import { DEFAULT_SYSTEM_SETTINGS } from '../src/common/types/settings.types';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
@@ -224,6 +225,15 @@ describe('AI usage statistics (integration)', () => {
     await get(`summary?userId=${viewer.id}`, viewer.accessToken, 403);
     await get('users', viewer.accessToken, 403);
     await request(context.app.getHttpServer()).get('/api/ai-usage/me').expect(401);
+  });
+
+  it('your own usage is never read without an id: that would be everyone', async () => {
+    const stats = context.module.get(AiUsageStatsService, { strict: false });
+    for (const id of [undefined, null, '']) {
+      await expect(stats.getOwnUsage(id as any, { from: '2026-12-01', to: '2026-12-25' })).rejects.toThrow('without the person');
+    }
+    expect(db.aiUsageEvent.groupBy).not.toHaveBeenCalled();
+    expect(db.aiUsageEvent.aggregate).not.toHaveBeenCalled();
   });
 
   it.each(['from=2026-02-30', 'to=today', 'from=2026-12-10&to=2026-12-09', 'from=2024-01-01&to=2025-01-01', 'feature=chat'])('400 for %s', async (query) => {

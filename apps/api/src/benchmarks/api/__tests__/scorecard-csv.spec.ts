@@ -1,5 +1,6 @@
 import { computeScorecard, type ScorecardTrialInput } from '../../scorecard';
-import { csvCell, scorecardCsvRows, scorecardToCsv, SCORECARD_CSV_COLUMNS } from '../scorecard-csv';
+import { csvCell } from '../../../common/utils/csv';
+import { scorecardCsvRows, scorecardToCsv, SCORECARD_CSV_COLUMNS } from '../scorecard-csv';
 
 const trial = (over: Partial<ScorecardTrialInput>): ScorecardTrialInput => ({
   id: Math.random().toString(36).slice(2),

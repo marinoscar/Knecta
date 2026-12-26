@@ -53,6 +53,23 @@ export const aiUsageUsersQuerySchema = z
   .transform(withPeriod);
 export class AiUsageUsersQueryDto extends createZodDto(aiUsageUsersQuerySchema) {}
 
+export const AI_USAGE_EXPORT_DETAILS = ['daily', 'daily_feature_model', 'calls'] as const;
+export type AiUsageExportDetail = (typeof AI_USAGE_EXPORT_DETAILS)[number];
+export const AI_USAGE_EXPORT_FORMATS = ['csv', 'json'] as const;
+export type AiUsageExportFormat = (typeof AI_USAGE_EXPORT_FORMATS)[number];
+
+/** Query of `GET /ai-usage/export`. */
+export const aiUsageExportQuerySchema = z
+  .object({
+    ...aiUsagePeriodFilters,
+    ...aiUsagePersonFilter,
+    detail: z.enum(AI_USAGE_EXPORT_DETAILS).default('daily'),
+    format: z.enum(AI_USAGE_EXPORT_FORMATS).default('csv'),
+  })
+  .transform(withPeriod);
+export class AiUsageExportQueryDto extends createZodDto(aiUsageExportQuerySchema) {}
+
 /** The filters as the queries give them: the period is always set. */
 export type AiUsageFilters = z.output<typeof aiUsageSummaryQuerySchema>;
 export type AiUsageUsersQuery = z.output<typeof aiUsageUsersQuerySchema>;
+export type AiUsageExportQuery = z.output<typeof aiUsageExportQuerySchema>;

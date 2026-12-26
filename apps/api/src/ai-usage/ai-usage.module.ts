@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AiUsageController } from './ai-usage.controller';
+import { AiUsageExportService } from './ai-usage-export.service';
 import { AiUsageRecorder } from './ai-usage-recorder';
 import { AiUsageRetentionService } from './retention/ai-usage-retention.service';
 import { AiUsageRetentionTask } from './retention/ai-usage-retention.task';
@@ -12,7 +13,14 @@ import { TokenBudgetService } from './token-budget.service';
 @Module({
   imports: [PrismaModule, SettingsModule],
   controllers: [AiUsageController],
-  providers: [AiUsageRecorder, AiUsageRetentionService, AiUsageRetentionTask, AiUsageStatsService, TokenBudgetService],
+  providers: [
+    AiUsageExportService,
+    AiUsageRecorder,
+    AiUsageRetentionService,
+    AiUsageRetentionTask,
+    AiUsageStatsService,
+    TokenBudgetService,
+  ],
   exports: [AiUsageRecorder, TokenBudgetService],
 })
 export class AiUsageModule {}
