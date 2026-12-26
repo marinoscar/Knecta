@@ -135,3 +135,65 @@ export type AnswersExportFormat = 'xlsx' | 'csv';
 
 /** A downloaded spreadsheet; the counts come from its `X-Answers-*` headers. */
 export type AnswersFile = DiagnosticsFile;
+
+/** The figures of the Insights tab (ANS.7, #978). Mirrors apps/api/src/data-agent/answers/insights.ts: counts only, the web divides. */
+export interface AnswerInsights {
+  /** `to` is exclusive. */
+  period: { from: string; to: string };
+  /** More answers matched than are read: the figures are of the newest. */
+  truncated: boolean;
+  totals: {
+    answers: number;
+    rated: number;
+    helpful: number;
+    notRight: number;
+    openReviews: number;
+    toVerify: number;
+    verifiedQueries: number;
+    medianDurationMs: number | null;
+    tokensPerAnswer: number | null;
+    tokensTotal: number;
+  };
+  outcomes: Record<DiagnosticsOutcome, number>;
+  weekly: InsightsWeek[];
+  /** The five codes, most first; a count can be 0. */
+  reasons: Array<{ reason: AnswerFeedbackReason; count: number }>;
+  datasets: InsightsDataset[];
+  models: InsightsModel[];
+  cannotAnswer: InsightsTopic[];
+}
+
+export interface InsightsWeek {
+  /** The Monday (UTC), `YYYY-MM-DD`. */
+  weekStart: string;
+  helpful: number;
+  notRight: number;
+}
+
+export interface InsightsDataset {
+  dataset: string;
+  answers: number;
+  rated: number;
+  helpful: number;
+  /** Null when it cannot be told: never 0. */
+  verifiedQueries: number | null;
+}
+
+export interface InsightsModel {
+  provider: string | null;
+  /** Null for the answers that recorded no model. */
+  model: string | null;
+  answers: number;
+  rated: number;
+  helpful: number;
+  medianDurationMs: number | null;
+  tokensPerAnswer: number | null;
+}
+
+export interface InsightsTopic {
+  /** A missing concept's name, or a reason code. */
+  topic: string;
+  kind: 'concept' | 'reason';
+  questions: number;
+  people: number;
+}

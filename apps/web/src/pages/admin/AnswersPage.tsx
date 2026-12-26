@@ -121,7 +121,7 @@ export default function AnswersPage() {
             <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
             {ontologyId ? (
               // Keyed: a new ontology starts from nothing.
-              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} />
+              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} semanticModelId={selected?.semanticModelId} />
             ) : (
               <EmptyState Icon={QuestionAnswerOutlinedIcon} title="Choose an ontology" body="What people asked about it is listed here, with how each answer went." />
             )}
