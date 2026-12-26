@@ -779,7 +779,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
-| Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
+| Account | Profile | Your display name, picture and time zone. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
 | Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |

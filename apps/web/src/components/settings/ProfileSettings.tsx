@@ -36,13 +36,14 @@ export function ProfileSettings({
   const [hasChanges, setHasChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Reset form when profile changes
+  // Reset the form when the saved values change. Saving another setting (the
+  // time zone) gives a new object with the same values and must keep what was typed.
   useEffect(() => {
     setDisplayName(profile.displayName || '');
     setUseProviderImage(profile.useProviderImage);
     setCustomImageUrl(profile.customImageUrl || '');
     setHasChanges(false);
-  }, [profile]);
+  }, [profile.displayName, profile.useProviderImage, profile.customImageUrl]);
 
   // Track changes
   useEffect(() => {
