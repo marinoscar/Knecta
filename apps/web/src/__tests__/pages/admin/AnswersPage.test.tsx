@@ -212,7 +212,7 @@ describe('the figures', () => {
     expect(tile('Answers')).toHaveTextContent('412in the last 30 days');
     expect(tile('Helpful')).toHaveTextContent('78%75 of 96 rated answers');
     expect(tile('Not right')).toHaveTextContent('215 with a review open');
-    expect(tile('To verify')).toHaveTextContent('34helpful, not verified yet');
+    expect(tile('To verify')).toHaveTextContent('34helpful, not verified yet, can be saved');
   });
 
   it('shows no percent when nothing was rated', async () => {
@@ -222,15 +222,17 @@ describe('the figures', () => {
     expect(screen.getByRole('group', { name: 'Helpful' })).toHaveTextContent('—');
   });
 
-  it('To verify sets outcome, rating and verified, clears the other filters, and a second press removes them', async () => {
+  it('To verify sets outcome, rating, verified and savable, clears the other filters, and a second press removes them', async () => {
     const user = renderPage('?ontology=o1&period=all&outcome=error&page=2');
     await screen.findByText('34');
     const shortcut = within(screen.getByRole('group', { name: 'To verify' })).getByRole('button');
     await user.click(shortcut);
-    expect(query()).toEqual({ ontology: 'o1', period: 'all', outcome: 'answer', rating: 'up', verified: 'no' });
+    expect(query()).toEqual({ ontology: 'o1', period: 'all', outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' });
     expect(shortcut).toHaveAttribute('aria-pressed', 'true');
     expect(shortcut).toHaveTextContent('shown below');
-    await waitFor(() => expect(lastQuery()).toMatchObject({ outcome: 'answer', rating: 'up', verified: 'no', page: 1 }));
+    await waitFor(() => expect(lastQuery()).toMatchObject({ outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes', page: 1 }));
+    // The fourth filter has no menu, but it is shown while it is set.
+    expect(button('Can be saved: Yes, remove filter')).toBeInTheDocument();
     // The figures are of the period, not of the filters.
     expect(getAnswersSummary).toHaveBeenCalledTimes(1);
     await user.click(shortcut);
@@ -239,6 +241,24 @@ describe('the figures', () => {
 
   it('To verify is not pressed for a list that also holds other outcomes', async () => {
     renderPage('?ontology=o1&period=all&rating=up&verified=no');
+    await screen.findByText('34');
+    expect(within(screen.getByRole('group', { name: 'To verify' })).getByRole('button')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('To verify is not pressed for an older link without savable, and a press sets the four filters', async () => {
+    const user = renderPage('?ontology=o1&period=all&outcome=answer&rating=up&verified=no');
+    await screen.findByText('34');
+    const shortcut = within(screen.getByRole('group', { name: 'To verify' })).getByRole('button');
+    expect(shortcut).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(lastQuery()).toMatchObject({ outcome: 'answer', rating: 'up', verified: 'no' }));
+    expect(lastQuery().savable).toBeUndefined();
+    await user.click(shortcut);
+    expect(query()).toEqual({ ontology: 'o1', period: 'all', outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' });
+    expect(shortcut).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('To verify is not pressed once a fifth filter is added', async () => {
+    renderPage('?ontology=o1&period=all&outcome=answer&rating=up&verified=no&savable=yes&mode=standard');
     await screen.findByText('34');
     expect(within(screen.getByRole('group', { name: 'To verify' })).getByRole('button')).toHaveAttribute('aria-pressed', 'false');
   });
@@ -325,10 +345,11 @@ describe('the columns', () => {
 describe('filters', () => {
   it('reads every filter of the address and ignores unknown values', () => {
     const read = (q: string) => filtersFromParams(new URLSearchParams(q));
-    expect(read('outcome=error&mode=deep_research&rating=down&verified=yes&signal=slow_call&userId=u1&model=gpt-5.5')).toEqual({
-      outcome: 'error', mode: 'deep_research', rating: 'down', verified: 'yes', signal: 'slow_call', userId: 'u1', model: 'gpt-5.5',
+    expect(read('outcome=error&mode=deep_research&rating=down&verified=yes&savable=yes&signal=slow_call&userId=u1&model=gpt-5.5')).toEqual({
+      outcome: 'error', mode: 'deep_research', rating: 'down', verified: 'yes', savable: 'yes', signal: 'slow_call', userId: 'u1', model: 'gpt-5.5',
     });
-    expect(Object.values(read('outcome=x&mode=y&rating=z&verified=maybe')).every((v) => v === undefined)).toBe(true);
+    expect(read('savable=no').savable).toBe('no');
+    expect(Object.values(read('outcome=x&mode=y&rating=z&verified=maybe&savable=maybe')).every((v) => v === undefined)).toBe(true);
   });
 
   it('reads the period: 30 days by default, an older link with days as chosen days', () => {
@@ -347,6 +368,44 @@ describe('filters', () => {
     expect(query()).toEqual({ ontology: 'o1', period: 'all', verified: 'no' });
     await waitFor(() => expect(lastQuery()).toMatchObject({ verified: 'no', page: 1 }));
     await user.click(button('Verified: Not yet, remove filter'));
+    expect(query()).toEqual({ ontology: 'o1', period: 'all' });
+  });
+
+  it('offers no way to choose savable', async () => {
+    renderPage('?ontology=o1&period=all');
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: /^Can be saved/ })).not.toBeInTheDocument();
+  });
+
+  it('shows savable while the address holds it, and a click on it removes it alone', async () => {
+    const user = renderPage('?ontology=o1&period=all&outcome=answer&rating=up&verified=no&savable=yes');
+    await screen.findByRole('table');
+    await user.click(button('Can be saved: Yes, remove filter'));
+    expect(query()).toEqual({ ontology: 'o1', period: 'all', outcome: 'answer', rating: 'up', verified: 'no' });
+    await waitFor(() => expect(lastQuery().savable).toBeUndefined());
+    expect(screen.queryByRole('button', { name: /^Can be saved/ })).not.toBeInTheDocument();
+  });
+
+  it('Clear filters removes savable with the others', async () => {
+    const user = renderPage('?ontology=o1&period=all&outcome=answer&rating=up&verified=no&savable=yes');
+    await screen.findByRole('table');
+    await user.click(button('Clear filters'));
+    expect(query()).toEqual({ ontology: 'o1', period: 'all' });
+  });
+
+  it('shows savable on a phone without opening Filters', async () => {
+    renderPage('?ontology=o1&period=all&savable=yes', { width: 390 });
+    expect(await screen.findByRole('button', { name: 'Can be saved: Yes, remove filter' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Outcome' })).not.toBeInTheDocument();
+  });
+
+  it('counts savable alone as a filter: an empty list offers to clear it', async () => {
+    vi.mocked(getOntologyAnswers).mockResolvedValue(list([]));
+    const user = renderPage('?ontology=o1&period=all&savable=no');
+    expect(await screen.findByText('No answers match')).toBeInTheDocument();
+    expect(lastQuery()).toMatchObject({ savable: 'no' });
+    expect(button('Can be saved: No, remove filter')).toBeInTheDocument();
+    await user.click(button('Clear filters'));
     expect(query()).toEqual({ ontology: 'o1', period: 'all' });
   });
 
@@ -438,11 +497,11 @@ describe('on a phone', () => {
 describe('the Download menu', () => {
   it('says how many answers the file holds and sends the filters', async () => {
     vi.mocked(getOntologyAnswers).mockResolvedValue(list([row()], 34));
-    const user = renderPage('?ontology=o1&period=all&rating=up&verified=no');
+    const user = renderPage('?ontology=o1&period=all&rating=up&verified=no&savable=yes');
     await screen.findByRole('table');
     await user.click(button('Download'));
     await user.click(screen.getByRole('menuitem', { name: /^Excel \(\.xlsx\).*34 answers.*one row each/ }));
-    expect(exportOntologyAnswers).toHaveBeenCalledWith('o1', expect.objectContaining({ rating: 'up', verified: 'no' }), 'xlsx');
+    expect(exportOntologyAnswers).toHaveBeenCalledWith('o1', expect.objectContaining({ rating: 'up', verified: 'no', savable: 'yes' }), 'xlsx');
     await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'answers.xlsx'));
     expect(await screen.findByText('Answers downloaded')).toBeInTheDocument();
     expect(screen.queryByText(/^Exported the newest/)).not.toBeInTheDocument();
@@ -462,15 +521,16 @@ describe('the Download menu', () => {
   });
 
   it('keeps the diagnostics export with its choice of contents', async () => {
-    const user = renderPage('?ontology=o1&period=all&outcome=error&verified=no');
+    const user = renderPage('?ontology=o1&period=all&outcome=error&verified=no&savable=no');
     await screen.findByRole('table');
     await user.click(button('Download'));
-    expect(screen.getByRole('menu')).toHaveTextContent('The Verified and Model filters do not apply');
+    expect(screen.getByRole('menu')).toHaveTextContent('The Verified, Can be saved and Model filters do not apply');
     await user.click(screen.getByRole('menuitem', { name: 'Diagnostics (JSONL)' }));
     const [id, sent, format, level] = vi.mocked(exportOntologyDiagnostics).mock.lastCall!;
     expect([id, format, level]).toEqual(['o1', 'jsonl', 'shareable']);
     expect(sent).toMatchObject({ outcome: 'error' });
     expect(sent).not.toHaveProperty('verified');
+    expect(sent).not.toHaveProperty('savable');
     await screen.findByText('Diagnostics downloaded');
     await user.click(button('Download'));
     await user.click(screen.getByRole('menuitemradio', { name: /^Full/ }));
