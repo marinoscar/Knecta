@@ -3,6 +3,7 @@
  * web finds its words by them.
  */
 import { HttpException } from '@nestjs/common';
+import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { JobSteps, type CommonJobCode, type JobStep } from '../common/jobs/job-steps';
 import { LoginCanWriteError, ManagedDatabasePrivilegeError } from '../common/managed-database/managed-database';
 import { ChecksumMismatchError, DownloadBlockedError, FileTooLargeError } from '../common/managed-database/verified-download';
@@ -26,6 +27,8 @@ export const SAMPLE_FAILURE_CODES = [
   'questions_refused',
   /** Something else uses what was to be removed. */
   'in_use',
+  /** The person who started the install reached their daily cap (#1043); another install goes on from here. */
+  TOKEN_BUDGET_EXCEEDED,
 ] as const;
 /** Why a step was skipped. */
 export const SAMPLE_SKIP_CODES = ['unchanged', 'embeddings_unavailable', 'nothing_to_delete'] as const;
@@ -76,6 +79,7 @@ const IN_USE = new Set(['SEMANTIC_MODEL_IN_USE', 'CONNECTION_IN_USE', 'RUN_IN_PR
 
 export function sampleErrorCode(error: unknown): SampleStepCode | CommonJobCode {
   if (error instanceof SampleStepError) return error.code;
+  if (error instanceof TokenBudgetExceededException) return TOKEN_BUDGET_EXCEEDED;
   if (error instanceof DownloadBlockedError) return 'download_failed';
   if (error instanceof ChecksumMismatchError || error instanceof FileTooLargeError) return 'checksum_mismatch';
   if (error instanceof SampleRowsError) return 'row_count_mismatch';

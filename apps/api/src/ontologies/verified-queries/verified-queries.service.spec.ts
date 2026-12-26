@@ -1,6 +1,7 @@
 import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { VerifiedQueriesService } from './verified-queries.service';
 import { OntologiesService } from '../ontologies.service';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
 import { fakeGraphFence } from '../../../test/helpers/graph-fence';
 
@@ -203,6 +204,13 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     it('fails clearly when the question cannot be embedded', async () => {
       embedding.getProvider.mockReturnValue({ generateEmbedding: jest.fn().mockRejectedValue(new Error('no key')) });
       await expect(service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1' }, USER)).rejects.toBeInstanceOf(BadGatewayException);
+    });
+
+    it('lets a refusal at the daily token cap through (#1043)', async () => {
+      const refusal = new TokenBudgetExceededException({ limit: 1000, used: 1000, resetsAt: '2026-12-27T00:00:00.000Z' });
+      embedding.getProvider.mockReturnValue({ generateEmbedding: jest.fn().mockRejectedValue(refusal) });
+      await expect(service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1' }, USER)).rejects.toBe(refusal);
+      expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
 
     it('404s for an unknown ontology', async () => {

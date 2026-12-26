@@ -1,4 +1,6 @@
 import { BadGatewayException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
+import { assertAiBudgetForCall, currentAiUsage, setAiBudgetGate, type AiUsageContext } from '../../ai-usage/ai-usage-context';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { DownloadBlockedError } from '../../common/managed-database/verified-download';
 import { writeFileSync } from 'fs';
@@ -23,6 +25,8 @@ function setup(start: Record<string, any> | null = null) {
     connectionId: null, semanticModelId: null, ontologyId: null, installedAt: null, kind: 'install', status: 'failed', jobStatus: 'failed',
     steps: [], errorCode: 'interrupted', startedByUserId: USER, startedAt: new Date(Date.now() - 60_000), finishedAt: new Date(), updatedAt: new Date(), ...start,
   };
+  /** The steps of the last build of an ontology. */
+  const builds: Record<string, object[]> = {};
   const ontologies: Record<string, string> = start?.ontologyId ? { [start.ontologyId]: 'ready' } : {};
   const named = (id: string | null, extra = {}) => id && { id, name: NAME, ...extra };
   const read = () =>
@@ -49,7 +53,7 @@ function setup(start: Record<string, any> | null = null) {
     dataConnection: { findFirst: jest.fn(async () => null) },
     semanticModel: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
     semanticModelRun: { count: jest.fn(async () => 0) },
-    ontology: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []), findUnique: jest.fn(async ({ where }: any) => ({ status: ontologies[where.id] })) },
+    ontology: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []), findUnique: jest.fn(async ({ where }: any) => ({ status: ontologies[where.id], build: { steps: builds[where.id] ?? [] } })) },
     benchmark: { count: jest.fn(async () => 0) },
     dataAgentVerifiedQuery: { findMany: jest.fn(async () => questions) },
     auditEvent: { create: jest.fn(async ({ data }: any) => void audits.push(data)) },
@@ -80,6 +84,7 @@ function setup(start: Record<string, any> | null = null) {
   const modelDeletions = { removeSemanticModelAndWait: jest.fn() };
   const built = (id: string) => async () => ((ontologies[id] = 'ready'), { id, status: 'ready' });
   const ontologyService = { create: jest.fn(built('o1')), rebuild: jest.fn(built('o1')), deleteAndWait: jest.fn() };
+  const graph = { getGroundingCatalog: jest.fn(async () => catalog) };
   const catalog = { datasets: [{ embedded: true }], fieldCount: 1, embeddedFieldCount: 1 };
   const embeddings = { getEnabledProviders: jest.fn(() => [{ name: 'openai' }]), getDefaultProvider: () => 'openai' };
   const writer = { create: jest.fn(async (_id: string, { question }: any) => void questions.push({ question })) };
@@ -87,14 +92,14 @@ function setup(start: Record<string, any> | null = null) {
   const started = jest.spyOn(runner, 'start');
   const service = new SampleDataService(
     prisma, { get: () => undefined } as any, connections as any, semanticModels as any, modelFromFile as any, modelDeletions as any,
-    ontologyService as any, { getGroundingCatalog: jest.fn(async () => catalog) } as any, embeddings as any, { get: () => writer } as any, runner,
+    ontologyService as any, graph as any, embeddings as any, { get: () => writer } as any, runner,
   );
   const finished = async () => {
     await started.mock.results[started.mock.results.length - 1].value.done;
     return row;
   };
   const stepsOf = () => Object.fromEntries((row?.steps ?? []).map((s: any) => [s.key, s.errorCode ?? s.state]));
-  return { service, prisma, found, db, fetched, connections, semanticModels, modelFromFile, modelDeletions, ontologyService, catalog, embeddings, writer, questions, audits, started, finished, stepsOf, ontologies, row: () => row };
+  return { service, prisma, found, db, fetched, connections, semanticModels, modelFromFile, modelDeletions, ontologyService, graph, catalog, embeddings, writer, questions, audits, started, finished, stepsOf, ontologies, builds, row: () => row };
 }
 
 beforeEach(() => jest.clearAllMocks());
@@ -210,6 +215,139 @@ describe('install', () => {
     expect(t.audits).toEqual([expect.objectContaining({ action: 'sample_data.install_failed', meta: expect.objectContaining({ errorCode }) })]);
     expect(JSON.stringify([t.row(), t.audits])).not.toContain('secret');
     if (key === 'download' || key === 'verify') expect(t.db.prepare).not.toHaveBeenCalled();
+  });
+});
+
+describe('at the daily token cap (#1043)', () => {
+  const CAP = 'TOKEN_BUDGET_EXCEEDED';
+  const part = { dataLoadedAt: new Date(), connectionId: 'c1', semanticModelId: 'm1', ontologyId: 'o1' };
+  /** Model calls the person can still make; the checks at the start of an install are counted apart. */
+  let left: number;
+  const gate = jest.fn(async () => {
+    if (left <= 0) throw new TokenBudgetExceededException({ limit: 1000, used: 1000, resetsAt: '2026-12-27T00:00:00.000Z' });
+  });
+  const contexts: (AiUsageContext | undefined)[] = [];
+  /** One embedding call, refused as `RecordingEmbeddingProvider` does. */
+  const embed = async () => {
+    contexts.push(currentAiUsage());
+    await assertAiBudgetForCall();
+    left -= 1;
+  };
+  /** Builds that embed once in `key`, and record a refusal as `OntologiesService` does: `ready`, with a failed step. */
+  function embedding(t: ReturnType<typeof setup>, key = 'embed_graph') {
+    const build = async () => {
+      const refused = await embed().then(() => false, () => true);
+      t.ontologies.o1 = 'ready';
+      t.builds.o1 = [{ key, state: refused ? 'failed' : 'done', done: 0, total: 1, errorCode: refused ? CAP : null }];
+      if (key === 'embed_graph') t.catalog.embeddedFieldCount = refused ? 0 : 1;
+      return { id: 'o1', status: 'ready', build: { steps: t.builds.o1 } };
+    };
+    t.ontologyService.create.mockImplementation(build);
+    t.ontologyService.rebuild.mockImplementation(build);
+    t.writer.create.mockImplementation(async (_id, { question }) => {
+      await embed();
+      t.questions.push({ question });
+    });
+    return t;
+  }
+
+  beforeEach(() => {
+    left = 1000;
+    contexts.length = 0;
+    setAiBudgetGate(gate);
+  });
+  afterEach(() => setAiBudgetGate(null));
+
+  it('does not start, and writes nothing', async () => {
+    left = 0;
+    const t = setup();
+    expect(await code(t.service.install(USER))).toBe(CAP);
+    expect(t.row()).toBeNull();
+    const rest = setup({ ...part });
+    rest.questions.push(...sampleQuestions().slice(0, 39));
+    expect(await code(rest.service.install(USER))).toBe(CAP);
+    expect(rest.prisma.sampleDataInstall.updateMany).not.toHaveBeenCalled();
+    for (const { started } of [t, rest]) expect(started).not.toHaveBeenCalled();
+  });
+
+  it('says first what would stop the install on any day', async () => {
+    left = 0;
+    const t = setup();
+    t.found.database = 'foreign';
+    expect(await code(t.service.install(USER))).toBe('DATABASE_EXISTS');
+  });
+
+  it('starts when no model would be called', async () => {
+    left = 0;
+    const noKey = setup();
+    noKey.embeddings.getEnabledProviders.mockReturnValue([]);
+    await noKey.service.install(USER);
+    expect(await noKey.finished()).toMatchObject({ jobStatus: 'partial' });
+    // Everything is embedded: only the connection is made again
+    const whole = setup({ ...part });
+    whole.questions.push(...sampleQuestions());
+    await whole.service.install(USER);
+    expect(await whole.finished()).toMatchObject({ jobStatus: 'completed' });
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  it('is checked when the graph cannot be read before the install', async () => {
+    left = 0;
+    const t = setup({ ...part });
+    t.questions.push(...sampleQuestions());
+    t.graph.getGroundingCatalog.mockRejectedValue(new Error('down'));
+    expect(await code(t.service.install(USER))).toBe(CAP);
+  });
+
+  it('checks each call of the person who started it, under the features of the work', async () => {
+    const t = embedding(setup());
+    await t.service.install(USER);
+    await t.finished();
+    const mine = { userId: USER, sourceType: 'sample_data_install', sourceId: 'r1', checkEachCall: true };
+    expect(contexts).toHaveLength(41);
+    expect(contexts[0]).toEqual({ ...mine, feature: 'ontology_build' });
+    for (const context of contexts.slice(1)) expect(context).toEqual({ ...mine, feature: 'verified_queries' });
+  });
+
+  // `embed_concepts`: every table and field is embedded, and the business concepts are not
+  it.each(['embed_graph', 'embed_concepts'])('stops during the build (%s), and a retry completes it', async (key) => {
+    const t = embedding(setup(), key);
+    await t.service.install(USER);
+    left = 0;
+    expect(await t.finished()).toMatchObject({ status: 'failed', jobStatus: 'failed', errorCode: CAP, ontologyId: 'o1' });
+    expect(t.stepsOf()).toMatchObject({ create_model: 'done', build_ontology: CAP, add_questions: 'waiting' });
+    expect(t.audits).toEqual([expect.objectContaining({ action: 'sample_data.install_failed', meta: expect.objectContaining({ errorCode: CAP }) })]);
+    expect((await t.service.getView()).progress).toMatchObject({ errorCode: CAP, canRetry: true });
+    expect(await code(t.service.install(USER))).toBe(CAP);
+
+    left = 1000;
+    await t.service.install(USER);
+    expect(await t.finished()).toMatchObject({ status: 'ready', jobStatus: 'completed', errorCode: null });
+    expect(t.ontologyService.create).toHaveBeenCalledTimes(1);
+    expect(t.ontologyService.rebuild).toHaveBeenCalledTimes(1);
+    expect(await t.service.getView()).toMatchObject({ complete: true });
+  });
+
+  it('stops during the questions, and a retry adds the rest', async () => {
+    const t = embedding(setup());
+    left = 6;
+    await t.service.install(USER);
+    expect(await t.finished()).toMatchObject({ status: 'failed', errorCode: CAP, ontologyId: 'o1' });
+    expect(t.stepsOf()).toMatchObject({ build_ontology: 'done', add_questions: CAP });
+    expect(t.questions).toHaveLength(5);
+
+    left = 35;
+    await t.service.install(USER);
+    expect(await t.finished()).toMatchObject({ status: 'ready', errorCode: null });
+    expect(t.stepsOf()).toMatchObject({ build_ontology: 'unchanged', add_questions: 'done' });
+    expect(t.questions).toHaveLength(40);
+  });
+
+  it('does not stop a removal', async () => {
+    left = 0;
+    const t = setup({ ...part, status: 'failed', errorCode: CAP });
+    await t.service.remove(USER);
+    expect(await t.finished()).toBeNull();
   });
 });
 

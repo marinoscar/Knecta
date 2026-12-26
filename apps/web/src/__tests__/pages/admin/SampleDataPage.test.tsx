@@ -10,6 +10,7 @@ import { POLL_MS } from '../../../hooks/usePolling';
 import { HOME_ONTOLOGY_STORAGE_KEY } from '../../../pages/HomePage';
 import SampleDataPage from '../../../pages/admin/SampleDataPage';
 import type { SampleDataView } from '../../../types/sampleData';
+import { aiBudget, nearBudget, serveBudget } from '../../helpers/aiBudget';
 import { failedSampleJob, sampleData, sampleJob } from '../../helpers/sampleData';
 import { server } from '../../mocks/server';
 import { mockAdminUser, render } from '../../utils/test-utils';
@@ -114,6 +115,16 @@ describe('not installed', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Another semantic model has the name of the sample.');
   });
 
+  it('says that the daily AI budget is used up, and can be asked again', async () => {
+    const user = await open(sampleData('not_installed'));
+    const { limit, used, resetsAt } = aiBudget();
+    const message = "You reached today's AI budget. You can try again at 12:00 AM UTC.";
+    answer = { status: 429, body: { code: 'TOKEN_BUDGET_EXCEEDED', message, details: { limit, used, resetsAt } } };
+    await user.click(button('Install sample data'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    await waitFor(() => expect(button('Install sample data')).toBeEnabled());
+  });
+
   it('follows the install that someone else started', async () => {
     const user = await open(sampleData('not_installed'));
     refuse('SAMPLE_DATA_BUSY');
@@ -201,11 +212,38 @@ describe('failed', () => {
     expect(asked).not.toContain('install');
   });
 
+  describe('at the daily AI budget (#1043)', () => {
+    const CODE = 'TOKEN_BUDGET_EXCEEDED';
+    const stopped = () => sampleData('failed', { errorCode: CODE, progress: failedSampleJob('install', 'add_questions', CODE, { done: 12, total: 40 }) });
+
+    it('says why the install stopped; only the removal is open until the budget is', async () => {
+      serveBudget(aiBudget());
+      await open(stopped());
+      const card = screen.getByRole('region', { name: 'Installing the sample data' });
+      expect(card).toHaveTextContent('The install stopped at step 8');
+      expect(within(card).getByRole('status')).toHaveTextContent("Stopped. It stopped because you reached today's AI budget. You can retry at 12:00 AM UTC.");
+      expect(card).toHaveTextContent('Stopped at 12 of 40 questions');
+      expect(card).not.toHaveTextContent(CODE);
+      await waitFor(() => expect(button('Try again')).toBeDisabled());
+      expect(button('Try again')).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+      expect(button('Remove')).toBeEnabled();
+    });
+
+    it('goes on once the budget is open again', async () => {
+      const served = serveBudget(nearBudget());
+      const user = await open(stopped());
+      await waitFor(() => expect(served.reads).toBe(1));
+      answer = { status: 202, body: sampleData('installing', { progress: sampleJob('install', 'add_questions') }) };
+      await user.click(button('Try again'));
+      await waitFor(() => expect(asked).toContain('install'));
+    });
+  });
+
   it('has a sentence for every code, and none shows its code', () => {
     const general = errorText('something_new');
     for (const code of [
       'download_failed', 'checksum_mismatch', 'row_count_mismatch', 'insufficient_privilege', 'database_exists', 'login_can_write', 'model_name_taken',
-      'model_refused', 'embeddings_incomplete', 'ontology_failed', 'questions_refused', 'in_use', 'interrupted',
+      'model_refused', 'embeddings_incomplete', 'ontology_failed', 'questions_refused', 'in_use', 'interrupted', 'TOKEN_BUDGET_EXCEEDED',
     ]) {
       expect(errorText(code)).not.toBe(general);
       expect(errorText(code)).not.toMatch(/_/);
