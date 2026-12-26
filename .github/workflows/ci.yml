@@ -60,10 +60,12 @@ jobs:
               - 'examples/**'
               - 'infra/nginx/nginx.conf'
               - 'infra/deploy/knecta.conf'
+            # The API ships a copy of the example kit, and a test compares the two.
             api:
               - *ci
               - *deps
               - 'apps/api/**'
+              - 'examples/adventure-works/**'
             web:
               - *ci
               - *deps
