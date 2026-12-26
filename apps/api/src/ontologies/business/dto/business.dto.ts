@@ -98,6 +98,21 @@ export const suggestBusinessDomainsSchema = z
   .strict();
 export type SuggestBusinessDomainsBody = z.infer<typeof suggestBusinessDomainsSchema>;
 
+export const restoreLayerSchema = z
+  .object({
+    dryRun: z.boolean().optional(),
+    /** Kept with the new version; never logged or audited. */
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const restoreElementSchema = restoreLayerSchema.extend({
+  /** Bring back the relationships of other concepts that named a deleted concept (default true). */
+  includeReferences: z.boolean().optional(),
+});
+
+export class RestoreBusinessLayerDto extends createZodDto(restoreLayerSchema) {}
+export class RestoreBusinessElementDto extends createZodDto(restoreElementSchema) {}
 export class AssignDomainDto extends createZodDto(assignDomainSchema) {}
 export class RenameDomainDto extends createZodDto(renameDomainSchema) {}
 export class RemoveDomainDto extends createZodDto(removeDomainSchema) {}

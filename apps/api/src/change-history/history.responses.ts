@@ -114,3 +114,78 @@ export const HistoryTimelineSchema = component(
     ),
   }),
 );
+
+// ---------------------------------------------------------------- restores (CH.8, #1169): one shape for both layers
+
+const RefusalSchema = z.object({ code: z.string(), message: z.string(), details: openObject('What the code is about.').optional() });
+
+const RestoreImpactSchema = component(
+  'RestoreImpact',
+  z.object({
+    check: z
+      .object({ type: z.string(), status: z.string() })
+      .nullable()
+      .describe('The check of the restored element. Null when none runs, as for a business layer.'),
+    dependents: z.array(z.object({ kind, key: z.string(), effect: z.string() })).describe('Other elements of the same subject that change with it.'),
+    verifiedQueries: z.array(z.object({ ontologyId: z.string(), id: z.string(), question: z.string() })),
+    concepts: z.array(z.object({ ontologyId: z.string(), name: z.string(), effect: z.string() })).describe('`not_connected`: its mapping names data that the semantic model does not have.'),
+    ontologiesOutOfDate: z.array(z.object({ id: z.string(), name: z.string(), builtFromVersion: z.number().nullable() })),
+    warnings: z.array(RefusalSchema),
+  }),
+);
+
+const preview = {
+  canRestore: z.boolean(),
+  refusals: z.array(RefusalSchema).describe('Why it cannot be restored. The restore itself answers the first one as an error.'),
+  fromVersion: z.number(),
+  nextVersion: z.number().describe('The number the restore would get.'),
+};
+
+const RestoreCountsSchema = z.record(z.object({ removed: z.number(), changedBack: z.number(), addedBack: z.number() })).describe('Per kind of element.');
+
+/** One element: the first is a dry run. */
+export const ElementRestoreSchema = component(
+  'ElementRestore',
+  z.union([
+    z.object({
+      ...preview,
+      changes: z
+        .array(
+          z.object({
+            kind,
+            lineageId: z.string(),
+            parentLineageId: z.string().nullable(),
+            key: z.string(),
+            previousKey: z.string().nullable(),
+            change: z.enum(['added', 'removed', 'changed']),
+            fields,
+            before: ElementSideSchema.nullable().describe('How it is now. Null for one that is added again.'),
+            after: ElementSideSchema.nullable().describe('How it would be. Null for one that is removed.'),
+          }),
+        )
+        .describe('The restored element first, at most 200.'),
+      changesTotal: z.number(),
+      impact: RestoreImpactSchema,
+    }),
+    z.object({
+      version: z.number().describe('The new version.'),
+      element: z.object({ lineageId: z.string(), kind, key: z.string() }),
+      impact: RestoreImpactSchema,
+    }),
+  ]),
+);
+
+/** A whole model or business layer: the first is a dry run. */
+export const WholeRestoreSchema = component(
+  'WholeRestore',
+  z.union([
+    z.object({
+      ...preview,
+      undone: z.array(HistoryVersionSchema).describe('The versions after the chosen one, newest first, at most 50.'),
+      undoneTotal: z.number(),
+      counts: RestoreCountsSchema,
+      impact: RestoreImpactSchema,
+    }),
+    z.object({ version: z.number().describe('The new version.'), counts: RestoreCountsSchema, impact: RestoreImpactSchema }),
+  ]),
+);
