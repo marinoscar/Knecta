@@ -405,7 +405,13 @@ export async function runSubQuestionWithTools(subQuestion: ResearchSubQuestion, 
   const stoppedBy = ending?.kind === 'stopped' ? (deps.budget.stopped ?? deps.budget.check('llm_call')) : null;
   const result = assemble(state, error, stoppedBy, false, counter, started, id);
   if (state.cannotAnswer?.detail) caveats.push(state.cannotAnswer.detail);
-  return withTimeout({ ...result, caveats: [...new Set([...result.caveats, ...caveats])], investigation, pack: workingPack.pack, exploration: records }, base.tracer, id);
+  // #1140: a measure used in place of the one asked for, only with a result
+  const substitution = submit?.kind === 'statement' && !error ? submit.substitution : undefined;
+  return withTimeout(
+    { ...result, caveats: [...new Set([...result.caveats, ...caveats])], investigation, pack: workingPack.pack, exploration: records, ...(substitution ? { substitution } : {}) },
+    base.tracer,
+    id,
+  );
 }
 
 // ─── The state of an accepted submit ───
@@ -415,6 +421,8 @@ function refusalOf(submit: Extract<AcceptedSubmit, { kind: 'cannot_answer' }>): 
   return {
     reason: submit.reason,
     ...(missing.length > 0 ? { missingConcepts: missing, detail: `Not found for this sub-question: ${missing.join(', ')}.` } : {}),
+    // #1140: what the data has in its place, as the investigation named it
+    ...(submit.nearest ? { nearest: submit.nearest } : {}),
   };
 }
 

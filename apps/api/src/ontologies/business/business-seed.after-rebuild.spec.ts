@@ -4,6 +4,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { BusinessOntologyService } from './business-ontology.service';
 import type { BusinessOntologyReadService } from './business-ontology-read.service';
 import type { BusinessProjectionService } from './business-projection.service';
+import { seedBusinessModel, seedDescriptionHash } from './business-seed';
 import { BusinessSeedService } from './business-seed.service';
 
 /** A rebuild re-projects an ontology without concepts too, so that nodes left behind are removed (#586). */
@@ -66,5 +67,67 @@ describe('BusinessSeedService: the seed of a build (#772)', () => {
     expect(seed.mock.calls[0].at(-1)).toEqual({ confirm });
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('BusinessSeedService.afterRebuild: descriptions behind the semantic model (#1139)', () => {
+  const semanticModel = (description: string) => ({
+    semantic_model: [{ name: 'm', datasets: [{ name: 'notes', source: 'db.public.notes', description, fields: [] }] }],
+  });
+  const [concept] = seedBusinessModel({ semanticModel: semanticModel('Old.'), ontologyName: 'm', semanticModelName: 'm' }).ontology.concepts;
+
+  function setup(now: unknown, stored?: object) {
+    const layer = {
+      model: { version: 3 },
+      concepts: [
+        stored ?? { name: concept.name, origin: 'seeded', reviewStatus: 'draft', version: 1, seedDescriptionHash: seedDescriptionHash('Old.'), document: concept, mapping: null },
+      ],
+      mappings: [],
+      document: { name: 'm', concepts: [concept] },
+      ontology: { semanticModel: now, semanticModelName: 'm' },
+    };
+    const writer = { seed: jest.fn() };
+    const service = new BusinessSeedService(
+      {} as PrismaService,
+      writer as unknown as BusinessOntologyService,
+      { loadLayer: jest.fn().mockResolvedValue(layer) } as unknown as BusinessOntologyReadService,
+      { refresh: jest.fn() } as unknown as BusinessProjectionService,
+    );
+    return { service, writer };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['Old.', 0],
+    ['New.', 1],
+  ])('counts them and changes no concept (model says %s)', async (description, behind) => {
+    const t = setup(semanticModel(description));
+    await expect(t.service.afterRebuild('onto-1', 'user-1')).resolves.toMatchObject({ checked: true, descriptionsBehind: behind });
+    expect(t.writer.seed).not.toHaveBeenCalled();
+  });
+
+  it('leaves the count out without a semantic model', async () => {
+    const report = await setup(null).service.afterRebuild('onto-1', 'user-1');
+    expect(report.checked).toBe(true);
+    expect(report).not.toHaveProperty('descriptionsBehind');
+  });
+
+  it('a plan that throws leaves the count out without failing the check', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    // A stored concept the plan cannot read
+    const broken = {
+      get document(): never {
+        throw new TypeError('the description New. broke the plan');
+      },
+    };
+
+    const report = await setup(semanticModel('New.'), broken).service.afterRebuild('onto-1', 'user-1');
+
+    expect(report).toEqual({ checked: true, concepts: 1, mappings: 0, gaps: [] });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('TypeError');
+    expect(String(warn.mock.calls[0][0])).not.toContain('New.');
   });
 });

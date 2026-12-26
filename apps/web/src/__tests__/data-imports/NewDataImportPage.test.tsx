@@ -366,6 +366,109 @@ describe('NewDataImportPage', () => {
       expect(screen.queryByText('before_the_choice')).not.toBeInTheDocument();
       expect(updateDataImport).toHaveBeenCalledWith('import-new', { config: { sheets: sheets.map((sheetName) => ({ sheetName, hasHeader: true })) } });
     });
+    const answer = (...names: string[]) => ({
+      columns: names.map((name) => ({ name, detectedType: 'VARCHAR' })),
+      rows: [names.map((name) => `${name}-1`)],
+      totalRows: 1,
+      detectedTypes: names.map((name) => ({ name, type: 'VARCHAR' })),
+    });
+
+    type Asked = { sheetName: string; hasHeader: boolean };
+
+    /** Uploads a workbook and chooses every sheet; the API answers each sheet preview with `preview`. */
+    async function chooseSheets(sheetNames: string[], preview: (asked: Asked) => Response | Promise<Response>) {
+      server.use(http.post('*/api/data-imports/*/preview', async ({ request }) => preview((await request.json()) as Asked)));
+      const { uploadDataImportFile, getDataImportPreview, updateDataImport } = await import('../../services/api');
+      const imp = buildImport({ sourceFileType: 'excel', plannedTables: sheetNames.map((n) => ({ sheetName: n, tableName: n.toLowerCase() })) });
+      vi.mocked(uploadDataImportFile).mockResolvedValue(imp);
+      vi.mocked(getDataImportPreview).mockResolvedValue({ type: 'excel', sheets: sheetNames.map(sheet) });
+      vi.mocked(updateDataImport).mockResolvedValue(imp);
+      render(<NewDataImportPage />);
+      await userEvent.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(['x'], 'ventas.xlsx'));
+      await screen.findByText('Select Sheets to Import');
+      for (const box of screen.getAllByRole('checkbox')) await userEvent.click(box);
+    }
+    const proceed = () => userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const tableOf = async (name: string) => within(await screen.findByRole('group', { name }));
+
+    it('shows the columns and count of each table, one column in the singular', async () => {
+      await chooseSheets(['Pedidos', 'Notas'], ({ sheetName }) =>
+        HttpResponse.json(sheetName === 'Pedidos' ? answer('pedido', 'cliente', 'total') : answer('nota')),
+      );
+      await waitFor(() => expect(screen.getAllByText(/^Preview \(/)).toHaveLength(2));
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(orders.getByText('3 columns')).toBeInTheDocument();
+      expect(orders.getByText('cliente: VARCHAR')).toBeInTheDocument();
+      expect(orders.getByText('~1 row')).toBeInTheDocument();
+      const notes = await tableOf('notas');
+      expect(notes.getByText('1 column')).toBeInTheDocument();
+      expect(notes.getByText('nota: VARCHAR')).toBeInTheDocument();
+      expect(notes.getByText('Sample data (first 1 row)')).toBeInTheDocument();
+    });
+
+    it('says that a preview is still loading, then shows its columns', async () => {
+      let answerNow: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (answerNow = resolve));
+      await chooseSheets(['Pedidos'], async () => {
+        await held;
+        return HttpResponse.json(answer('pedido'));
+      });
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(orders.getByRole('status')).toHaveTextContent('Loading the columns');
+      expect(orders.queryByText(/\d+ columns?$/)).not.toBeInTheDocument();
+      act(() => answerNow());
+      expect(await orders.findByText('1 column')).toBeInTheDocument();
+    });
+
+    it('says that a preview failed, and counts no column', async () => {
+      await chooseSheets(['Pedidos'], () => HttpResponse.json({ message: 'The sheet took too long' }, { status: 422 }));
+      await screen.findByText(/Preview failed/);
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(orders.getByRole('alert')).toHaveTextContent('The columns could not be shown: The sheet took too long');
+      expect(orders.queryByText(/\d+ columns?$/)).not.toBeInTheDocument();
+    });
+
+    it('shows the columns for the header option chosen just before Continue', async () => {
+      await chooseSheets(['Pedidos'], ({ hasHeader }) => HttpResponse.json(hasHeader ? answer('pedido') : answer('col_0')));
+      await screen.findByText(/^Preview \(/);
+      await userEvent.click(screen.getByLabelText('First row is header'));
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(await orders.findByText('col_0: VARCHAR')).toBeInTheDocument();
+      expect(orders.queryByText('pedido: VARCHAR')).not.toBeInTheDocument();
+    });
+
+    it('reads a sheet again when it is chosen anew with other options', async () => {
+      await chooseSheets(['Pedidos'], ({ hasHeader }) => HttpResponse.json(hasHeader ? answer('pedido') : answer('col_0')));
+      await userEvent.click(screen.getByLabelText('First row is header'));
+      await screen.findByRole('columnheader', { name: /col_0/ });
+      // Unchoose and choose: the sheet has a header again
+      const [box] = screen.getAllByRole('checkbox');
+      await userEvent.click(box);
+      await userEvent.click(box);
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(await orders.findByText('pedido: VARCHAR')).toBeInTheDocument();
+      expect(orders.queryByText('col_0: VARCHAR')).not.toBeInTheDocument();
+    });
+
+    it('says that a sheet or range without data is left out', async () => {
+      await chooseSheets(['Pedidos'], () => HttpResponse.json(answer()));
+      await screen.findByText(/this sheet will be left out/);
+      await proceed();
+
+      const orders = await tableOf('pedidos');
+      expect(orders.getByText(/No data here, so this sheet will be left out/)).toBeInTheDocument();
+      expect(orders.queryByText(/\d+ columns?$/)).not.toBeInTheDocument();
+    });
   });
 
   describe('Step 3: Importing', () => {

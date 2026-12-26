@@ -303,6 +303,29 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     );
   });
 
+  it('stores the nearest measure, the substitutions and the restated sub-questions (#1140)', async () => {
+    const investigation = { mode: 'tools', toolCalls: 1, retrieves: 0, probes: 0, submits: 1, rejected: [] };
+    const nearest = { what: 'production per 1,000 ft', basis: 'gas equivalent' };
+    const substitutedMeasure = [{ subQuestionId: 'sq2', substitutesFor: 'sq1', asked: 'oil benchmark', used: nearest.what, basis: nearest.basis, source: 'nearest' }];
+    const restatedSubQuestions = [{ subQuestionId: 'sq3', without: ['sq1'] }];
+    const findingsRaw = [
+      { subQuestionId: 'sq1', findingId: 'f1', outcome: 'not_answerable', investigation, nearest },
+      { subQuestionId: 'sq2', findingId: 'f2', outcome: 'answered', investigation },
+    ];
+    invoke.mockResolvedValueOnce(runResult({ findingsRaw, substitutedMeasure, restatedSubQuestions }));
+    await run('deep_research');
+    const { research } = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(research.subQuestions).toEqual([{ subQuestionId: 'sq1', investigation, nearest }, { subQuestionId: 'sq2', investigation }]);
+    expect(research.substitutedMeasure).toEqual(substitutedMeasure);
+    expect(research.restatedSubQuestions).toEqual(restatedSubQuestions);
+
+    invoke.mockResolvedValueOnce(runResult({ substitutedMeasure: [], restatedSubQuestions: [] }));
+    await run('deep_research');
+    const empty = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].research;
+    expect(empty).not.toHaveProperty('substitutedMeasure');
+    expect(empty).not.toHaveProperty('restatedSubQuestions');
+  });
+
   it('lists the investigations in the order of the plan, not in the order the parallel sub-questions ended (#859)', async () => {
     const investigation = { mode: 'tools', toolCalls: 1, retrieves: 0, probes: 0, submits: 1, rejected: [] };
     const ended = ['sq3', 'sq9', 'sq2', 'sq1'].map((subQuestionId) => ({ subQuestionId, findingId: `f-${subQuestionId}`, outcome: 'answered', investigation }));

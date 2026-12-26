@@ -51,6 +51,8 @@ export interface StoredConcept {
   version: number;
   origin: 'seeded' | 'user' | 'import';
   reviewStatus: 'draft' | 'reviewed';
+  /** SHA-256 of the description the seed wrote (#1139); null for a concept a person made and for one seeded before it was recorded. */
+  seedDescriptionHash?: string | null;
   position: number;
   updatedAt: Date;
   document: ConceptDocument;
@@ -221,6 +223,7 @@ const CONCEPT_COLUMNS = {
   annotations: true,
   origin: true,
   reviewStatus: true,
+  seedDescriptionHash: true,
   position: true,
   version: true,
   updatedAt: true,
@@ -341,6 +344,7 @@ export class BusinessOntologyReadService {
         version: row.version,
         origin: row.origin,
         reviewStatus: row.reviewStatus,
+        seedDescriptionHash: row.seedDescriptionHash,
         position: row.position,
         updatedAt: row.updatedAt,
         document,

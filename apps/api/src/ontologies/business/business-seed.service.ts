@@ -8,9 +8,11 @@ import { BusinessOntologyReadService, type BusinessLayer } from './business-onto
 import { BusinessProjectionService } from './business-projection.service';
 import {
   findMappingGaps,
+  planDescriptionRefresh,
   planDomainFill,
   planMappingRepair,
   seedBusinessModel,
+  type DescriptionSkipReason,
   type MappingGap,
   type MappingRepairSkipReason,
   type SeedDatasetOutcome,
@@ -43,6 +45,24 @@ export interface MapUnmappedOutcome {
   /** Entity concepts without a mapping that were left as they are. */
   skipped: Array<{ concept: string; reason: MappingRepairSkipReason }>;
   layerVersion: number;
+}
+
+/** `mode: "refresh_descriptions"` of `POST /business/seed` (#1139). Counts only: never a description. */
+export interface DescriptionRefreshOutcome {
+  mode: 'refresh_descriptions';
+  dryRun: boolean;
+  /** Seeded draft concepts given the current description of their dataset or field (in a dry run: that would be). */
+  refreshed: number;
+  /** Concepts of the semantic model left as they are, per reason. */
+  skipped: Record<DescriptionSkipReason, number>;
+  layerVersion: number;
+}
+
+export interface DescriptionBackfillResult {
+  dryRun: boolean;
+  includeUnrecorded: boolean;
+  ontologies: Array<{ ontologyId: string; refreshed: number; skipped: Record<DescriptionSkipReason, number> }>;
+  failed: Array<{ ontologyId: string; reason: string }>;
 }
 
 export interface MappingBackfillResult {
@@ -86,6 +106,12 @@ export interface RebuildBusinessReport {
   mappings: number;
   /** Concepts whose mapping references a dataset or field the new semantic model lacks. */
   gaps: MappingGap[];
+  /**
+   * Seeded draft concepts whose description differs from the text of their
+   * dataset or field in the semantic model (#1139); `refresh_descriptions`
+   * looks at these. Absent when it was not counted. Nothing is changed.
+   */
+  descriptionsBehind?: number;
   /** Only when `checked` is false. */
   errorCode?: BuildErrorCode;
 }
@@ -132,6 +158,10 @@ function message(error: unknown): string {
  * `mapUnmapped` (#508) repairs concepts that were seeded without a mapping:
  * it goes through `seed` too, and changes nothing but the mapping (and
  * `identify_by` where there is none) of concepts that have no mapping.
+ *
+ * `refreshDescriptions` (#1139) goes through `seed` too: a seeded draft whose
+ * description nobody changed takes the current description of its dataset or
+ * field. A rebuild only counts those concepts (`descriptionsBehind`).
  */
 @Injectable()
 export class BusinessSeedService {
@@ -300,6 +330,116 @@ export class BusinessSeedService {
   }
 
   /**
+   * Bring the descriptions of seeded concepts up to the semantic model
+   * (#1139): a concept that stands for a dataset or field of the current
+   * model, is still a seeded draft and whose description nobody changed takes
+   * the description of that element. Nothing else of a concept changes, and
+   * a concept whose element is gone is left alone. Deterministic, no model
+   * call. A concept seeded before the seed recorded its text is skipped as
+   * `no_seed_record` unless `includeUnrecorded`, and then refreshed only at
+   * version 1 (never written since the seed). One validated write; no write
+   * in a dry run or when there is nothing to refresh. 400 when the semantic
+   * model has no data. Logs and audit hold ids and counts, never a description.
+   */
+  async refreshDescriptions(
+    ontologyId: string,
+    userId: string | null,
+    options: { dryRun?: boolean; includeUnrecorded?: boolean } = {},
+  ): Promise<DescriptionRefreshOutcome> {
+    const { outcome, touched } = await this.writeDescriptions(ontologyId, userId, options);
+    await this.project(ontologyId, touched);
+    return outcome;
+  }
+
+  /** `refreshDescriptions` without its projection: the layer and the seed are let go when it returns (#712). */
+  private async writeDescriptions(
+    ontologyId: string,
+    userId: string | null,
+    options: { dryRun?: boolean; includeUnrecorded?: boolean },
+  ): Promise<{ outcome: DescriptionRefreshOutcome; touched: string[] }> {
+    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    const semanticModel = layer.ontology.semanticModel;
+    if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
+    const includeUnrecorded = options.includeUnrecorded === true;
+    const plan = planDescriptionRefresh({
+      semanticModel,
+      ontologyName: layer.document.name,
+      semanticModelName: layer.ontology.semanticModelName,
+      concepts: layer.concepts,
+      includeUnrecorded,
+    });
+    const outcome: DescriptionRefreshOutcome = {
+      mode: 'refresh_descriptions',
+      dryRun: options.dryRun === true,
+      refreshed: plan.refresh.length,
+      skipped: plan.skipped,
+      layerVersion: layer.model?.version ?? 0,
+    };
+    if (outcome.dryRun || plan.refresh.length === 0) return { outcome, touched: [] };
+    const typeOf = new Map(layer.concepts.map((c) => [c.name, c.document.type]));
+    const result = await this.writer.seed(
+      ontologyId,
+      {
+        // Only the name and the description are read
+        ontology: {
+          concepts: plan.refresh.map((r) => ({
+            name: r.concept,
+            type: typeOf.get(r.concept) ?? ('ValueType' as const),
+            ...(r.description !== undefined ? { description: r.description } : {}),
+          })),
+        },
+        semanticModel,
+      },
+      'refresh_descriptions',
+      userId,
+      { includeUnrecorded },
+    );
+    const refreshed = result.diff.changed.length;
+    this.logger.log(
+      `Business seed (refresh_descriptions) of ontology ${ontologyId}: ${refreshed} descriptions refreshed, layer version ${result.layerVersion}`,
+    );
+    // A concept that someone changed between the read and the write was left alone
+    return {
+      outcome: {
+        ...outcome,
+        refreshed,
+        skipped: { ...plan.skipped, edited: plan.skipped.edited + (plan.refresh.length - refreshed) },
+        layerVersion: result.layerVersion,
+      },
+      touched: touchedNames(result.diff),
+    };
+  }
+
+  /**
+   * `refreshDescriptions` for every ready ontology that has a business model
+   * (#1139). Used by `scripts/backfill-business-seed.mjs --refresh-descriptions`.
+   */
+  async backfillDescriptions(options: { dryRun?: boolean; includeUnrecorded?: boolean } = {}): Promise<DescriptionBackfillResult> {
+    const ontologies = await this.prisma.ontology.findMany({
+      where: { status: 'ready', businessModel: { isNot: null } },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const result: DescriptionBackfillResult = {
+      dryRun: options.dryRun === true,
+      includeUnrecorded: options.includeUnrecorded === true,
+      ontologies: [],
+      failed: [],
+    };
+    for (const o of ontologies) {
+      try {
+        const r = await this.refreshDescriptions(o.id, null, options);
+        result.ontologies.push({ ontologyId: o.id, refreshed: r.refreshed, skipped: r.skipped });
+      } catch (error) {
+        // Not the message: a validation problem can quote a document
+        this.logger.error(`Description backfill of ontology ${o.id} failed (${errorClass(error)})`);
+        result.failed.push({ ontologyId: o.id, reason: message(error).slice(0, 500) });
+      }
+    }
+    return result;
+  }
+
+  /**
    * Give concepts without a domain the domain of their dataset (SMQ.20):
    * an entity concept whose object mapping reads exactly one dataset takes
    * that dataset's domain from the semantic model. Deterministic, no model
@@ -444,7 +584,25 @@ export class BusinessSeedService {
       concepts: layer.concepts.length,
       mappings: layer.mappings.length,
       gaps: findMappingGaps(layer.mappings, layer.ontology.semanticModel),
+      ...this.descriptionsBehind(ontologyId, layer),
     };
+  }
+
+  /** Read-only count for the rebuild report (#1139). A failure leaves the count out; it never fails the check. */
+  private descriptionsBehind(ontologyId: string, layer: BusinessLayer): { descriptionsBehind?: number } {
+    if (!layer.ontology.semanticModel) return {};
+    try {
+      const plan = planDescriptionRefresh({
+        semanticModel: layer.ontology.semanticModel,
+        ontologyName: layer.document.name,
+        semanticModelName: layer.ontology.semanticModelName,
+        concepts: layer.concepts,
+      });
+      return { descriptionsBehind: plan.behind };
+    } catch (error) {
+      this.logger.warn(`Descriptions behind the semantic model were not counted for ontology ${ontologyId} (${errorClass(error)})`);
+      return {};
+    }
   }
 
   /**

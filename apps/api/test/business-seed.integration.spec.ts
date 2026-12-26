@@ -8,6 +8,7 @@ import { installBusinessStore, BusinessStore } from './helpers/business-store.fa
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
+import { seedDescriptionHash } from '../src/ontologies/business/business-seed';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 
 /**
@@ -314,6 +315,84 @@ describe('Business seed (Integration)', () => {
       expect(store.concepts.filter((c) => c.name.startsWith('Product') && c.type === 'entity').map((c) => c.name).sort()).toEqual(['Product', 'ProductPromotion']);
       const ret = await request(server()).get(`${base}/concepts/Return`).set(auth).expect(200);
       expect(ret.body.data.links.map((l: any) => l.concepts)).toEqual([['Product']]);
+    });
+  });
+
+  describe('POST /business/seed mode refresh_descriptions (#1139)', () => {
+    const mode = 'refresh_descriptions';
+    const dataset = (name: string) => currentModel.semantic_model[0].datasets.find((d: any) => d.name === name);
+    const rows = () => JSON.parse(JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c)));
+    const row = (name: string) => store.concepts.find((c) => c.name === name)!;
+
+    async function setUp() {
+      const contributor = await createMockContributorUser(context);
+      const auth = authHeader(contributor.accessToken);
+      const created = await createOntology(contributor.accessToken);
+      const url = `/api/ontologies/${created.id}/business/seed`;
+      const seed = (body: object) => request(server()).post(url).set(auth).send(body);
+      return { auth, created, url, seed };
+    }
+
+    it('stores the hash of every seeded description, and none for a concept a person creates', async () => {
+      const t = await setUp();
+      expect(store.concepts.every((c) => c.seedDescriptionHash === seedDescriptionHash(c.description))).toBe(true);
+      await request(server())
+        .post(`/api/ontologies/${t.created.id}/business/concepts`)
+        .set(t.auth)
+        .send({ name: 'Extra', type: 'EntityType', description: 'By a person.' })
+        .expect(201);
+      expect(row('Extra').seedDescriptionHash ?? null).toBeNull();
+    });
+
+    it('dryRun counts and writes nothing; the run changes the unedited concept only', async () => {
+      const t = await setUp();
+      dataset('products').description = 'Products, corrected.';
+      dataset('customers').description = 'Customers, corrected.';
+      row('Customer').description = 'By a person.';
+      const before = rows();
+      const version = store.models[0].version;
+
+      const dry = await t.seed({ mode, dryRun: true }).expect(201);
+      expect(dry.body.data).toMatchObject({ mode, dryRun: true, refreshed: 1, skipped: { edited: 1 }, layerVersion: version });
+      expect(rows()).toEqual(before);
+
+      const res = await t.seed({ mode }).expect(201);
+      expect(res.body.data).toEqual({ ...dry.body.data, dryRun: false, layerVersion: version + 1 });
+      expect(row('Product')).toMatchObject({
+        description: 'Products, corrected.',
+        seedDescriptionHash: seedDescriptionHash('Products, corrected.'),
+        version: 2,
+        origin: 'seeded',
+        reviewStatus: 'draft',
+      });
+      expect(rows().filter((c: any) => c.name !== 'Product')).toEqual(before.filter((c: any) => c.name !== 'Product'));
+      const audit = audits().filter((a: any) => a.action === 'ontology.business_seeded' && a.meta.mode === mode);
+      expect(audit.map((a: any) => a.meta)).toEqual([{ ontologyId: t.created.id, mode, added: 0, changed: 1, removed: 0 }]);
+      expect(JSON.stringify(audit)).not.toContain('corrected');
+
+      // Again: nothing left to do, nothing written.
+      const again = await t.seed({ mode }).expect(201);
+      expect(again.body.data).toMatchObject({ refreshed: 0, layerVersion: version + 1 });
+    });
+
+    it('403 for a viewer; 400 for dryRun or includeUnrecorded with another mode', async () => {
+      const t = await setUp();
+      const viewer = await createMockViewerUser(context);
+      await request(server()).post(t.url).set(authHeader(viewer.accessToken)).send({ mode }).expect(403);
+      const before = rows();
+      await t.seed({ mode: 'add_missing', dryRun: true }).expect(400);
+      await t.seed({ mode: 'fill_domains', includeUnrecorded: false }).expect(400);
+      await t.seed({ dryRun: true }).expect(400);
+      expect(rows()).toEqual(before);
+    });
+
+    it('a deleting ontology answers 409 and keeps its concepts', async () => {
+      const t = await setUp();
+      dataset('products').description = 'Products, corrected.';
+      store.ontologies.get(t.created.id).status = 'deleting';
+      const before = rows();
+      await t.seed({ mode }).expect(409);
+      expect(rows()).toEqual(before);
     });
   });
 

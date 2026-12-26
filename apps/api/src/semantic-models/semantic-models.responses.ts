@@ -773,7 +773,7 @@ export const SchemaDriftSchema = component(
     inconclusiveTables: z.array(z.object({
       dataset: z.string(),
       table: z.string(),
-      column: z.string().optional(),
+      column: z.string().optional().describe('The column of `table` the reason is about, such as one the login may not read; absent when it is about the whole table.'),
       reasonCode: z.string(),
       sourceKey: z.string().optional(),
       database: z.string().optional(),

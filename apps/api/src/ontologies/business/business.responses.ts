@@ -226,6 +226,23 @@ export const MapUnmappedOutcomeSchema = component(
   }).describe('`mode: "map_unmapped"` of `POST /business/seed`.'),
 );
 
+export const DescriptionRefreshOutcomeSchema = component(
+  'DescriptionRefreshOutcome',
+  z.object({
+    mode: z.literal('refresh_descriptions'),
+    dryRun: z.boolean(),
+    refreshed: z.number().describe('Seeded draft concepts given the current description of their dataset or field (in a dry run: that would be).'),
+    skipped: z.object({
+      not_seeded: z.number().describe('Not made by the seed.'),
+      reviewed: z.number().describe('No longer a draft.'),
+      edited: z.number().describe('The description is not the one the seed wrote.'),
+      no_seed_record: z.number().describe('Seeded before the seed recorded its text; with `includeUnrecorded`, those changed in any way since they were seeded.'),
+      unchanged: z.number().describe('Has the description of its dataset or field already.'),
+    }).describe('Concepts of datasets and fields of the semantic model that were left as they are, counted per reason. A concept whose dataset or field is gone is in no count.'),
+    layerVersion: z.number(),
+  }).describe('`mode: "refresh_descriptions"` of `POST /business/seed`. Counts only.'),
+);
+
 export const SeedDatasetOutcomeSchema = component(
   'SeedDatasetOutcome',
   z.object({
@@ -250,7 +267,7 @@ export const SeedOutcomeSchema = component(
 
 export const BusinessSeedResultSchema = component(
   'BusinessSeedResult',
-  z.union([DomainFillOutcomeSchema, MapUnmappedOutcomeSchema, SeedOutcomeSchema]),
+  z.union([DomainFillOutcomeSchema, MapUnmappedOutcomeSchema, DescriptionRefreshOutcomeSchema, SeedOutcomeSchema]),
 );
 
 export const DomainCountSchema = component(

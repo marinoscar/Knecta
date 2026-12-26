@@ -1419,7 +1419,7 @@ export class DataAgentAgentService {
     const planned = (run.brief?.subQuestions ?? []).map((sq) => sq.id);
     const place = (id: string) => (planned.includes(id) ? planned.indexOf(id) : planned.length);
     const subQuestions = run.findingsRaw
-      .flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation }] : []))
+      .flatMap((f) => (f.investigation ? [{ subQuestionId: f.subQuestionId, investigation: f.investigation, ...(f.nearest ? { nearest: f.nearest } : {}) }] : []))
       .sort((a, b) => place(a.subQuestionId) - place(b.subQuestionId));
     return {
       brief: run.brief,
@@ -1442,6 +1442,9 @@ export class DataAgentAgentService {
         : {}),
       budget: run.budget.snapshot(),
       ...(subQuestions.length ? { subQuestions } : {}),
+      // #1140: a measure used in place of the one asked for, and sub-questions restated around a result that was not found
+      ...(run.substitutedMeasure?.length ? { substitutedMeasure: run.substitutedMeasure } : {}),
+      ...(run.restatedSubQuestions?.length ? { restatedSubQuestions: run.restatedSubQuestions } : {}),
     };
   }
 

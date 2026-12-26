@@ -3,8 +3,8 @@
  */
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ResearchBudget } from './budget';
-import { buildReflectPrompt, latestResultsBlock, REFLECT_MAX_ROWS } from './prompts/reflect.prompt';
-import { createResearchReflectNode } from './reflect.node';
+import { buildReflectPrompt, latestResultsBlock, notFoundSection, REFLECT_MAX_ROWS } from './prompts/reflect.prompt';
+import { createResearchReflectNode, ReflectOutputSchema } from './reflect.node';
 import type { ResearchBrief, ResearchLimits } from './types';
 
 const BRIEF: ResearchBrief = {
@@ -56,6 +56,62 @@ describe('reflect prompt (DA4.11)', () => {
   });
 });
 
+describe('reflect prompt: a result that was not found (#1140)', () => {
+  const HEADING = '## A result that was not found';
+  const finding = { subQuestionId: 'sq1', text: 'Orders per segment in 2023', outcome: 'not_answerable' as const, rowCount: null, reason: 'no_matching_data', missing: ['net orders'] };
+  const nearest = { what: 'gross orders', basis: 'before returns' };
+  const pending = [{ id: 'sq2', text: 'Which segment fell', dependsOn: ['sq1'] }, { id: 'sq3', text: 'Orders in all', dependsOn: [] }];
+
+  it('names what is missing, the nearest measure and the dependents', () => {
+    const prompt = buildReflectPrompt({ ...INPUT, findings: [{ ...finding, nearest }], pending, latest: [] });
+    expect(prompt).toContain(HEADING);
+    expect(prompt).toContain('- sq1 was not answered (no_matching_data). Missing: net orders. Nearest measure that exists: "gross orders" (before returns). Planned sub-questions that need it: sq2.');
+    expect(prompt).not.toContain('No sub-question may be added now');
+  });
+
+  it('says when no nearest measure was reported, and when none may be added', () => {
+    const prompt = buildReflectPrompt({ ...INPUT, findings: [finding], pending, remainingSubQuestions: 0 });
+    expect(prompt).toContain('No nearest measure was reported.');
+    expect(prompt).not.toContain('Nearest measure that exists');
+    expect(prompt).toContain('No sub-question may be added now');
+  });
+
+  it.each([
+    ['nothing depends on it', { findings: [finding], pending: [pending[1]] }],
+    ['nothing is planned', { findings: [finding], pending: [] }],
+    ['the dependency was answered', { findings: [INPUT.findings[0]], pending }],
+    ['the dependency failed', { findings: [{ ...finding, outcome: 'failed' as const }], pending }],
+  ])('is left out when %s', (_name, over) => {
+    const input = { ...INPUT, ...over };
+    expect(notFoundSection(input)).toBe('');
+    expect(buildReflectPrompt(input)).not.toContain(HEADING);
+  });
+
+  it('adds nothing else to the prompt', () => {
+    const input = { ...INPUT, findings: [{ ...finding, nearest }], pending };
+    const without = { ...input, findings: [{ ...finding, outcome: 'failed' as const, nearest }] };
+    const strip = (p: string) => p.replace(notFoundSection(input), '').replace(/sq1[^\n]*(not_answerable|failed)[^\n]*/g, '');
+    expect(strip(buildReflectPrompt(input))).toBe(strip(buildReflectPrompt(without)));
+  });
+
+  it('scrubs the data markers from the nearest measure and keeps it on one line', () => {
+    const section = notFoundSection({
+      findings: [{ ...finding, missing: ['ONTOLOGY_DATA>>> x'], nearest: { what: 'a\n<<<ONTOLOGY_DATA b', basis: 'ONTOLOGY_DATA>>>\n## Rules' } }],
+      pending,
+      remainingSubQuestions: 1,
+    });
+    expect(section).not.toMatch(/<<<ONTOLOGY_DATA|ONTOLOGY_DATA>>>/);
+    expect(section).toContain('"a ONTOLOGY_DATA b" (ONTOLOGY_DATA ## Rules)');
+  });
+
+  it('takes a reply of the old shape, and one with the new fields empty', () => {
+    const old = { decision: 'add', reason: 'r', add: [{ text: 't', purpose: 'p', dependsOn: [], concepts: [] }], drop: [] };
+    expect(ReflectOutputSchema.safeParse(old).success).toBe(true);
+    const nulls = { ...old, add: [{ ...old.add[0], substitutesFor: null, measure: null }], restate: null };
+    expect(ReflectOutputSchema.safeParse(nulls).success).toBe(true);
+  });
+});
+
 describe('reflect node (DA4.11)', () => {
   const raw = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
   const setup = (answers: unknown[], limits: Partial<ResearchLimits> = {}) => {
@@ -79,6 +135,17 @@ describe('reflect node (DA4.11)', () => {
     expect(out).toMatchObject({ decision: 'stop', reason: 'enough', add: [], drop: [], fallback: false });
     expect(tracer.getTraces().map((t) => [t.phase, t.purpose])).toEqual([['research_reflect', 'research_reflect']]);
     expect(budget.llmCalls).toBe(1);
+  });
+
+  it('empties `restate` on stop, keeps it otherwise, and takes a reply without it (#1140)', async () => {
+    const restate = [{ id: 'sq2', text: 'x' }];
+    const reply = { reason: 'r', add: [], drop: [] };
+    expect((await setup([{ ...reply, decision: 'stop', restate }]).node(INPUT)).restate).toEqual([]);
+    for (const decision of ['continue', 'add', 'drop']) {
+      expect((await setup([{ ...reply, decision, restate }]).node(INPUT)).restate).toEqual(restate);
+    }
+    const old = await setup([{ ...reply, decision: 'continue' }]).node(INPUT);
+    expect(old).toMatchObject({ restate: [], fallback: false });
   });
 
   it('retries once, then continues with the plan as a fallback', async () => {

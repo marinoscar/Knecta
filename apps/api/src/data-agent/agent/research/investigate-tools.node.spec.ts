@@ -36,13 +36,25 @@ const sources = {
   },
 };
 
-async function run(subQuestions: ResearchSubQuestion[], over: { mode?: 'tools' | 'pipeline' | null; located?: string[]; sources?: boolean; grounding?: boolean; brief?: Partial<ResearchBrief> } = {}) {
+type RunOptions = { mode?: 'tools' | 'pipeline' | null; located?: string[]; sources?: boolean; grounding?: boolean; brief?: Partial<ResearchBrief>; reflections?: object[]; maxSubQuestions?: number };
+
+async function run(subQuestions: ResearchSubQuestion[], over: RunOptions = {}) {
+  return (await runAll(subQuestions, over)).research.findingsRaw;
+}
+
+async function runAll(subQuestions: ResearchSubQuestion[], over: RunOptions = {}) {
   const located = over.located ?? ['orders'];
   const limits: ResearchLimits = {
-    maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, maxParallel: 1, budgetUsd: 2, intermediateRowCap: 10000,
+    maxSubQuestions: over.maxSubQuestions ?? 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, maxParallel: 1, budgetUsd: 2, intermediateRowCap: 10000,
     ...(over.mode === null ? {} : { investigation: { mode: over.mode ?? 'tools', maxToolCallsPerSubQuestion: 24, maxProbesPerSubQuestion: 10, probeRowCap: 100 } }),
   };
-  const llm = { withStructuredOutput: () => ({ invoke: async () => ({ parsed: { decision: 'continue', reason: '', add: [], drop: [] }, raw: {} }) }), invoke: jest.fn() };
+  const reflections = [...(over.reflections ?? [])];
+  const reflectPrompts: string[] = [];
+  const invoke = async (messages: Array<{ content: unknown }>) => {
+    reflectPrompts.push(String(messages[0].content));
+    return { parsed: { decision: 'continue', reason: '', add: [], drop: [], ...reflections.shift() }, raw: {} };
+  };
+  const llm = { withStructuredOutput: () => ({ invoke }), invoke: jest.fn() };
   const node = createResearchInvestigateNode({
     graph: {
       llm, structuredLlm: llm, ontologyId: 'ont', connectionId: 'conn-1', databaseName: 'db', databaseType: 'snowflake', discoveryService: {}, emit: jest.fn(),
@@ -57,7 +69,8 @@ async function run(subQuestions: ResearchSubQuestion[], over: { mode?: 'tools' |
       }) as never,
   });
   const brief = { interpretation: 'i', concepts: [], population: null, timeScope: null, subQuestions, noData: [], assumptions: [], dropped: { concepts: 0, subQuestions: 0 }, toolCalls: 0, ...over.brief } as unknown as ResearchBrief;
-  return (await node({ brief, chatId: 'c', messageId: 'm', userId: 'u', userPreferences: [], ontologyDatasetNames: [] })).research.findingsRaw;
+  const out = await node({ brief, chatId: 'c', messageId: 'm', userId: 'u', userPreferences: [], ontologyDatasetNames: [] });
+  return { ...out, reflectPrompts };
 }
 
 beforeEach(() => {
@@ -141,5 +154,137 @@ describe('investigate node: a period the question did not state (#962)', () => {
     const deps = (mode === 'tools' ? loop.mock.calls[0][2] : pipeline.mock.calls[0][2]) as unknown as Record<string, unknown>;
     expect(deps).not.toHaveProperty('periodFromQuestion');
     expect(String(deps.conversationContext ?? '')).not.toContain('Time scope');
+  });
+});
+
+describe('investigate node: a measure that does not exist (#1140)', () => {
+  const NEAREST = { what: 'production per 1,000 ft', basis: 'gas equivalent' };
+  const notFound = (nearest?: typeof NEAREST) =>
+    result({ ...nothing, investigation: TOOLS, cannotAnswer: { reason: 'no_matching_data', missingConcepts: ['oil peer benchmark'], ...(nearest ? { nearest } : {}) } });
+  /** sq1 finds nothing; every other sub-question is answered. */
+  const sq1NotFound = (nearest?: typeof NEAREST, other: Partial<SubRunResult> = {}) =>
+    loop.mockImplementation(async (s) => (s.id === 'sq1' ? notFound(nearest) : result({ investigation: TOOLS, ...other })));
+  const brief = { concepts: [{ name: 'Well', displayName: 'Well', role: 'entity' as const, status: 'full' as const, definition: null, source: 'business_model' as const }] };
+  const go = (plan: ResearchSubQuestion[], reflections: object[], over: RunOptions = {}) => runAll(plan, { brief, reflections, ...over });
+  const add = (over: Record<string, unknown> = {}) => ({ text: 'Wells below their peers per 1,000 ft', purpose: 'p', dependsOn: [], concepts: ['Well'], substitutesFor: 'sq1', ...over });
+  const plan = () => [sq('sq1'), sq('sq2', ['sq1']), sq('sq3', ['sq1'])];
+  const outcomes = (r: { findingsRaw: Array<{ subQuestionId: string; outcome: string }> }) => r.findingsRaw.map((f) => `${f.subQuestionId}:${f.outcome}`);
+
+  it('keeps the nearest measure of the not-found outcome, and shows it to the reflection', async () => {
+    sq1NotFound(NEAREST);
+    const { research, reflectPrompts } = await go(plan(), []);
+    expect(research.findingsRaw[0]).toMatchObject({ outcome: 'not_answerable', reason: 'no_matching_data', nearest: NEAREST });
+    expect(reflectPrompts[0]).toContain('## A result that was not found');
+    expect(reflectPrompts[0]).toContain('Missing: oil peer benchmark. Nearest measure that exists: "production per 1,000 ft" (gas equivalent).');
+  });
+
+  it('(1) substitutes: the replacement takes over the dependents and the substitution is recorded', async () => {
+    sq1NotFound(NEAREST);
+    const { research } = await go(plan(), [{ decision: 'add', add: [add({ dependsOn: ['sq1'], measure: 'something the reviewer wrote' })] }]);
+    expect(research.brief.subQuestions.map((s) => [s.id, s.dependsOn])).toEqual([
+      ['sq1', []],
+      ['sq2', ['sq4']],
+      ['sq3', ['sq4']],
+      ['sq4', []],
+    ]);
+    expect(research.substitutedMeasure).toEqual([
+      { subQuestionId: 'sq4', substitutesFor: 'sq1', asked: 'oil peer benchmark', used: NEAREST.what, basis: NEAREST.basis, source: 'nearest' },
+    ]);
+    expect(research.reflections[0]).toMatchObject({ added: ['sq4'], substitutions: [{ subQuestionId: 'sq4', substitutesFor: 'sq1' }] });
+    expect(outcomes(research)).toEqual(['sq1:not_answerable', 'sq4:answered', 'sq2:answered', 'sq3:answered']);
+    expect(research.droppedSubQuestions).toEqual([]);
+  });
+
+  it('records source `agent` with the measure the reflection defined when none was reported', async () => {
+    sq1NotFound();
+    const { research } = await go(plan(), [{ decision: 'add', add: [add({ measure: '  barrels per day\nagainst the subplay median  ' })] }]);
+    expect(research.substitutedMeasure).toEqual([
+      { subQuestionId: 'sq4', substitutesFor: 'sq1', asked: 'oil peer benchmark', used: 'barrels per day against the subplay median', source: 'agent' },
+    ]);
+  });
+
+  it('(2) keeps the independent parts: a restated sub-question loses the dependency and runs', async () => {
+    sq1NotFound(NEAREST);
+    const { research } = await go(plan(), [{ decision: 'drop', reason: 'needs the benchmark', drop: ['sq3'], restate: [{ id: 'sq2', text: 'Downtime of all wells' }] }]);
+    expect(research.brief.subQuestions.find((s) => s.id === 'sq2')).toMatchObject({ text: 'Downtime of all wells', dependsOn: [] });
+    expect(research.restatedSubQuestions).toEqual([{ subQuestionId: 'sq2', without: ['sq1'] }]);
+    expect(research.reflections[0]).toMatchObject({ restated: ['sq2'], dropped: ['sq3'] });
+    expect(research.droppedSubQuestions).toEqual([{ subQuestionId: 'sq3', reason: 'needs the benchmark' }]);
+    expect(outcomes(research)).toEqual(['sq1:not_answerable', 'sq2:answered']);
+    expect(loop.mock.calls[1][0].text).toBe('Downtime of all wells');
+    expect(research.substitutedMeasure).toEqual([]);
+  });
+
+  it('(3) neither: every dependent is dropped and only the not-found result is left', async () => {
+    sq1NotFound();
+    const { research, caveats } = await go([sq('sq1'), sq('sq2', ['sq1']), sq('sq3', ['sq2'])], [{ decision: 'drop', reason: 'nothing to ask', drop: ['sq2'] }]);
+    expect(outcomes(research)).toEqual(['sq1:not_answerable']);
+    expect(research.droppedSubQuestions.map((d) => d.subQuestionId)).toEqual(['sq2', 'sq3']);
+    expect(research.substitutedMeasure).toEqual([]);
+    expect(research.restatedSubQuestions).toEqual([]);
+    expect(caveats).toEqual([]);
+  });
+
+  it.each([
+    ['a target that was answered', { substitutesFor: 'sq0' }, 'add:substitute:sq0:unknown'],
+    ['a target that does not exist', { substitutesFor: 'sq9' }, 'add:substitute:sq9:unknown'],
+  ])('refuses %s', async (_name, over, refusal) => {
+    sq1NotFound(NEAREST);
+    const { research, caveats } = await go([sq('sq0'), ...plan()], [{}, { decision: 'add', add: [add(over)] }]);
+    expect(research.reflections.flatMap((r) => r.refused ?? [])).toContain(refusal);
+    expect(research.substitutedMeasure).toEqual([]);
+    expect(research.brief.subQuestions).toHaveLength(4);
+    expect(caveats.join(' ')).toContain('not made');
+  });
+
+  it('refuses a second replacement of the same sub-question', async () => {
+    sq1NotFound(NEAREST);
+    const { research } = await go(plan(), [{ decision: 'add', add: [add(), add({ text: 'Again' })] }]);
+    expect(research.reflections[0]).toMatchObject({ added: ['sq4'], refused: ['add:substitute:sq1:repeated'] });
+    expect(research.substitutedMeasure).toHaveLength(1);
+  });
+
+  it('refuses a replacement that names no measure', async () => {
+    sq1NotFound();
+    const { research } = await go(plan(), [{ decision: 'add', add: [add({ measure: '  ' })] }]);
+    expect(research.reflections[0]).toMatchObject({ refused: ['add:substitute:sq1:no_measure'] });
+    expect(research.reflections[0]).not.toHaveProperty('added');
+  });
+
+  it('maxSubQuestions still caps a substitute', async () => {
+    sq1NotFound(NEAREST);
+    const { research } = await go(plan(), [{ decision: 'add', add: [add()] }], { maxSubQuestions: 3 });
+    expect(research.reflections[0]).toMatchObject({ refused: ['add:maxSubQuestions'] });
+    expect(research.substitutedMeasure).toEqual([]);
+    expect(research.brief.subQuestions).toHaveLength(3);
+  });
+
+  it('refuses a restatement of an unknown or ended sub-question, an empty one and one that waits for nothing', async () => {
+    sq1NotFound(NEAREST);
+    const restate = [{ id: 'sq9', text: 'x' }, { id: 'sq1', text: 'x' }, { id: 'sq2', text: '  ' }, { id: 'sq4', text: 'x' }];
+    // maxParallel 1: after the first batch (sq1), sq4 is still planned and needs nothing
+    const { research } = await go([...plan(), sq('sq4')], [{ restate }]);
+    expect(research.reflections[0].refused).toEqual(['restate:sq9:unknown', 'restate:sq1:unknown', 'restate:sq2:unknown', 'restate:sq4:not_blocked']);
+    expect(research.restatedSubQuestions).toEqual([]);
+  });
+
+  it('a replacement cannot wait for a sub-question that now waits for it', async () => {
+    sq1NotFound(NEAREST);
+    const { research } = await go([sq('sq1'), sq('sq2', ['sq1']), sq('sq3', ['sq2'])], [{ decision: 'add', add: [add({ dependsOn: ['sq2', 'sq3'] })] }]);
+    expect(research.brief.subQuestions.find((s) => s.id === 'sq4')!.dependsOn).toEqual([]);
+    expect(outcomes(research)).toEqual(['sq1:not_answerable', 'sq4:answered', 'sq2:answered', 'sq3:answered']);
+  });
+
+  it('records a substitution an investigation declared at submit, only with a result', async () => {
+    const substitution = { asked: 'oil rate', used: 'gas-equivalent rate', basis: 'boe per day' };
+    loop.mockResolvedValue(result({ investigation: TOOLS, substitution }));
+    const answered = (await go([sq('sq1')], [])).research;
+    expect(answered.findingsRaw[0].substitution).toEqual(substitution);
+    expect(answered.substitutedMeasure).toEqual([{ subQuestionId: 'sq1', substitutesFor: 'sq1', ...substitution, source: 'agent' }]);
+
+    loop.mockResolvedValue(result({ ...nothing, investigation: TOOLS, substitution, cannotAnswer: { reason: 'no_matching_data' } }));
+    const none = (await go([sq('sq1')], [])).research;
+    expect(none.findingsRaw[0]).not.toHaveProperty('substitution');
+    expect(none.substitutedMeasure).toEqual([]);
   });
 });

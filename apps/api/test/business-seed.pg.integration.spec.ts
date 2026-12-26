@@ -122,7 +122,9 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     await writer.replaceConcept(o.id, 'Customer', { ...customer.document, description: 'Edited by a person.' }, customer.version, userId);
 
     const rebuilt: any = await ontologies.rebuild(o.id, userId);
-    expect(rebuilt.build.report.concepts).toEqual({ checked: await prisma.ontologyConcept.count({ where: { ontologyId: o.id } }), gaps: [] });
+    // The person's Customer differs from the dataset's text, so the report counts it (#1139).
+    const checked = await prisma.ontologyConcept.count({ where: { ontologyId: o.id } });
+    expect(rebuilt.build.report.concepts).toEqual({ checked, gaps: [], descriptionsBehind: 1 });
     expect((await reader.getConcept(o.id, 'Customer')).document.description).toBe('Edited by a person.');
 
     // The semantic model loses the inventory dataset.
@@ -133,7 +135,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     try {
       const before = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       const again: any = await ontologies.rebuild(o.id, userId);
-      expect(again.build.report.concepts).toEqual({ checked: before.length, gaps: ['Inventory'] });
+      expect(again.build.report.concepts).toEqual({ checked: before.length, gaps: ['Inventory'], descriptionsBehind: 1 });
       const after = await prisma.ontologyConcept.findMany({ where: { ontologyId: o.id }, orderBy: { name: 'asc' } });
       expect(after.map((c) => [c.name, c.version, c.updatedAt.toISOString()])).toEqual(before.map((c) => [c.name, c.version, c.updatedAt.toISOString()]));
       expect((await reader.getConceptMapping(o.id, 'Inventory')).mapping).not.toBeNull();
