@@ -3,6 +3,7 @@
 // opens with `ontologies:write`.
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
+import { hasErrorCode } from './errorCodes';
 import type {
   AnswerDetail,
   AnswerInsights,
@@ -11,11 +12,14 @@ import type {
   AnswersFilters,
   AnswersListResponse,
   AnswersSummary,
+  DismissedSuggestionsResponse,
+  QuerySuggestionsResponse,
   UsageElementKind,
   UsageElementsResponse,
   UsageExportFormat,
   UsagePatternSort,
   UsagePatternsResponse,
+  UsageRebuild,
   UsageSummary,
 } from '../types/answers';
 
@@ -138,4 +142,51 @@ export function exportUsage(ontologyId: string, period: UsagePeriod, format: Usa
     headerPrefix: 'X-Usage',
     notFound: 'Question usage is not available here.',
   });
+}
+
+const suggestionsPath = (ontologyId: string) => `/ontologies/${enc(ontologyId)}/answers/suggestions`;
+
+/** The questions worth saving as verified queries, best first, over the last 90 days (the route's default). Each has a question, so every call is recorded in the audit log. */
+export function listQuerySuggestions(ontologyId: string, query: { page?: number; pageSize?: number } = {}): Promise<QuerySuggestionsResponse> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<QuerySuggestionsResponse>(withQuery(suggestionsPath(ontologyId), params));
+}
+
+/** The dismissed suggestions, latest first, 20 per page. No question. */
+export function listDismissedSuggestions(ontologyId: string, page = 1): Promise<DismissedSuggestionsResponse> {
+  return api.get<DismissedSuggestionsResponse>(`${suggestionsPath(ontologyId)}/dismissed?page=${page}`);
+}
+
+/** Nobody gets the suggestion until it is restored. Needs `ontologies:write` too. */
+export function dismissQuerySuggestion(ontologyId: string, patternKey: string): Promise<void> {
+  return api.put<void>(`${suggestionsPath(ontologyId)}/${enc(patternKey)}/dismissal`);
+}
+
+/** Needs `ontologies:write` too. */
+export function restoreQuerySuggestion(ontologyId: string, patternKey: string): Promise<void> {
+  return api.delete<void>(`${suggestionsPath(ontologyId)}/${enc(patternKey)}/dismissal`);
+}
+
+const rebuildPath = (ontologyId: string) => `/ontologies/${enc(ontologyId)}/answers/usage/rebuild`;
+
+/** Record the stored answers that have no up-to-date usage record, in the background. 409 `USAGE_REBUILD_RUNNING` with `details.jobId`. */
+export function startUsageRebuild(ontologyId: string): Promise<UsageRebuild> {
+  return api.post<UsageRebuild>(rebuildPath(ontologyId));
+}
+
+/** One rebuild, or the latest without an id; null when there is none (any more). */
+export async function getUsageRebuild(ontologyId: string, jobId = 'latest'): Promise<UsageRebuild | null> {
+  try {
+    return await api.get<UsageRebuild>(`${rebuildPath(ontologyId)}/${enc(jobId)}`);
+  } catch (err) {
+    if (hasErrorCode(err, 'USAGE_REBUILD_NOT_FOUND')) return null;
+    throw err;
+  }
+}
+
+/** Ask a rebuild to stop; it ends after the answers it is at. 409 `USAGE_REBUILD_NOT_RUNNING` once it has ended. */
+export function cancelUsageRebuild(ontologyId: string, jobId: string): Promise<UsageRebuild> {
+  return api.post<UsageRebuild>(`${rebuildPath(ontologyId)}/${enc(jobId)}/cancel`);
 }

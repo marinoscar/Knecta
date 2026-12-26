@@ -10,8 +10,10 @@ export interface UsageRead<T> {
   data: T | null;
   loading: boolean;
   error: string | null;
-  /** Read again. */
+  /** Read again, from nothing. */
   reload: () => void;
+  /** Read again and keep what is shown until the answer comes. */
+  refresh: () => void;
 }
 
 /** `read` must be stable (`useCallback`): a new one is a new read. */
@@ -35,10 +37,11 @@ export function useUsageRead<T>(read: () => Promise<T>, onMissing: () => void, {
       cancelled = true;
     };
   }, [read, attempt]);
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   const reload = useCallback(() => {
     setResult(null);
-    setAttempt((n) => n + 1);
-  }, []);
+    refresh();
+  }, [refresh]);
   const current = result?.read === read;
-  return { data: result && (current || keep) ? result.data : null, loading: !current, error: current ? result.error : null, reload };
+  return { data: result && (current || keep) ? result.data : null, loading: !current, error: current ? result.error : null, reload, refresh };
 }

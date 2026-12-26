@@ -7,18 +7,19 @@ import { render, mockAdminUser } from '../../utils/test-utils';
 import { AnswersSettingsTab, shortensHistory } from '../../../components/answers/AnswersSettingsTab';
 import AgentConfigPage from '../../../pages/admin/AgentConfigPage';
 import type { SystemSettings } from '../../../types';
+import type { UsageRebuild } from '../../../types/answers';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../../services/api')>();
-  return { ...original, api: { ...original.api, get: vi.fn(), patch: vi.fn() } };
+  return { ...original, api: { ...original.api, get: vi.fn(), patch: vi.fn() }, getOntologies: vi.fn() };
 });
-vi.mock('../../../services/answers', () => ({ ANSWERS_EXPORT_MAX: 10_000, exportAllAnswers: vi.fn() }));
+vi.mock('../../../services/answers', () => ({ ANSWERS_EXPORT_MAX: 10_000, exportAllAnswers: vi.fn(), startUsageRebuild: vi.fn(), getUsageRebuild: vi.fn(), cancelUsageRebuild: vi.fn() }));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 vi.mock('../../../components/admin/AgentConfigSettings', () => ({ AgentConfigSettings: () => null }));
 vi.mock('../../../components/admin/LiveActivitySettingsForm', () => ({ LiveActivitySettingsForm: () => null }));
 
-import { exportAllAnswers } from '../../../services/answers';
-import { api, ApiError } from '../../../services/api';
+import { cancelUsageRebuild, exportAllAnswers, getUsageRebuild, startUsageRebuild } from '../../../services/answers';
+import { api, ApiError, getOntologies } from '../../../services/api';
 import { saveBlob } from '../../../utils/saveBlob';
 
 const ALL = ['data_agent:diagnostics', 'system_settings:read', 'system_settings:write'];
@@ -26,10 +27,11 @@ const ALL = ['data_agent:diagnostics', 'system_settings:read', 'system_settings:
 const settings = (dataAgent: object | undefined, version = 1): SystemSettings =>
   ({ ui: { allowUserThemeOverride: true }, features: {}, dataAgent, updatedAt: '2026-12-20T10:30:00Z', updatedBy: { id: 'u1', email: 'maria@example.com' }, version }) as unknown as SystemSettings;
 const stored = (enabled = true, retentionDays = 90, feedback = true) => ({ diagnostics: { enabled, retentionDays }, feedback: { enabled: feedback } });
+const withUsage = (usage: object, base: object = stored()) => ({ ...base, usage });
 
-async function setup(dataAgent: object | undefined = stored(), permissions = ALL) {
+async function setup(dataAgent: object | undefined = stored(), permissions = ALL, route = '/admin/settings/answers?tab=settings', onSwitchesSaved?: () => void) {
   vi.mocked(api.get).mockResolvedValue(settings(dataAgent));
-  render(<AnswersSettingsTab />, { wrapperOptions: { user: { ...mockAdminUser, permissions } } });
+  render(<AnswersSettingsTab onSwitchesSaved={onSwitchesSaved} />, { wrapperOptions: { route, user: { ...mockAdminUser, permissions } } });
   await screen.findByRole('heading', { name: 'History' });
   return userEvent.setup();
 }
@@ -44,6 +46,8 @@ const saved = () => vi.mocked(api.patch).mock.calls.map((call) => call[1]);
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.patch).mockImplementation(async () => settings(stored(), 2) as never);
+  vi.mocked(getOntologies).mockResolvedValue({ items: [{ id: 'o1', name: 'Ventas' }, { id: 'o2', name: 'Compras' }, { id: 'o3', name: 'Vieja', status: 'deleting' }] } as Awaited<ReturnType<typeof getOntologies>>);
+  vi.mocked(getUsageRebuild).mockResolvedValue(null);
 });
 
 describe('shortensHistory', () => {
@@ -67,7 +71,7 @@ describe('the Settings tab of Answers', () => {
     expect(choice('180 days')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText(/Last updated by maria@example.com/)).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Answers for administrators', 'Feedback in chats', 'History', 'Download the data', 'Always recorded',
+      'Answers for administrators', 'Feedback in chats', 'Record question usage', 'History', 'Keep usage for', 'Rebuild usage', 'Download the data', 'Always recorded',
     ]);
     expect(save()).toBeDisabled();
   });
@@ -215,6 +219,176 @@ describe('the download of the whole history', () => {
     await setup(stored(false));
     expect(choice('Download CSV')).toBeDisabled();
     expect(screen.getByText(/Turn it on and save to download/)).toBeInTheDocument();
+  });
+});
+
+describe('question usage', () => {
+  const usageSwitch = () => screen.getByRole('switch', { name: 'Record question usage' });
+  const usageDays = () => screen.getByRole('spinbutton', { name: 'Days usage is kept' });
+
+  it('is on and kept always by default, and says what it records', async () => {
+    await setup();
+    expect(usageSwitch()).toBeChecked();
+    expect(screen.getByText(/It changes no answer and stores no question, query or value\./)).toBeInTheDocument();
+    expect(choice('Always')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+  });
+
+  it('saves only the switch, and tells the page', async () => {
+    const onSaved = vi.fn();
+    const user = await setup(stored(), ALL, undefined, onSaved);
+    await user.click(usageSwitch());
+    expect(onSaved).not.toHaveBeenCalled();
+    await user.click(save());
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(saved()).toEqual([{ dataAgent: { usage: { enabled: false } } }]);
+  });
+
+  it('asks before it keeps usage for a number of days', async () => {
+    const user = await setup();
+    await user.click(choice('A number of days'));
+    expect(usageDays()).toHaveValue(365);
+    await user.click(save());
+    const dialog = await screen.findByRole('dialog', { name: 'Keep usage for 365 days only?' });
+    expect(dialog).toHaveTextContent('No answer, chat or rating is deleted.');
+    expect(saved()).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Shorten the usage' }));
+    await waitFor(() => expect(saved()).toEqual([{ dataAgent: { usage: { retentionDays: 365 } } }]));
+  });
+
+  it('goes back to Always without a question', async () => {
+    const user = await setup(withUsage({ enabled: true, retentionDays: 200 }));
+    expect(usageDays()).toHaveValue(200);
+    await user.click(choice('Always'));
+    await user.click(save());
+    await waitFor(() => expect(saved()).toEqual([{ dataAgent: { usage: { retentionDays: 0 } } }]));
+  });
+
+  it.each(['0', '29', '3651', '45.5', ''])('will not save "%s" days', async (value) => {
+    const user = await setup(withUsage({ enabled: true, retentionDays: 200 }));
+    await user.clear(usageDays());
+    if (value) await user.type(usageDays(), value);
+    expect(usageDays()).toHaveAccessibleDescription('A whole number from 30 to 3650');
+    expect(save()).toBeDisabled();
+  });
+});
+
+describe('Rebuild usage', () => {
+  const job = (progress: Partial<UsageRebuild['progress']> = {}, counts = { answersRead: 800, recordsWritten: 512, skipped: 288 }): UsageRebuild => ({
+    jobId: 'j1',
+    progress: {
+      kind: 'usage_rebuild', status: 'running', steps: [{ key: 'read_answers', status: 'running', done: counts.answersRead, total: 1240 }], percent: 65,
+      startedAt: '2026-12-26T10:00:00Z', heartbeatAt: null, finishedAt: null, errorCode: null, canCancel: true, canRetry: false, counts, ...progress,
+    } as UsageRebuild['progress'],
+  });
+  const ended = (status: string, over: Partial<UsageRebuild['progress']> = {}, counts?: { answersRead: number; recordsWritten: number; skipped: number }) =>
+    job({ status, percent: 100, finishedAt: '2026-12-26T10:05:00Z', canCancel: false, ...over } as Partial<UsageRebuild['progress']>, counts);
+  const CHOSEN = '/admin/settings/answers?tab=settings&ontology=o1';
+  const start = () => screen.getByRole('button', { name: 'Rebuild usage' });
+  const card = () => screen.findByRole('region', { name: 'Usage rebuild' });
+
+  it('starts for the ontology chosen there, and follows it', async () => {
+    vi.mocked(startUsageRebuild).mockResolvedValue(job());
+    const user = await setup();
+    expect(start()).toBeDisabled();
+    expect(getUsageRebuild).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Ontology' })).not.toHaveAttribute('aria-disabled'));
+    await user.click(screen.getByRole('combobox', { name: 'Ontology' }));
+    // An ontology that is being deleted cannot be chosen.
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Ventas', 'Compras']);
+    await user.click(screen.getByRole('option', { name: 'Compras' }));
+    await waitFor(() => expect(start()).toBeEnabled());
+    await user.click(start());
+    expect(startUsageRebuild).toHaveBeenCalledExactlyOnceWith('o2');
+    expect(await card()).toHaveTextContent('800 of 1,240 answers read');
+    expect(start()).toBeDisabled();
+  });
+
+  it('follows a rebuild that runs when the page opens', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValue(job());
+    await setup(stored(), ALL, CHOSEN);
+    const region = await card();
+    expect(getUsageRebuild).toHaveBeenCalledWith('o1');
+    expect(region).toHaveTextContent('Reading the stored answers');
+    expect(region).toHaveTextContent('512 records written');
+    expect(region).toHaveTextContent('288 skipped');
+    expect(region).toHaveTextContent(/Skipped answers already have an up-to-date record, are older than usage is kept, or could not be saved\./);
+    expect(within(region).getByRole('progressbar', { name: 'Progress of the rebuild' })).toHaveAttribute('aria-valuenow', '65');
+    expect(start()).toBeDisabled();
+  });
+
+  it('asks before it cancels, then waits for the end', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValue(job());
+    vi.mocked(cancelUsageRebuild).mockResolvedValue(job({ canCancel: false }));
+    const user = await setup(stored(), ALL, CHOSEN);
+    await user.click(within(await card()).getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel the rebuild?' });
+    expect(cancelUsageRebuild).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel the rebuild' }));
+    expect(await screen.findByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+    expect(cancelUsageRebuild).toHaveBeenCalledExactlyOnceWith('o1', 'j1');
+  });
+
+  it('shows the end of one that ended before the cancel came', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValueOnce(job()).mockResolvedValue(ended('completed'));
+    vi.mocked(cancelUsageRebuild).mockRejectedValue(new ApiError('Not running', 409, 'USAGE_REBUILD_NOT_RUNNING'));
+    const user = await setup(stored(), ALL, CHOSEN);
+    await user.click(within(await card()).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel the rebuild' }));
+    expect(await screen.findByText('Usage is rebuilt')).toBeInTheDocument();
+    expect(screen.queryByText('Not running')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['completed with skipped answers', ended('completed'), ['Usage is rebuilt', '800 answers read', '512 records written', '288 skipped', 'Skipped answers already have']],
+    ['nothing to add', ended('completed', {}, { answersRead: 5, recordsWritten: 0, skipped: 5 }), ['No record was added', '0 records written', '5 skipped']],
+    ['no answer', ended('completed', {}, { answersRead: 0, recordsWritten: 0, skipped: 0 }), ['Nothing to rebuild', 'This ontology has no stored answer.']],
+    ['cancelled', ended('cancelled'), ['The rebuild was stopped', 'The records it wrote stay.']],
+    ['interrupted', ended('failed', { errorCode: 'interrupted' }), ['The rebuild did not finish', 'Knecta restarted while it was running. Rebuild again to go on.', 'The records it wrote stay.']],
+    ['not saved', ended('failed', { errorCode: 'rebuild_failed' }, { answersRead: 9, recordsWritten: 0, skipped: 9 }), ['No record could be saved. Try again later.']],
+    ['an unknown code', ended('failed', { errorCode: 'boom' }), ['Something went wrong. Rebuild again to go on.']],
+  ])('%s: says how it ended, and can start again', async (_name, last, texts) => {
+    vi.mocked(getUsageRebuild).mockResolvedValue(last);
+    await setup(stored(), ALL, CHOSEN);
+    const region = await card();
+    for (const text of texts) expect(region).toHaveTextContent(text);
+    expect(region).not.toHaveTextContent(/boom|rebuild_failed/);
+    expect(within(region).queryByRole('button')).not.toBeInTheDocument();
+    expect(start()).toBeEnabled();
+  });
+
+  it('follows the one that someone else started', async () => {
+    vi.mocked(getUsageRebuild).mockResolvedValueOnce(null).mockResolvedValue(job());
+    vi.mocked(startUsageRebuild).mockRejectedValue(new ApiError('Already running', 409, 'USAGE_REBUILD_RUNNING'));
+    const user = await setup(stored(), ALL, CHOSEN);
+    await waitFor(() => expect(start()).toBeEnabled());
+    await user.click(start());
+    expect(await card()).toHaveTextContent('Reading the stored answers');
+    expect(screen.queryByText('Already running')).not.toBeInTheDocument();
+  });
+
+  it('says why it could not start, and lets the person try again', async () => {
+    vi.mocked(startUsageRebuild).mockRejectedValue(new ApiError('This ontology is being deleted', 409, 'ONTOLOGY_DELETING'));
+    const user = await setup(stored(), ALL, CHOSEN);
+    await waitFor(() => expect(start()).toBeEnabled());
+    await user.click(start());
+    expect(await screen.findByText('This ontology is being deleted')).toBeInTheDocument();
+    expect(start()).toBeEnabled();
+  });
+
+  it.each([
+    ['usage', withUsage({ enabled: false, retentionDays: 0 }), 'Record question usage is off.'],
+    ['Answers', stored(false), 'Answers for administrators is off.'],
+  ])('cannot be used while %s is off', async (_name, dataAgent, text) => {
+    await setup(dataAgent, ALL, CHOSEN);
+    expect(screen.getByText(new RegExp(`${text} Turn it on and save to rebuild`))).toBeInTheDocument();
+    expect(start()).toBeDisabled();
+    expect(getUsageRebuild).not.toHaveBeenCalled();
+  });
+
+  it('is hidden without data_agent:diagnostics', async () => {
+    await setup(stored(), ['system_settings:read', 'system_settings:write']);
+    expect(screen.queryByRole('heading', { name: 'Rebuild usage' })).not.toBeInTheDocument();
   });
 });
 

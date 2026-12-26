@@ -441,10 +441,14 @@ States: skeleton, error with retry, and "No answers recorded in this period" wit
 ![Suggested verified queries, with one row dismissed (mock, sample data)](../ux/mocks/question-usage/03-suggestions-dark.png)
 
 - It always covers the last 90 days (the route default), whatever the period picker says, and says so: "Covers the last 90 days."
-- Each row: label, question in quotes, reason chips, answers, people, helpful, "the same query N of M times", last asked.
+- Each row: label, question in quotes, reason chips, answers, people, helpful, "the same query N of M times" (left out when no query is known), last asked. Five per page; the page is in the address.
 - **Review** opens the answer page. Back on the tab the list is read again.
-- **Dismiss** asks first (`useConfirm`) and is shown only with `ontologies:write`. **Dismissed (n)** opens the dismissed list (label, who dismissed it and when), where each can be restored.
+- **Dismiss** asks first (`useConfirm`) and is shown only with `ontologies:write`. **Dismissed (n)** opens the dismissed list (label, who dismissed it and when), where each can be restored, also only with `ontologies:write`. It is not shown when nothing is dismissed.
 - Empty: "No suggestions yet. A question appears here once it is asked again or rated helpful, and has no verified query."
+
+Built (#1059):
+
+![The suggested verified queries at the top of the Questions tab, with the dismissed list open (sample data)](../ux/screenshots/web-admin-answers-suggestions-desktop-dark.png)
 
 ### On a phone
 
@@ -457,5 +461,5 @@ States: skeleton, error with retry, and "No answers recorded in this period" wit
 Added to the Answers **Settings** tab, saved like the other switches:
 
 - **Record question usage**: "Records which metrics, fields and datasets each answer used, for the Questions tab. It changes no answer and stores no question, query or value."
-- **Keep usage for**: Always, or 30 to 3650 days.
-- **Rebuild usage**: the card has its own ontology picker, because the Settings tab has none. It starts the job, follows it (`usePolling`, the kit's progress), offers Cancel, and follows a rebuild found running on load. It needs both switches on.
+- **Keep usage for**: Always, or 30 to 3650 days. A shorter time asks first.
+- **Rebuild usage**: the card has its own ontology picker, because the Settings tab has none. It starts the job, follows it (`usePolling`, the kit's progress), offers Cancel, and follows a rebuild found running on load. It needs both switches on, as saved. The ontology is kept in the address (`&ontology=<id>`), so the work-in-progress link and a reload open the same rebuild; the last one that ended is shown too, with its counts.

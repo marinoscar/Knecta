@@ -1,7 +1,8 @@
 // The Settings tab (ANS.9, #980): Answers and feedback on or off, how long the
-// history goes back, and the download of all of it. It reads and writes the
-// system settings (`dataAgent.diagnostics`, `dataAgent.feedback`), not the
-// Answers routes, so it works while Answers is off. Defaults follow
+// history goes back, and the download of all of it; and question usage (QU.8,
+// #1059): on or off, how long it is kept, and its rebuild. It reads and writes
+// the system settings (`dataAgent.diagnostics`, `.feedback` and `.usage`), not
+// the Answers routes, so it works while Answers is off. Defaults follow
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { Alert, Box, Button, Chip, Paper, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
@@ -13,12 +14,14 @@ import { ANSWERS_EXPORT_MAX, exportAllAnswers } from '../../services/answers';
 import type { SystemSettings } from '../../types';
 import type { AnswersExportFormat } from '../../types/answers';
 import { CardSkeleton, ErrorBanner, useConfirm } from '../../ui';
-import { retentionDaysError } from '../admin/retentionDays';
+import { retentionDaysError, usageDaysError } from '../admin/retentionDays';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { truncationText } from './format';
+import { RebuildUsage } from './RebuildUsage';
+import type { AnswersTabProps } from './tabs';
 
-const DEFAULTS = { answers: true, feedback: true, days: 90 };
+const DEFAULTS = { answers: true, feedback: true, days: 90, usage: true, usageDays: 0 };
 
 const HISTORY_CHOICES = [
   { days: 30, label: '30 days' },
@@ -29,7 +32,13 @@ const HISTORY_CHOICES = [
 ] as const;
 const OTHER = 'other';
 
+/** What the field starts from when "Always" is stored. */
+const USAGE_DAYS_SUGGESTED = 365;
+
 const TEXT_WIDTH = '72ch';
+/** A row of choices that wraps on a phone. */
+const CHOICES_SX = { display: 'flex', flexWrap: 'wrap', gap: 1, mt: 2, '& .MuiToggleButtonGroup-grouped': { m: 0, border: 1, borderColor: 'divider', borderRadius: 1, '&.Mui-selected': { borderColor: 'primary.main' } } } as const;
+const CHOICE_SX = { minHeight: 44, px: 2, textTransform: 'none' } as const;
 const BUTTON_SX = { minHeight: 44, width: { xs: '100%', sm: 'auto' } } as const;
 
 /** Whether `next` days keep less than `current` days do; 0 keeps everything. */
@@ -45,6 +54,10 @@ interface Draft {
   /** As typed, for the "Other" field. */
   days?: string;
   other?: boolean;
+  usage?: boolean;
+  /** Usage is kept always, or for `usageDays`, as typed. */
+  usageAlways?: boolean;
+  usageDays?: string;
 }
 
 function Card({ titleId, title, children }: { titleId?: string; title: string; children: ReactNode }) {
@@ -171,7 +184,7 @@ function DownloadCard({ available }: { available: boolean }) {
   );
 }
 
-export function AnswersSettingsTab() {
+export function AnswersSettingsTab({ onSwitchesSaved }: Pick<AnswersTabProps, 'onSwitchesSaved'>) {
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission('system_settings:write');
   const { settings, error, isSaving, updateSettings, refresh } = useSystemSettings();
@@ -179,6 +192,7 @@ export function AnswersSettingsTab() {
   const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft>({});
   const historyId = useId();
+  const usageId = useId();
 
   // Not while it loads: a save refused as stale (409) reads the settings again, and keeps the edits.
   if (!settings) return error ? <ErrorBanner error={error} onRetry={() => void refresh()} /> : <CardSkeleton rows={4} />;
@@ -187,6 +201,8 @@ export function AnswersSettingsTab() {
     answers: settings.dataAgent?.diagnostics?.enabled ?? DEFAULTS.answers,
     feedback: settings.dataAgent?.feedback?.enabled ?? DEFAULTS.feedback,
     days: settings.dataAgent?.diagnostics?.retentionDays ?? DEFAULTS.days,
+    usage: settings.dataAgent?.usage?.enabled ?? DEFAULTS.usage,
+    usageDays: settings.dataAgent?.usage?.retentionDays ?? DEFAULTS.usageDays,
   };
   const answers = draft.answers ?? stored.answers;
   const feedbackOn = draft.feedback ?? stored.feedback;
@@ -195,6 +211,11 @@ export function AnswersSettingsTab() {
   const days = Number(daysText);
   const preset = HISTORY_CHOICES.some((c) => String(c.days) === daysText);
   const choice = draft.other || !preset ? OTHER : daysText;
+  const usageOn = draft.usage ?? stored.usage;
+  const usageAlways = draft.usageAlways ?? stored.usageDays === 0;
+  const usageDaysText = draft.usageDays ?? String(stored.usageDays || USAGE_DAYS_SUGGESTED);
+  const usageError = usageAlways ? null : usageDaysError(usageDaysText);
+  const usageDays = usageAlways ? 0 : Number(usageDaysText);
 
   const diagnostics = {
     ...(answers !== stored.answers ? { enabled: answers } : {}),
@@ -202,7 +223,12 @@ export function AnswersSettingsTab() {
   };
   const diagnosticsChanged = Object.keys(diagnostics).length > 0;
   const feedbackChanged = feedbackOn !== stored.feedback;
-  const hasChanges = diagnosticsChanged || feedbackChanged;
+  const usage = {
+    ...(usageOn !== stored.usage ? { enabled: usageOn } : {}),
+    ...(usageDays !== stored.usageDays ? { retentionDays: usageDays } : {}),
+  };
+  const usageChanged = Object.keys(usage).length > 0;
+  const hasChanges = diagnosticsChanged || feedbackChanged || usageChanged;
   const disabled = !canWrite || isSaving;
 
   const change = (value: Draft) => setDraft((prev) => ({ ...prev, ...value }));
@@ -217,12 +243,22 @@ export function AnswersSettingsTab() {
       });
       if (!agreed) return;
     }
+    if (shortensHistory(stored.usageDays, usageDays)) {
+      const agreed = await confirm({
+        title: `Keep usage for ${usageDays} days only?`,
+        body: `Usage records of answers older than ${usageDays} days are deleted for good at the next nightly run. No answer, chat or rating is deleted.`,
+        confirmLabel: 'Shorten the usage',
+        destructive: true,
+      });
+      if (!agreed) return;
+    }
     // Only what changed: the API merges it key by key over the stored Data Agent settings.
-    const dataAgent = { ...(diagnosticsChanged ? { diagnostics } : {}), ...(feedbackChanged ? { feedback: { enabled: feedbackOn } } : {}) };
+    const dataAgent = { ...(diagnosticsChanged ? { diagnostics } : {}), ...(feedbackChanged ? { feedback: { enabled: feedbackOn } } : {}), ...(usageChanged ? { usage } : {}) };
     try {
       await updateSettings({ dataAgent } as Partial<SystemSettings>);
       setDraft({});
       succeed('Settings saved');
+      onSwitchesSaved?.();
     } catch (err) {
       fail(err, 'Failed to save');
     }
@@ -263,6 +299,18 @@ export function AnswersSettingsTab() {
         onChange={(value) => change({ feedback: value })}
         disabled={disabled}
       />
+      <SwitchCard
+        title="Record question usage"
+        body="Records which metrics, fields and datasets each answer used, for the Questions tab. It changes no answer and stores no question, query or value."
+        stored={stored.usage}
+        states={{
+          on: `New answers are recorded. The Questions tab is ${stored.answers ? 'shown' : 'hidden while Answers for administrators is off'}.`,
+          off: 'New answers are not recorded and the Questions tab is hidden. What was recorded is kept.',
+        }}
+        checked={usageOn}
+        onChange={(value) => change({ usage: value })}
+        disabled={disabled}
+      />
 
       <Card title="History" titleId={historyId}>
         <Typography variant="body2" color="text.secondary">
@@ -277,10 +325,10 @@ export function AnswersSettingsTab() {
             if (value === OTHER) change({ other: true });
             else if (value !== null) change({ other: false, days: value });
           }}
-          sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 2, '& .MuiToggleButtonGroup-grouped': { m: 0, border: 1, borderColor: 'divider', borderRadius: 1, '&.Mui-selected': { borderColor: 'primary.main' } } }}
+          sx={CHOICES_SX}
         >
           {[...HISTORY_CHOICES.map((c) => ({ value: String(c.days), label: c.label })), { value: OTHER, label: 'Other' }].map((c) => (
-            <ToggleButton key={c.value} value={c.value} sx={{ minHeight: 44, px: 2, textTransform: 'none' }}>
+            <ToggleButton key={c.value} value={c.value} sx={CHOICE_SX}>
               {c.label}
             </ToggleButton>
           ))}
@@ -308,6 +356,47 @@ export function AnswersSettingsTab() {
         />
       </Card>
 
+      <Card title="Keep usage for" titleId={usageId}>
+        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: TEXT_WIDTH }}>
+          How far back the Questions tab goes. It has its own length, because usage records hold no question text.
+        </Typography>
+        <ToggleButtonGroup
+          exclusive
+          value={usageAlways ? 'always' : 'days'}
+          disabled={disabled}
+          aria-labelledby={usageId}
+          onChange={(_, value: string | null) => value !== null && change({ usageAlways: value === 'always' })}
+          sx={CHOICES_SX}
+        >
+          <ToggleButton value="always" sx={CHOICE_SX}>
+            Always
+          </ToggleButton>
+          <ToggleButton value="days" sx={CHOICE_SX}>
+            A number of days
+          </ToggleButton>
+        </ToggleButtonGroup>
+        {!usageAlways && (
+          <TextField
+            label="Days usage is kept"
+            type="number"
+            value={usageDaysText}
+            onChange={(e) => change({ usageDays: e.target.value })}
+            disabled={disabled}
+            error={usageError !== null}
+            helperText={usageError ?? 'From 30 to 3650'}
+            inputProps={{ min: 30, max: 3650, step: 1 }}
+            sx={{ mt: 2, width: { xs: '100%', sm: 300 } }}
+          />
+        )}
+        <Facts items={['Older usage records are deleted for good, once a day.', 'Deleting usage records removes no answer, chat or rating.']} />
+      </Card>
+
+      {hasPermission('data_agent:diagnostics') && (
+        <Card title="Rebuild usage">
+          <RebuildUsage off={stored.usage && stored.answers ? null : `${stored.usage ? 'Answers for administrators' : 'Record question usage'} is off. Turn it on and save to rebuild.`} />
+        </Card>
+      )}
+
       {hasPermission('data_agent:diagnostics') && <DownloadCard available={stored.answers} />}
 
       <Card title="Always recorded">
@@ -318,7 +407,7 @@ export function AnswersSettingsTab() {
 
       {canWrite && (
         <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ alignItems: { sm: 'center' }, gap: 1.5 }}>
-          <Button variant="contained" onClick={() => void save()} disabled={disabled || !hasChanges || daysError !== null} sx={BUTTON_SX}>
+          <Button variant="contained" onClick={() => void save()} disabled={disabled || !hasChanges || daysError !== null || usageError !== null} sx={BUTTON_SX}>
             {isSaving ? 'Saving...' : 'Save changes'}
           </Button>
           <Button variant="outlined" color="inherit" onClick={() => setDraft({})} disabled={disabled || Object.keys(draft).length === 0} sx={BUTTON_SX}>
