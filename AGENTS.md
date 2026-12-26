@@ -746,7 +746,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 ### Sample data
 The Adventure Works sample an administrator installs to try Knecta; both changes are background jobs. Spec: `docs/specs/SAMPLE-DATA.md`.
 - `GET /api/sample-data` - State (`not_installed|installing|ready|failed|removing`), `complete`, what the sample is, `blocker` (privilege or a foreign database, with the administrator SQL), job `progress`, `errorCode` and the parts made (`system_settings:read`)
-- `POST /api/sample-data/install` - Install, or go on with what is missing; a complete one is returned unchanged (`system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`; 202; 409 `SAMPLE_DATA_BUSY`, `DATABASE_EXISTS`, `INSUFFICIENT_PRIVILEGE` with `details.missing` and `adminSql`, `SEMANTIC_MODEL_NAME_TAKEN`; audited `sample_data.installed` or `sample_data.install_failed`, ids, codes and counts)
+- `POST /api/sample-data/install` - Install, or go on with what is missing; a complete one is returned unchanged (`system_settings:write`, `connections:write`, `semantic_models:write`, `ontologies:write`; 202; 409 `SAMPLE_DATA_BUSY`, `DATABASE_EXISTS`, `INSUFFICIENT_PRIVILEGE` with `details.missing` and `adminSql`, `SEMANTIC_MODEL_NAME_TAKEN`; 429 `TOKEN_BUDGET_EXCEEDED` when it has something to embed; audited `sample_data.installed` or `sample_data.install_failed`, ids, codes and counts)
 - `DELETE /api/sample-data` - Remove the ontology (with every person's chats on it), model, connection, database and login (`system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`; 202; 404 `SAMPLE_DATA_NOT_INSTALLED`; 409 `SAMPLE_DATA_BUSY`, `SAMPLE_DATA_IN_USE`, `RUN_IN_PROGRESS`, `BENCHMARK_RUNNING`, checked before anything is removed; audited `sample_data.removed`)
 
 ### Home
@@ -764,7 +764,7 @@ Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
 - `GET /api/ai-usage/me/budget` - The caller's daily token budget: `{ limit, source: user|default|none, used, remaining, resetsAt, warnAtPercent, state: none|ok|warning|reached }` (any signed-in user; UTC day; no cap is the default)
 - `GET /api/ai-usage/users/:userId/budget` - The same for one user (`ai_usage:read`; 404 unknown)
 
-At the daily cap every route that calls a model, or starts a job that does, answers 429 `TOKEN_BUDGET_EXCEEDED` (`details: { limit, used, resetsAt }`, `Retry-After`) and creates nothing; a running generation run, synonym job or ontology build step ends with that code before its next call. Business search falls back to `mode: "lexical"`; business concepts stay open to read and edit; benchmarks are never refused.
+At the daily cap every route that calls a model, or starts a job that does, answers 429 `TOKEN_BUDGET_EXCEEDED` (`details: { limit, used, resetsAt }`, `Retry-After`) and creates nothing; a running generation run, synonym job, ontology build step or sample data install ends with that code before its next call. Business search falls back to `mode: "lexical"`; business concepts stay open to read and edit; benchmarks are never refused.
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.

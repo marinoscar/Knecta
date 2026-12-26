@@ -139,7 +139,7 @@ In the web app (`useAiBudget`, `apps/web/src/hooks/useAiBudget.ts`):
 - The budget is read when a page with a question box opens, when an answer ends, after a refusal, and once when the count starts again. It is not polled. When it cannot be read, nothing is shown or switched off.
 - The notice is `AiBudgetNotice` (`apps/web/src/components/ai-usage/`). It is on the chat, Home and the first-run view, and links to **Settings, AI usage**. A closed warning comes back on the next UTC day.
 - At the cap the follow-up and starter questions are off too. A refused question goes back into the question box, with no error message.
-- The cards of a semantic model run, of synonym suggestions and of an ontology build say "Stopped" and why, in the warning tone. Their retry button is off, with the reason beside it, until the budget is open again.
+- The cards of a semantic model run, of synonym suggestions, of an ontology build and of the sample data install say "Stopped" and why, in the warning tone. Their retry button is off, with the reason beside it, until the budget is open again.
 
 ## How usage is counted
 
@@ -205,6 +205,7 @@ The person, the feature and the source travel with the work in a context (`apps/
 | Bulk synonym job | `semantic_model_suggestions` | `semantic_model_suggestion_job` |
 | Draft of an element or a dataset query | `semantic_model_drafts` | `semantic_model` |
 | Domain suggestions | `domain_suggestions` | `semantic_model` or `ontology` |
+| Install of the sample data: the ontology, then the verified questions | `ontology_build`, then `verified_queries` | `sample_data_install` |
 | Provider test | `provider_test` | `llm_provider` |
 | Benchmark trial, control arm included | `benchmarks` | `benchmark` |
 | The developer benchmark runner | `benchmarks` | none |
@@ -240,7 +241,7 @@ A new feature that calls a model adds its code here and in `apps/api/src/ai-usag
 - **Benchmarks** are never refused and never counted. They keep their own spend limit (`budgetUsd`, [`BENCHMARKS.md`](BENCHMARKS.md)).
 - **Business concepts** are never refused: they can be read and edited at the cap. The embeddings a read or an edit makes on the side are counted.
 - **Business search** at the cap makes no call and answers with `mode: "lexical"`, as it does when meaning search is unavailable.
-- **Saving a verified query** is counted, not checked: its one embedding is a side effect of the save.
+- **Saving a verified query** is counted, not checked: its one embedding is a side effect of the save. The questions that an install of the sample data adds are checked, as work in the background.
 - **Administrators** have no exemption.
 - A change to a cap takes effect at the next model call.
 - Retention never changes today's count.
@@ -281,10 +282,11 @@ Where a job that calls a model is refused before it starts:
 | `POST /ontologies` | `OntologiesService.createInBackground` | The embedding step fails with `TOKEN_BUDGET_EXCEEDED`; the build is `partial`, the ontology `ready`; retry goes on from that step |
 | `POST /ontologies/:id/rebuild` | `OntologiesService.rebuildInBackground` | The same |
 | `POST /ontologies/:id/build/retry` | `OntologiesService.retryBuild` | The same |
+| `POST /sample-data/install` | `SampleDataService.install`, after its 409s and before the job is stored; only when the ontology or a question has to be embedded | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; what was made stays, and another install goes on |
 | `POST /data-agent/chats/:chatId/messages/:messageId/stream` | `AgentStreamController`, after the claim and before the stream opens; the message ends `failed` with `budget_exceeded` | Nothing: an answer that started finishes |
 | MCP `ask_question` | `McpToolsService.askQuestion`, before the chat is created; the error is `budget_exceeded` | Nothing |
 
-The routes of benchmarks and their suites are never refused. The jobs that call no model (value index refresh, Ontology Doctor, data imports, deletions) have no check. A new job that calls a model calls `assertAiBudget` in its start and gives its work `checkEachCall: true`; code that turns model errors into another result lets `TokenBudgetExceededException` through.
+The routes of benchmarks and their suites are never refused. The jobs that call no model (value index refresh, Ontology Doctor, data imports, deletions, the removal of the sample data) have no check. A new job that calls a model calls `assertAiBudget` in its start and gives its work `checkEachCall: true`; code that turns model errors into another result lets `TokenBudgetExceededException` through.
 
 ## Data
 

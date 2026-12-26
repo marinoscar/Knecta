@@ -5251,6 +5251,7 @@ The Adventure Works sample that an administrator installs to try Knecta, and rem
 | 409 | `DATABASE_EXISTS` | The database or its login exists and the sample did not create it |
 | 409 | `INSUFFICIENT_PRIVILEGE` | `details.missing` and `details.adminSql` |
 | 409 | `SEMANTIC_MODEL_NAME_TAKEN` | The model must be created and another has its name |
+| 429 | `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Not when nothing is left to embed, or without an embeddings key |
 
 A refused request creates nothing.
 
@@ -5482,10 +5483,11 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 - `POST /semantic-models/runs`, `POST /semantic-models/:id/runs`, `POST /semantic-models/:id/suggestions/synonyms`
 - `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
 - `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `POST /ontologies/:id/business/domains/suggest`
+- `POST /sample-data/install`, when it has something to embed
 - `POST /llm/providers/:id/test`
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
 
-A generation run, a synonym job or an ontology build that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
+A generation run, a synonym job, an ontology build or an install of the sample data that reaches the cap while it runs stops before its next model call with the code `TOKEN_BUDGET_EXCEEDED`. `GET /ontologies/:id/business/search` answers with `mode: "lexical"`. The other business concept routes and every benchmark route are never refused.
 
 #### GET /ai-usage/me/budget
 The caller's own daily budget. **Any signed-in user** (JWT or personal access token).

@@ -3,6 +3,7 @@ import { type ReactNode } from 'react';
 import type { JobProgressView } from '../../types/jobProgress';
 import { isJobLive } from '../../types/jobProgress';
 import { StepProgressCard, useBreakpoint } from '../../ui';
+import { isBudgetStop } from '../ai-usage/budgetText';
 import { Elapsed } from '../ontologies/build/OntologyBuildCard';
 import { errorText, jobFooter, jobName, jobTitle, stepDetail, stepStateText, stepTitle } from './sampleDataText';
 
@@ -31,7 +32,7 @@ export function SampleDataJobCard({ progress, notice, lastUpdateAt, actions, chi
       status={running ? `Step ${progress.stepIndex} of ${progress.stepCount}` : errorText(progress.errorCode)}
       statusDetail={running && current ? stepTitle(current.key) : null}
       statusExtra={running ? <Elapsed since={progress.startedAt} /> : null}
-      tone={running ? null : 'error'}
+      tone={running ? null : isBudgetStop(progress.errorCode) ? 'warning' : 'error'}
       percent={running ? progress.percent : undefined}
       percentLabel={name}
       steps={progress.steps.map((step) => ({

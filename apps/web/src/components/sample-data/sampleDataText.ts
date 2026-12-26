@@ -5,6 +5,7 @@ import { ApiError } from '../../services/api';
 import type { JobProgressStep, JobProgressView } from '../../types/jobProgress';
 import { isJobLive } from '../../types/jobProgress';
 import type { SampleDataBlocker, SampleDataInUse } from '../../types/sampleData';
+import { BUDGET_STOP_STATUS } from '../ai-usage/budgetText';
 
 const own = <T>(table: Record<string, T>, key: string | null | undefined): T | undefined =>
   key && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
@@ -86,6 +87,7 @@ const ERROR_SENTENCE: Record<string, string> = {
   ontology_failed: 'The ontology could not be built. Check that the graph database is running, then try again.',
   questions_refused: 'Some verified questions could not be added. Try again: those already added stay.',
   in_use: 'Something else still uses the sample. Remove that first, then try again.',
+  TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_STATUS,
   interrupted: 'Knecta restarted while this was running. Try again to go on.',
   internal: 'Something went wrong on the server. Try again, and tell your administrator if it happens again.',
 };

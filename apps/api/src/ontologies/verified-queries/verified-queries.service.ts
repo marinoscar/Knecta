@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
+import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -496,6 +497,8 @@ export class VerifiedQueriesService {
         this.embeddingService.getProvider().generateEmbedding(question),
       );
     } catch (error) {
+      // Only in a job that checks each call: a save by itself is never refused
+      if (error instanceof TokenBudgetExceededException) throw error;
       this.logger.warn(`Embedding a verified question failed: ${errorText(error)}`);
       throw new BadGatewayException('Could not embed the question; check the embedding provider and try again');
     }

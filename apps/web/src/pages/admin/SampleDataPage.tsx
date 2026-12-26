@@ -5,6 +5,8 @@ import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
 
+import { BudgetRetryButton } from '../../components/ai-usage/BudgetRetryButton';
+import { isBudgetStop } from '../../components/ai-usage/budgetText';
 import { SampleDataJobCard } from '../../components/sample-data/SampleDataJobCard';
 import { SampleDataBlockerNotice, SampleDataInUseNotice } from '../../components/sample-data/SampleDataNotices';
 import { SampleDataAbout, SampleDataInstalled } from '../../components/sample-data/SampleDataPanels';
@@ -103,9 +105,9 @@ export default function SampleDataPage() {
           )
         : canInstall &&
           !blocker && (
-            <Button variant="contained" onClick={install} disabled={starting}>
+            <BudgetRetryButton budgetStop={isBudgetStop(view?.errorCode)} onClick={install} disabled={starting}>
               {starting ? 'Starting…' : 'Try again'}
-            </Button>
+            </BudgetRetryButton>
           )}
       {!failedRemoval && canRemove && (
         <Button variant="outlined" color="error" onClick={() => void remove()} disabled={starting}>
