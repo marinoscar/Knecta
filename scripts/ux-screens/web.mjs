@@ -2891,10 +2891,10 @@ function usageElements(q) {
 }
 // QU.8 (#1059): the suggestions of the Questions tab, one of them dismissed, and a running rebuild on Settings.
 const QUERY_SUGGESTIONS = [
-  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 14, 5, 7, 14, 14, 4, ['asked_often', 'rated_helpful', 'several_people', 'same_query']],
-  ['net_sales_revenue by product.category, per month, filtered by customer.region', 'What was net sales revenue by product category per month in Europe?', 6, 4, 5, 6, 6, 1, ['asked_often', 'rated_helpful', 'several_people', 'same_query']],
+  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 14, 5, 7, 14, 14, 4, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
+  ['net_sales_revenue by product.category, per month, filtered by customer.region', 'What was net sales revenue by product category per month in Europe?', 6, 4, 5, 6, 6, 1, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
   ['units_per_order by product.productline, per quarter', 'How many units are in an average order for each product line, per quarter?', 7, 3, 3, 5, 7, 8, ['asked_often', 'rated_helpful', 'several_people']],
-  ['freight_to_sales_ratio by salesterritory.countryregioncode', 'How much of our sales goes to freight in each country?', 4, 2, 2, 4, 4, 15, ['rated_helpful', 'same_query']],
+  ['freight_to_sales_ratio by salesterritory.countryregioncode', 'How much of our sales goes to freight in each country?', 4, 2, 2, 4, 4, 15, ['rated_helpful', 'same_query_every_time']],
   ['discount_rate by product.category', 'What discount do we give on each product category?', 3, 2, 1, 2, 3, 22, ['rated_helpful']],
 ].map(([label, question, answers, people, helpful, dominant, total, days, reasons], i) => ({
   patternKey: String(i + 100).padStart(64, '0'), label, pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'] },

@@ -22,7 +22,7 @@ const suggestion = (over: Partial<QuerySuggestion> = {}): QuerySuggestion => ({
   patternKey: 'k1', label: 'net_sales by category, per month',
   pattern: { v: 1, metrics: ['net_sales'], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['orders'] },
   answers: 1240, people: 5, helpful: 7, notRight: 0, sqlAgreement: { dominant: 5, total: 7 }, lastAskedAt: '2026-12-22T12:00:00Z',
-  answer: { messageId: 'm/1', question: 'What were net sales by category?' }, reasons: ['asked_often', 'rated_helpful', 'several_people', 'same_query'], ...over,
+  answer: { messageId: 'm/1', question: 'What were net sales by category?' }, reasons: ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time'], ...over,
 });
 const second = suggestion({ patternKey: 'k2', label: 'freight_ratio by country', answers: 1, people: 1, answer: { messageId: 'm2', question: null }, reasons: ['rated_helpful'], sqlAgreement: { dominant: 0, total: 0 } });
 const paged = <T,>(items: T[], over = {}) => ({ items, total: items.length, page: 1, pageSize: 5, totalPages: items.length ? 1 : 0, ...over });

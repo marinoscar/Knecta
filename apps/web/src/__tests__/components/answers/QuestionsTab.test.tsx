@@ -10,7 +10,7 @@ import AnswersPage from '../../../pages/admin/AnswersPage';
 import { dayText } from '../../../components/answers/format';
 import { tokensByTier } from '../../../components/answers/QuestionsTab';
 import { usedText } from '../../../components/answers/ElementsUsed';
-import { ELEMENT_WORDS, gapText, patternStatusText, periodKindText, roleText, suggestionReasonText } from '../../../components/answers/usageText';
+import { ELEMENT_WORDS, gapText, patternStatusText, roleText, suggestionReasonText } from '../../../components/answers/usageText';
 import { ApiError } from '../../../services/http';
 import type { UsageElementsResponse, UsagePatternGroup, UsagePatternsResponse, UsageSummary } from '../../../types/answers';
 
@@ -311,7 +311,6 @@ it('gives every code its sentence, and an unknown one its own words', () => {
   expect(patternStatusText('partial')).toBe('Only part of what this answer computed is described.');
   expect(gapText('grain_untyped')).toBe('The time step (day, month, year) could not be read');
   expect(gapText('brand_new_code')).toBe('Brand new code');
-  expect(periodKindText(null)).toBe('The question could not be read.');
   expect(roleText('group_by')).toBe('Used to group results');
   expect(suggestionReasonText('asked_often')).toBe('Asked often');
 });
