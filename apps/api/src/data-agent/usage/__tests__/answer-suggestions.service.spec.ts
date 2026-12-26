@@ -8,8 +8,10 @@ const page = { page: 1, pageSize: 20 };
 const KEY = 'a'.repeat(64);
 const SQL = "SELECT sum(amount) FROM orders WHERE region = 'SECRET'";
 const savable = { status: 'complete', metadata: { toolCalls: [{ name: 'query_database', args: { sql: SQL } }] } };
+// One time for all rows: the ranking puts the newest first, before the pattern key
+const ANSWERED_AT = new Date();
 const row = (patternKey: string, messageId: string, over: object = {}) => ({
-  patternKey, messageId, userId: 'u', answeredAt: new Date(), sqlFingerprint: sqlFingerprint(SQL), verifiedQueryId: null, ...over,
+  patternKey, messageId, userId: 'u', answeredAt: ANSWERED_AT, sqlFingerprint: sqlFingerprint(SQL), verifiedQueryId: null, ...over,
 });
 
 /** `stored`: what `canSaveVerified` reads of each message that still exists. */
