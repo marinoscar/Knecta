@@ -453,6 +453,12 @@ export class BusinessOntologyReadService {
     return { layerVersion: model?.version ?? 0, ...list };
   }
 
+  /** The names of every concept of the ontology, in layer order. Reads names only, never the layer. */
+  async conceptNames(ontologyId: string): Promise<string[]> {
+    const rows = await this.prisma.ontologyConcept.findMany({ where: { ontologyId }, select: { name: true }, orderBy: LAYER_ORDER });
+    return rows.map((r) => r.name);
+  }
+
   /** Which of these names are concepts of the ontology, by exact name. Reads names only, never the layer. */
   async existingConceptNames(ontologyId: string, names: readonly string[]): Promise<string[]> {
     if (names.length === 0) return [];
