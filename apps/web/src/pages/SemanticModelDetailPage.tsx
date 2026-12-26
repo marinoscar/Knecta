@@ -3,7 +3,7 @@
  * the header (name, Ossie spec version, schema result, edit version,
  * description; Validate against Ossie, Import, Export, Delete), the review
  * progress card, and tabs that are route segments, so a link opens one:
- * `/semantic-models/:id/<overview|datasets|domains|relationships|metrics|run-report|yaml>`.
+ * `/semantic-models/:id/<overview|datasets|domains|relationships|metrics|history|run-report|yaml>`.
  *
  * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
  * the Relationships tab is SMQ.13; the Run report tab is SMQ.14. Write
@@ -15,6 +15,7 @@
  * link (`regenerationLinks.ts`).
  * #826: a model that is being deleted shows only its deletion card.
  * SMQ.21: the Domains tab (the business domains that group the datasets).
+ * #1173: the History tab (who changed the model and what), for every reader.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
@@ -61,6 +62,7 @@ import { MetricsReviewTab } from '../components/semantic-models/review/MetricsRe
 import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
+import { HistoryList } from '../components/history';
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
 import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
@@ -88,7 +90,7 @@ import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader,
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
 /** The tabs, in order. Each is a route segment; Overview is the bare address. */
-export const MODEL_TABS = ['overview', 'datasets', 'domains', 'relationships', 'metrics', 'run-report', 'yaml'] as const;
+export const MODEL_TABS = ['overview', 'datasets', 'domains', 'relationships', 'metrics', 'history', 'run-report', 'yaml'] as const;
 export type ModelTab = (typeof MODEL_TABS)[number];
 
 const TAB_LABEL: Record<ModelTab, string> = {
@@ -97,6 +99,7 @@ const TAB_LABEL: Record<ModelTab, string> = {
   domains: 'Domains',
   relationships: 'Relationships',
   metrics: 'Metrics',
+  history: 'History',
   'run-report': 'Run report',
   yaml: 'YAML',
 };
@@ -723,6 +726,7 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
+        {tab === 'history' && <HistoryList subject={{ layer: 'model', id: model.id }} currentVersion={model.modelVersion} />}
         {tab === 'run-report' && (
           <RunReportTab
             key={model.modelVersion}

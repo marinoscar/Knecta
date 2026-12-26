@@ -60,7 +60,7 @@ A run is a background job of the API. The web app polls it; the stream only show
 │         ↓                                                    │
 │  RunProgressView (progress card, polled)                    │
 │         ↓                                                    │
-│  SemanticModelDetailPage (7 tabs)                           │
+│  SemanticModelDetailPage (8 tabs)                           │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
                              ▼
@@ -112,7 +112,7 @@ Before each run the agent fetches the OSI specification of a pinned release from
 #### Frontend
 - **NewSemanticModelPage**: wizard of 3 steps (Choose tables → Name and context → Generate) over tables of any connection, see [NewSemanticModelPage](#2-newsemanticmodelpage)
 - **RunProgressView**: The one view of a run, a progress card fed by polling, with a collapsed Activity log (`AgentLog`) fed by the stream
-- **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
+- **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, History, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`; the wizard's state is in `components/semantic-models/wizard/`
 
@@ -3372,7 +3372,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Purpose:** Open a generated model, see how far its review is, and review its metrics.
 
-**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
+**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `history`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
 **Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version, and under them a **Source:** or **Sources:** line with each connection's name and type. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). While the model is being deleted the page shows only its [deletion card](#deleting-a-semantic-model-in-the-web-826). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
@@ -3384,6 +3384,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Domains** (SMQ.21, #484): see "Domains tab" below.
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
+- **History** (`HistoryList`, #1173): the recorded versions of the model with filters, for `semantic_models:read`; see [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md), "The screens".
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
 
@@ -4075,7 +4076,7 @@ apps/web/
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
     │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
-    │   └── SemanticModelDetailPage.tsx         # 7-tab detail view
+    │   └── SemanticModelDetailPage.tsx         # 8-tab detail view
     ├── services/
     │   ├── catalog.ts                          # Catalog API client
     │   └── api.ts                              # API functions (modified)

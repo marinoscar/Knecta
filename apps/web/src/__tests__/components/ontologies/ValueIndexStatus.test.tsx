@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
+import { heldAnswer, stateChangesDuring } from '../../helpers/lateAnswer';
 import { render } from '../../utils/test-utils';
 import type { JobProgressView } from '../../../types/jobProgress';
 import * as api from '../../../services/api';
@@ -45,6 +46,21 @@ const failed = (errorCode: string | null = 'interrupted') => refresh({ status: '
 const refreshingConflict = () => HttpResponse.json({ code: 'VALUE_INDEX_REFRESHING', message: 'The value index of this ontology is already being refreshed' }, { status: 409 });
 
 describe('ValueIndexStatus', () => {
+  it('changes no state when its request settles after it is gone', async () => {
+    const request = heldAnswer();
+    const asked = vi.fn();
+    server.use(
+      http.get(API, () => {
+        asked();
+        return request.held;
+      }),
+    );
+    const { unmount } = render(<ValueIndexStatus ontologyId="onto-1" canRefresh={false} />);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    unmount();
+    expect(await stateChangesDuring(() => request.answer(HttpResponse.json({ data: status() })))).toBe(0);
+  });
+
   it('shows the indexed field count and last refresh', async () => {
     server.use(http.get(API, () => HttpResponse.json({ data: status() })));
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh={false} />);
