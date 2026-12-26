@@ -75,6 +75,7 @@ model User {
   answerReviewsCreated        DataAgentAnswerReview[]       @relation("UserAnswerReviewsCreated")
   answerReviewsUpdated        DataAgentAnswerReview[]       @relation("UserAnswerReviewsUpdated")
   answerReviewsKeptTraces     DataAgentAnswerReview[]       @relation("UserAnswerReviewsKeptTraces")
+  answerUsage                 DataAgentAnswerUsage[]        @relation("UserAnswerUsage")
   credential                  UserCredential?               @relation("UserCredentialOwner")
   credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
   doctorRunsStarted           OntologyDoctorRun[]             @relation("UserDoctorRuns")
@@ -956,6 +957,7 @@ model Ontology {
   conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
   answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
   answerReviews        DataAgentAnswerReview[]       @relation("OntologyAnswerReviews")
+  answerUsage          DataAgentAnswerUsage[]        @relation("OntologyAnswerUsage")
   doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")
@@ -1612,6 +1614,79 @@ model DataAgentAnswerReview {
   @@index([ontologyId, rootCause])
   @@index([chatId])
   @@map("data_agent_answer_reviews")
+}
+
+// =============================================================================
+// Question usage (QU.2, #1053)
+// =============================================================================
+// What one finished answer used, in business terms; derived from its metadata
+// (docs/specs/QUESTION-USAGE.md). Written only by data-agent/usage/. Ids, names
+// of model elements, codes, counts and times only: never a question, SQL, a
+// comment or a value. messageId and chatId are plain ids: the record outlives
+// the chat. Deleted with the ontology (cascade); deleting a user keeps the
+// record and clears userId.
+
+model DataAgentAnswerUsage {
+  id                     String   @id @default(uuid()) @db.Uuid
+  ontologyId             String   @map("ontology_id") @db.Uuid
+  messageId              String   @unique @map("message_id") @db.Uuid
+  chatId                 String   @map("chat_id") @db.Uuid
+  userId                 String?  @map("user_id") @db.Uuid
+  /// The message's createdAt
+  answeredAt             DateTime @map("answered_at") @db.Timestamptz
+  mode                   String
+  tier                   String?
+  outcome                String
+  cannotAnswerReason     String?  @map("cannot_answer_reason")
+  durationMs             Int?     @map("duration_ms")
+  llmCalls               Int?     @map("llm_calls")
+  tokensTotal            Int?     @map("tokens_total")
+  /// parsed_sql | declared
+  evidenceSource         String?  @map("evidence_source")
+  statementCount         Int      @map("statement_count")
+  sqlFingerprint         String?  @map("sql_fingerprint")
+  pattern                Json?    @db.JsonB
+  patternKey             String?  @map("pattern_key")
+  /// complete | partial | none
+  patternStatus          String   @map("pattern_status")
+  patternGaps            String[] @default([]) @map("pattern_gaps")
+  /// stated | recency | none
+  periodKind             String?  @map("period_kind")
+  verifiedQueryId        String?  @map("verified_query_id") @db.Uuid
+  nearestVerifiedQueryId String?  @map("nearest_verified_query_id") @db.Uuid
+  nearestVerifiedScore   Float?   @map("nearest_verified_score")
+  deriveVersion          Int      @map("derive_version")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations
+  ontology Ontology                      @relation("OntologyAnswerUsage", fields: [ontologyId], references: [id], onDelete: Cascade)
+  user     User?                         @relation("UserAnswerUsage", fields: [userId], references: [id], onDelete: SetNull)
+  elements DataAgentAnswerUsageElement[]
+
+  @@index([ontologyId, answeredAt])
+  @@index([ontologyId, patternKey])
+  @@index([ontologyId, sqlFingerprint])
+  @@map("data_agent_answer_usage")
+}
+
+/// One element an answer used. ontologyId and answeredAt are copied from the record.
+model DataAgentAnswerUsageElement {
+  id         String   @id @default(uuid()) @db.Uuid
+  usageId    String   @map("usage_id") @db.Uuid
+  ontologyId String   @map("ontology_id") @db.Uuid
+  answeredAt DateTime @map("answered_at") @db.Timestamptz
+  /// dataset | field | metric | concept | relationship
+  kind       String
+  /// dataset.field for a field
+  name       String
+  /// field: group_by | filter | time | other; metric: verbatim | adapted; else empty
+  role       String   @default("")
+
+  usage DataAgentAnswerUsage @relation(fields: [usageId], references: [id], onDelete: Cascade)
+
+  @@unique([usageId, kind, name, role])
+  @@index([ontologyId, kind, name, answeredAt])
+  @@map("data_agent_answer_usage_elements")
 }
 
 model LlmTrace {
