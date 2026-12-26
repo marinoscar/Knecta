@@ -310,7 +310,8 @@ describe('Select matches', () => {
   it('Clear in a search leaves the other tables of the schema', async () => {
     await atTables([ref('orders'), ref('customers'), ref('order.items')], [WAREHOUSE]);
     await openWarehouse();
-    expect(groupAction('public')).toHaveTextContent('Clear');
+    // The rows show one step before their names count for the action of the schema: until then it reads "Select all"
+    await waitFor(() => expect(groupAction('public')).toHaveTextContent('Clear'));
     type(SEARCH, 'ord');
     await screen.findByText('2 matches');
     expect(groupAction('public')).toHaveTextContent('Clear');
