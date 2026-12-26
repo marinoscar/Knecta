@@ -14,11 +14,10 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import type { Ontology, SemanticModel } from '../../../types';
 import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
-import { JobStatusCompact, StatusChip } from '../../../ui';
+import { JobStatusCompact, StatusChip, RelativeTime, toValidDate } from '../../../ui';
 import { ontologyJobStatus } from '../../ontologies/ontologyJobStatus';
 import { isBuildRunning, listLine, rebuildLabel } from '../../ontologies/build/buildText';
 import { isOntologyDeleting } from '../../ontologies/deletion/deletionText';
-import { formatDay } from '../format';
 
 const BUTTON_SX = { minHeight: { xs: 44, sm: 'auto' } } as const;
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -169,7 +168,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
           {fmt(model?.tableCount ?? counts.datasets)} datasets · {fmt(model?.relationshipCount ?? counts.relationships)} relationships ·{' '}
           {fmt(model?.metricCount ?? counts.metrics)} metrics
         </Line>
-        {model && <Line>Last saved {formatDay(model.updatedAt) ?? 'at an unknown time'}.</Line>}
+        {model && <Line>Last saved {toValidDate(model.updatedAt) ? <RelativeTime value={model.updatedAt} /> : 'at an unknown time'}.</Line>}
         <Line>Editable in the semantic model editor. Benchmarks record whether they ran on factory or modified semantics.</Line>
       </LayerCard>
 
@@ -205,7 +204,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
               {ontology ? `${fmt(ontology.nodeCount)} nodes · ${fmt(ontology.relationshipCount)} relationships` : 'Counts not available'}
               {vi ? ` · value index ${fmt(vi.fieldsIndexed)} fields` : ''}
             </Line>
-            <Line>Built {formatDay(ont.builtAt) ?? 'at an unknown time'}.</Line>
+            <Line>Built {toValidDate(ont.builtAt) ? <RelativeTime value={ont.builtAt} /> : 'at an unknown time'}.</Line>
             {ont.outOfDate && !props.rebuilding && !deleting && (
               <Alert severity="warning" sx={{ py: 0, overflowWrap: 'anywhere' }}>
                 {outOfDateText(ont.outOfDate)}

@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import type { TodayKind } from '../prompts/output-rules.prompt';
 import { isSourceRefusal } from '../utils/source-routing';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
@@ -126,8 +127,10 @@ export interface ResearchGraphInput {
   ontologyDatasetNames: string[];
   conversationContext?: string;
   clarificationRound?: number;
-  /** The UTC date of the run (#855), the same for every sub-question. */
+  /** The date of the run (#855), in the asker's zone (#1160), the same for every sub-question. */
   today?: string;
+  todayKind?: TodayKind;
+  todayZone?: string;
 }
 
 export type ResearchRunOutcome = 'report' | 'clarification' | 'cannot_answer' | 'failed';
@@ -320,6 +323,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       userPreferences: input.userPreferences,
       clarificationRound: input.clarificationRound ?? 0,
       ...(input.today ? { today: input.today } : {}),
+      ...(input.todayKind ? { todayKind: input.todayKind } : {}),
       signal: budget.deadlineSignal(),
     });
     addTokens(tokensUsed, scope.tokensUsed);
@@ -435,6 +439,8 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
       ontologyDatasetNames: input.ontologyDatasetNames,
       ...(input.conversationContext ? { conversationContext: input.conversationContext } : {}),
       ...(input.today ? { today: input.today } : {}),
+      ...(input.todayKind ? { todayKind: input.todayKind } : {}),
+      ...(input.todayZone ? { todayZone: input.todayZone } : {}),
     });
     const research = investigated.research;
     for (const raw of research.findingsRaw) addTokens(tokensUsed, raw.tokensUsed);

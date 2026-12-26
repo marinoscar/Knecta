@@ -8,7 +8,7 @@ export class PatCleanupTask {
 
   constructor(private readonly patService: PatService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  @Cron(CronExpression.EVERY_DAY_AT_3AM, { timeZone: 'UTC' })
   async handleCron(): Promise<void> {
     try {
       const count = await this.patService.cleanupExpiredTokens();

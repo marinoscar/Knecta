@@ -12,6 +12,7 @@ import {
 import { Settings as SettingsIcon } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { DateTime } from '../../ui';
 
 export function UserProfileCard() {
   const { user } = useAuth();
@@ -88,7 +89,7 @@ export function UserProfileCard() {
               Member since
             </Typography>
             <Typography variant="body1" gutterBottom>
-              {new Date(user.createdAt).toLocaleDateString()}
+              <DateTime value={user.createdAt} format="date" />
             </Typography>
           </Box>
 

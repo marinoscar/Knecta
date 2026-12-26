@@ -4,6 +4,7 @@ import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
 import { GLYPHS, c } from '../utils/brand.js';
 import * as output from '../utils/output.js';
+import { cliTimeOptions, formatCliTime, localTimeOptions, timeZoneLabel, type CliTimeOptions } from '../utils/time.js';
 
 /**
  * `app data-agent diagnostics …`: Data Agent diagnostics from the command
@@ -329,12 +330,6 @@ export function chatDiagnostics(chatId: string, options: Omit<ShowOptions, 'onto
 
 const usd = (v: number | null | undefined): string => (v == null ? '-' : `$${v.toFixed(v < 1 ? 4 : 2)}`);
 const secs = (ms: number | null | undefined): string => (ms == null ? '-' : `${(ms / 1000).toFixed(1)}s`);
-/** The time as the API gave it, to the minute, in UTC: the same on every machine. */
-const minute = (iso: string): string => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().slice(0, 16).replace('T', ' ')}Z`;
-};
-
 function outcomeText(outcome: string, width: number): string {
   const padded = outcome.padEnd(width);
   switch (outcome) {
@@ -365,23 +360,28 @@ function ratingText(item: Pick<DiagnosticsSummary, 'rating' | 'reviewRequested'>
 const REVIEW_MARK = '*';
 /** Characters of the user id shown in the table; `--json` has the whole id. */
 const USER_ID_SHOWN = 8;
-const LIST_WIDTHS = [17, USER_ID_SHOWN + 1, 13, 13, 10, 8, 5, 8, 6, 36];
-const LIST_COLUMNS = ['TIME (UTC)', 'USER', 'MODE', 'OUTCOME', 'TIER', 'DURATION', 'CALLS', 'COST', 'RATING', 'MESSAGE', 'SIGNALS'];
+const LIST_WIDTHS = [USER_ID_SHOWN + 1, 13, 13, 10, 8, 5, 8, 6, 36];
+const LIST_COLUMNS = ['USER', 'MODE', 'OUTCOME', 'TIER', 'DURATION', 'CALLS', 'COST', 'RATING', 'MESSAGE', 'SIGNALS'];
 
 /** The summaries of a page as a table. Prints what the API returned; computes nothing. */
-export function printSummaryPage(page: DiagnosticsSummaryPage, ontologyId: string): void {
+export function printSummaryPage(
+  page: DiagnosticsSummaryPage,
+  ontologyId: string,
+  time: CliTimeOptions = localTimeOptions()
+): void {
   output.header(`Diagnostics ${GLYPHS.dot} ontology ${ontologyId}`);
   output.blank();
   if (page.items.length === 0) {
     output.info('No answers match');
     return;
   }
-  const widths = [...LIST_WIDTHS, 20];
-  output.tableHeader(LIST_COLUMNS, widths);
+  const timeColumn = `TIME (${timeZoneLabel(time)})`;
+  const widths = [Math.max(17, timeColumn.length), ...LIST_WIDTHS, 20];
+  output.tableHeader([timeColumn, ...LIST_COLUMNS], widths);
   for (const item of page.items) {
     output.tableRow(
       [
-        minute(item.createdAt),
+        formatCliTime(item.createdAt, { ...time, label: false }),
         shortUser(item.userId),
         item.mode,
         outcomeText(item.outcome, widths[3]),
@@ -419,7 +419,7 @@ export async function listDiagnostics(options: ListOptions): Promise<Diagnostics
   const body = (await response.json()) as { data?: DiagnosticsSummaryPage };
   const page = (body && typeof body === 'object' && 'data' in body ? body.data : body) as DiagnosticsSummaryPage;
   if (options.json) console.log(JSON.stringify(page, null, 2));
-  else printSummaryPage(page, options.ontology);
+  else printSummaryPage(page, options.ontology, await cliTimeOptions());
   return page;
 }
 

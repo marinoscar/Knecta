@@ -61,6 +61,7 @@ import {
   useConfirm,
   type Column,
   type PageAction,
+  RelativeTime,
 } from '../ui';
 
 const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed', 'deleting'];
@@ -345,10 +346,6 @@ export default function SemanticModelsPage() {
     }
   };
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleString();
-  };
-
   // ---- Models ----
 
   const runStatus = (run: SemanticModelRun, fullWidth = false) => <JobStatusCompact {...runJobStatus(run, runName(run))} fullWidth={fullWidth} />;
@@ -430,7 +427,7 @@ export default function SemanticModelsPage() {
     { key: 'status', header: 'Status', render: (r) => modelStatus(r) },
     { key: 'tables', header: 'Tables', align: 'right', render: ({ model, run }) => (model ? model.tableCount : tablesOfRun(run)) },
     { key: 'fields', header: 'Fields', align: 'right', render: ({ model }) => (model ? model.fieldCount : '-') },
-    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => wrapped(90, formatDate(model ? model.updatedAt : run.createdAt)) },
+    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => wrapped(90, <RelativeTime value={model ? model.updatedAt : run.createdAt} />) },
     { key: 'actions', header: 'Actions', align: 'right', render: modelActions },
   ];
 
@@ -438,9 +435,15 @@ export default function SemanticModelsPage() {
     const { model, run } = row;
     // A bar takes the width of the card, a chip alone does not
     const wide = Boolean(run || model?.deletion);
-    const facts = model
-      ? `${model.tableCount} tables · ${model.fieldCount} fields · Updated ${formatDate(model.updatedAt)}`
-      : `${tablesOfRun(run)} tables · Started ${formatDate(run.createdAt)}`;
+    const facts = model ? (
+      <>
+        {model.tableCount} tables · {model.fieldCount} fields · <RelativeTime value={model.updatedAt} prefix="Updated" />
+      </>
+    ) : (
+      <>
+        {tablesOfRun(run)} tables · <RelativeTime value={run.createdAt} prefix="Started" />
+      </>
+    );
     return (
       <Card variant="outlined">
         <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
@@ -530,7 +533,7 @@ export default function SemanticModelsPage() {
     { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfRun(r) },
     { key: 'status', header: 'Status', render: (r) => runStatus(r) },
     { key: 'error', header: 'Error', render: runError },
-    { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
+    { key: 'created', header: 'Created', render: (r) => <RelativeTime value={r.createdAt} interactive={false} /> },
     { key: 'actions', header: 'Actions', align: 'right', render: runActions },
   ];
 
@@ -551,7 +554,7 @@ export default function SemanticModelsPage() {
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {tablesOfRun(run)} tables · {formatDate(run.createdAt)}
+            {tablesOfRun(run)} tables · <RelativeTime value={run.createdAt} />
           </Typography>
           {runActions(run)}
         </Stack>

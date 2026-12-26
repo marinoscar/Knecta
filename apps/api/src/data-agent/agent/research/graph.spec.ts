@@ -159,6 +159,25 @@ function setup(stages: ResearchGraphDeps['stages'], signal?: AbortSignal) {
 }
 
 describe('buildResearchGraph', () => {
+  it('hands the day of the run to the scope and investigate stages (#1160)', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const day = { today: '2026-12-25', todayKind: 'local_differs' as const, todayZone: 'America/Costa_Rica' };
+    const { deps, input } = setup({
+      scope: async (scoped) => {
+        seen.push({ today: scoped.today, todayKind: scoped.todayKind });
+        return scopeResult({});
+      },
+      investigate: async (i): Promise<ResearchInvestigateResult> => {
+        seen.push({ today: i.today, todayKind: i.todayKind, todayZone: i.todayZone });
+        throw new Error('far enough');
+      },
+    });
+    await buildResearchGraph(deps)
+      .invoke({ ...input, ...day })
+      .catch(() => undefined);
+    expect(seen).toEqual([{ today: day.today, todayKind: day.todayKind }, day]);
+  });
+
   it('runs scope, investigate, corroborate and report in order and records every statement once', async () => {
     const order: string[] = [];
     let corroborateDeps: any;

@@ -34,7 +34,7 @@ import {
 import { Refresh as RefreshIcon } from '@mui/icons-material';
 import type { SemanticModelSource } from '../../../types';
 import { driftChangeCount, driftErrorMessage, getSchemaDrift, type EntryScope, type SchemaDrift, type SourceDrift } from '../../../services/semanticModelRegeneration';
-import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
+import { ErrorBanner, ListSkeleton, useBreakpoint, DateTime } from '../../../ui';
 import { keyLabel, severalSources, sourceLabel, tableId, tableRequest } from '../modelSources';
 import { queryNotCheckedSentence, queryReasonNeedsEdit, reasonSentence } from '../review/reasonSentences';
 import { QueryChip } from '../authoring/dataset/query/QueryParts';
@@ -547,7 +547,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
               </Typography>
             )}
             <Typography variant="caption" color="text.secondary">
-              Checked {new Date(drift.checkedAt).toLocaleString()} against model version {drift.modelVersion}.
+              Checked <DateTime value={drift.checkedAt} /> against model version {drift.modelVersion}.
             </Typography>
           </>
         ) : null}

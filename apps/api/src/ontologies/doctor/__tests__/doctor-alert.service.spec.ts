@@ -33,8 +33,8 @@ function build() {
       { id: 'admin-gone', isActive: false, roles: ['admin'] },
       { id: 'contributor', isActive: true, roles: ['contributor'] },
       { id: 'viewer', isActive: true, roles: ['viewer'] },
-    ],
-    runs: [] as { id: string; status: string; createdAt: Date; findings: Record<string, unknown>[] }[],
+    ] as { id: string; isActive: boolean; roles: string[]; settings?: unknown }[],
+    runs: [] as { id: string; status: string; createdAt: Date; finishedAt: Date; findings: Record<string, unknown>[] }[],
     acknowledgements: [] as { fingerprint: string; snoozedUntil: Date }[],
   };
   const matches = (row: Record<string, unknown>, where: Record<string, any>): boolean =>
@@ -76,7 +76,7 @@ function build() {
       findMany: jest.fn(async ({ where }: any) =>
         world.users
           .filter((u) => u.isActive === where.isActive && u.roles.includes(where.userRoles.some.role.name))
-          .map((u) => ({ id: u.id })),
+          .map((u) => ({ id: u.id, userSettings: u.settings === undefined ? null : { value: u.settings } })),
       ),
     },
   };
@@ -107,6 +107,7 @@ function build() {
       id: `run-${world.runs.length + 1}`,
       status,
       createdAt: new Date(NOW.getTime() + world.runs.length * 60_000),
+      finishedAt: NOW,
       findings: findings.map((f) => ({
         severity: 'breaking',
         causedBy: null,
@@ -154,7 +155,7 @@ describe('DoctorAlertService (OD.14, #582)', () => {
     for (const payload of ctx.sent) {
       expect(payload).toEqual({
         title: 'Ontology Doctor: Commercial operations needs treatment',
-        body: 'New breaking findings: 3 (column_removed, table_removed)',
+        body: 'New breaking findings: 3 (column_removed, table_removed)\nChecked Dec 23, 2026, 12:00 UTC.',
         module: 'ontologies',
         severity: 'error',
         clickUrl: 'https://knecta.example.com/ontologies/o1?section=doctor',
@@ -165,6 +166,48 @@ describe('DoctorAlertService (OD.14, #582)', () => {
       expect(JSON.stringify(ctx.sent)).not.toContain(sentinel);
       expect(logged.join('\n')).not.toContain(sentinel);
     }
+  });
+
+  describe('the time the run finished (TZ.11, #1161)', () => {
+    /** Three administrators of one run: two with their own zone, one without. */
+    const bodiesAt = async (finishedAt: string, zones: unknown[]) => {
+      const ctx = build();
+      ctx.world.users = zones.map((timeZone, index) => ({
+        id: `admin-${index + 1}`,
+        isActive: true,
+        roles: ['admin'],
+        settings: timeZone === undefined ? undefined : { theme: 'dark', timeZone },
+      }));
+      const run = ctx.addRun([finding('a')]);
+      ctx.world.runs[0].finishedAt = new Date(finishedAt);
+      await ctx.announce(run);
+      return Object.fromEntries(ctx.sent.map((p) => [p.userId, p.body.split('\n')[1]]));
+    };
+
+    it('is in the zone of each administrator, with the UTC time, and in UTC without one', async () => {
+      expect(await bodiesAt('2026-12-26T12:00:00.000Z', ['America/Mexico_City', 'Asia/Kolkata', undefined])).toEqual({
+        'admin-1': 'Checked Dec 26, 2026, 06:00 America/Mexico_City (12:00 UTC).',
+        'admin-2': 'Checked Dec 26, 2026, 17:30 Asia/Kolkata (12:00 UTC).',
+        'admin-3': 'Checked Dec 26, 2026, 12:00 UTC.',
+      });
+    });
+
+    it('gives the UTC date too only to an administrator whose day differs from the UTC day', async () => {
+      expect(await bodiesAt('2026-12-26T03:00:00.000Z', ['America/Mexico_City', 'Asia/Tokyo', 'UTC'])).toEqual({
+        'admin-1': 'Checked Dec 25, 2026, 21:00 America/Mexico_City (Dec 26, 2026, 03:00 UTC).',
+        'admin-2': 'Checked Dec 26, 2026, 12:00 Asia/Tokyo (03:00 UTC).',
+        'admin-3': 'Checked Dec 26, 2026, 03:00 UTC.',
+      });
+    });
+
+    it('is in UTC when the stored zone is not one', async () => {
+      const utc = 'Checked Dec 26, 2026, 12:00 UTC.';
+      expect(await bodiesAt('2026-12-26T12:00:00.000Z', ['Mars/Olympus_Mons', 42, null])).toEqual({
+        'admin-1': utc,
+        'admin-2': utc,
+        'admin-3': utc,
+      });
+    });
   });
 
   it.each(['schedule', 'rebuild', 'model_change'] as const)('sends after a %s run', async (trigger) => {
@@ -180,7 +223,7 @@ describe('DoctorAlertService (OD.14, #582)', () => {
     expect(ctx.sent).toEqual([]);
 
     await ctx.announce(ctx.addRun([finding('a'), finding('b', { code: 'table_removed' })]));
-    expect(ctx.sent.map((p) => p.body)).toEqual(Array(2).fill('New breaking findings: 1 (table_removed)'));
+    expect(ctx.sent.map((p) => p.body)).toEqual(Array(2).fill('New breaking findings: 1 (table_removed)\nChecked Dec 23, 2026, 12:00 UTC.'));
   });
 
   it('compares with the previous completed run, not with a failed one', async () => {
@@ -218,7 +261,7 @@ describe('DoctorAlertService (OD.14, #582)', () => {
       { fingerprint: 'b', snoozedUntil: NOW },
     );
     await ctx.announce(run);
-    expect(ctx.sent.map((p) => p.body)).toEqual(Array(2).fill('New breaking findings: 1 (column_removed)'));
+    expect(ctx.sent.map((p) => p.body)).toEqual(Array(2).fill('New breaking findings: 1 (column_removed)\nChecked Dec 23, 2026, 12:00 UTC.'));
   });
 
   it('sends nothing after a manual run', async () => {

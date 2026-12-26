@@ -35,6 +35,8 @@ export interface UserSettingsValue {
   dataAgent?: {
     activityLogOpen?: boolean;
   };
+  /** IANA zone id or `UTC` (TZ.1); no default. */
+  timeZone?: string;
 }
 
 /**

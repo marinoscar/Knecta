@@ -40,7 +40,7 @@ import { api, removeFromAllowlist } from '../../services/api';
 import { requirePasswordChange, revokeUserSessions, unlockUser } from '../../services/adminAuth';
 import type { SystemSettings, UserListItem } from '../../types';
 import { PASSWORD_POLICY_DEFAULTS } from '../../types/account-security';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column } from '../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column, RelativeTime } from '../../ui';
 import { AddUserDialog } from './users/AddUserDialog';
 import { DailyTokenCapDialog } from './users/DailyTokenCapDialog';
 import { SetPasswordDialog, roleLabel, userName } from './users/SetPasswordDialog';
@@ -97,10 +97,6 @@ function StateChip({ user }: { user: UserListItem }) {
       )}
     </Box>
   );
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString();
 }
 
 export function UserList() {
@@ -307,7 +303,7 @@ export function UserList() {
         </Typography>
       ),
     },
-    { key: 'added', header: 'Added', hideBelow: 'lg', render: (u) => formatDate(u.createdAt) },
+    { key: 'added', header: 'Added', hideBelow: 'lg', render: (u) => <RelativeTime value={u.createdAt} /> },
     { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: menuButton },
   ];
 

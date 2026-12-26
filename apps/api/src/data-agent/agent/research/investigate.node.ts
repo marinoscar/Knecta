@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import type { TodayKind } from '../prompts/output-rules.prompt';
 import { llmTimeoutMessage } from '../utils/activity';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
@@ -117,8 +118,10 @@ export interface ResearchInvestigateInput {
   ontologyDatasetNames: string[];
   /** Context for every sub-run's prompts; default empty (a dependent sub-run also gets its dependencies' SQL, #345). */
   conversationContext?: string;
-  /** The UTC date of the run (#855). */
+  /** The date of the run (#855), in the asker's zone (#1160). */
   today?: string;
+  todayKind?: TodayKind;
+  todayZone?: string;
 }
 
 /** What the stage hands to corroborate (#346) and report (#347); `research` goes into graph state. */
@@ -542,6 +545,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           userPreferences: input.userPreferences,
           ontologyDatasetNames: input.ontologyDatasetNames,
           ...(input.today ? { today: input.today } : {}),
+          ...(input.todayKind ? { todayKind: input.todayKind } : {}),
+          ...(input.todayZone ? { todayZone: input.todayZone } : {}),
         },
         conversationContext: input.conversationContext,
         // #962: a period the question did not state is the agent's own

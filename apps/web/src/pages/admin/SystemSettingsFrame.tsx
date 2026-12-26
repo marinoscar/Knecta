@@ -14,7 +14,7 @@ import { ADMIN_SECTIONS } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import type { AgentProviderConfig, SystemSettings } from '../../types';
-import { CardSkeleton, ErrorBanner, type PageWidth } from '../../ui';
+import { CardSkeleton, ErrorBanner, type PageWidth, DateTime } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 export interface SystemSettingsContext {
@@ -70,7 +70,7 @@ export function SystemSettingsFrame({ path, width = 'wide', panel = true, childr
       )}
       {settings?.updatedBy && (
         <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          Last updated by {settings.updatedBy.email} on {new Date(settings.updatedAt).toLocaleString()}
+          Last updated by {settings.updatedBy.email} on <DateTime value={settings.updatedAt} />
         </Typography>
       )}
     </>

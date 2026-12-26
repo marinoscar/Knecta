@@ -8,7 +8,7 @@ export class TokenCleanupTask {
 
   constructor(private readonly authService: AuthService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  @Cron(CronExpression.EVERY_DAY_AT_3AM, { timeZone: 'UTC' })
   async handleCron() {
     this.logger.log('Running token cleanup task');
     const count = await this.authService.cleanupExpiredTokens();
