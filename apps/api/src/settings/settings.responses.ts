@@ -112,6 +112,7 @@ export const SystemSettingsSchema = component(
       }),
       conversation: z.object({
         contextBudgetTokens: z.number(),
+        historyMessages: z.number(),
       }),
       valueIndex: z.object({
         enabled: z.boolean(),

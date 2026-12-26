@@ -522,10 +522,12 @@ export type ValueIndexSettings = z.infer<typeof valueIndexSettingsSchema>;
 
 /**
  * Conversation context (DA2.16): total budget, in estimated tokens, of the
- * previous turns and messages passed to the agent with a new question.
+ * previous turns and messages passed to the agent with a new question, and
+ * how many of the chat's last messages are read as history (#1107).
  */
 export const conversationSettingsSchema = z.object({
   contextBudgetTokens: z.number().int().min(1000).max(50000).default(6000),
+  historyMessages: z.number().int().min(10).max(50).default(10),
 });
 
 /**

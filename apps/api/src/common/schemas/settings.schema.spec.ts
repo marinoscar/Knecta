@@ -187,7 +187,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
   };
   const defaults = {
     grounding: { maxDatasets: 12, schemaTokenBudget: 30000 },
-    conversation: { contextBudgetTokens: 6000 },
+    conversation: { contextBudgetTokens: 6000, historyMessages: 10 },
     valueIndex,
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
     evidence: { inPrompt: false },
@@ -209,7 +209,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
     expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } })).toEqual({
       grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
-      conversation: { contextBudgetTokens: 6000 },
+      conversation: { contextBudgetTokens: 6000, historyMessages: 10 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       evidence: { inPrompt: false },
@@ -257,7 +257,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     });
     expect(parsed.dataAgent).toEqual({
       grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
-      conversation: { contextBudgetTokens: 6000 },
+      conversation: { contextBudgetTokens: 6000, historyMessages: 10 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       evidence: { inPrompt: false },
@@ -311,6 +311,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
   it('holds the conversation context budget (DA2.16)', () => {
     expect(resolveDataAgentSettings({ conversation: { contextBudgetTokens: 2000 } }).conversation).toEqual({
       contextBudgetTokens: 2000,
+      historyMessages: 10,
     });
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 999 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 50001 } })).toThrow();
