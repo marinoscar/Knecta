@@ -34,6 +34,8 @@ export interface UserSettings {
     useProviderImage: boolean;
     customImageUrl?: string | null;
   };
+  /** IANA zone id or "UTC"; absent while not chosen. */
+  timeZone?: string;
   defaultProvider?: string;
   notifications?: {
     browser?: boolean;

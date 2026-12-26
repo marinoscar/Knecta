@@ -59,7 +59,7 @@ function mockHook(overrides: Partial<ReturnType<typeof useUserSettings>> = {}) {
 }
 
 const PAGES = [
-  { name: 'Profile', Page: ProfileSettingsPage, description: 'Your display name and profile image.' },
+  { name: 'Profile', Page: ProfileSettingsPage, description: 'Your display name, picture and time zone.' },
   { name: 'Appearance', Page: AppearanceSettingsPage, description: 'Light, dark or follow your system.' },
   { name: 'Default AI provider', Page: AiProviderSettingsPage, description: 'The provider new conversations and agent runs use.' },
 ] as const;
