@@ -421,6 +421,14 @@ describe('OntologiesService: the steps of a build', () => {
     expect(JSON.stringify([result, t.audit()])).not.toContain(SECRET);
   });
 
+  it.each([0, 3])('rebuild: the report says how many descriptions are behind the semantic model (%i)', async (descriptionsBehind) => {
+    const t = setup();
+    t.seeder.afterRebuild.mockResolvedValue({ checked: true, concepts: 12, mappings: 3, gaps: [], descriptionsBehind });
+    const result = await t.rebuild();
+    expect(result.build.report.concepts).toEqual({ checked: 12, gaps: [], descriptionsBehind });
+    expect(t.buildRow.report.concepts).toEqual({ checked: 12, gaps: [], descriptionsBehind });
+  });
+
   it('rebuildInBackground answers creating at once, and the build ends ready', async () => {
     const t = setup();
     t.stored('ready');

@@ -64,8 +64,13 @@ export interface BuildReport {
    * not tell which of several connections they use (absent when none).
    */
   verifiedQueries?: { checked: number; disabled: string[]; notChecked?: string[] };
-  /** Business concepts checked, and the names of those mapped to a table or field the semantic model lacks. */
-  concepts?: { checked: number; gaps: string[] };
+  /**
+   * Business concepts checked, the names of those mapped to a table or field
+   * the semantic model lacks, and how many seeded drafts have a description
+   * that differs from the text of their dataset or field (#1139; absent when
+   * not counted). The rebuild changes none of them.
+   */
+  concepts?: { checked: number; gaps: string[]; descriptionsBehind?: number };
 }
 
 /** The columns of an `ontology_builds` row the view reads. */

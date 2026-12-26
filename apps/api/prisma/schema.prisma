@@ -1339,6 +1339,8 @@ model OntologyConcept {
   name            String
   type            BusinessConceptType
   description     String?               @db.Text
+  /// SHA-256 hex of the description the deterministic seed gave; null for older seeded and person-created concepts
+  seedDescriptionHash String?           @map("seed_description_hash")
   extends         String[]              @default([])
   identifyBy      String[]              @default([]) @map("identify_by")
   derivedBy       String[]              @default([]) @map("derived_by")
