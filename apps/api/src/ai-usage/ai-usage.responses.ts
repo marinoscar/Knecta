@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
 
 export const TokenBudgetSchema = component(
   'TokenBudget',
@@ -12,4 +12,69 @@ export const TokenBudgetSchema = component(
     warnAtPercent: z.number(),
     state: z.enum(['none', 'ok', 'warning', 'reached']).describe('`none`: no cap applies.'),
   }),
+);
+
+const totals = {
+  calls: z.number(),
+  inputTokens: z.number(),
+  cachedInputTokens: z.number(),
+  outputTokens: z.number(),
+  reasoningTokens: z.number(),
+  embeddingTokens: z.number(),
+  totalTokens: z.number().describe('The sum of the five token types, which never overlap.'),
+};
+const UsageTotalsSchema = component('AiUsageTotals', z.object(totals));
+
+const figures = {
+  from: z.string().describe('First UTC day, YYYY-MM-DD.'),
+  to: z.string().describe('Last UTC day, included.'),
+  historyStartsOn: z.string().nullable().describe('The first day still kept, when `from` is before it.'),
+  totals: UsageTotalsSchema,
+  previousTotalTokens: z.number().describe('The tokens of the period of the same length right before `from`, with the same filters.'),
+  byDay: z.array(z.object({ date: z.string(), ...totals })).describe('Every day of the period, days without usage included.'),
+  byFeature: z
+    .array(z.object({ feature: z.string(), calls: z.number(), totalTokens: z.number(), countsTowardCap: z.boolean() }))
+    .describe('Most tokens first.'),
+  byModel: z
+    .array(z.object({ provider: z.string(), model: z.string(), kind: z.enum(['chat', 'embedding']), calls: z.number(), totalTokens: z.number() }))
+    .describe('Most tokens first.'),
+};
+
+export const UsageSummarySchema = component(
+  'AiUsageSummary',
+  z.object({
+    ...figures,
+    activeUsers: z.number().describe('People with at least one call that matches the filters.'),
+    totalUsers: z.number().describe('Active accounts.'),
+    capsToday: z.object({ reached: z.number(), warning: z.number() }).describe('People by their budget today. No filter narrows it.'),
+    person: z
+      .object({
+        userId: z.string(),
+        email: z.string(),
+        displayName: z.string().nullable(),
+        budget: TokenBudgetSchema,
+        daysAtCap: z.number().describe('Days of the period at or above the cap of today; 0 without a cap.'),
+      })
+      .nullable()
+      .describe('Set only with `userId`.'),
+  }),
+);
+
+export const MyUsageSchema = component('MyAiUsage', z.object({ ...figures, budget: TokenBudgetSchema }));
+
+export const UsageUsersPageSchema = component(
+  'AiUsageUsersPage',
+  z.object(
+    pageOf(
+      z.object({
+        userId: z.string().nullable().describe('Null for the calls without a person: one last item.'),
+        email: z.string().nullable(),
+        displayName: z.string().nullable(),
+        ...totals,
+        today: z
+          .object({ used: z.number(), limit: z.number().nullable(), state: z.enum(['none', 'ok', 'warning', 'reached']) })
+          .describe('The daily token budget now, as in the budget of the user.'),
+      }),
+    ),
+  ),
 );

@@ -5423,7 +5423,7 @@ The background jobs the caller started: those that run, and those that ended in 
 
 ### AI usage
 
-Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes, and reading a budget is not audited.
+Tokens people used and their daily caps. Tokens only, never an amount of money. Spec: [`docs/specs/AI-USAGE.md`](specs/AI-USAGE.md). No MCP tool reaches these routes, and reading them is not audited.
 
 **At the daily cap** these routes answer 429 `TOKEN_BUDGET_EXCEEDED` with `details: { limit, used, resetsAt }` and `Retry-After`. No model is called and nothing is created:
 
@@ -5471,6 +5471,111 @@ The budget of one user, in the same shape. **Permission:** `ai_usage:read` (Admi
 - 400 Bad Request - `userId` is not a UUID
 - 403 Forbidden - Without `ai_usage:read`
 - 404 Not Found - Unknown user
+
+#### GET /ai-usage/summary
+The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage:read` (Admin only). A personal access token works.
+
+**Query Parameters** (also of `me` and `users`, where they say so):
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `from`, `to` | `YYYY-MM-DD` | UTC days, both included. Default: `to` is today and `from` 29 days before `to`. At most 366 days, none before 2000-01-01 |
+| `userId` | uuid | One person. `summary` only |
+| `feature` | string | A code of [Features](specs/AI-USAGE.md#features) |
+| `model` | string | The exact name of a model, at most 100 characters |
+
+**Response** (`byDay` cut to its last item):
+```json
+{
+  "data": {
+    "from": "2026-12-24",
+    "to": "2026-12-25",
+    "historyStartsOn": null,
+    "totals": { "calls": 3, "inputTokens": 68000, "cachedInputTokens": 17000, "outputTokens": 7500, "reasoningTokens": 2700, "embeddingTokens": 40, "totalTokens": 95240 },
+    "previousTotalTokens": 0,
+    "byDay": [
+      { "date": "2026-12-25", "calls": 2, "inputTokens": 30000, "cachedInputTokens": 8000, "outputTokens": 3500, "reasoningTokens": 1200, "embeddingTokens": 40, "totalTokens": 42740 }
+    ],
+    "byFeature": [
+      { "feature": "deep_research", "calls": 1, "totalTokens": 52500, "countsTowardCap": true },
+      { "feature": "data_agent", "calls": 2, "totalTokens": 42740, "countsTowardCap": true }
+    ],
+    "byModel": [
+      { "provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "chat", "calls": 1, "totalTokens": 52500 },
+      { "provider": "openai", "model": "gpt-5-mini", "kind": "chat", "calls": 1, "totalTokens": 42700 },
+      { "provider": "openai", "model": "text-embedding-3-small", "kind": "embedding", "calls": 1, "totalTokens": 40 }
+    ],
+    "activeUsers": 1,
+    "totalUsers": 2,
+    "capsToday": { "reached": 0, "warning": 1 },
+    "person": {
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "email": "lucia.fernandez@example.com",
+      "displayName": "Lucía Fernández",
+      "budget": { "limit": 50000, "source": "user", "used": 42740, "remaining": 7260, "resetsAt": "2026-12-26T00:00:00.000Z", "warnAtPercent": 80, "state": "warning" },
+      "daysAtCap": 1
+    }
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `historyStartsOn` | The first day still kept, when `from` is before it; else `null` |
+| `totals` | Calls and tokens. The five token types never overlap, and their sum is `totalTokens`, here and in every item |
+| `previousTotalTokens` | The period of the same length right before `from`, with the same filters |
+| `byDay` | Every day of the period, days without usage included |
+| `byFeature`, `byModel` | Most tokens first. `countsTowardCap` is false for benchmarks and for calls of no known feature |
+| `activeUsers` | People with at least one call that matches the filters |
+| `totalUsers` | Active accounts |
+| `capsToday` | People at their cap, and past the warning level, today. No filter narrows it |
+| `person` | Only with `userId`, else `null`. `daysAtCap`: the days of the period on which the tokens counted toward the cap reached the cap of today; 0 without a cap |
+
+**Error Cases:**
+- 400 Bad Request - A day that does not exist, `from` after `to`, more than 366 days, an unknown `feature`, a `userId` that is not a UUID
+- 403 Forbidden - Without `ai_usage:read`
+- 404 Not Found - Unknown `userId`
+
+#### GET /ai-usage/users
+The usage by person, most tokens first. **Permission:** `ai_usage:read` (Admin only). A personal access token works. Takes `from`, `to`, `feature` and `model` as above, `page` (default 1) and `pageSize` (default 25, at most 100). People without usage in the period are not listed. The calls without a person (a deleted user, or a call nobody started) are one last item with `userId`, `email` and `displayName` `null`.
+
+**Response:**
+```json
+{
+  "data": {
+    "items": [
+      {
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "email": "lucia.fernandez@example.com",
+        "displayName": "Lucía Fernández",
+        "calls": 3,
+        "inputTokens": 68000,
+        "cachedInputTokens": 17000,
+        "outputTokens": 7500,
+        "reasoningTokens": 2700,
+        "embeddingTokens": 40,
+        "totalTokens": 95240,
+        "today": { "used": 42740, "limit": 50000, "state": "warning" }
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 25,
+    "totalPages": 1
+  },
+  "meta": { "timestamp": "2026-12-25T18:00:00.000Z" }
+}
+```
+
+`today` has the `used`, `limit` and `state` of the person's budget. No filter narrows it.
+
+**Error Cases:** 400 as `summary`, or a bad `page` or `pageSize`; 403 without `ai_usage:read`.
+
+#### GET /ai-usage/me
+The caller's own usage. **Any signed-in user** (JWT or personal access token). Takes `from`, `to`, `feature` and `model` as above and ignores `userId`. The response is the one of `summary` for the caller only, without `activeUsers`, `totalUsers`, `capsToday` and `person`, and with `budget` as in `GET /ai-usage/me/budget`.
+
+**Error Cases:** 400 as `summary`.
 
 ---
 

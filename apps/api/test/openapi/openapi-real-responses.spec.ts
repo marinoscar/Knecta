@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
+import { usageDayOf } from '../../src/ai-usage/usage-day';
 import { ComponentChecksService } from '../../src/benchmarks/checks/component-checks.service';
 import { GeneratedSemanticsService } from '../../src/benchmarks/generated/generated-semantics.service';
 import { PublicPackService } from '../../src/benchmarks/public-packs/public-pack.service';
@@ -15,6 +16,7 @@ import { authHeader, createMockAdminUser, type TestUser } from '../helpers/auth-
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
+import { mockUsageLedger, usageRow } from '../helpers/usage-ledger.helper';
 import { mockPrismaTransaction, resetPrismaMock } from '../mocks/prisma.mock';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -985,6 +987,21 @@ describe('Real responses match the API reference', () => {
       const { data } = await matches('get', '/api/ai-usage/users/{userId}/budget', 200, { params: { userId: ID } });
       expect(data).toMatchObject({ limit: 2_000_000, source: 'user', used: 5 });
       await matches('get', '/api/ai-usage/users/{userId}/budget', 404, { params: { userId: OTHER } });
+    });
+
+    it('usage statistics: everyone, one person, the list and your own', async () => {
+      const day = usageDayOf(new Date());
+      const signedIn = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : signedIn?.(args)));
+      db.user.findUniqueOrThrow.mockResolvedValue(user());
+      db.user.findMany.mockResolvedValue([user()]);
+      db.user.count.mockResolvedValue(1);
+      mockUsageLedger(db.aiUsageEvent, [usageRow(day, ID, { inputTokens: 5 }), usageRow(day, null, { embeddingTokens: 3 }, { kind: 'embedding' })]);
+      expect((await matches('get', '/api/ai-usage/summary', 200)).data.person).toBeNull();
+      const { data } = await matches('get', '/api/ai-usage/summary', 200, { query: `?userId=${ID}` });
+      expect(data).toMatchObject({ totals: { totalTokens: 5 }, person: { userId: ID } });
+      expect((await matches('get', '/api/ai-usage/users', 200)).data.items).toHaveLength(2);
+      await matches('get', '/api/ai-usage/me', 200);
     });
   });
 
