@@ -25,7 +25,7 @@ import { hasElement, versionsAfter } from '../../change-history/change-reads';
 import { loadState } from '../../change-history/change-store';
 import type { ChangeItemData } from '../../change-history/change-types';
 import { answered, elementNotFound } from '../../change-history/history-read.service';
-import { versionViewOf, type HistoryVersionView } from '../../change-history/history-view';
+import { versionViewOf, type HistoryVersionView, type RestoreChange } from '../../change-history/history-view';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isRunning, ONTOLOGY_BUILDING } from '../build/ontology-build.service';
@@ -158,7 +158,7 @@ interface RestorePreview {
 }
 
 export interface ElementRestorePreview extends RestorePreview {
-  changes: ReturnType<typeof changesOf>;
+  changes: RestoreChange[];
   changesTotal: number;
 }
 

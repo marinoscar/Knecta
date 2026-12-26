@@ -20,6 +20,7 @@ import {
 import { HistoryStateError, type ChangeItemData, type HistoryItem, type HistoryState, type StateDiff } from '../../change-history/change-types';
 import type { ReferenceHistory } from '../../change-history/business-references';
 import { diffStatesYielding } from '../../change-history/diff';
+import { shownChanges, type RestoreChange } from '../../change-history/history-view';
 import { conceptReferences, renameConcept, type BusinessProblem, type LayerDiff } from './business-edit';
 import type { BusinessLayer, StoredConcept } from './business-ontology-read.service';
 import { BUILT_IN_CONCEPTS, type ConceptDocument, type ConceptMapping, type OntologyDocument, type Problem, type RelationshipDocument } from './business.types';
@@ -470,14 +471,6 @@ export const countsOf = ({ summary }: StateDiff): RestoreCounts =>
     Object.entries(summary.counts).map(([kind, c]) => [kind, { removed: c.removed, changedBack: c.changed + c.affected, addedBack: c.added }]),
   );
 
-/** Most elements a dry run of one element shows; `changesTotal` counts all. */
-export const MAX_SHOWN_CHANGES = 200;
-
-/** The changes of a restore of one element: its own first. */
-export function changesOf({ diff }: RestorePlan, lineageId: string): Pick<ChangeItemData, 'kind' | 'lineageId' | 'parentLineageId' | 'key' | 'previousKey' | 'change' | 'fields' | 'before' | 'after'>[] {
-  const rank = (i: ChangeItemData) => (i.lineageId === lineageId ? 0 : i.parentLineageId === lineageId ? 1 : 2);
-  return [...diff.items]
-    .sort((a, b) => rank(a) - rank(b))
-    .slice(0, MAX_SHOWN_CHANGES)
-    .map(({ elementId: _row, ...item }) => item);
-}
+/** The changes of a restore of one element that a dry run shows: its own first. */
+export const changesOf = ({ diff }: RestorePlan, lineageId: string): RestoreChange[] =>
+  shownChanges(diff.items.map(({ elementId: _row, ...item }) => item), lineageId);
