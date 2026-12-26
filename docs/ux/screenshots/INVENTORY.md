@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 87 Markdown files (this one not counted); 45 embed images, 375 rows below.
-- 1332 committed files in `docs/ux/screenshots/`.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007).
+- 87 Markdown files (this one not counted); 45 embed images, 377 rows below.
+- 1368 committed files in `docs/ux/screenshots/`, 32 of them (epic #984, AI usage and token budgets) without a row here yet.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`).
 
 ## Images by document
 
@@ -340,6 +340,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-admin-answer-saved` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
 | `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-admin-answers-questions` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-answers-questions-unused` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers-settings` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/AZURE-AD-AUTH.md
@@ -700,6 +702,8 @@ A shot still writes them.
 | `web-admin-answers-download` | desktop dark, phone dark | no | added |
 | `web-admin-answers-empty` | desktop dark, phone dark | no | added |
 | `web-admin-answers-off` | desktop dark, phone dark | no | added |
+| `web-admin-answers-questions` | phone dark | no | added |
+| `web-admin-answers-questions-unused` | phone dark | no | added |
 | `web-admin-answers-settings` | phone dark | no | added |
 | `web-admin-answers-shorten` | desktop dark, phone dark | no | added |
 | `web-admin-answers-to-verify` | desktop dark, phone dark | no | added |

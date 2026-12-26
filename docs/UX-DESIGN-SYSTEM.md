@@ -1893,7 +1893,7 @@ Contract:
 - **Settings tab** (`components/answers/AnswersSettingsTab.tsx`): outlined cards, at most 840 px wide. Two switches (**Answers for administrators**, **Feedback in chats**), each with a chip and a sentence for the saved state; **History** as a toggle group with **Other** and a number field; **Download the data** (Excel, CSV; hidden without `data_agent:diagnostics`, disabled while Answers is off); **Always recorded**.
 - **Saving:** one **Save changes** and one **Discard** for the tab; only changed keys are sent; a 409 keeps the edits (§7.8). A shorter history is confirmed with `useConfirm` (destructive). Without `system_settings:write`: the read-only line, disabled controls and no Save.
 - **Feedback off** (chat): no feedback buttons; a rating already given is one line of text under the answer ("Your rating: Not right · …").
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-answers-questions`, `admin-answers-questions-unused`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
@@ -1912,6 +1912,22 @@ Contract:
 - **Weakest:** an outlined `warning` chip beside the dataset name; it is text, so colour is not the only sign.
 - **Rates:** under 5 rated answers, the counts and "too few to judge".
 - **States:** `CardSkeleton`; `ErrorBanner` with retry; `EmptyState` "No answers in this period" (**Show all time**) or "No answers yet"; an info `Alert` when the figures are cut; a block with nothing to show says so in one sentence.
+
+**Questions tab** (`?tab=questions`, #1058; `components/answers/QuestionsTab.tsx`; contract in `docs/specs/QUESTION-USAGE.md`, "Screens"). Shown only while `GET /api/data-agent/features` says `usage.enabled`; a 404 from its routes goes back to the Answers tab.
+
+- **Order:** the days covered, four tiles, **What people ask** (`QuestionGroups.tsx`), **What is used** (`ElementsUsed.tsx`), then **Why an answer has no complete pattern** beside **Download** (stacked below `lg`). The suggested verified queries (#1059) go first, above the days, because they do not follow the period.
+- **Tiles:** a percentage with the two counts behind it, or a dash when there is nothing to divide by. **Tokens per answer** also lists Simple, Analytical and Other under a line; answers that recorded no tokens are left out and the caption says so. No cost.
+- **What people ask:** the label, then the latest question in quotes. **Open** goes to that answer; a row without one says why. Sort by answers, people or tokens. The pattern chip has its sentence as a tooltip.
+- **What is used:** buttons for Metrics, Fields, Datasets, Concepts and Joins, and for **Used** and **Never used**. Metrics and fields have one row per way of use. Names that were never used are a list in up to three columns, one on a phone, with an info `Alert` when it is cut.
+- **Pages** (`Pager.tsx`): "Showing 1 to 10 of 190", then "Page 1 of 19" between two 44 px buttons. The API pages; `page` and `elementsPage` in the address are independent, as are `sort`, `kind` and `used`.
+- **Sentences:** every code is worded in `usageText.ts` only; a code this build does not know shows as its own words.
+- **States:** each block has its own skeleton, `ErrorBanner` with retry and empty sentence. A period with no records shows `EmptyState` "No answers recorded in this period" with **Show all time** and, for someone who can see it, **Open Settings**.
+
+![The Questions tab with four figures, the questions people ask, the metrics used, why answers have no complete pattern, and the download, dark](ux/screenshots/web-admin-answers-questions-desktop-dark.png)
+*The Questions tab (sample data).*
+
+![What is used with Fields and Never used selected, and the note that the list is cut, dark](ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
+*Fields no answer used (sample data).*
 
 ### 9.7l One answer (admin drill-down and ontology page)
 
@@ -2602,6 +2618,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
 | `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
 | `admin-answers-insights` | `/admin/settings/answers?ontology=o-1&tab=insights` (tall) | desktop, phone | dark |
+| `admin-answers-questions` | `/admin/settings/answers?ontology=o-1&tab=questions` (tall) | desktop, phone | dark |
+| `admin-answers-questions-unused` | `/admin/settings/answers?ontology=o-1&tab=questions&kind=field&used=no` (tall) | desktop, phone | dark |
 | `admin-answer` | `/admin/settings/answers/o-1/am-1` (tall) | desktop, phone | dark |
 | `admin-answer-saved` | `/admin/settings/answers/o-1/am-1-saved` (tall) | desktop, phone | dark |
 | `admin-answers-settings` | `/admin/settings/answers?tab=settings` (tall) | desktop, phone | dark |
