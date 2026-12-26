@@ -427,20 +427,24 @@ Query: `format=csv|jsonl` (default `csv`), `from`, `to`. An attachment, one row 
 
 `sqlAgreement`: `total` is the answers of the group with a fingerprint, `dominant` those with the most common one (a tie goes to the latest).
 
-`answer` is the answer a reviewer opens: the latest helpful answer with the dominant fingerprint that can be saved, else the latest that can. "Can be saved" is `canSaveVerified` on a message that still exists and is inside the Answers history window. A Deep research answer cannot. `question` is null when the chat has no user message before the answer.
+`answer` is the answer a reviewer opens: the latest helpful answer with the dominant fingerprint that can be saved and found data, else the latest that can and did. "Can be saved" is `canSaveVerified` on a message that still exists and is inside the Answers history window. A Deep research answer cannot. `question` is null when the chat has no user message before the answer.
+
+An answer **found no data** (`usage/found-data.ts`) when the period of the answer, or of its last statement, and the data do not overlap (`periodCoverage.overlap` is `none`), when its last statement returned no row, or when it returned one row whose values are all null. An answer with nothing recorded about this (an older one), or one row holding a zero, counts as having data.
+
+Answers to a question of period kind `recency` ("latest", "recent" or "current" with no unit) are tried after the others of the group, in the same order inside each part. This does not move back "last month" or "this year": their kind is `stated`, as that of "2013" is.
 
 **Which groups are suggested.** All of these hold, over the period:
 
 1. It is a group of data answers, `complete` or `partial`.
-2. It has an `answer` as above.
+2. It has an `answer` as above: a group whose answers cannot be saved, or found no data, is not suggested.
 3. It has at least 2 answers, or at least 1 rated helpful.
 4. "Not right" answers are fewer than helpful ones, or both are zero.
 5. No verified query covers it: no active verified query was saved from one of its answers, none of its answers used a verified query that is still active, and no active verified query has its dominant fingerprint. A disabled verified query covers nothing. Since literals of a calculation count in the fingerprint, a query that sums the shipped orders does not cover the same sum of the returned ones.
 6. It is not dismissed.
 
-**Order:** more helpful answers, then more people, then more answers, then the latest, then the pattern key. No model ranks anything.
+**Order:** groups with 2 or more answers before groups with one. Inside each part: more helpful answers, then more people, then more answers, then the latest, then the pattern key. No model ranks anything.
 
-**How it is computed** (`usage/suggestions.ts`, `rankSuggestions`; `usage/answer-suggestions.service.ts`). Rules 1 and 3 to 6 need the usage records, ratings, verified queries and dismissals only. The SQL of an active verified query is hashed with the function that hashes the SQL of an answer (`sqlFingerprint`). Rule 2 comes last because it reads stored messages: one answer per remaining group first, then more of the groups whose answer cannot be opened or saved, at most 1,000 messages per read, and only the metadata keys `canSaveVerified` uses. So `total` is exact and no group is cut. Patterns and questions are read for the page only. Measured on 50,000 records with their messages (19 KB of metadata each): 0.4 to 0.6 s with 2,568 groups suggested, 0.8 to 0.9 s with 9,698, and 5 s in the worst case, where none of the 50,000 answers can be saved.
+**How it is computed** (`usage/suggestions.ts`, `rankSuggestions`; `usage/answer-suggestions.service.ts`). Rules 1 and 3 to 6 need the usage records, ratings, verified queries and dismissals only. The SQL of an active verified query is hashed with the function that hashes the SQL of an answer (`sqlFingerprint`). Rule 2 comes last because it reads stored messages: one answer per remaining group first, then more of the groups whose answer cannot be offered, at most 1,000 messages per read. Of each message it reads the metadata keys `canSaveVerified` uses, the period overlap codes, the row count of the last statement and, only for a one-row result, that row (to see whether it is all null), never the rows of a larger result. So `total` is exact and no group is cut. Patterns and questions are read for the page only. Measured, before the data check was added, on 50,000 records with their messages (19 KB of metadata each): 0.4 to 0.6 s with 2,568 groups suggested, 0.8 to 0.9 s with 9,698, and 5 s in the worst case, where none of the 50,000 answers can be saved.
 
 **Reasons** (chips; any number, possibly none):
 

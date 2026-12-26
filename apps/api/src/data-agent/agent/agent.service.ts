@@ -208,6 +208,14 @@ export class DataAgentAgentService {
   readonly researchRuns: ResearchRunRegistry;
 
   /**
+   * The type of the provider a run that names none uses (#1093). Callers read
+   * `agentConfigs.dataAgent` with it (`resolveDataAgentProviderConfig`).
+   */
+  getDefaultProviderType(): Promise<string> {
+    return this.llmService.getDefaultProvider();
+  }
+
+  /**
    * Execute the multi-phase data agent for a given message.
    * Streams events via the onEvent callback.
    *

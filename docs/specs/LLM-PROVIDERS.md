@@ -822,6 +822,8 @@ const model = await llmService.getChatModel(provider, {
 });
 ```
 
+For the Data Agent, `provider` in this lookup is the one the run uses: when the chat (or MCP `ask_question`) names none, it is the default provider's type (`resolveDataAgentProviderConfig` in `apps/api/src/data-agent/agent/provider-config.ts`, #1093).
+
 ### Per-phase model and effort (Data Agent)
 
 `LlmService.getPhaseModels(provider, config)` returns one model per phase plus a `default` (provider-level) model, and what each sends (`info`: model, effort, temperature) for traces. `getChatModelForPhase(provider, config, phase)` returns a single phase model. Phases that resolve to the same settings share one instance.

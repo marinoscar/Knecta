@@ -218,9 +218,22 @@ export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql 
  * What `canSaveVerified` needs of these answers: `id`, `status` and a
  * `metadata` with its keys only (QU.6, #1057). The SQL in it is for that check
  * and goes nowhere.
+ *
+ * And what `foundNoData` needs (QU.13, #1095): `periodOverlap` of the answer,
+ * and of the last step that has a result its row count, its period overlap and,
+ * for a result of one row, that row. Nothing else of a result is read.
  */
 export function answersToSaveSql(messageIds: readonly string[]): Prisma.Sql {
   const parts = SAVABLE_METADATA_KEYS.map((key) => Prisma.sql`${key}::text, m.metadata -> ${key}::text`);
-  return Prisma.sql`SELECT m.id AS "id", m.status AS "status", jsonb_build_object(${Prisma.join(parts)}) AS "metadata"
+  return Prisma.sql`SELECT m.id AS "id", m.status AS "status", jsonb_build_object(${Prisma.join(parts)}) AS "metadata",
+      m.metadata #>> '{periodCoverage,overlap}' AS "periodOverlap",
+      (SELECT jsonb_build_object(
+          'rowCount', s.step #> '{sqlResult,rowCount}',
+          'periodOverlap', s.step #> '{periodCoverage,overlap}',
+          'rows', CASE WHEN s.step #>> '{sqlResult,rowCount}' = '1' THEN s.step #> '{sqlResult,rows}' END)
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.metadata -> 'stepResults') = 'array' THEN m.metadata -> 'stepResults' ELSE '[]'::jsonb END)
+          WITH ORDINALITY AS s(step, position)
+        WHERE jsonb_typeof(s.step -> 'sqlResult') = 'object'
+        ORDER BY s.position DESC LIMIT 1) AS "result"
     FROM data_chat_messages m WHERE ${isOneOf(messageIds)}`;
 }
