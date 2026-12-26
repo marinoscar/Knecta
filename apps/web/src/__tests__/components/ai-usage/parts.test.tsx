@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
+import { createTheme, ThemeProvider } from '@mui/material';
+import { BRAND_SERIES } from '../../../theme/brand';
 import { render } from '../../utils/test-utils';
 import { BudgetMeter } from '../../../components/ai-usage/BudgetMeter';
 import { addDays, lastDays, periodDays, periodError, periodFromParams, periodSearch } from '../../../components/ai-usage/period';
@@ -14,8 +16,8 @@ import { changeText } from '../../../components/ai-usage/UsageTiles';
 import { summaryOf, totalsOf } from './fixtures';
 
 vi.mock('@mui/x-charts', () => ({
-  BarChart: ({ series, children }: { series: Array<{ label: string }>; children?: React.ReactNode }) => (
-    <div data-testid="bars">
+  BarChart: ({ series, children }: { series: Array<{ label: string; color: string }>; children?: React.ReactNode }) => (
+    <div data-testid="bars" data-colors={JSON.stringify(series.map((s) => [s.label, s.color]))}>
       {series.map((s) => s.label).join(', ')}
       {children}
     </div>
@@ -103,6 +105,28 @@ describe('TokensPerDayChart', () => {
     expect(screen.getByText('Dec 24, 2026')).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Cached input 1,000,000' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Total 3,500,000' })).toBeInTheDocument();
+  });
+});
+
+describe('the colour of each token type', () => {
+  const TYPES = ['Input', 'Cached input', 'Output', 'Reasoning', 'Embeddings'];
+  /** The square beside a type's name. */
+  const swatchOf = (item: HTMLElement) => item.querySelector('[aria-hidden]') as HTMLElement;
+
+  it.each(['light', 'dark'] as const)('is the same in the tiles, the legend and the bars (%s)', async (mode) => {
+    render(
+      <ThemeProvider theme={createTheme({ palette: { mode } })}>
+        <TokenTypeTiles totals={totalsOf(5, 4, 3, 2, 1, 1)} />
+        <TokensPerDayChart days={summaryOf().byDay} />
+      </ThemeProvider>,
+    );
+    const bars = await screen.findByTestId('bars');
+    const expected = TYPES.map((label, i) => [label, BRAND_SERIES[mode].series[i]]);
+    expect(JSON.parse(bars.getAttribute('data-colors')!)).toEqual(expected);
+    for (const name of ['Token types', 'Legend']) {
+      const items = within(screen.getByRole('list', { name })).getAllByRole('listitem');
+      items.forEach((item, i) => expect(swatchOf(item)).toHaveStyle({ backgroundColor: expected[i][1] }));
+    }
   });
 });
 

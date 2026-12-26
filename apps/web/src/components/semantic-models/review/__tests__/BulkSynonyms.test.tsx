@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { alpha, createTheme } from '@mui/material';
 
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
@@ -662,6 +663,14 @@ describe('Bulk synonyms at the daily AI budget (#998)', () => {
     const retry = within(card).getByRole('button', { name: 'Retry' });
     await waitFor(() => expect(retry).toBeDisabled());
     expect(retry).toHaveAccessibleDescription('You can retry at 12:00 AM UTC.');
+  });
+
+  it('draws the card in the warning tone', async () => {
+    serveBudget(aiBudget());
+    latestJob = endedJob(STOPPED, null);
+    render(<DialogWithJob open modelId={MODEL} modelVersion={VERSION} document={makeDocument()} fieldCount={3} onClose={vi.fn()} onSaved={vi.fn()} onReload={vi.fn()} />);
+    // The tone colours the border: the warning colour of the theme (the wrapper has MUI's own), half through.
+    expect(await stopCard()).toHaveStyle({ borderColor: alpha(createTheme().palette.warning.main, 0.5) });
   });
 
   it('keeps the suggestions of the answered fields, and asks again once the budget is open', async () => {
