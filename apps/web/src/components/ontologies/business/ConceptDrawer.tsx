@@ -26,6 +26,8 @@ import { Close as CloseIcon, FileDownloadOutlined as DownloadIcon } from '@mui/i
 import { UNASSIGNED_DOMAIN, assignConceptDomain, domainWriteError, getConcept, getConceptMapping, isStaleLayer } from '../../../services/businessOntology';
 import type { ConceptDetail, ConceptMappingResponse, ConceptWriteResult } from '../../../services/businessOntology';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar, useBreakpoint } from '../../../ui';
+import { HistoryOfLink } from '../../history/ElementHistoryLink';
+import { conceptHistoryPath } from '../../history/historyPaths';
 import { BUILTIN_VALUE_TYPES } from './businessGraphModel';
 import {
   CONCEPT_TABS,
@@ -378,6 +380,8 @@ export function ConceptDrawer({
                   {relationshipCount === 0 ? 'no relationships' : relationshipCount === 1 ? '1 relationship' : `${relationshipCount} relationships`}
                 </span>
                 {(shown.status || shown.calculated) && <MappingStatusLabel status={shown.status} calculated={shown.calculated} concept />}
+                {/* Not while something is edited: the link leaves the page. */}
+                <HistoryOfLink to={conceptHistoryPath(ontologyId, shown.name)} kind="concept" disabled={editingYaml || mappingEditing} />
               </Box>
             )}
             <Tabs

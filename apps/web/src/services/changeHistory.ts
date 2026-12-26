@@ -347,6 +347,11 @@ export function getTimelineOfElement(modelId: string, elementId: string, paging:
   return api.get<HistoryTimeline>(withQuery(`/semantic-models/${modelId}/elements/${encodeURIComponent(elementId)}/history`, paging));
 }
 
+/** The same for a business concept, by its name: also one that was deleted. */
+export function getTimelineOfConcept(ontologyId: string, name: string, paging: HistoryPaging = {}): Promise<HistoryTimeline> {
+  return api.get<HistoryTimeline>(withQuery(`/ontologies/${ontologyId}/business/concepts/${encodeURIComponent(name)}/history`, paging));
+}
+
 /** Names a version, or gives it another name. A pinned version is never deleted by age. */
 export function pinHistoryVersion(subject: HistorySubject, version: number, name: string): Promise<{ version: number; pin: HistoryPin }> {
   return api.put<{ version: number; pin: HistoryPin }>(`${base(subject)}/${version}/pin`, { name });
@@ -357,19 +362,24 @@ export function unpinHistoryVersion(subject: HistorySubject, version: number): P
 }
 
 const ifMatch = (version: number) => ({ headers: { 'If-Match': `"${version}"` } });
+/** Of a business concept only: whether the relationships of other concepts that named it come back too (the API's default). */
+export interface ElementRestoreOptions {
+  includeReferences?: boolean;
+}
+
 const reasonOf = (reason: string) => (reason.trim() ? { reason: reason.trim() } : {});
 
 /**
  * What a restore of one element would do. Writes nothing. With the version the
  * person has seen, an answer over another one is refused (`isStaleRestore`).
  */
-export function previewElementRestore(subject: HistorySubject, version: number, lineageId: string, seen?: number): Promise<ElementRestorePreview> {
-  return api.post<ElementRestorePreview>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: true }, seen === undefined ? undefined : ifMatch(seen));
+export function previewElementRestore(subject: HistorySubject, version: number, lineageId: string, seen?: number, options: ElementRestoreOptions = {}): Promise<ElementRestorePreview> {
+  return api.post<ElementRestorePreview>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: true, ...options }, seen === undefined ? undefined : ifMatch(seen));
 }
 
 /** Brings one element back as a new version. `previewed`: the version the preview was made over. */
-export function restoreElement(subject: HistorySubject, version: number, lineageId: string, previewed: number, reason: string): Promise<ElementRestored> {
-  return api.post<ElementRestored>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: false, ...reasonOf(reason) }, ifMatch(previewed));
+export function restoreElement(subject: HistorySubject, version: number, lineageId: string, previewed: number, reason: string, options: ElementRestoreOptions = {}): Promise<ElementRestored> {
+  return api.post<ElementRestored>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: false, ...reasonOf(reason), ...options }, ifMatch(previewed));
 }
 
 /** The same for the whole model or business layer. Writes nothing. */

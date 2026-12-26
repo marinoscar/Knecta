@@ -1,11 +1,11 @@
 // Change history, shared by semantic models and business ontologies (epic #1146).
 export { CompareView, type CompareViewProps } from './CompareView';
 export { DiffView, type DiffViewProps } from './DiffView';
-export { ElementHistoryLink } from './ElementHistoryLink';
+export { ElementHistoryLink, HistoryOfLink } from './ElementHistoryLink';
 export { ElementHistoryView, type ElementHistoryPlace, type ElementHistoryViewProps } from './ElementHistoryView';
 export { HistoryList, type HistoryListProps } from './HistoryList';
 export { HistoryProblem } from './HistoryProblem';
-export { modelElementHistoryPath, modelHistoryPaths, type HistoryPaths } from './historyPaths';
+export { businessHistoryPaths, conceptHistoryPath, modelElementHistoryPath, modelHistoryPaths, type HistoryPaths } from './historyPaths';
 export { RestorableHistory, type RestorableHistoryProps } from './RestorableHistory';
 export { RestoreElementButton, RestoreEntryButton, RestoreVersionButton } from './RestoreButtons';
 export { RestoreElementDialog, type ElementToRestore } from './RestoreElementDialog';

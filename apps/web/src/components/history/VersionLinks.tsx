@@ -6,9 +6,9 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import type { HistoryPaths } from './historyPaths';
 
-export function ViewVersionLink({ paths, version }: { paths: HistoryPaths; version: number }) {
+export function ViewVersionLink({ to, version }: { to: string; version: number }) {
   return (
-    <Button variant="outlined" size="small" component={RouterLink} to={paths.version(version)} aria-label={`View version ${version}`} sx={{ minHeight: { xs: 44, md: 32 }, alignSelf: 'flex-start' }}>
+    <Button variant="outlined" size="small" component={RouterLink} to={to} aria-label={`View version ${version}`} sx={{ minHeight: { xs: 44, md: 32 }, alignSelf: 'flex-start' }}>
       View
     </Button>
   );
