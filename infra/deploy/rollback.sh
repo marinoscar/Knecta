@@ -87,7 +87,7 @@ done
 log() { echo "[knecta] $*"; }
 
 # GET a path on the api container and print the body; non-zero on failure.
-# The api image is node:20-slim, which has no wget/curl, so use Node's fetch.
+# The api image is node:24-slim, which has no wget/curl, so use Node's fetch.
 api_get() {
     docker compose exec -T api node -e \
         "fetch('http://localhost:3000'+process.argv[1]).then(async r=>{process.stdout.write(await r.text());process.exit(r.ok?0:1)}).catch(()=>process.exit(1))" \

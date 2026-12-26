@@ -8,6 +8,22 @@ import { server } from './mocks/server';
 // testTimeout (vitest.config.ts), so a missing element is still reported by name.
 configure({ asyncUtilTimeout: 5000 });
 
+// From Node 24, `Response.blob()` builds jsdom's Blob, which lacks the `text()` and
+// `arrayBuffer()` every browser has. Add them with jsdom's own FileReader.
+const readBlob = <T>(blob: Blob, read: (reader: FileReader) => void) =>
+  new Promise<T>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as T);
+    reader.onerror = () => reject(reader.error);
+    read(reader);
+  });
+Blob.prototype.text ??= function (this: Blob) {
+  return readBlob<string>(this, (reader) => reader.readAsText(this));
+};
+Blob.prototype.arrayBuffer ??= function (this: Blob) {
+  return readBlob<ArrayBuffer>(this, (reader) => reader.readAsArrayBuffer(this));
+};
+
 // Set base URL for fetch
 const BASE_URL = 'http://localhost:3000';
 if (typeof global !== 'undefined') {

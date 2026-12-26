@@ -36,7 +36,7 @@ Internet
 VPS Nginx Proxy (knecta.marin.cr:443)
    |  host network mode
    |
-   +---> 127.0.0.1:3100 (knecta-api :3000)    <-- NestJS API (node:20-alpine)
+   +---> 127.0.0.1:3100 (knecta-api :3000)    <-- NestJS API (node:24-slim)
    |        |  app-network
    |        +---> knecta-neo4j (:7687)   <-- Neo4j 5 (graph DB)
    |        +---> knecta-sandbox (:8000) <-- Python code runner
