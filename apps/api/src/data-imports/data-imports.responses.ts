@@ -77,6 +77,8 @@ export const DataImportSchema = component('DataImport', z.object({
   config: openObject('Import configuration as it was saved: CSV options, or the sheets of an Excel file.').nullable(),
   parseResult: ImportParseResultSchema.nullable(),
   outputTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional(), s3Key: z.string(), rowCount: z.number(), sizeBytes: z.number(), connectionId: z.string().optional(), columns: z.array(z.object({ name: z.string(), type: z.string() })) })).nullable(),
+  plannedTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional().describe('Absent for a CSV file') })).nullable()
+    .describe('The tables a run would make with the saved configuration, with their final names: when two sheets would give one name, the second gets a suffix (`_2`). Without a choice of sheets, all of them; null when the sheets of the file are not known.'),
   totalRowCount: z.number().nullable(), totalSizeBytes: z.number().nullable(), errorMessage: z.string().nullable(),
   createdByUserId: z.string().nullable(), connectionId: z.string().nullable(), createdAt: dateTime(), updatedAt: dateTime(),
 }));

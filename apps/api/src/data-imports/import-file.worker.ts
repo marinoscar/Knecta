@@ -10,11 +10,8 @@
  */
 import { readFileSync, writeFileSync } from 'fs';
 import type { WriterColumn } from '../common/utils/duckdb-writer';
-import { DataImportsParser, toSafeIdentifier, type SheetRange } from './data-imports.parser';
+import { DataImportsParser, tablesOfSheets, type SheetRange } from './data-imports.parser';
 import type { ColumnDefinition, CsvParseResult, ExcelParseResult, ImportConfig, RangeConfig } from './data-imports.types';
-
-/** Most rows read of one sheet. */
-const MAX_SHEET_ROWS = 99999;
 
 export interface ImportSource {
   fileType: 'csv' | 'excel';
@@ -79,12 +76,13 @@ function load(buffer: Buffer, { fileType, config, csvTableName }: ImportSource):
   const sheets = config.sheets?.length
     ? config.sheets
     : parser.sheetNames(buffer).map((sheetName) => ({ sheetName, tableName: undefined, range: undefined, hasHeader: true, columns: undefined }));
+  const tables = tablesOfSheets(sheets);
   const read = parser.excelRangeReader(buffer);
   progress(0, sheets.length);
-  return sheets.map(({ sheetName, tableName, range, hasHeader, columns }, index) => {
-    const result = read(sheetName, range, hasHeader, MAX_SHEET_ROWS);
+  return sheets.map(({ sheetName, range, hasHeader, columns }, index) => {
+    const result = read(sheetName, range, hasHeader, Infinity);
     const definitions = config.sheets?.length ? columns : definitionsOf(result.detectedTypes);
-    const table = toTable(tableName || toSafeIdentifier(sheetName), result.columns.map((c) => c.name), result.rows, definitions);
+    const table = toTable(tables[index].tableName, result.columns.map((c) => c.name), result.rows, definitions);
     progress(index + 1, sheets.length);
     return { ...table, sheetName };
   });

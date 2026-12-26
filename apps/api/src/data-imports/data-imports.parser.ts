@@ -5,6 +5,8 @@ import type {
   CsvParseResult,
   ExcelParseResult,
   ExcelSheetInfo,
+  ImportConfig,
+  PlannedTable,
 } from './data-imports.types';
 import type { WriterColumn } from '../common/utils/duckdb-writer';
 
@@ -266,6 +268,8 @@ export class DataImportsParser {
       defval: null,
       range: rangeStr,
     });
+    // A sheet formatted down to its last row says it is that long: up to a million blank rows
+    while (allRows.length > 0 && allRows[allRows.length - 1].every((cell) => cell === null)) allRows.pop();
 
     let headerRow: string[] = [];
     let dataRows: unknown[][];
@@ -411,4 +415,47 @@ export function toSafeIdentifier(name: string): string {
     .replace(/[^a-z0-9_]/g, '')
     .replace(/^_+|_+$/g, '')
     .slice(0, 63);
+}
+
+const MAX_TABLE_NAME = 63;
+
+/** `name`, or with the first suffix `_2`, `_3`, … that gives a name not in `taken`. */
+function freeName(name: string, taken: Set<string>): string {
+  let free = name;
+  for (let n = 2; taken.has(free); n++) free = `${name.slice(0, MAX_TABLE_NAME - `_${n}`.length)}_${n}`;
+  return free;
+}
+
+/**
+ * The table of each sheet, in the order given and never two of one name (#907):
+ * a table is a file named after it. The names people chose come first, then the
+ * ones of the sheets; of equal names the first keeps it and the others get a
+ * suffix, which never takes the name of another sheet.
+ */
+export function tablesOfSheets(sheets: Array<{ sheetName: string; tableName?: string }>): Array<{ sheetName: string; tableName: string }> {
+  const wanted = sheets.map(({ sheetName, tableName }) => tableName || toSafeIdentifier(sheetName) || 'sheet');
+  const taken = new Set<string>();
+  const names: string[] = [];
+  const keepWanted = (index: number) => {
+    if (taken.has(wanted[index])) return;
+    taken.add((names[index] = wanted[index]));
+  };
+  sheets.forEach(({ tableName }, index) => tableName && keepWanted(index));
+  sheets.forEach(({ tableName }, index) => !tableName && keepWanted(index));
+  return sheets.map(({ sheetName }, index) => {
+    if (names[index] === undefined) taken.add((names[index] = freeName(wanted[index], taken)));
+    return { sheetName, tableName: names[index] };
+  });
+}
+
+/** The table of a CSV file, by the name of its import. */
+export const csvTableName = (importName: string): string => toSafeIdentifier(importName) || 'data';
+
+/** The tables a run of an import would make now, or null while the sheets of its file are not known. */
+export function plannedTables(dataImport: { name: string; sourceFileType: string; config: unknown; parseResult: unknown }): PlannedTable[] | null {
+  if (dataImport.sourceFileType === 'csv') return [{ tableName: csvTableName(dataImport.name) }];
+  const chosen = (dataImport.config as ImportConfig | null)?.sheets;
+  if (chosen?.length) return tablesOfSheets(chosen);
+  const found = (dataImport.parseResult as Partial<ExcelParseResult> | null)?.sheets;
+  return found ? tablesOfSheets(found.map(({ name }) => ({ sheetName: name }))) : null;
 }

@@ -124,6 +124,13 @@ export interface FailedParseResult {
   errorCode?: ImportFileErrorCode;
 }
 
+/** A table that a run of the import would make, with its final name. */
+export interface PlannedTable {
+  tableName: string;
+  /** Absent for a CSV file. */
+  sheetName?: string;
+}
+
 /**
  * Structured output table metadata persisted after a successful import.
  */
