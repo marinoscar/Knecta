@@ -536,6 +536,9 @@ describe('SemanticModelDetailPage', () => {
       expect(history).toHaveAttribute('aria-selected', 'true');
       expect(await screen.findByText('v48')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /restore|compare|pin/i })).not.toBeInTheDocument();
+      // #1174: reading a version and comparing two need no write permission
+      expect(screen.getByRole('link', { name: 'View version 48' })).toHaveAttribute('href', '/semantic-models/model-1/history/48');
+      expect(screen.getByRole('link', { name: 'Compare two versions' })).toHaveAttribute('href', '/semantic-models/model-1/history/compare');
     });
 
     it('opens the Domains tab its address names and loads the domains (SMQ.21)', async () => {

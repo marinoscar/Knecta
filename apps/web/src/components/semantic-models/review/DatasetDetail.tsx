@@ -12,6 +12,7 @@ import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
+import { ElementHistoryLink } from '../../history/ElementHistoryLink';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { queryReasonSentence, reasonSentence } from './reasonSentences';
@@ -120,6 +121,8 @@ export function DatasetDetail({
   const unchecked = ofQuery ? uncheckedSince(element) : null;
   const reads = ofQuery ? tablesNamedIn(view.source) : [];
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
+  // A failed table can have the row of another dataset selected
+  const history = modelId && element?.key === datasetKey ? <ElementHistoryLink modelId={modelId} element={element} /> : null;
   const edit = (
     <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
       Edit
@@ -139,6 +142,7 @@ export function DatasetDetail({
             {element && !failed && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
             {canWrite && unloaded && edit}
             {!failed && reopen}
+            {history}
             {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
           </Box>
         </Box>
@@ -194,6 +198,7 @@ export function DatasetDetail({
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
           {canWrite && edit}
           {reopen}
+          {history}
           {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
           {canWrite && onAcceptAll && (
             <Button

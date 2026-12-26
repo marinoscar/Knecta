@@ -26,7 +26,7 @@ const KIND_NOUN: Record<HistoryKind, readonly [one: string, many: string]> = {
   mapping: ['mapping', 'mappings'],
 };
 
-const FIELD_WORD: Record<ChangedField, string> = {
+export const FIELD_WORD: Record<ChangedField, string> = {
   name: 'name',
   expression: 'formula',
   description: 'description',
@@ -47,12 +47,12 @@ const FIELD_WORD: Record<ChangedField, string> = {
 /** Follow from another change, so they are named only when nothing else changed. */
 const CONSEQUENCES: readonly ChangedField[] = ['review_status', 'check_status'];
 
-const num = (n: number) => n.toLocaleString('en-US');
+export const num = (n: number) => n.toLocaleString('en-US');
 export const kindNoun = (kind: HistoryKind, n = 1) => KIND_NOUN[kind]?.[n === 1 ? 0 : 1] ?? (n === 1 ? 'element' : 'elements');
 const elements = (n: number) => `${num(n)} ${n === 1 ? 'element' : 'elements'}`;
 
 /** "a", "a and b", "a, b and c". */
-function joined<T>(parts: readonly T[]): (T | string)[] {
+export function joined<T>(parts: readonly T[]): (T | string)[] {
   return parts.flatMap((part, i) => (i === 0 ? [part] : [i === parts.length - 1 ? ' and ' : ', ', part]));
 }
 

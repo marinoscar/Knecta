@@ -95,6 +95,13 @@ export interface HistoryLabel {
 
 export type HistoryMark = 'before_import' | 'before_restore' | 'ontology_build';
 
+export interface HistoryPin {
+  name: string;
+  /** Null when the person was deleted. */
+  by: HistoryPerson | null;
+  at: string;
+}
+
 /** One recorded version, without its elements. */
 export interface HistoryVersion {
   version: number;
@@ -111,7 +118,7 @@ export interface HistoryVersion {
   fileName: string | null;
   restoredFromVersion: number | null;
   current: boolean;
-  pin: { name: string; by: HistoryPerson | null; at: string } | null;
+  pin: HistoryPin | null;
   marks: HistoryMark[];
   untrackedBefore: boolean;
   detailOmitted: boolean;
@@ -205,6 +212,8 @@ export interface HistoryQuery extends HistoryPaging {
   q?: string;
 }
 
+/** The most characters of a pin name. */
+export const PIN_NAME_MAX = 120;
 export const HISTORY_PAGE_SIZE = 25;
 export const HISTORY_MAX_QUERY = 200;
 
@@ -242,4 +251,21 @@ export function compareHistoryVersions(subject: HistorySubject, from: number, to
 /** One element through time. */
 export function getElementTimeline(subject: HistorySubject, lineageId: string, paging: HistoryPaging = {}): Promise<HistoryTimeline> {
   return api.get<HistoryTimeline>(withQuery(`${base(subject)}/elements/${encodeURIComponent(lineageId)}`, paging));
+}
+
+/**
+ * The same for an element of a semantic model, by the id of its row: what the
+ * panels of the Datasets, Relationships and Metrics tabs know.
+ */
+export function getTimelineOfElement(modelId: string, elementId: string, paging: HistoryPaging = {}): Promise<HistoryTimeline> {
+  return api.get<HistoryTimeline>(withQuery(`/semantic-models/${modelId}/elements/${encodeURIComponent(elementId)}/history`, paging));
+}
+
+/** Names a version, or gives it another name. A pinned version is never deleted by age. */
+export function pinHistoryVersion(subject: HistorySubject, version: number, name: string): Promise<{ version: number; pin: HistoryPin }> {
+  return api.put<{ version: number; pin: HistoryPin }>(`${base(subject)}/${version}/pin`, { name });
+}
+
+export function unpinHistoryVersion(subject: HistorySubject, version: number): Promise<void> {
+  return api.delete<void>(`${base(subject)}/${version}/pin`);
 }
