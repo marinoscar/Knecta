@@ -9,6 +9,7 @@
  */
 import { api } from './api';
 import { readBody } from './http';
+import type { SemanticModelSource } from '../types';
 import type { ElementKind } from './semanticModelElements';
 
 export type InterchangeFormat = 'yaml' | 'json';
@@ -102,6 +103,45 @@ export interface ImportResult {
   elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
 }
 
+/** Where a source of the document is; `database` null: the databases the document names. */
+export interface NewModelSourceTarget {
+  connectionId: string;
+  database: string | null;
+}
+
+/** #958: a new model from a document. */
+export interface NewModelImportBody {
+  name: string;
+  document: string | Record<string, unknown>;
+  format?: InterchangeFormat;
+  dryRun?: boolean;
+  /** By database or source key of the document. */
+  sourceMap?: Record<string, NewModelSourceTarget>;
+  /** For datasets that name neither. */
+  defaultSource?: NewModelSourceTarget;
+}
+
+export interface NewModelImportResult {
+  dryRun: boolean;
+  valid: boolean;
+  /** Pointers go into the document as it was given. */
+  problems: LocatedProblem[];
+  warnings: LocatedProblem[];
+  fixedIssues: string[];
+  /** Null when the document is not valid. */
+  counts: Record<ElementKind, number> | null;
+  sources: SourceCheck;
+  modelSources: SemanticModelSource[];
+  sourceMapping: { dataset: string; sourceKey: string }[];
+  /** Databases of the document that the chosen ones replace. */
+  databasesChanged: { from: string; to: string; datasets: number }[];
+  specVersion: string;
+  lossy?: LossyMapping[];
+  suggestedName: string | null;
+  /** Null on a dry run. */
+  semanticModel: { id: string; name: string; modelVersion: number } | null;
+}
+
 export interface ValidateResult {
   /** True when the stored model was checked and its Ossie columns updated. */
   stored: boolean;
@@ -142,6 +182,11 @@ export function importSemanticModel(modelId: string, body: ImportBody, modelVers
     body,
     modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
   );
+}
+
+/** `POST /semantic-models/import`: a new model from a document; a dry run stores nothing. */
+export function importNewSemanticModel(body: NewModelImportBody): Promise<NewModelImportResult> {
+  return api.post<NewModelImportResult>('/semantic-models/import', body);
 }
 
 /**
