@@ -78,6 +78,59 @@ describe('rankSuggestions', () => {
     expect(keys(groups)).toEqual(['helpful', 'people', 'answers', 'latest', 'a_tie', 'z_tie']);
   });
 
+  describe('a question asked more than once before a single answer (#1095)', () => {
+    it('lists two answers nobody rated before one helpful answer', () => {
+      const groups = { single: [up({ answeredAt: at(9) })], repeated: times(2, { answeredAt: at(1) }) };
+      expect(keys(groups)).toEqual(['repeated', 'single']);
+    });
+
+    it('does not order the repeated ones by how often: helpful still comes first', () => {
+      const groups = { often: times(6), rated: [up(), answer()], single: [up()] };
+      expect(keys(groups)).toEqual(['rated', 'often', 'single']);
+    });
+
+    it('keeps the order among single answers: people, latest, key', () => {
+      const groups = {
+        z_tie: [up({ answeredAt: at(5) })],
+        a_tie: [up({ answeredAt: at(5) })],
+        latest: [up({ answeredAt: at(6) })],
+        nobody: [up({ userId: null, answeredAt: at(9) })],
+      };
+      expect(keys(groups)).toEqual(['latest', 'a_tie', 'z_tie', 'nobody']);
+    });
+  });
+
+  describe('the answer to open (#1095)', () => {
+    const opened = (members: GroupMember[]) => rank({ k: members })[0].openable.map((m) => m.messageId);
+
+    it('takes one whose question does not count from the newest data before a helpful one that does', () => {
+      const members = [
+        up({ messageId: 'recency-helpful', periodKind: 'recency' }),
+        answer({ messageId: 'recency', periodKind: 'recency' }),
+        answer({ messageId: 'unread', periodKind: null }),
+        answer({ messageId: 'none', periodKind: 'none' }),
+        answer({ messageId: 'stated', periodKind: 'stated' }),
+      ];
+      expect(opened(members)).toEqual(['unread', 'none', 'stated', 'recency-helpful', 'recency']);
+    });
+
+    it('puts the helpful one with the dominant query first inside each part', () => {
+      const members = [
+        answer({ messageId: 'recency-new', periodKind: 'recency' }),
+        answer({ messageId: 'stated-new', periodKind: 'stated' }),
+        up({ messageId: 'recency-helpful', periodKind: 'recency' }),
+        up({ messageId: 'stated-helpful', periodKind: 'stated' }),
+        up({ messageId: 'stated-other-query', periodKind: 'stated', sqlFingerprint: 'x' }),
+      ];
+      expect(opened(members)).toEqual(['stated-helpful', 'stated-new', 'stated-other-query', 'recency-helpful', 'recency-new']);
+    });
+
+    it('keeps every answer when all count from the newest data', () => {
+      const members = [answer({ messageId: 'a', periodKind: 'recency' }), up({ messageId: 'b', periodKind: 'recency' })];
+      expect(opened(members)).toEqual(['b', 'a']);
+    });
+  });
+
   it('counts answers, people (a deleted user is none), ratings and the latest answer', () => {
     const [s] = rank({ k: [up({ userId: null, answeredAt: at(9) }), up({ userId: 'luis' }), up({ userId: 'luis' }), down()] });
     expect(s).toMatchObject({ answers: 4, people: 2, helpful: 3, notRight: 1, lastAskedAt: at(9) });
