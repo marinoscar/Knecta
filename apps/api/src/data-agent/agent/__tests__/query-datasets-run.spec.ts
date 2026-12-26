@@ -19,6 +19,7 @@ import { buildGraphPayload } from '../../../ontologies/utils/graph-payload.util'
 import { modelParts, templateQuestions } from '../../../ontologies/suggestions/starter-questions';
 import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../../../test/fixtures/business-layer.fixture';
+import { readerOverLayer } from '../../../../test/helpers/business-concept-reads.fake';
 
 const MARKER = 'QDS_MARKER_run';
 const QUERY = `SELECT c.customer_id, c.state FROM sales.customers_raw c WHERE c.segment <> '${MARKER}'`;
@@ -252,7 +253,7 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
       persistTraces: async (_id: string, t: unknown) => void traces.push(t),
     } as any,
     { getSettings: async () => ({ dataAgent: { research: { investigation: { mode: investigation } } } }) } as any,
-    { loadLayer: async () => layer, getConcept: async () => ({}) } as any,
+    readerOverLayer(layer),
     {
       summary: async () => ({ concepts: 1, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: {}, notConnected: 0, calculated: 0 }),
       overview: async () => ({ names: ['Customer'], domain: [], degree: [0], status: [0], domains: [], links: [] }),
@@ -411,7 +412,7 @@ describe('the MCP tools over a query dataset', () => {
       { get: async () => ({ askQuestionTimeoutSeconds: 30 }) } as any,
       { toolCalled: jest.fn() } as any,
       { get: () => 'https://knecta.example.com' } as any,
-      { loadLayer: async () => makeBusinessLayer(ONTOLOGY_ID) } as any,
+      readerOverLayer(makeBusinessLayer(ONTOLOGY_ID)),
     );
     const handlers: Record<string, (args: any, extra?: any) => Promise<any>> = {};
     service.register({ registerTool: (name: string, _c: unknown, cb: any) => void (handlers[name] = cb) } as any, makeMcpAuth());

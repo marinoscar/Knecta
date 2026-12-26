@@ -30,6 +30,7 @@ import { QueryDatasets } from '../src/semantic-models/sources/dataset-statement'
 import { withQueryDatasets } from '../src/semantic-models/sources/dataset-statement-discovery';
 import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verified-queries.service';
 import { makeBusinessLayer } from './fixtures/business-layer.fixture';
+import { readerOverLayer } from './helpers/business-concept-reads.fake';
 
 const database = process.env.DATASET_QUERY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -277,7 +278,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
           }),
         }),
       } as any,
-      { loadLayer: async () => layer, getConcept: async () => ({}) } as any,
+      readerOverLayer(layer),
       {
         summary: async () => ({ concepts: 1, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: {}, notConnected: 0, calculated: 0 }),
         overview: async () => ({ names: ['Customer'], domain: [], degree: [0], status: [0], domains: [], links: [] }),

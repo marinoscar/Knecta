@@ -1,11 +1,9 @@
 import { z } from 'zod';
 import type {
-  BusinessLayer,
   ConceptDetail,
   ConceptRelationshipView,
   ConceptSummary,
 } from '../ontologies/business/business-ontology-read.service';
-import { knectaAnnotations } from '../ontologies/business/business-validator';
 
 /**
  * Pure helpers of the read-only concept tools `list_concepts` and
@@ -187,17 +185,4 @@ export function conceptOutput(ontologyId: string, detail: ConceptDetail): Record
   };
   if (description.truncated) out.truncated = true;
   return out;
-}
-
-/** Concept count and sorted distinct domains, for `get_ontology`. */
-export function conceptOverview(layer: BusinessLayer): { conceptCount: number; domains: string[] } {
-  const domains = new Set<string>();
-  for (const c of layer.concepts) {
-    const domain = knectaAnnotations(c.document).domain;
-    if (domain) domains.add(domain);
-  }
-  return {
-    conceptCount: layer.concepts.length,
-    domains: [...domains].sort((a, b) => a.localeCompare(b)),
-  };
 }

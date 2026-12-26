@@ -13,6 +13,7 @@ import {
 import { deriveStatus } from '../../../ontologies/business/mapping-status';
 import { OVERVIEW_NO_STATUS, OVERVIEW_STATUS_CODES } from '../../../ontologies/business/business-slices';
 import type { ConceptDocument, ConceptMapping } from '../../../ontologies/business/business.types';
+import { readerOverLayer } from '../../../../test/helpers/business-concept-reads.fake';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import {
   CLARIFICATION_QUESTION,
@@ -130,8 +131,11 @@ const domainOf = (doc: ConceptDocument) => (doc.annotations?.['knecta:domain'] a
 function makeServices(startingNames: string[], layer: BusinessLayer = FIXTURE) {
   const entities = layer.concepts.filter((c) => c.document.type === 'EntityType');
   const domains = [...new Set(entities.map((c) => domainOf(c.document)))];
+  const reader = readerOverLayer(layer);
   const readService = {
-    loadLayer: jest.fn(async () => layer),
+    getConceptOverview: jest.fn((id: string) => reader.getConceptOverview(id)),
+    getSemanticModelIndex: jest.fn((id: string) => reader.getSemanticModelIndex(id)),
+    getConceptStatuses: jest.fn((...args: Parameters<typeof reader.getConceptStatuses>) => reader.getConceptStatuses(...args)),
     getConcept: jest.fn(async (_ontologyId: string, name: string) => describeConcept(layer, findConcept(layer, name))),
   };
   const slices = {

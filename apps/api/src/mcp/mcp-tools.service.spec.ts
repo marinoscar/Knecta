@@ -11,6 +11,7 @@ import {
 } from './mcp-tools.service';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
+import { readerOverLayer } from '../../test/helpers/business-concept-reads.fake';
 
 type Handler = { config: any; cb: (args: any, extra?: any) => Promise<any> };
 
@@ -24,7 +25,7 @@ describe('McpToolsService', () => {
   let mcpSettings: { get: jest.Mock };
   let metrics: any;
   let config: any;
-  let businessRead: { loadLayer: jest.Mock; getConcept: jest.Mock };
+  let businessRead: { getConceptOverview: jest.Mock; getConcept: jest.Mock };
   let service: McpToolsService;
 
   const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
@@ -92,7 +93,7 @@ describe('McpToolsService', () => {
     metrics = { toolCalled: jest.fn() };
     config = { get: jest.fn().mockReturnValue('https://knecta.example.com') };
     businessRead = {
-      loadLayer: jest.fn().mockResolvedValue(makeBusinessLayer(ONTOLOGY_ID)),
+      getConceptOverview: jest.fn((id: string) => readerOverLayer(makeBusinessLayer(ONTOLOGY_ID)).getConceptOverview(id)),
       getConcept: jest.fn(),
     };
     service = new McpToolsService(
@@ -253,7 +254,7 @@ describe('McpToolsService', () => {
         conceptCount: 5,
         domains: ['Catalog', 'Sales'],
       });
-      expect(businessRead.loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID);
+      expect(businessRead.getConceptOverview).toHaveBeenCalledWith(ONTOLOGY_ID);
     });
 
     it('get_dataset_schema returns columns and never sample values', async () => {
