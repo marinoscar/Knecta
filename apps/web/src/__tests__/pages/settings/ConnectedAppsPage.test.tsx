@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
+import { formatRelative } from '../../../ui';
 import type { McpInfo, OAuthGrant } from '../../../types/oauth';
 
 vi.mock('../../../services/oauth', () => ({
@@ -68,8 +69,8 @@ describe('ConnectedAppsPage', () => {
     expect(within(list).getByText('ChatGPT')).toBeInTheDocument();
     expect(within(list).getByText('chatgpt.com')).toBeInTheDocument();
     expect(within(list).getByLabelText('Ask the Data Agent questions (creates chats)')).toBeInTheDocument();
-    expect(within(list).getByText('3d ago')).toBeInTheDocument();
-    expect(within(list).getByText('5m ago')).toBeInTheDocument();
+    expect(within(list).getByText(formatRelative(grants[0].createdAt))).toBeInTheDocument();
+    expect(within(list).getByText('5 min ago')).toBeInTheDocument();
     expect(within(list).getByText('Never')).toBeInTheDocument();
   });
 

@@ -4,6 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../utils/test-utils';
+import { formatRelative } from '../../../ui';
 import type { AccountSecurity, SignInMethods } from '../../../types/account-security';
 
 vi.mock('../../../services/accountSecurity', () => ({
@@ -48,7 +49,7 @@ describe('SignInSecurityPage', () => {
     render(<SignInSecurityPage />);
     const password = await screen.findByRole('region', { name: 'Password' });
     expect(within(password).getByText('Password is set')).toBeInTheDocument();
-    expect(within(password).getByText('Last changed 5d ago · maria.lopez@example.com')).toBeInTheDocument();
+    expect(password).toHaveTextContent(`Last changed ${formatRelative(account().password.changedAt)} · maria.lopez@example.com`);
     await userEvent.setup().click(within(password).getByRole('button', { name: 'Change password' }));
     expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument();
     expect(screen.getByLabelText('Current password')).toBeInTheDocument();

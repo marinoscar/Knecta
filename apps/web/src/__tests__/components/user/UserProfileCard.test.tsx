@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, mockAdminUser } from '../../utils/test-utils';
 import { UserProfileCard } from '../../../components/user/UserProfileCard';
+import { formatDate } from '../../../ui';
 
 // Mock useNavigate from react-router-dom
 const mockNavigate = vi.fn();
@@ -46,7 +47,7 @@ describe('UserProfileCard', () => {
       render(<UserProfileCard />);
 
       expect(screen.getByText('Member since')).toBeInTheDocument();
-      const expectedDate = new Date(mockUser.createdAt).toLocaleDateString();
+      const expectedDate = formatDate(mockUser.createdAt);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
   });
@@ -389,7 +390,7 @@ describe('UserProfileCard', () => {
       });
 
       expect(screen.getByText('Member since')).toBeInTheDocument();
-      const expectedDate = testDate.toLocaleDateString();
+      const expectedDate = formatDate(testDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
 
@@ -404,7 +405,7 @@ describe('UserProfileCard', () => {
         },
       });
 
-      const expectedDate = recentDate.toLocaleDateString();
+      const expectedDate = formatDate(recentDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
 
@@ -419,7 +420,7 @@ describe('UserProfileCard', () => {
         },
       });
 
-      const expectedDate = oldDate.toLocaleDateString();
+      const expectedDate = formatDate(oldDate);
       expect(screen.getByText(expectedDate)).toBeInTheDocument();
     });
   });

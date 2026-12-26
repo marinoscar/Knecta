@@ -1,13 +1,14 @@
 import { Box, Typography } from '@mui/material';
+import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import type { HomeAttentionItem } from '../../types';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { RelativeTime } from '../../ui';
 import { LLM_PROVIDERS_ADMIN_PATH } from '../data-agent/NoLlmProviderBanner';
 import { HomeListBox, HomeSection, SectionLoadError, StatusDot } from './HomeSection';
 
 export interface AttentionView {
   title: string;
-  detail: string;
+  detail: ReactNode;
   to: string;
 }
 
@@ -20,7 +21,8 @@ const SEVERITY_COLOR: Record<HomeAttentionItem['severity'], string> = {
 /** What an attention item says and where it leads. The text always names the problem. */
 export function describeAttention(item: HomeAttentionItem): AttentionView {
   const name = item.entityName ?? 'An ontology';
-  const when = item.at ? formatRelativeTime(item.at) : null;
+  // The row is a link: the time is not a focus stop of its own.
+  const when = item.at ? <RelativeTime value={item.at} interactive={false} /> : null;
   switch (item.kind) {
     case 'no_llm_provider':
       return {
@@ -31,7 +33,12 @@ export function describeAttention(item: HomeAttentionItem): AttentionView {
     case 'semantic_model_run_failed':
       return {
         title: 'Semantic model run failed',
-        detail: `${item.entityName ?? 'A semantic model'}${when ? `, ${when}` : ''}. See the error and retry.`,
+        detail: (
+          <>
+            {item.entityName ?? 'A semantic model'}
+            {when && <>, {when}</>}. See the error and retry.
+          </>
+        ),
         to: item.entityId ? `/semantic-models/${item.entityId}` : '/semantic-models',
       };
     case 'ontology_needs_treatment': {
@@ -51,7 +58,7 @@ export function describeAttention(item: HomeAttentionItem): AttentionView {
     case 'ontology_out_of_date':
       return {
         title: `${name} is out of date`,
-        detail: `Its semantic model changed${when ? ` ${when}` : ''}. Rebuild the ontology.`,
+        detail: <>Its semantic model changed{when && <> {when}</>}. Rebuild the ontology.</>,
         to: item.entityId ? `/ontologies/${item.entityId}` : '/ontologies',
       };
     case 'draft_concepts': {

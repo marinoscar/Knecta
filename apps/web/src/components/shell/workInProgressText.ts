@@ -4,7 +4,7 @@
 import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
-import { CATCHES_UP } from '../../ui';
+import { CATCHES_UP, getDisplayTimeZone, startOfZonedDay, zonedDateKey } from '../../ui';
 import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
 import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
@@ -117,13 +117,10 @@ export function outcomeOf(job: MyJob): JobOutcomeText {
 }
 
 /** A job that ended without a stated end is counted from its last sign of life. */
-const endedAt = ({ progress }: MyJob): number => new Date(progress.finishedAt ?? progress.updatedAt).getTime();
+export const endedAt = ({ progress }: MyJob): number => new Date(progress.finishedAt ?? progress.updatedAt).getTime();
 
-/** Ended since midnight on the person's own clock, last ended first. */
-export function finishedToday(items: MyJob[], now: Date = new Date()): MyJob[] {
-  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+/** Ended since the start of today in the display zone, last ended first. */
+export function finishedToday(items: MyJob[], now: Date = new Date(), timeZone: string = getDisplayTimeZone()): MyJob[] {
+  const midnight = startOfZonedDay(zonedDateKey(now, timeZone)!, timeZone).getTime();
   return items.filter((job) => !isJobLive(job.progress) && endedAt(job) >= midnight).sort((a, b) => endedAt(b) - endedAt(a));
 }
-
-/** "09:51" on the person's own clock. */
-export const endedTime = (job: MyJob): string => new Date(endedAt(job)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

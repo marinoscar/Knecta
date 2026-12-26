@@ -43,7 +43,7 @@ describe('ChatHeader on a desktop', () => {
     renderHeader(1440);
     expect(screen.getByRole('heading', { level: 1, name: chat.name })).toBeInTheDocument();
     const subtitle = screen.getByTestId('chat-subtitle');
-    expect(subtitle).toHaveTextContent(`Asking ${ONTOLOGY_NAME} · started 25m ago`);
+    expect(subtitle).toHaveTextContent(`Asking ${ONTOLOGY_NAME} · started 25 min ago`);
     expect(within(subtitle).getByRole('link', { name: ONTOLOGY_NAME })).toHaveAttribute('href', '/ontologies/ont-1');
   });
 

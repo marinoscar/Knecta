@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { render, mockUser, type MockUser } from '../utils/test-utils';
 import { aiBudget, nearBudget } from '../helpers/aiBudget';
 import HomePage, { HOME_ONTOLOGY_STORAGE_KEY } from '../../pages/HomePage';
+import { formatRelative } from '../../ui';
 import { NotificationContext } from '../../contexts/NotificationContext';
 import type { HomeSummary } from '../../types';
 import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
@@ -195,7 +196,7 @@ describe('HomePage, ready to ask', () => {
     expect(status).toHaveTextContent('214 business concepts');
     expect(status).toHaveTextContent('42 datasets');
     expect(status).toHaveTextContent('18 verified answers');
-    expect(status).toHaveTextContent('Values refreshed 2h ago');
+    expect(status).toHaveTextContent(`Values refreshed ${formatRelative(minutesAgo(120))}`);
     expect(within(status).getByRole('link', { name: "Explore what's in Sales" })).toHaveAttribute('href', '/ontologies/ont-sales');
   });
 

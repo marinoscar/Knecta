@@ -15,8 +15,8 @@ import {
 import { useState, type FormEvent } from 'react';
 
 import type { CreatePatBody, CreatePatResponse, PatDurationUnit } from '../../types/pat';
-import { useBreakpoint } from '../../ui';
-import { PAT_DURATION_MAX, PAT_DURATION_MIN, PAT_NAME_MAX, computePatExpiresAt, formatPatDateTime, parsePatDuration } from './patExpiry';
+import { formatDateTime, useBreakpoint, useDisplayTimeZone } from '../../ui';
+import { PAT_DURATION_MAX, PAT_DURATION_MIN, PAT_NAME_MAX, computePatExpiresAt, parsePatDuration } from './patExpiry';
 
 const UNITS: { value: PatDurationUnit; label: string }[] = [
   { value: 'minutes', label: 'Minutes' },
@@ -33,6 +33,7 @@ export interface CreatePatDialogProps {
 
 export function CreatePatDialog({ open, onClose, onCreate, onCreated }: CreatePatDialogProps) {
   const { isPhone } = useBreakpoint();
+  const timeZone = useDisplayTimeZone();
   const [name, setName] = useState('');
   const [duration, setDuration] = useState('30');
   const [unit, setUnit] = useState<PatDurationUnit>('days');
@@ -133,7 +134,7 @@ export function CreatePatDialog({ open, onClose, onCreate, onCreated }: CreatePa
             </Stack>
             {expiresAt && (
               <Typography variant="body2" color="text.secondary" data-testid="pat-expiry-preview">
-                Expires on {formatPatDateTime(expiresAt)}
+                Expires on {formatDateTime(expiresAt, { timeZone })}
               </Typography>
             )}
           </Stack>

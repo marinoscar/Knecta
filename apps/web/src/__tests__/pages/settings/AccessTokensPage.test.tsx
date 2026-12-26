@@ -119,7 +119,7 @@ describe('AccessTokensPage', () => {
     const row = (name: string) => within(table).getByText(name).closest('tr')!;
     expect(within(row('CI pipeline')).getByText('Active')).toBeInTheDocument();
     expect(within(row('CI pipeline')).getByText('pat_ab12…')).toBeInTheDocument();
-    expect(within(row('CI pipeline')).getByText('5m ago')).toBeInTheDocument();
+    expect(within(row('CI pipeline')).getByText('5 min ago')).toBeInTheDocument();
     expect(within(row('Old laptop')).getByText('Expired')).toBeInTheDocument();
     expect(within(row('Old laptop')).getByText('Never')).toBeInTheDocument();
     expect(within(row('Leaked script')).getByText('Revoked')).toBeInTheDocument();

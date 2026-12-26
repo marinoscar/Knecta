@@ -33,8 +33,7 @@ import {
 } from '@mui/icons-material';
 import type { SxProps, Theme } from '@mui/material/styles';
 import type { DataChat } from '../../types';
-import { useConfirm } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { RelativeTime, useConfirm } from '../../ui';
 import { DiagnosticsDownloadMenu } from '../diagnostics/DiagnosticsDownloadMenu';
 import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
 import { downloadChatDiagnostics } from '../../services/diagnostics';
@@ -205,7 +204,7 @@ export function ChatHeader({
               {' · '}
             </>
           )}
-          started {formatRelativeTime(chat.createdAt)}
+          <RelativeTime value={chat.createdAt} prefix="started" />
         </Typography>
       </Box>
 

@@ -12,8 +12,7 @@ import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
 import { getMcpInfo, getMyGrants, revokeMyGrant } from '../../services/oauth';
 import type { McpInfo, OAuthGrant } from '../../types/oauth';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column } from '../../ui';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { EmptyState, ErrorBanner, ListSkeleton, RelativeTime, ResponsiveList, useConfirm, type Column } from '../../ui';
 
 const PATH = '/settings/connected-apps';
 
@@ -40,8 +39,8 @@ function breakAtDots(host: string): ReactNode {
   ));
 }
 
-function lastUsed(grant: OAuthGrant): string {
-  return grant.lastUsedAt ? formatRelativeTime(grant.lastUsedAt) : 'Never';
+function LastUsed({ grant, never }: { grant: OAuthGrant; never: string }) {
+  return grant.lastUsedAt ? <RelativeTime value={grant.lastUsedAt} /> : <>{never}</>;
 }
 
 export default function ConnectedAppsPage() {
@@ -134,8 +133,8 @@ export default function ConnectedAppsPage() {
       ),
     },
     { key: 'scopes', header: 'Access', grow: true, render: (g) => <ScopeChips scopes={g.scopes} /> },
-    { key: 'connected', header: 'Connected', render: (g) => formatRelativeTime(g.createdAt) },
-    { key: 'used', header: 'Last used', render: lastUsed },
+    { key: 'connected', header: 'Connected', render: (g) => <RelativeTime value={g.createdAt} /> },
+    { key: 'used', header: 'Last used', render: (g) => <LastUsed grant={g} never="Never" /> },
     { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: (g) => disconnectButton(g) },
   ];
 
@@ -147,7 +146,7 @@ export default function ConnectedAppsPage() {
       </Typography>
       <ScopeChips scopes={g.scopes} />
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 1.5 }}>
-        Connected {formatRelativeTime(g.createdAt)} · Last used {lastUsed(g).toLowerCase()}
+        Connected <RelativeTime value={g.createdAt} /> · Last used <LastUsed grant={g} never="never" />
       </Typography>
       {disconnectButton(g, true)}
     </Paper>

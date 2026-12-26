@@ -4,10 +4,11 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { CreatePatDialog } from '../../../components/pat/CreatePatDialog';
-import { computePatExpiresAt, formatPatDateTime, parsePatDuration } from '../../../components/pat/patExpiry';
+import { computePatExpiresAt, parsePatDuration } from '../../../components/pat/patExpiry';
+import { formatDateTime } from '../../../ui';
 
 describe('computePatExpiresAt', () => {
-  const at = (y: number, m: number, d: number, h = 9, min = 30) => new Date(y, m, d, h, min);
+  const at = (y: number, m: number, d: number, h = 9, min = 30) => new Date(Date.UTC(y, m, d, h, min));
 
   it('adds minutes as elapsed time', () => {
     const now = at(2027, 0, 1, 23, 50);
@@ -66,7 +67,7 @@ describe('CreatePatDialog', () => {
     await user.click(within(dialog).getByRole('combobox', { name: 'Unit' }));
     await user.click(await screen.findByRole('option', { name: 'Months' }));
     const preview = within(dialog).getByTestId('pat-expiry-preview').textContent!;
-    const expected = formatPatDateTime(computePatExpiresAt(1, 'months'));
+    const expected = formatDateTime(computePatExpiresAt(1, 'months'));
     expect(preview).toBe(`Expires on ${expected}`);
     await user.clear(duration);
     await user.type(duration, '1000');
