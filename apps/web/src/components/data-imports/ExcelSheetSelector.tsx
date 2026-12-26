@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -20,8 +20,8 @@ import {
   Alert,
 } from '@mui/material';
 import { ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
-import type { ExcelParseResult, ExcelSheetInfo, SheetPreviewResult, SheetConfig } from '../../types';
-import { getExcelSheetPreview } from '../../services/api';
+import type { ExcelParseResult, ExcelSheetInfo, SheetConfig } from '../../types';
+import { sheetPreviewKey, useSheetPreviews } from '../../hooks/useSheetPreviews';
 import { colToLetter, letterToCol, isValidColLetter } from '../../utils/excelColumns';
 
 /** The API gives a sheet without a value 0 rows and 0 columns; it makes no table. */
@@ -32,12 +32,8 @@ interface ExcelSheetSelectorProps {
   parseResult: ExcelParseResult;
   sheetConfigs: SheetConfig[];
   onSheetConfigsChange: (configs: SheetConfig[]) => void;
-}
-
-interface SheetPreviewState {
-  data: SheetPreviewResult | null;
-  isLoading: boolean;
-  error: string | null;
+  /** The previews, when the parent keeps them for later steps. */
+  sheetPreviews?: ReturnType<typeof useSheetPreviews>;
 }
 
 export function ExcelSheetSelector({
@@ -45,8 +41,10 @@ export function ExcelSheetSelector({
   parseResult,
   sheetConfigs,
   onSheetConfigsChange,
+  sheetPreviews,
 }: ExcelSheetSelectorProps) {
-  const [previews, setPreviews] = useState<Record<string, SheetPreviewState>>({});
+  const ownPreviews = useSheetPreviews(importId);
+  const { previews, load } = sheetPreviews ?? ownPreviews;
   // Track debounce timers per sheet
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -82,53 +80,17 @@ export function ExcelSheetSelector({
     );
   };
 
-  const loadPreview = useCallback(
-    async (sheetName: string, config: SheetConfig) => {
-      setPreviews((prev) => ({
-        ...prev,
-        [sheetName]: { data: null, isLoading: true, error: null },
-      }));
-      try {
-        const apiRange = config.range ? {
-          startRow: config.range.startRow - 1,
-          endRow: config.range.endRow != null ? config.range.endRow - 1 : undefined,
-          startCol: config.range.startCol - 1,
-          endCol: config.range.endCol != null ? config.range.endCol - 1 : undefined,
-        } : undefined;
-        const result = await getExcelSheetPreview(importId, {
-          sheetName,
-          range: apiRange,
-          hasHeader: config.hasHeader ?? true,
-          limit: 20,
-        });
-        setPreviews((prev) => ({
-          ...prev,
-          [sheetName]: { data: result, isLoading: false, error: null },
-        }));
-      } catch (err) {
-        setPreviews((prev) => ({
-          ...prev,
-          [sheetName]: {
-            data: null,
-            isLoading: false,
-            error: err instanceof Error ? err.message : 'Preview failed',
-          },
-        }));
-      }
-    },
-    [importId],
-  );
-
   const debouncedLoadPreview = useCallback(
     (sheetName: string, config: SheetConfig) => {
       if (debounceTimers.current[sheetName]) {
         clearTimeout(debounceTimers.current[sheetName]);
       }
       debounceTimers.current[sheetName] = setTimeout(() => {
-        loadPreview(sheetName, config);
+        delete debounceTimers.current[sheetName];
+        load(config);
       }, 500);
     },
-    [loadPreview],
+    [load],
   );
 
   // Drop pending previews on unmount. The object is only mutated, never replaced,
@@ -140,14 +102,16 @@ export function ExcelSheetSelector({
     };
   }, []);
 
-  // Auto-load preview when a sheet is selected
+  // Load the preview of a selected sheet that has none for its range and header option
   useEffect(() => {
     for (const config of sheetConfigs) {
-      if (!previews[config.sheetName]) {
-        loadPreview(config.sheetName, config);
+      // A change being typed waits for its timer
+      if (debounceTimers.current[config.sheetName]) continue;
+      if (previews[config.sheetName]?.key !== sheetPreviewKey(config)) {
+        load(config);
       }
     }
-  }, [sheetConfigs, previews, loadPreview]);
+  }, [sheetConfigs, previews, load]);
 
   return (
     <Box>
