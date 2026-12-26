@@ -1,7 +1,8 @@
 /**
  * Reads and writes the four tables of change history (CH.2, #1163). The only
- * file of `change-history/` that talks to the database, and it has no log line:
- * its rows hold descriptions, expressions, query text and context.
+ * file of `change-history/` that writes them (the API reads in
+ * `change-reads.ts`), and it has no log line: its rows hold descriptions,
+ * expressions, query text and context.
  *
  * A version is written inside the transaction of the write it records, while
  * the caller holds the lock of the subject.

@@ -4,15 +4,21 @@
  * service, because `OntologiesModule` imports `SemanticModelsModule`, which
  * uses it.
  *
+ * CH.5 (#1166): and how many use an element, which change history shows.
+ *
  * Verified-query SQL is read here and never returned.
  */
 import type { PrismaService } from '../prisma/prisma.service';
 import { sqlDialectOf } from '../data-agent/agent/sql/sql-analysis';
 import type { OSISemanticModel } from '../semantic-models/agent/osi/types';
+import { extractElements, type DocElement } from '../semantic-models/elements/element-document';
 import { mentions } from '../semantic-models/elements/field-remap';
+import { sourceNames } from '../semantic-models/sources/dataset-source';
+import type { ModelSource } from '../semantic-models/sources/source-rows';
 import { mappingFieldRefs } from './business/business-seed';
 import type { ConceptMapping } from './business/business.types';
-import { buildDependencyIndex } from './doctor/dependency-index';
+import { buildDependencyIndex, type DependencyIndex, type DependencyInput } from './doctor/dependency-index';
+import { decideQuerySource } from './verified-queries/verified-query-source';
 
 export interface FieldDependents {
   /** Element keys, sorted. */
@@ -25,30 +31,39 @@ export interface FieldDependents {
   verifiedQueries: { id: string; ontologyId: string; question: string; unread?: true }[];
 }
 
-export async function readFieldDependents(
-  prisma: Pick<PrismaService, 'ontology'>,
-  target: { semanticModelId: string; model: unknown; databaseType: string | null; dataset: string; field: string; column: string },
-): Promise<FieldDependents> {
-  const ontologies = await prisma.ontology.findMany({
-    where: { semanticModelId: target.semanticModelId },
+/** Every ontology on a semantic model, with its concept mappings and verified queries. The one read of this file. */
+const readOntologies = (prisma: Pick<PrismaService, 'ontology'>, semanticModelId: string) =>
+  prisma.ontology.findMany({
+    where: { semanticModelId },
     select: {
       id: true,
       concepts: { select: { id: true, name: true, mapping: { select: { objectMappings: true, linkMappings: true } } }, orderBy: { name: 'asc' } },
-      verifiedQueries: { select: { id: true, question: true, sql: true, status: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+      verifiedQueries: { select: { id: true, question: true, sql: true, status: true, sourceKey: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
+type Client = Parameters<typeof readOntologies>[0];
+type OntologyUses = Pick<Awaited<ReturnType<typeof readOntologies>>[number], 'concepts' | 'verifiedQueries'>;
 
-  const impactIn = (ontology: Pick<(typeof ontologies)[number], 'concepts' | 'verifiedQueries'>) => {
+const conceptMappingsOf = (ontology: Pick<OntologyUses, 'concepts'>): DependencyInput['conceptMappings'] =>
+  ontology.concepts.flatMap((c) => {
+    if (!c.mapping) return [];
+    const mapping = { concept: c.name, object_mappings: c.mapping.objectMappings, link_mappings: c.mapping.linkMappings };
+    const fields = mappingFieldRefs(mapping as unknown as ConceptMapping);
+    return [{ concept: c.name, domain: null, datasets: [...new Set(fields.map((f) => f.dataset))], fields }];
+  });
+
+export async function readFieldDependents(
+  db: Client,
+  target: { semanticModelId: string; model: unknown; databaseType: string | null; dataset: string; field: string; column: string },
+): Promise<FieldDependents> {
+  const ontologies = await readOntologies(db, target.semanticModelId);
+
+  const impactIn = (ontology: OntologyUses) => {
     const index = buildDependencyIndex({
       model: target.model as OSISemanticModel,
       dialect: sqlDialectOf(target.databaseType),
-      conceptMappings: ontology.concepts.flatMap((c) => {
-        if (!c.mapping) return [];
-        const mapping = { concept: c.name, object_mappings: c.mapping.objectMappings, link_mappings: c.mapping.linkMappings };
-        const fields = mappingFieldRefs(mapping as unknown as ConceptMapping);
-        return [{ concept: c.name, domain: null, datasets: [...new Set(fields.map((f) => f.dataset))], fields }];
-      }),
+      conceptMappings: conceptMappingsOf(ontology),
       verifiedQueries: ontology.verifiedQueries,
       valueIndexFields: [],
     });
@@ -78,4 +93,112 @@ export async function readFieldDependents(
     }
   }
   return out;
+}
+
+/** How many use an element. Null when that cannot be told: never 0 for something that was not read. */
+export interface ElementUses {
+  /** Active verified queries, over every ontology on the model. */
+  verifiedQueries: number | null;
+  concepts: number | null;
+  metrics: number | null;
+}
+
+export const UNKNOWN_USES: Readonly<ElementUses> = { verifiedQueries: null, concepts: null, metrics: null };
+
+type Starts = (index: DependencyIndex) => ReturnType<DependencyIndex['impactOfDataset']>[];
+
+/**
+ * What of the current model and its ontologies uses each of the elements
+ * (`kind` and `key` as in `semantic_model_elements`). Of a dataset or a field:
+ * what reads it, directly or through a computed field. Of a metric: the
+ * concepts and the verified queries over the fields it reads, since neither
+ * names a metric. `UNKNOWN_USES` for any other kind and for an element that
+ * the model does not have.
+ */
+export async function readElementUses(
+  db: Client,
+  target: { semanticModelId: string; model: unknown; sources: readonly ModelSource[] },
+  wanted: readonly { kind: string; key: string }[],
+): Promise<ElementUses[]> {
+  if (!wanted.some((w) => w.kind === 'dataset' || w.kind === 'field' || w.kind === 'metric')) return wanted.map(() => UNKNOWN_USES);
+  const { model, sources } = target;
+  const elements = new Map(extractElements(model).map((e) => [`${e.kind}:${e.key}`, e]));
+  const indexOf = (ontology: OntologyUses) =>
+    buildDependencyIndex({
+      model: model as OSISemanticModel,
+      dialect: sqlDialectOf(sources[0]?.dbType ?? null),
+      conceptMappings: conceptMappingsOf(ontology),
+      verifiedQueries: ontology.verifiedQueries.map(({ id, sql, status, sourceKey }) => {
+        if (sources.length < 2) return { id, sql, status };
+        const decision = decideQuerySource(model, sources, sql, sourceKey);
+        return { id, sql, status, source: decision.status === 'source' ? { key: decision.source.key, dialect: sqlDialectOf(decision.source.dbType) } : null };
+      }),
+      valueIndexFields: [],
+      sources,
+    });
+  // The model part is the same in every ontology, and is wanted without one too
+  const own = indexOf({ concepts: [], verifiedQueries: [] });
+  const ontologies = (await readOntologies(db, target.semanticModelId))
+    .filter((o) => o.concepts.length > 0 || o.verifiedQueries.length > 0)
+    .map((ontology) => {
+      const index = indexOf(ontology);
+      const active = ontology.verifiedQueries.filter((q) => q.status === 'active');
+      const unread = new Set(index.unresolved.filter((u) => u.kind === 'verified_query').map((u) => u.key));
+      return { index, active, unread: active.filter((q) => unread.has(q.id)) };
+    });
+  const unreadFormulas = own.unresolved.flatMap((u) => {
+    const e = u.kind === 'verified_query' ? undefined : elements.get(`${u.kind === 'metric' ? 'metric' : 'field'}:${u.key}`);
+    return e ? [{ key: e.key, text: expressionText(e.fragment) }] : [];
+  });
+
+  return wanted.map(({ kind, key }) => {
+    const element = elements.get(`${kind}:${key}`);
+    const uses = element && startsOf(element, own);
+    if (!uses) return UNKNOWN_USES;
+    const { starts, names } = uses;
+    let concepts = 0;
+    let queries: number | null = 0;
+    for (const { index, active, unread } of ontologies) {
+      const affects = starts(index);
+      concepts += new Set(affects.flatMap((a) => a.concepts.map((c) => c.key))).size;
+      const reading = new Set(affects.flatMap((a) => a.verifiedQueries.map((q) => q.key)));
+      if (unread.some((q) => !reading.has(q.id) && names.some((n) => mentions(q.sql, n)))) queries = null;
+      if (queries !== null) queries += active.filter((q) => reading.has(q.id)).length;
+    }
+    if (kind === 'metric') return { verifiedQueries: queries, concepts, metrics: 0 };
+    const metrics = new Set(starts(own).flatMap((a) => a.metrics.map((m) => m.key)));
+    const unread = unreadFormulas.some((f) => f.key !== key && !metrics.has(f.key) && names.some((n) => mentions(f.text, n)));
+    return { verifiedQueries: queries, concepts, metrics: unread ? null : metrics.size };
+  });
+}
+
+/** Where to look for what uses an element, and the names under which a text that could not be read may use it. Null when that cannot be told. */
+function startsOf(element: DocElement, own: DependencyIndex): { starts: Starts; names: string[] } | null {
+  const { kind, key, name, dataset, fragment } = element;
+  if (kind === 'dataset') {
+    return { starts: (index) => [index.impactOfDataset(name)], names: [name, sourceNames(fragment.source)?.at(-1) ?? name] };
+  }
+  if (kind === 'field') {
+    if (!dataset || own.unresolved.some((u) => u.kind === 'computed_field' && u.key === key)) return null;
+    // The words of the expression: the column, or all that a computed field may name
+    const words = expressionText(fragment).match(/[\p{L}_][\p{L}\p{N}_$]*/gu) ?? [];
+    const names = [...new Set([name, ...words])];
+    return { starts: (index) => [index.impactOfField(dataset, name)], names };
+  }
+  if (kind !== 'metric') return null;
+  const refs = own.referencesOfMetric(key);
+  if (!refs || own.unresolved.some((u) => u.kind === 'metric' && u.key === key)) return null;
+  return {
+    starts: (index) => [
+      ...refs.columns.map((c) => index.impactOfColumn(c.dataset, c.column)),
+      ...refs.fields.map((f) => index.impactOfField(f.dataset, f.field)),
+    ],
+    names: [...new Set([...refs.columns.map((c) => c.column), ...refs.fields.map((f) => f.field)])],
+  };
+}
+
+/** The formulas of a field or a metric, one after the other. */
+function expressionText(fragment: Record<string, unknown>): string {
+  const { dialects } = (fragment.expression ?? {}) as { dialects?: unknown };
+  return (Array.isArray(dialects) ? dialects : []).map((d) => (typeof d?.expression === 'string' ? d.expression : '')).join('\n');
 }
