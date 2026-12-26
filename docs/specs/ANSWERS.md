@@ -38,7 +38,7 @@ The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights*
 - **Tiles:** Answers; Helpful (percent, "N of M rated answers"); Not right (with open reviews); To verify. To verify counts helpful answers not yet verified, and sets the filters `outcome=answer`, `rating=up` and `verified=no`, so the list shows exactly what the tile counts.
 - **Columns:** Question (with who asked and when, and a Follow-up chip); Outcome; Rating (with the reason and "review asked" under "Not right"); Verified ("Verified" or "Not yet", a dash when the outcome is not an answer); Model ("+N" when there are several); Tokens; Duration; Open.
 - **Period:** Last 7, 30 or 90 days, All time, or chosen days. The default is 30 days, so an old link without dates shows the last 30 days. An empty period offers "Show all time".
-- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its three; pressed again it clears them.
+- **Filters:** the existing ones (outcome, mode, rating, signal, who asked), plus Verified and Model. Verified "Not yet" returns only rows that read "Not yet": answers of outcome `answer` that are not verified ([#1063](https://github.com/marinoscar/knecta/issues/1063)). There is no free-text search. Signals are a filter, not a column. **Asked by** offers people with an account; a pending invitation is left out, because nobody asked with it. The To verify tile clears the other list filters and sets its three; pressed again it clears them.
 - **Download:** Excel, CSV, Diagnostics (JSONL) and Diagnostics (Markdown). The menu says how many answers the file will hold and shows when it was cut. The diagnostics files hold at most 500 answers, and the Verified and Model filters do not apply to them. Their route has no [history window](#history-window), so when the history cuts the period the page sends its start as `from`. The menu then says from which day the files start, not how many answers they hold, and that older answers marked "keep" are not in them. These two choices wait until the list has loaded.
 - **Open** on each row opens that answer ([One answer](#one-answer)).
 - When the history cuts the period, "History starts on {date}" is shown.
@@ -224,6 +224,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 **List** (`.../answers`)
 
 - Paged (50 per page, at most 100), newest first. Filters: `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no` and `model=<name>`. No free-text search.
+- `verified=yes` matches an answer whose `verified` is `saved` or `matched`. `verified=no` matches an answer of outcome `answer` that is not verified; a refusal, a clarification, an error and a stopped answer match neither ([#1063](https://github.com/marinoscar/knecta/issues/1063)).
 - `model` matches the answer's default model exactly. A value with spaces is refused (400), because filters are audited.
 - Each item has the question (null when the chat has no user message before the answer), `followUp`, `userName`, mode, outcome, status, tier, duration, model calls, tokens, provider, model, all models, rating, reason, review flags, `verified`, `verifiedQueryId` and signals.
 - `userName` is the chat owner's display name, never an email, or null.
@@ -233,7 +234,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 **Summary** (`.../answers/summary`)
 
 - `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify`: counts of answers for `from` (inclusive) to `to` (exclusive).
-- `toVerify` is outcome `answer`, rating `up`, not verified.
+- `toVerify` is outcome `answer`, rating `up`, not verified: what the list returns for `outcome=answer&rating=up&verified=no`.
 
 **One answer** (`.../answers/:messageId`)
 
