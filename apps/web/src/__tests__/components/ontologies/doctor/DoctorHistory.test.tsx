@@ -1,10 +1,11 @@
 /** History and past check-ups of the Doctor (OD.11, #579). */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
 import { mockViewportWidth } from '../../../utils/viewport';
 import { formatRelative } from '../../../../ui/time';
+import { setPreferredTimeZone } from '../../../../ui';
 import { saveBlob } from '../../../../utils/saveBlob';
 import type { DoctorRunSummary } from '../../../../services/ontologyDoctor';
 import { finding, overview, run, progressAt } from './fixtures';
@@ -179,6 +180,27 @@ describe('History: the table', () => {
     }
     expect(screen.getByRole('link', { name: /Needs treatment/ })).toHaveTextContent('Breaking 2 · Degraded 1 · Unknown 3');
     expect(screen.getByRole('link', { name: /Cancelled/ })).toHaveTextContent('A deleted user');
+  });
+});
+
+describe('History: the display zone', () => {
+  beforeEach(() => {
+    // 07:00 on Dec 27 in Auckland, still Dec 26 in UTC.
+    vi.useFakeTimers({ now: new Date('2026-12-26T18:00:00Z'), toFake: ['Date'] });
+    setPreferredTimeZone('Pacific/Auckland');
+    api.runs = [run({ finishedAt: '2026-12-26T09:30:00Z' })];
+  });
+  afterEach(() => {
+    // Unmounted first, so no mounted time follows the zone back outside act().
+    cleanup();
+    setPreferredTimeZone(null);
+    vi.useRealTimers();
+  });
+
+  it('counts the day of a row in that zone', async () => {
+    openDoctor('view=history');
+    const [row] = await rows();
+    expect(cells(row)[0]).toBe('yesterday 22:30');
   });
 });
 

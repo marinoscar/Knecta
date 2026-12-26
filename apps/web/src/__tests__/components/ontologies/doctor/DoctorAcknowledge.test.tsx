@@ -1,9 +1,10 @@
 /** Acknowledging a finding, the "Acknowledged" group, the marks and the verdict (OD.11, #579). */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
 import { formatDayMonth } from '../../../../ui/time';
+import { setPreferredTimeZone } from '../../../../ui';
 import type { DoctorFinding, DoctorRunSummary } from '../../../../services/ontologyDoctor';
 import { finding, overview, run } from './fixtures';
 import { openDoctor, serveDoctor, type DoctorApi } from './harness';
@@ -35,6 +36,29 @@ beforeEach(() => {
 const article = () => screen.findByRole('article');
 const snoozeButton = () => screen.queryByRole('button', { name: 'Acknowledge and snooze' });
 const removeButton = () => screen.queryByRole('button', { name: 'Remove acknowledgement' });
+
+describe('"until" in the display zone', () => {
+  beforeEach(() => {
+    // 07:00 on Dec 27 in Auckland, still Dec 26 in UTC.
+    vi.useFakeTimers({ now: new Date('2026-12-26T18:00:00Z'), toFake: ['Date'] });
+    setPreferredTimeZone('Pacific/Auckland');
+  });
+  afterEach(() => {
+    // Unmounted first, so no mounted time follows the zone back outside act().
+    cleanup();
+    setPreferredTimeZone(null);
+    vi.useRealTimers();
+  });
+
+  it('takes the day of that zone, in the chip and in the sentence', async () => {
+    // Dec 28, 01:00 in Auckland; Dec 27, 12:00 in UTC.
+    api.findings['run-1'] = [one('a', { acknowledged: { ...ack, until: '2026-12-27T12:00:00Z' } })];
+    openDoctor('finding=a');
+    await article();
+    expect(screen.getByText('Acknowledged until Dec 28')).toBeInTheDocument();
+    expect(screen.getByText('tomorrow 01:00').closest('p')).toHaveTextContent('It does not count in the verdict until tomorrow 01:00.');
+  });
+});
 
 describe('Acknowledge a finding', () => {
   async function ask() {
