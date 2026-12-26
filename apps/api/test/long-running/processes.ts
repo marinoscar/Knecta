@@ -488,6 +488,9 @@ const uninstall: LongProcess = {
   async read(api, _fx, world) {
     const detail = await api.ok(get(`/benchmarks/suites/${SUITE}`));
     if (detail.state === 'not_installed') return { state: 'done', detail: 'not_installed' };
+    // The row and its job are read one after the other, and the end of the uninstall deletes both: read again
+    if (detail.state === 'uninstalling' && !detail.progress)
+      return { state: 'running', detail: 'uninstalling, without a job' };
     // Its own objects are gone by now: the job view is all that is left
     return stateOfView(detail.progress);
   },
