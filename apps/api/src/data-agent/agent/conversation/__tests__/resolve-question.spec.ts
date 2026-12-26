@@ -236,3 +236,21 @@ describe('resolveQuestion and the reading a reply picks (#961)', () => {
     expect(resolveQuestion('1', [user(Q), asks('order date'), user('1')]).question).toBe(`${Q}\n\nClarification: 1`);
   });
 });
+
+describe('resolveQuestion on a history longer than 10 messages (#1107)', () => {
+  // Q, then six clarification rounds: 13 messages, the question first
+  const chain: ConversationMessage[] = [user(Q)];
+  for (let i = 1; i <= 6; i++) chain.push(asks(`assumption ${i}`), user(`reply ${i}`));
+  const replies = [1, 2, 3, 4, 5, 6].map((i) => `Clarification: reply ${i}`);
+
+  it('resolves a chain of 13 messages to its original question', () => {
+    expect(chain).toHaveLength(13);
+    expect(resolveQuestion('reply 6', chain)).toMatchObject({ original: Q, rounds: 6, question: [Q, ...replies].join('\n\n') });
+  });
+
+  it('loses the original question when only the last 10 messages are read', () => {
+    const r = resolveQuestion('reply 6', chain.slice(-10));
+    expect(r.original).toBeNull();
+    expect(r.question).toBe('reply 6');
+  });
+});

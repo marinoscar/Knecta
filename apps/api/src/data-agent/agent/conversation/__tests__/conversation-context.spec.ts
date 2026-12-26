@@ -1,11 +1,14 @@
 import {
   buildConversationContext,
+  ConversationContextResult,
   ConversationMessage,
+  conversationUse,
   estimateTokens,
   MESSAGE_TEXT_MAX_CHARS,
 } from '../conversation-context';
 import { TURN_SUMMARY_SQL_MAX_CHARS, TurnSummary } from '../turn-summary';
 import { buildSqlBuilderFollowUpSection } from '../../prompts/follow-up.prompt';
+import { conversationCaveats, CONVERSATION_NOT_USED_CAVEAT } from '../../utils/result-caveats';
 
 function summary(n: number, sql: string[], overrides: Partial<TurnSummary> = {}): TurnSummary {
   return {
@@ -192,5 +195,75 @@ describe('buildConversationContext', () => {
     expect(ctx.text).toContain('User: How many customers?');
     expect(ctx.text).toContain('Assistant: There are 120 customers.');
     expect(ctx.text).not.toContain('Previous data turns');
+  });
+});
+
+describe('conversationUse (#1107)', () => {
+  const stats = (over: Partial<ConversationContextResult['stats']> = {}): ConversationContextResult['stats'] => ({
+    budgetTokens: 6000,
+    estimatedTokens: 100,
+    dataTurns: 2,
+    messages: 6,
+    droppedMessages: 0,
+    droppedTurns: 0,
+    droppedOlderSql: 0,
+    latestSqlCut: false,
+    ...over,
+  });
+
+  it('is null when nothing was dropped and every message was read', () => {
+    expect(conversationUse(stats(), 6, 6)).toBeNull();
+    expect(conversationUse(stats(), 0, 0)).toBeNull();
+    // A count lower than the read (a message removed between the two) is not "older messages"
+    expect(conversationUse(stats(), 10, 9)).toBeNull();
+  });
+
+  it('reports messages dropped to fit the budget', () => {
+    expect(conversationUse(stats({ droppedMessages: 3 }), 8, 8)).toEqual({
+      read: 8,
+      dataTurns: 2,
+      droppedMessages: 3,
+      droppedTurns: 0,
+      olderMessages: 0,
+    });
+  });
+
+  it('reports turn summaries dropped to fit the budget', () => {
+    expect(conversationUse(stats({ droppedTurns: 2, dataTurns: 1 }), 8, 8)).toEqual({
+      read: 8,
+      dataTurns: 1,
+      droppedMessages: 0,
+      droppedTurns: 2,
+      olderMessages: 0,
+    });
+  });
+
+  it('reports messages older than the ones read', () => {
+    expect(conversationUse(stats(), 10, 27)).toEqual({ read: 10, dataTurns: 2, droppedMessages: 0, droppedTurns: 0, olderMessages: 17 });
+  });
+
+  it('does not report the loss of older SQL or the cut of the latest SQL alone', () => {
+    expect(conversationUse(stats({ droppedOlderSql: 2, latestSqlCut: true }), 6, 6)).toBeNull();
+  });
+
+  it('agrees with a built context: older SQL dropped alone is not reported', () => {
+    const big = `SELECT ${'c, '.repeat(600)}1 FROM t`;
+    const messages = [...turn(1, [big]), ...turn(2, ['SELECT 2'])];
+    const ctx = buildConversationContext(messages, 400);
+    expect(ctx.stats).toMatchObject({ droppedOlderSql: 1, droppedMessages: 0, droppedTurns: 0 });
+    expect(conversationUse(ctx.stats, messages.length, messages.length)).toBeNull();
+  });
+});
+
+describe('conversationCaveats (#1107)', () => {
+  it('gives one caveat when part of the conversation was not used', () => {
+    expect(conversationCaveats({ read: 10, dataTurns: 3, droppedMessages: 2, droppedTurns: 1, olderMessages: 5 })).toEqual([
+      CONVERSATION_NOT_USED_CAVEAT,
+    ]);
+    expect(CONVERSATION_NOT_USED_CAVEAT).toBe('Earlier parts of this conversation were not used for this answer.');
+  });
+
+  it.each([null, undefined])('gives none for %s', (info) => {
+    expect(conversationCaveats(info)).toEqual([]);
   });
 });

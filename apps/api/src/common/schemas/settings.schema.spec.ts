@@ -316,6 +316,21 @@ describe('dataAgent settings schema (DA2.6)', () => {
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 999 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 50001 } })).toThrow();
   });
+
+  it('holds the number of messages read as history: 10 by default, 10 to 50, whole (#1107)', () => {
+    expect(resolveDataAgentSettings(undefined).conversation.historyMessages).toBe(10);
+    for (const historyMessages of [10, 30, 50]) {
+      expect(resolveDataAgentSettings({ conversation: { historyMessages } }).conversation).toEqual({
+        contextBudgetTokens: 6000,
+        historyMessages,
+      });
+      expect(dataAgentSettingsPatchSchema.safeParse({ conversation: { historyMessages } }).success).toBe(true);
+    }
+    for (const historyMessages of [9, 51, 10.5, '20']) {
+      expect(dataAgentSettingsSchema.safeParse({ conversation: { historyMessages } }).success).toBe(false);
+      expect(dataAgentSettingsPatchSchema.safeParse({ conversation: { historyMessages } }).success).toBe(false);
+    }
+  });
 });
 
 describe('dataAgent guards settings (epic #166)', () => {

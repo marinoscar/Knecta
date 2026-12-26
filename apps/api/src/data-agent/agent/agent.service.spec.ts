@@ -15,6 +15,8 @@ import {
   MockPrismaService,
 } from '../../../test/mocks/prisma.mock';
 import { DataAgentStateType } from './state';
+import { buildConversationContext } from './conversation/conversation-context';
+import { CONVERSATION_NOT_USED_CAVEAT } from './utils/result-caveats';
 
 // Mock the graph builder module
 jest.mock('./graph', () => ({
@@ -1792,6 +1794,163 @@ describe('DataAgentAgentService', () => {
       const metadata = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
       expect(metadata.resolvedQuestion).toEqual({ isReply: true, rounds: 1 });
       expect(metadata.turnSummary.question).toBe('Sales by month');
+    });
+
+    describe('part of the conversation not used (#1107)', () => {
+      /** A chat of `n` messages, newest first as the database returns it. */
+      const chatOf = (n: number, text = (i: number) => `message ${i}`) =>
+        Array.from({ length: n }, (_, i) => ({
+          id: `m${i}`,
+          chatId: mockChatId,
+          role: i % 2 ? 'assistant' : 'user',
+          content: text(i),
+          status: 'complete',
+          metadata: {},
+          createdAt: new Date(2024, 0, 1, 0, i),
+        })).reverse();
+
+      /** Honours `take`; the clarification lookup of step 7 gets nothing. */
+      function mockChatHistory(all: any[]) {
+        mockPrisma.dataChatMessage.findMany.mockImplementation((async (args: any) =>
+          args?.where?.role === 'assistant' ? [] : all.slice(0, args.take)) as any);
+        mockPrisma.dataChatMessage.count.mockResolvedValue(all.length as any);
+      }
+
+      const withDataAgent = (dataAgent: Record<string, unknown>) =>
+        new DataAgentAgentService(
+          mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+          mockDiscoveryService, mockSandboxService, mockDataAgentService,
+          { getSettings: jest.fn().mockResolvedValue({ dataAgent }) } as any,
+        );
+
+      const stored = () => mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)![2] as any;
+      const historyRead = () =>
+        mockPrisma.dataChatMessage.findMany.mock.calls.map((c: any[]) => c[0]).find((a: any) => a.where.role === undefined) as any;
+      const ask = (target = service) => target.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      it('stores the caveat and the counts when the chat is longer than what was read', async () => {
+        mockChatHistory(chatOf(27));
+
+        await ask();
+
+        expect(historyRead().take).toBe(10);
+        expect(mockPrisma.dataChatMessage.count).toHaveBeenCalledWith({
+          where: { chatId: mockChatId, status: { in: ['complete', 'clarification_needed'] } },
+        });
+        expect(stored().conversation).toEqual({ read: 10, dataTurns: 0, droppedMessages: 0, droppedTurns: 0, olderMessages: 17 });
+        expect(stored().caveats).toEqual([CONVERSATION_NOT_USED_CAVEAT]);
+      });
+
+      it('adds the caveat once, after the caveats of the answer', async () => {
+        mockChatHistory(chatOf(27));
+        mockGraph.invoke.mockResolvedValue({
+          explainerOutput: { narrative: 'A', dataLineage: null, caveats: ['Own caveat', CONVERSATION_NOT_USED_CAVEAT], charts: [] },
+          toolCalls: [],
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        });
+
+        await ask();
+
+        expect(stored().caveats).toEqual(['Own caveat', CONVERSATION_NOT_USED_CAVEAT]);
+      });
+
+      it('stores the caveat when messages were dropped to fit the budget, without counting a short chat', async () => {
+        mockChatHistory(chatOf(9, (i) => `message ${i} ${'x'.repeat(490)}`));
+
+        await ask(withDataAgent({ conversation: { contextBudgetTokens: 1000 } }));
+
+        expect(mockPrisma.dataChatMessage.count).not.toHaveBeenCalled();
+        expect(stored().conversation).toMatchObject({ read: 9, olderMessages: 0, droppedTurns: 0 });
+        expect(stored().conversation.droppedMessages).toBeGreaterThan(0);
+        expect(stored().caveats).toEqual([CONVERSATION_NOT_USED_CAVEAT]);
+      });
+
+      it('stores neither on a short chat, and does not count', async () => {
+        mockChatHistory(chatOf(9));
+
+        await ask();
+
+        expect(mockPrisma.dataChatMessage.count).not.toHaveBeenCalled();
+        expect(stored()).not.toHaveProperty('conversation');
+        expect(stored().caveats).toBeUndefined();
+      });
+
+      it('stores neither when the chat is exactly as long as what was read', async () => {
+        mockChatHistory(chatOf(10));
+
+        await ask();
+
+        expect(mockPrisma.dataChatMessage.count).toHaveBeenCalledTimes(1);
+        expect(stored()).not.toHaveProperty('conversation');
+        expect(stored().caveats).toBeUndefined();
+      });
+
+      it('reads as many messages as historyMessages says', async () => {
+        mockChatHistory(chatOf(27));
+
+        await ask(withDataAgent({ conversation: { historyMessages: 30 } }));
+
+        expect(historyRead().take).toBe(30);
+        expect(mockGroundingService.buildContextPack.mock.calls[0][2]).toHaveLength(27);
+        expect(mockPrisma.dataChatMessage.count).not.toHaveBeenCalled();
+        expect(stored()).not.toHaveProperty('conversation');
+      });
+
+      it('gives grounding and the graph the same inputs at the default, whether or not older messages exist', async () => {
+        const last10 = chatOf(27).slice(0, 10);
+        const inputs = async (all: any[]) => {
+          mockChatHistory(all);
+          await ask();
+          return { graph: mockGraph.invoke.mock.calls.at(-1)![0], grounding: mockGroundingService.buildContextPack.mock.calls.at(-1) };
+        };
+
+        const short = await inputs(last10);
+        const long = await inputs(chatOf(27));
+
+        const { conversationContext, ...rest } = long.graph;
+        const { conversationContext: shortContext, ...shortRest } = short.graph;
+        // What the history read gave before #1107: the last 10 messages, oldest first, default budget
+        expect(conversationContext).toBe(buildConversationContext([...last10].reverse(), 6000).text);
+        expect(conversationContext).toBe(shortContext);
+        expect(conversationContext).not.toContain(CONVERSATION_NOT_USED_CAVEAT);
+        expect(long.grounding).toEqual(short.grounding);
+        expect(JSON.stringify(rest, (k, v) => (/startedAt|At$/.test(k) ? undefined : v))).toBe(
+          JSON.stringify(shortRest, (k, v) => (/startedAt|At$/.test(k) ? undefined : v)),
+        );
+      });
+
+      it('resolves a clarification chain longer than 10 messages with historyMessages 30', async () => {
+        const original = 'Which projects are over budget?';
+        const oldestFirst: any[] = [{ role: 'user', content: original, status: 'complete', metadata: {} }];
+        for (let i = 1; i <= 6; i++) {
+          oldestFirst.push(
+            { role: 'assistant', content: 'I need to clarify', status: 'clarification_needed', metadata: { clarificationQuestions: [{ question: `Q${i}?`, assumption: `a${i}` }] } },
+            { role: 'user', content: `reply ${i}`, status: 'complete', metadata: {} },
+          );
+        }
+        mockChatHistory([...oldestFirst].reverse());
+
+        await withDataAgent({ conversation: { historyMessages: 30 } }).executeAgent(mockChatId, mockMessageId, 'reply 6', mockUserId, jest.fn());
+
+        const question = mockGroundingService.buildContextPack.mock.calls[0][1] as string;
+        expect(question.startsWith(`${original}\n\nClarification: reply 1`)).toBe(true);
+        expect(question.endsWith('Clarification: reply 6')).toBe(true);
+        expect(stored().resolvedQuestion).toEqual({ isReply: true, rounds: 6 });
+      });
+
+      it('logs the counts and never the question or a message', async () => {
+        mockChatHistory(chatOf(27, (i) => `secret message ${i}`));
+        const log = jest.spyOn((service as any).logger, 'log');
+
+        await service.executeAgent(mockChatId, mockMessageId, 'secret question', mockUserId, jest.fn());
+
+        const lines = log.mock.calls.map((c) => String(c[0]));
+        const line = lines.find((l) => l.startsWith('Conversation context:'));
+        expect(line).toMatch(
+          /^Conversation context: 0 data turns, 10 messages, ~\d+\/6000 tokens, read=10 droppedMessages=0 droppedTurns=0 olderMessages=17$/,
+        );
+        expect(lines.some((l) => l.includes('secret'))).toBe(false);
+      });
     });
 
     describe('Step 7: preference capture from a clarification reply', () => {
