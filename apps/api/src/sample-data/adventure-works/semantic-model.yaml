@@ -1964,6 +1964,8 @@ semantic_model:
               synonyms:
                 - territory name
                 - sales territory name
+                - sales region
+                - region
             expression:
               dialects:
                 - dialect: ANSI_SQL
@@ -1997,7 +1999,10 @@ semantic_model:
               dialects:
                 - dialect: ANSI_SQL
                   expression: group
-            description: Broad geographic group for the territory, such as North America, Europe or Pacific.
+            description: >-
+              Broad geographic group for the territory, such as North America, Europe or Pacific. A grouping of several
+              sales territories: use it only when the question says "group" or "territory group", not for "sales region"
+              or "region", which mean the territory.
             custom_extensions:
               - data: >-
                   {"knecta":{"data_type":"text","is_primary_key":false,"sample_data":["North
