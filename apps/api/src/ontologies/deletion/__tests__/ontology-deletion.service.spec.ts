@@ -12,12 +12,12 @@ const ID = 'ont-1';
 const USER = 'user-1';
 const down = () => new neo4j.Neo4jError('secreto', 'ServiceUnavailable' as any, '', '');
 
-/** A table of rows with ids, as far as the deletion uses it. */
-function table(rows: string[], log: string[], name: string) {
-  const isIn = (where: any) => (id: string) => !where?.id?.in || where.id.in.includes(id);
+/** A table of rows with ids, as far as the deletion uses it. `key` is the name of the id. */
+function table(rows: string[], log: string[], name: string, key = 'id') {
+  const isIn = (where: any) => (id: string) => !where?.[key]?.in || where[key].in.includes(id);
   return {
     count: jest.fn(async () => rows.length),
-    findMany: jest.fn(async ({ take }: any) => rows.slice(0, take).map((id) => ({ id }))),
+    findMany: jest.fn(async ({ take }: any) => rows.slice(0, take).map((id) => ({ [key]: id }))),
     deleteMany: jest.fn(async ({ where }: any) => {
       const gone = rows.filter(isIn(where));
       log.push(`${name}:${gone.length}`);
@@ -110,6 +110,9 @@ function setup(options: { host?: unknown; graph?: number; concepts?: number; cha
     ontologyFieldValueStat: table(ids(2, 's'), log, 'stats'),
     ontologyDoctorFinding: table(ids(6, 'f'), log, 'findings'),
     ontologyDoctorRun: table(ids(2, 'd'), log, 'runs'),
+    changeItem: table(ids(1001, 'i'), log, 'historyItems'),
+    changeSnapshot: table(ids(51, 'k'), log, 'historyCopies', 'versionId'),
+    changeVersion: table(ids(8, 'h'), log, 'historyVersions'),
     dataChat: table(ids(options.chats ?? 23, 'chat'), log, 'chats'),
     dataChatMessage: table([], log, 'messages'),
     llmTrace: table(ids(450, 't'), log, 'traces'),
@@ -148,6 +151,7 @@ describe('OntologyDeletionService', () => {
       'business:30', 'relationships:5', 'mappings:4', 'concepts:10',
       'traces:200', 'traces:200', 'traces:50', 'chats:10', 'chats:10', 'chats:3',
       'usageElements:1000', 'usageElements:200', 'usage:7', 'dismissals:4', 'queries:3', 'values:1000', 'values:500', 'stats:2', 'findings:6', 'runs:2',
+      'historyItems:1000', 'historyItems:1', 'historyCopies:50', 'historyCopies:1', 'historyVersions:8',
       'ontology',
     ]);
     expect(t.db.gone).toBe(true);
@@ -157,7 +161,7 @@ describe('OntologyDeletionService', () => {
       ['delete_graph', 'done', 2500],
       ['delete_glossary', 'done', 49],
       ['delete_chats', 'done', 23],
-      ['delete_rest', 'done', 2724],
+      ['delete_rest', 'done', 3784],
     ]);
   });
 
@@ -289,7 +293,7 @@ describe('OntologyDeletionService', () => {
       return remove(args);
     });
     await t.start();
-    expect(t.log.slice(-4)).toEqual(['runs:2', 'physical:7', 'business:3', 'ontology']);
+    expect(t.log.slice(-4)).toEqual(['historyVersions:8', 'physical:7', 'business:3', 'ontology']);
   });
 
   it('the row stays while a graph is not empty', async () => {

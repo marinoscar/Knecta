@@ -2,6 +2,7 @@
  * Deletes the rows of a semantic model that is being deleted, in batches
  * (#826). It deletes, and creates or changes nothing.
  */
+import { MODEL_HISTORY_ROWS } from '../../change-history/history-rows';
 import { countRows, DELETE_BATCH_ROWS, deleteRows, type DeleteHooks, type RowTable } from '../../common/jobs/row-batches';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { ModelDeletionStepKey } from './model-deletion-steps';
@@ -23,6 +24,7 @@ const ROWS: Partial<Record<ModelDeletionStepKey, readonly RowTable[]>> = {
       ids: (p, semanticModelId) => p.semanticModelElement.findMany(page(semanticModelId, DELETE_BATCH_ROWS)),
       remove: (p, id) => p.semanticModelElement.deleteMany({ where: { id } }),
     },
+    ...MODEL_HISTORY_ROWS,
   ],
   delete_runs: [
     {

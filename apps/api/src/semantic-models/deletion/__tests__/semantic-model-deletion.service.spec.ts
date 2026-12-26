@@ -22,8 +22,18 @@ function prismaFake(rows: Record<string, number> = {}) {
       deleteMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => ({ count: ids.splice(0, where.id.in.length).length })),
     };
   };
+  /** A full copy has the id of its version for a key. */
+  const byVersion = (t: ReturnType<typeof table>) => ({
+    ...t,
+    findMany: jest.fn(async ({ take }: { take: number }) => t.ids.slice(0, take).map((versionId) => ({ versionId }))),
+    deleteMany: jest.fn(async ({ where }: { where: { versionId: { in: string[] } } }) => ({ count: t.ids.splice(0, where.versionId.in.length).length })),
+  });
   return {
     semanticModelElement: table('elements'),
+    changeItem: table('historyItems'),
+    changeSnapshot: byVersion(table('historyCopies')),
+    changeVersion: table('historyVersions'),
+    changeBlob: table('historyTexts'),
     semanticModelRun: table('runs'),
     semanticModelContextPart: table('parts'),
     llmTrace: table('traces'),
@@ -88,16 +98,26 @@ describe('SemanticModelDeletionService', () => {
   });
 
   it('deletes the rows of the steps in order, then the model', async () => {
-    const { run, prisma, stubs } = make({ elements: 3, traces: 2, runs: 1, parts: 2 });
+    const { run, prisma, stubs } = make({ elements: 3, historyItems: 4, historyCopies: 2, historyVersions: 3, historyTexts: 1, traces: 2, runs: 1, parts: 2 });
     const order: string[] = [];
     for (const [name, table] of Object.entries(prisma)) {
       const remove = (table as any).deleteMany;
-      if (remove) remove.mockImplementation(async ({ where }: any) => (order.push(name), { count: (table as any).ids.splice(0, where.id.in.length).length }));
+      if (remove) remove.mockImplementation(async ({ where }: any) => (order.push(name), { count: (table as any).ids.splice(0, (where.id ?? where.versionId).in.length).length }));
     }
 
     await run();
 
-    expect(order).toEqual(['semanticModelElement', 'llmTrace', 'semanticModelRun', 'semanticModelContextPart']);
+    expect(order).toEqual([
+      'semanticModelElement',
+      // Its change history (#1163)
+      'changeItem',
+      'changeSnapshot',
+      'changeVersion',
+      'changeBlob',
+      'llmTrace',
+      'semanticModelRun',
+      'semanticModelContextPart',
+    ]);
     expect(stubs.finish).toHaveBeenCalledTimes(1);
     expect(stubs.stop).not.toHaveBeenCalled();
   });
