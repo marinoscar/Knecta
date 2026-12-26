@@ -784,6 +784,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 | Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
 | AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
+| AI | AI usage | The tokens you used and your daily limit. | `BarChartOutlined` | `/settings/ai-usage` | none (shows only the viewer's own figures) |
 | AI | Connected apps | AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot. | `LinkOutlined` | `/settings/connected-apps` | none (acts only on the viewer's own grants) |
 
 Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration", subtitle "Users, access, AI providers and platform settings."):
@@ -803,8 +804,8 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
-| AI | AI usage | Tokens by person, feature, model and token type | `BarChartOutlined` | `/admin/settings/ai-usage` | `ai_usage:read` (**Set daily cap** on the page of one person needs `users:write`) |
-| AI | Token budgets | Daily token caps and how long usage is kept | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | AI usage | Tokens by person, feature, model and token type. | `BarChartOutlined` | `/admin/settings/ai-usage` | `ai_usage:read` (**Set daily cap** on the page of one person needs `users:write`) |
+| AI | Token budgets | Daily token caps and how long usage is kept. | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
@@ -968,6 +969,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings/security` | `SignInSecurityPage` | none | password, linked single sign-on accounts, sessions |
 | `/settings/tokens` | `AccessTokensPage` | none | personal access tokens |
 | `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
+| `/settings/ai-usage` | `AiUsageSettingsPage` | none | The viewer's own tokens and daily limit (§9.7m); the period lives in the address |
 | `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
 | `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | The row menu's "Set daily token cap" opens `DailyTokenCapDialog` |
@@ -1903,6 +1905,20 @@ Contract:
 ![AI usage of one person who reached the daily cap, dark](ux/screenshots/web-admin-ai-usage-person-desktop-dark.png)
 *AI usage of one person (sample data).*
 
+### 9.7m AI usage (settings card page)
+
+`/settings/ai-usage` (`pages/settings/AiUsageSettingsPage.tsx`) is a user card page: everyone sees their own tokens. It is built from the parts of §9.7l and asks only for `GET /api/ai-usage/me`.
+
+- **Order:** a budget alert when there is one, Today, The last 30 days (with the period control, the totals and the five token types), Tokens per day, Where the tokens went, and a line that says who sets the limit.
+- **Today** with a cap: `BudgetMeter`, what is left and the time until the count starts again. Without a cap: today's number and "No daily limit", with no meter and no alert.
+- **Alerts:** amber near the cap, red at the cap, both inside the page.
+- **Period:** 7, 30 or 90 days as toggle buttons of 44 px, kept in the address (`?days=7`). It changes every panel but Today.
+- **States:** skeleton, `ErrorBanner` with retry, and "You have not used any AI tokens in this period" with Today still shown.
+- Shot (`scripts/ux-screens/web.mjs`, light and dark, desktop and phone): `settings-ai-usage`.
+
+![A person's own AI usage near the daily cap: today, the last 30 days, tokens per day and where the tokens went, dark](ux/screenshots/web-settings-ai-usage-desktop-dark.png)
+*A person's own AI usage (sample data).*
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -2507,6 +2523,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
 | `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
+| `settings-ai-usage` | `/settings/ai-usage` (full page, near the daily cap) | desktop, phone | light, dark |
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
@@ -2834,7 +2851,7 @@ Reference implementation paths (all verified to exist).
 | Shell | `apps/web/src/components/shell/{ShellLayout,ShellAppBar,ShellNavigationRail,ShellBottomNav,ShellUserMenu}.tsx`, `navigation.ts`, `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts` |
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
-| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,ConnectedAppsPage}.tsx` |
+| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,AiUsageSettingsPage,ConnectedAppsPage}.tsx` |
 | Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,DiagnosticsPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |

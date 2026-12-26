@@ -76,7 +76,30 @@ export function aiUsageFixtures(now) {
     };
   };
 
+  /** `GET /ai-usage/me`, in Ana's figures: the last `n` days, of 90 at most. */
+  const mine = (n, used, limit) => {
+    const of = PEOPLE[0][3];
+    const back = (days, by) => days.map((day) => ({ ...day, date: new Date(Date.parse(day.date) - by * DAY).toISOString().slice(0, 10) }));
+    const before = byDay(of);
+    const days = [...back(before, 60), ...back(before, 30), ...byDay(of, used / of.totalTokens)].slice(-n);
+    const sum = totals(TYPES.map((type) => days.reduce((all, day) => all + day[type], 0) / 1e6), days.reduce((all, day) => all + day.calls, 0));
+    const share = (part) => [(sum.totalTokens / 1e6) * part, Math.round(sum.calls * part)];
+    return {
+      ...figures(sum, [['data_agent', ...share(0.66)], ['semantic_model_generation', ...share(0.24)], ['semantic_model_suggestions', ...share(0.1)]], [
+        ['anthropic', 'claude-sonnet-5-6', 'chat', ...share(0.72)], ['openai', 'gpt-5.1', 'chat', ...share(0.25)], ['openai', 'text-embedding-3-large', 'embedding', ...share(0.03)],
+      ], Math.round(sum.totalTokens * 0.91), days),
+      // 2 h 14 min left, whenever the shot is taken.
+      budget: { ...budgetOf(used, limit), resetsAt: new Date(now + 134 * 60_000).toISOString() },
+    };
+  };
+  const daysOf = (q) => Math.round((Date.parse(q.get('to')) - Date.parse(q.get('from'))) / DAY) + 1;
+
   return {
+    /** The own page of a person with this budget: near the cap, at it, or with none. */
+    respondMine: (used, limit) => (method, path) => {
+      const [p, search = ''] = path.replace(/^\/api/, '').split('?');
+      return method === 'GET' && p === '/ai-usage/me' ? mine(daysOf(new URLSearchParams(search)), used, limit) : undefined;
+    },
     respond(path) {
       const [p, search = ''] = path.replace(/^\/api/, '').split('?');
       if (p === '/ai-usage/summary') return summary(new URLSearchParams(search));

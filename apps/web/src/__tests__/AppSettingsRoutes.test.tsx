@@ -49,6 +49,7 @@ vi.mock('../pages/HomePage', () => stub('home'));
 vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
 vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
 vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
+vi.mock('../pages/settings/AiUsageSettingsPage', () => stub('my-ai-usage'));
 vi.mock('../pages/settings/ConnectedAppsPage', () => stub('connected-apps'));
 vi.mock('../pages/settings/AccessTokensPage', () => stub('tokens'));
 vi.mock('../pages/admin/AiClientsPage', () => stub('ai-clients'));
@@ -90,6 +91,7 @@ describe('settings routes', () => {
     ['/settings/profile', 'profile'],
     ['/settings/appearance', 'appearance'],
     ['/settings/ai-provider', 'ai-provider'],
+    ['/settings/ai-usage', 'my-ai-usage'],
     ['/settings/connected-apps', 'connected-apps'],
     ['/settings/tokens', 'tokens'],
   ])('routes %s to its card page', async (route, name) => {

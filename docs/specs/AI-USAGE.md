@@ -1,6 +1,6 @@
 # AI usage and token budgets
 
-**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), and AI usage with its Export menu and the page of one person (#996). A part not marked as built is planned.
+**Status:** Planned. Epic [#984](https://github.com/marinoscar/knecta/issues/984). Built so far: the usage row of every chat model call (#989) and every embedding call (#990) ([How usage is counted](#how-usage-is-counted)), the retention (#994, [Retention](#retention)) and, in the web, the Token budgets page and the cap on Users (#995), AI usage with its Export menu and the page of one person (#996), and AI usage in a person's Settings (#997). A part not marked as built is planned.
 
 The images are design mocks with invented people and figures ([about the mocks](../ux/mocks/ai-usage/README.md)).
 
@@ -111,8 +111,12 @@ A new card in the **AI** group of a person's Settings, at `/settings/ai-usage`. 
 
 ![Settings, AI usage: today's use against the person's cap, the last 30 days and where the tokens went](../ux/mocks/ai-usage/06-my-ai-usage-dark.png)
 
-- Without a cap the page says "No daily limit" and shows no meter.
-- A person sees only their own figures, and nobody else's.
+- **Today:** use against the cap, what is left and when the count starts again. An alert shows near the cap and at it.
+- Without a cap the page says "No daily limit" and shows no meter and no alert.
+- **Period:** the last 7, 30 or 90 days, kept in the address: the token types, tokens per day, and by feature and by model.
+- A person sees only their own figures, and nobody else's: the page asks only for `GET /api/ai-usage/me`.
+
+In the web: `AiUsageSettingsPage.tsx` (#997), from the parts in `apps/web/src/components/ai-usage/`.
 
 ### Reaching the cap
 
