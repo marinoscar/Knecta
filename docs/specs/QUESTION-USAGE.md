@@ -45,7 +45,7 @@ It lives in a new **Questions** tab of [Answers](ANSWERS.md). Code: `apps/api/sr
 | `duration_ms`, `llm_calls`, `tokens_total` | int, null | From metadata. A token total of 0 is stored as null |
 | `evidence_source` | text, null | `parsed_sql` or `declared` |
 | `statement_count` | int | Statements that make the answer: `executedQueries` of kind `answer` or `combine` without an error. Older answers: the number of `evidence.queries` |
-| `sql_fingerprint` | text, null | sha256 hex of the final SQL (`finalSql(metadata)`) without its values: [which literals count](#the-sql-fingerprint) |
+| `sql_fingerprint` | text, null | sha256 hex of the final SQL (`finalSql(metadata)`) without its values and the names its author chose: [the SQL fingerprint](#the-sql-fingerprint) |
 | `pattern` | jsonb, null | See [The pattern](#the-pattern) |
 | `pattern_key` | text, null | sha256 hex of the canonical pattern |
 | `pattern_status` | text | `complete`, `partial` or `none` |
@@ -53,7 +53,7 @@ It lives in a new **Questions** tab of [Answers](ANSWERS.md). Code: `apps/api/sr
 | `period_kind` | text, null | `stated`, `recency` or `none`; null when the question cannot be read |
 | `verified_query_id` | uuid, null | `metadata.verifiedQueryUsed.id`. Plain id |
 | `nearest_verified_query_id`, `nearest_verified_score` | uuid, float, null | The best entry of `metadata.verifiedExamples` |
-| `derive_version` | int | `USAGE_DERIVE_VERSION`, starts at 1 |
+| `derive_version` | int | `USAGE_DERIVE_VERSION`, now 2: version 2 changed [the SQL fingerprint](#the-sql-fingerprint) |
 | `created_at` | timestamptz | |
 
 Indexes: `(ontology_id, answered_at)`, `(ontology_id, pattern_key)`, `(ontology_id, sql_fingerprint)`.
@@ -171,7 +171,7 @@ All arrays are sorted and have no duplicates.
 **No false "same question".**
 
 - A `complete` pattern says what was computed. It has no `sqlFingerprint`. Its key is the same whatever the wording, period or filter values. A question with a period and one with none differ (`time`).
-- A `partial` pattern does not say it all. It also holds `sqlFingerprint`: the sha256 hex of **all** the statements that make the answer (those `statement_count` counts, taken from `executedQueries`, or from `evidence.queries` on older answers), each without its values ([below](#the-sql-fingerprint)), in order, joined with a newline. So its key equals only that of an answer with the same statements apart from values, and two answers across connections with the same generic combine query do not share one. Repeats among partial patterns are under-counted, never over-counted. The record's own `sql_fingerprint` column is the final SQL only.
+- A `partial` pattern does not say it all. It also holds `sqlFingerprint`: the sha256 hex of **all** the statements that make the answer (those `statement_count` counts, taken from `executedQueries`, or from `evidence.queries` on older answers), each without its values and chosen names ([below](#the-sql-fingerprint)), in order, joined with a newline. So its key equals only that of an answer with the same statements apart from those, and two answers across connections with the same generic combine query do not share one. Repeats among partial patterns are under-counted, never over-counted. The record's own `sql_fingerprint` column is the final SQL only.
 - A partial pattern of an answer with no such statement has a null `pattern_key` and is in no group.
 
 ### The SQL fingerprint
@@ -182,6 +182,29 @@ A hash of SQL without the values of its conditions (`usage/named-units.ts`). Som
 - interval text, units of time and date formats;
 - JSON keys;
 - the literals of `LAG`, `LEAD`, `NTILE` and `NTH_VALUE`.
+
+Names the statement's author chose do not count either (`usage/statement-spelling.ts`), so these differences give the same fingerprint:
+
+- a table alias or none, with the column qualifiers that follow it;
+- the quoting and letter case of a lower-case identifier;
+- the alias of a result column written with `AS`;
+- the name of a CTE and the alias of a derived table;
+- `GROUP BY` or `ORDER BY` written as a result alias, a position or the expression, except as below.
+
+The names are replaced in the parsed statement. A statement that no grammar parses, or whose renaming could be read in more than one way, keeps the fingerprint of its text. A double-quoted name with an upper-case letter still counts, and so does which use of the name is quoted: `"Color"` and `color` differ. Apart from the limit below, nothing that changes a calculation is ignored: `COUNT(*)` and `COUNT(DISTINCT x)`, `JOIN` and `LEFT JOIN`, or another column or condition give different fingerprints. Verified queries are hashed with the same function ([Suggestions](#suggestions)).
+
+The text is also kept when a word may have been read as a name, because a join word or a postfix test (`SEMI JOIN`, `isnull`) would be dropped as if it were an alias:
+
+- a result column is named without `AS`;
+- a FROM item named without `AS` has a SQL word as its name, or qualifies no column and stands right before `JOIN` or a bracket.
+
+A result name in `GROUP BY`, `HAVING` or `ORDER BY` is replaced by its expression only where a table column could not be meant. The text is kept for a name in `QUALIFY` or inside an aggregate or window function, a name inside a larger expression in `GROUP BY` or `ORDER BY`, and a `GROUP BY` name whose expression holds an aggregate or window function or no column, or reads a column that another grouping key reads. `GROUP BY 1`, `GROUP BY <alias of a plain expression>` and the expression itself stay equal.
+
+One wrong merge remains. Without the schema, `GROUP BY m`, where `m` is a result alias and also the table's key column, is read as the alias: `SELECT p.name AS productid FROM product p GROUP BY productid` has the fingerprint of the same statement with `GROUP BY p.name`.
+
+Statements still differ when only one writes the schema, when a column alias inside a CTE or derived table differs, when one writes a result alias without `AS`, when a column is bare in one and qualified in the other while two or more tables are read, and when the SQL computes the same thing another way (operand or join order, an added `COALESCE`, `NULLS LAST`).
+
+Measured on the question pairs of the 2026-12-26 field test on the Adventure Works sample (each question answered once by each of two models, 52 pairs with SQL): 14 pairs had the same fingerprint before this rule and 22 with it. The other 30 compute the answer differently (for example `JOIN` against `LEFT JOIN`, `COUNT(*)` against `COUNT(DISTINCT ...)` or an added `COALESCE`) and are meant to stay apart. The coding agent session measured this offline with the code of the change; nothing was run on a deployment.
 
 ### Pattern status
 
@@ -286,6 +309,7 @@ A background job ("Background job rules") that records the answers that already 
 - It writes a record when there is none, when its `derive_version` is lower, or when its gaps hold `time_fields_unknown` (it was made while the model could not be read) and the model can be read now. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins, with the same content.
 - One answer that cannot be recorded is counted as `skipped`, with one warning per page in the log, and the next rebuild tries it again. When every record that was due failed, the rebuild fails with the code `rebuild_failed`. When the model, a page or the settings cannot be read it fails with `internal`.
 - **Rows of answers whose chat was deleted stay** and are still counted. A rebuild cannot derive them again; they keep their older `derive_version`.
+- **The rebuild for version 2 changes groups.** Fingerprints change, and so do the pattern keys of partial patterns, which hold one; complete patterns keep their key. A suggestion dismissed on an old key no longer matches and may be listed again.
 - **A rebuild also records answers given while recording was off.** It reads every stored answer in its scope, whatever the switch was when the answer was given.
 - **Speed.** Each record is one transaction. On one development machine a rebuild did about 83 answers a second: 30,000 answers took about 6 minutes. This is a single measurement, not a promise.
 - A cancel is honoured between pages; what was written stays. Turning the usage switch off, or deleting the ontology, stops a running rebuild in the same way. A rebuild whose process stopped is not resumed: it ends with the code `interrupted`, and the next one skips what is up to date.
