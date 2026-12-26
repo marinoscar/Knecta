@@ -1357,6 +1357,12 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'trace-retention\.pg' -w 1
 AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'ai-usage-retention\.pg' -w 1
 ```
 
+`ai-usage.pg.integration.spec.ts` (#1000) is the end-to-end proof of AI usage. Through the HTTP API of the real application it generates a semantic model, builds its ontology, asks the Data Agent and MCP, and runs a benchmark, then checks the daily caps, the statistics, the export, the retention job and that no usage row, audit row or log line holds a prompt or an answer. Only `fetch` to api.openai.com is faked (`test/helpers/fake-openai.ts`), so no key is used, and the expected figures are those the fake reported. It needs PostgreSQL and Neo4j, creates and drops its own two databases, and its steps build on each other, so run the whole file. CI runs it in the job **Ontology Doctor End to End**:
+
+```bash
+SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ai-usage\.pg' -w 1
+```
+
 ## Datasets From a Query, End to End (#677)
 
 `apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
