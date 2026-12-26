@@ -122,12 +122,12 @@ function Gaps({ summary: { gaps, patterns } }: { summary: UsageSummary }) {
   );
 }
 
-function Download({ ontologyId, from, to }: Omit<QuestionsBlockProps, 'onMissing'>) {
+function Download({ ontologyId, from, to, timeZone }: Omit<QuestionsBlockProps, 'onMissing'>) {
   const { run, busy, feedback } = useDiagnosticsDownload();
   const [note, setNote] = useState<string | null>(null);
   const download = async (format: UsageExportFormat) => {
     setNote(null);
-    const file = await run(() => exportUsage(ontologyId, { from, to }, format), 'Question usage');
+    const file = await run(() => exportUsage(ontologyId, { from, to, timeZone }, format), 'Question usage');
     if (file) setNote(truncationText(file, USAGE_EXPORT_MAX));
   };
   return (
@@ -154,10 +154,10 @@ function Download({ ontologyId, from, to }: Omit<QuestionsBlockProps, 'onMissing
 }
 
 /** Everything that follows the period of the page. */
-function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) {
+function PeriodBlocks({ ontologyId, from, to, timeZone, onMissing }: QuestionsBlockProps) {
   const { period, setValues } = useAnswersAddress();
   const { hasPermission } = usePermissions();
-  const read = useCallback(() => getUsageSummary(ontologyId, { from, to }), [ontologyId, from, to]);
+  const read = useCallback(() => getUsageSummary(ontologyId, { from, to, timeZone }), [ontologyId, from, to, timeZone]);
   const { data: summary, loading, error, reload } = useUsageRead(read, onMissing);
 
   if (loading) return <CardSkeleton rows={4} />;
@@ -178,7 +178,7 @@ function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) 
       />
     );
   }
-  const block = { ontologyId, from, to, onMissing };
+  const block = { ontologyId, from, to, timeZone, onMissing };
   return (
     <>
       {summary && (
@@ -192,7 +192,7 @@ function PeriodBlocks({ ontologyId, from, to, onMissing }: QuestionsBlockProps) 
       <ElementsUsed {...block} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: summary ? 'minmax(0, 4fr) minmax(0, 3fr)' : 'minmax(0, 1fr)' }, alignItems: 'start', gap: { xs: 1.5, sm: 2 } }}>
         {summary && <Gaps summary={summary} />}
-        <Download ontologyId={ontologyId} from={from} to={to} />
+        <Download ontologyId={ontologyId} from={from} to={to} timeZone={timeZone} />
       </Box>
     </>
   );
@@ -210,7 +210,7 @@ export function QuestionsTab({ ontologyId, onSwitchesChanged }: AnswersTabProps)
     <Box sx={STACK}>
       {/* They cover the last 90 days, whatever the period, so they stand outside the blocks below. */}
       <SuggestedVerifiedQueries ontologyId={ontologyId} onMissing={leave} />
-      {!period.error && <PeriodBlocks ontologyId={ontologyId} from={period.from} to={period.to} onMissing={leave} />}
+      {!period.error && <PeriodBlocks ontologyId={ontologyId} from={period.from} to={period.to} timeZone={period.timeZone} onMissing={leave} />}
     </Box>
   );
 }

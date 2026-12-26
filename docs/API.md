@@ -254,6 +254,7 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
   "displayName": "John Doe",
   "profileImageUrl": "https://...",
   "isActive": true,
+  "timeZone": "America/Mexico_City",
   "roles": [
     {
       "id": "uuid",
@@ -273,6 +274,7 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
 }
 ```
 
+- `timeZone`: the time zone saved in the user's settings (an IANA id or `UTC`), or `null` when none is saved or the stored value is not a zone.
 - `signInMethods`: the linked identities; `local` is email and password.
 - `password`: status only, never the password or a hash. `set: false`, `changedAt: null` for a user without one.
 - `activeSessions`: refresh tokens neither revoked nor expired.
@@ -1140,6 +1142,7 @@ Remove email from allowlist.
 | `defaultProvider` | string | Optional. Preferred LLM provider |
 | `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
 | `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
+| `timeZone` | string | Optional. The person's time zone: an IANA id such as `America/Mexico_City`, or `UTC`. Absent when not chosen. Accepted values: `docs/specs/TIME-ZONES.md`, "The profile time zone" |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `version` | number | Version number for optimistic concurrency control |
 
@@ -1174,7 +1177,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object: an optional object left out (`notifications`, `dataAgent`) is removed. Use PATCH for partial updates.
+**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`) is removed. Use PATCH for partial updates. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
 
 ---
 
@@ -1219,7 +1222,7 @@ If-Match: 1
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates in concurrent scenarios
 
-**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value.
+**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value. `timeZone: "America/Bogota"` sets the time zone and `timeZone: null` removes it; an unknown zone is **400**.
 
 ---
 
@@ -1269,6 +1272,8 @@ Get system-wide settings.
 Replace all system settings. `ui` and `features` are required; the other blocks are optional.
 
 `auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
+
+`ontologyDoctor.schedule` (`PUT` and `PATCH`) takes `enabled`, `quickTime`, `quickTimeZone`, `fullWeekday`, `fullTime` and `fullTimeZone`; an unknown zone or a bad time is 400. The deprecated `quickTimeUtc` and `fullTimeUtc` are read only when the new time and zone keys of that schedule are both absent (they set the time in `UTC`), else ignored. Zones and the server-written `*ChangedByUserId` and `*ChangedAt`: [SETTINGS.md](specs/SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
 
 **Request Body:**
 ```json
@@ -4106,6 +4111,37 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 
 **Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `latest` and `live` carry [`progress`](#progress-of-a-check-up). `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
 
+#### GET /ontology-doctor/schedule
+**Permission:** `system_settings:read`
+
+The schedule of all ontologies. It is changed through [`PUT`/`PATCH /system-settings`](#patch-system-settings).
+
+**Response (200):**
+```json
+{
+  "enabled": true,
+  "quick": {
+    "time": "06:00", "timeZone": "UTC", "source": "default",
+    "changedBy": null, "changedAt": null,
+    "nextRunAt": "2026-12-27T06:00:00.000Z", "utcTime": "06:00"
+  },
+  "full": {
+    "time": "02:00", "timeZone": "Europe/Madrid", "source": "set",
+    "changedBy": { "id": "uuid", "displayName": "Lucia Herrera" }, "changedAt": "2026-12-20T10:00:00.000Z",
+    "nextRunAt": "2026-12-27T01:00:00.000Z", "utcTime": "01:00",
+    "weekday": 0, "utcWeekday": 0
+  }
+}
+```
+`source` is `default` while nobody has set that schedule. `changedBy` is `null` when no change is recorded or the account is gone. `weekday` is a weekday in `timeZone`; `utcTime` and `utcWeekday` are those of `nextRunAt`. `nextRunAt` is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`). 403 without the permission.
+
+#### GET /ontology-doctor/schedule/preview
+**Permission:** `system_settings:read`
+
+When a schedule would run next. Saves nothing. Query: `time` (`HH:mm`), `timeZone` (IANA id or `UTC`), `weekday` (0-6, 0 is Sunday; absent: every day).
+
+**Response (200):** `{ "nextRunAt": "2027-03-28T01:30:00.000Z", "utcTime": "01:30", "utcWeekday": 0, "adjusted": "skipped" }`. `adjusted` is `none`, `skipped` (the clock time does not exist that day; the run is later by the length of the gap) or `repeated` (it occurs twice; the run is at the first). 400 bad time, zone or weekday; 403 without the permission.
+
 #### GET /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:read`
 
@@ -4114,11 +4150,13 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 {
   "quickEnabled": true, "fullEnabled": false, "onChangeEnabled": true, "emailEnabled": false,
   "emailAvailable": false,
-  "quickTimeUtc": "06:00", "fullWeekday": 0, "fullTimeUtc": "02:00",
+  "quickTime": "06:00", "quickTimeZone": "UTC",
+  "fullWeekday": 0, "fullTime": "02:00", "fullTimeZone": "UTC",
+  "quickTimeUtc": "06:00", "fullTimeUtc": "02:00",
   "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
 }
 ```
-The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule`: each is a clock time in its time zone, and `fullWeekday` is a weekday in `fullTimeZone` (0 is Sunday). `quickTimeUtc` and `fullTimeUtc` are deprecated (kept for one release): the UTC clock of the next slot. `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
 
 #### PUT /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.
@@ -4490,7 +4528,7 @@ What people asked on one ontology, how it was answered and rated, and which answ
 | `GET /ontologies/:id/answers/:messageId` | `data_agent:diagnostics`, or `ontologies:write` for an answer with feedback or a review | 20 | `data_agent.answer_viewed` |
 | `GET /ontologies/:id/answers/export` | `data_agent:diagnostics` | 10, [shared](#download) | `data_agent.answers_exported` |
 | `GET /data-agent/answers/export` | `data_agent:diagnostics` | 10, the same count | `data_agent.answers_exported` |
-| `GET /ontologies/:id/answers/insights?from=&to=&allTime=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
+| `GET /ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
 
 Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
@@ -4640,20 +4678,22 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 
 ##### Insights
 
-`GET /ontologies/:id/answers/insights?from=&to=&allTime=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
+`GET /ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` returns counts for the answers of a period (ANS.7). It needs `data_agent:diagnostics`, allows 30 requests per user per minute (429 with `Retry-After`), is not audited, and answers 404 while `dataAgent.diagnostics.enabled` is off. Benchmark trial chats and answers still being written are excluded. It returns no question, SQL, comment or value, and no cost.
 
 **Period.** `from` is inclusive and `to` exclusive, on the time the answer was created. Both are ISO 8601 times with a time zone; a time without a zone, or a `to` that is not after `from`, is 400. The default is the last 30 days. With only `to`, the period is the 30 days before it; with only `from`, it runs until now. A `from` in the future gives an empty period. `period` in the response is the period that was used. Only the newest 50,000 answers of the period are read; `truncated` says there were more.
 
 `allTime=true` counts every answer the [history](specs/ANSWERS.md#history-window) shows, kept ones included, as the list does without a period. The period starts at the oldest answer counted (with `truncated`, the oldest of the newest 50,000) and ends at `to`, else now; without answers it is empty (`from` equals `to`). With `from`, or with a value other than `true` and `false`, it is 400.
 
+**Time zone.** `timeZone` is optional: an IANA id such as `America/Mexico_City`, or `UTC` (the default; an empty value counts as absent). An unknown zone, or an offset such as `+02:00`, is 400. It changes only how `weekly` is grouped, not the period, which `from` and `to` give as instants, and no other figure. The response always has `timeZone`: the value sent, else `UTC`.
+
 **Counting.** `rated`, `helpful` and `notRight` count **answers**, not ratings: any `down` wins. The API returns no rates; the web divides. What was not recorded is left out of medians and means, and a token total of 0 counts as not recorded. `tokensPerAnswer` is a mean.
 
 | Field | Content |
 |---|---|
-| `period`, `truncated` | see above |
+| `period`, `timeZone`, `truncated` | see above |
 | `totals` | `answers`, `rated`, `helpful`, `notRight`, `openReviews` (answers with an open review), `toVerify` (outcome `answer`, rated helpful, not verified, savable as a verified query; the same count as in the [summary](#summary)), `verifiedQueries` (active verified queries of the ontology; ignores the period), `medianDurationMs`, `tokensPerAnswer` (both null when nothing was recorded), `tokensTotal` |
 | `outcomes` | `answer`, `clarification`, `cannot_answer`, `error`, `stopped` |
-| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks (Monday, UTC, `YYYY-MM-DD`), oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
+| `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks, starting on Monday in `timeZone`; `weekStart` is that Monday as a calendar day of the zone (`YYYY-MM-DD`). Oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
 | `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
 | `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
 | `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |

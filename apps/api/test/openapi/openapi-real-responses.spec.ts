@@ -572,6 +572,22 @@ describe('Real responses match the API reference', () => {
       expect(data.items.map((item: any) => item.progress?.status ?? null)).toEqual(['running', null]);
     });
 
+    it('the schedule of all ontologies, its preview, and that of one ontology', async () => {
+      const path = '/api/ontology-doctor/schedule';
+      const schedule = { fullTimeZone: 'Asia/Tokyo', fullChangedByUserId: OTHER, fullChangedAt: '2026-12-03T10:00:00.000Z' };
+      db.systemSettings.findUnique.mockResolvedValue(
+        prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, ontologyDoctor: { schedule } } }),
+      );
+      db.user.findMany.mockResolvedValue([{ id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null }]);
+      const { data } = await matches('get', path, 200);
+      expect(data.full.changedBy).toEqual({ id: OTHER, displayName: 'Lucía Herrera' });
+      expect(data.quick.changedBy).toBeNull();
+      await matches('get', `${path}/preview`, 200, { query: '?time=02:00&timeZone=Asia/Tokyo&weekday=0' });
+      await matches('get', `${path}/preview`, 400, { query: '?time=02:00&timeZone=nowhere' });
+      db.ontologyDoctorSchedule.findUnique.mockResolvedValue(null);
+      expect((await matches('get', `${base}/schedule`, 200, { params: { id: ID } })).data).toMatchObject({ fullTimeZone: 'Asia/Tokyo' });
+    });
+
     it('one run', async () => {
       db.ontologyDoctorRun.findFirst.mockResolvedValue(live());
       expect((await matches('get', `${base}/runs/{runId}`, 200, { params: { id: ID, runId: ID } })).data.progress.steps).toHaveLength(1);
@@ -758,6 +774,9 @@ describe('Real responses match the API reference', () => {
       expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
       expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
       expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
+      expect(data.timeZone).toBe('UTC');
+      const zoned = await matches('get', path, 200, { params: { id: ID }, query: '?timeZone=Asia%2FKolkata' });
+      expect(zoned.data.timeZone).toBe('Asia/Kolkata');
 
       db.$queryRaw.mockResolvedValue([]);
       const empty = (await matches('get', path, 200, { params: { id: ID } })).data;
@@ -1352,6 +1371,26 @@ describe('Real responses match the API reference', () => {
     it('user settings', async () => {
       db.userSettings.findUnique.mockResolvedValue(prismaRow('UserSettings', { value: DEFAULT_USER_SETTINGS }));
       await matches('get', '/api/user-settings', 200);
+    });
+
+    it('user settings with a time zone', async () => {
+      db.userSettings.findUnique.mockResolvedValue(
+        prismaRow('UserSettings', { value: { ...DEFAULT_USER_SETTINGS, timeZone: 'America/Mexico_City' } }),
+      );
+      const body = await matches('get', '/api/user-settings', 200);
+      expect(body.data.timeZone).toBe('America/Mexico_City');
+    });
+
+    it('the current user, without and with a time zone', async () => {
+      db.refreshToken.count.mockResolvedValue(1);
+      expect((await matches('get', '/api/auth/me', 200)).data.timeZone).toBeNull();
+
+      const found = db.user.findUnique.getMockImplementation();
+      db.user.findUnique.mockImplementation(async (args: any) => ({
+        ...(await found(args)),
+        userSettings: { value: { ...DEFAULT_USER_SETTINGS, timeZone: 'Europe/Madrid' } },
+      }));
+      expect((await matches('get', '/api/auth/me', 200)).data.timeZone).toBe('Europe/Madrid');
     });
 
     it('state of the API reference', async () => {

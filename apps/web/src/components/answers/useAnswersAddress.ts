@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import type { AnswersFilters } from '../../types/answers';
 import type { DiagnosticsMode, DiagnosticsOutcome } from '../../types/diagnostics';
+import { addDays, getDisplayTimeZone, useDisplayTimeZone, zonedDateKey } from '../../ui/timeZone';
 import { MODE_LABELS, OUTCOME_LABELS } from '../diagnostics/signals';
 
 export const PERIOD_LABELS = { '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', all: 'All time', custom: 'Choose days' } as const;
@@ -14,9 +15,11 @@ const DEFAULT_PERIOD: PeriodKey = '30';
 
 export interface AnswersPeriod {
   key: PeriodKey;
-  /** Local days, `YYYY-MM-DD`, both included. */
+  /** Days of `timeZone`, `YYYY-MM-DD`, both included. */
   from?: string;
   to?: string;
+  /** The display zone the days are of: it goes with them to the API. */
+  timeZone: string;
   /** Why the chosen days cannot be asked for; null when they can. */
   error: string | null;
   /** "in the last 30 days", for a caption. */
@@ -40,14 +43,8 @@ export const TO_VERIFY = { outcome: 'answer', rating: 'up', verified: 'no', sava
 const isOneOf = <T extends string>(value: string | null, allowed: readonly T[]): value is T =>
   value !== null && (allowed as readonly string[]).includes(value);
 
-/** `2026-12-24` for a local day. */
-function localDay(date: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
-}
-
 /** The period the address holds; `from` or `to` alone (an older link) are chosen days. Unknown values count as absent. */
-export function periodFromParams(params: URLSearchParams, today: Date = new Date()): AnswersPeriod {
+export function periodFromParams(params: URLSearchParams, timeZone: string = getDisplayTimeZone(), today: Date = new Date()): AnswersPeriod {
   const day = (key: string) => {
     const value = params.get(key);
     return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
@@ -57,12 +54,11 @@ export function periodFromParams(params: URLSearchParams, today: Date = new Date
   const asked = params.get('period');
   const key = isOneOf(asked, Object.keys(PERIOD_LABELS) as PeriodKey[]) ? asked : from || to ? 'custom' : DEFAULT_PERIOD;
   if (key === 'custom') {
-    return { key, from, to, error: from && to && to < from ? 'On or after the first day' : null, phrase: 'in the days chosen' };
+    return { key, from, to, timeZone, error: from && to && to < from ? 'On or after the first day' : null, phrase: 'in the days chosen' };
   }
-  if (key === 'all') return { key, error: null, phrase: 'since the first answer' };
-  const first = new Date(today);
-  first.setDate(first.getDate() - (Number(key) - 1));
-  return { key, from: localDay(first), error: null, phrase: `in the last ${key} days` };
+  if (key === 'all') return { key, timeZone, error: null, phrase: 'since the first answer' };
+  const first = addDays(zonedDateKey(today, timeZone)!, 1 - Number(key));
+  return { key, from: first, timeZone, error: null, phrase: `in the last ${key} days` };
 }
 
 /** The list filters the address holds; an unknown value counts as absent. */
@@ -94,7 +90,8 @@ export interface AnswersAddress {
 
 export function useAnswersAddress(): AnswersAddress {
   const [params, setParams] = useSearchParams();
-  const period = useMemo(() => periodFromParams(params), [params]);
+  const timeZone = useDisplayTimeZone();
+  const period = useMemo(() => periodFromParams(params, timeZone), [params, timeZone]);
   const setValues = useCallback(
     (values: Record<string, string | null>, keepPage = false) => {
       setParams(

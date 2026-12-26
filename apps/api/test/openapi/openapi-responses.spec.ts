@@ -159,7 +159,7 @@ describe('Responses in the API reference', () => {
     expect(checked).toBeGreaterThan(20);
   });
 
-  it('marks the older fields of paged lists as deprecated', () => {
+  it('marks the older fields as deprecated', () => {
     const deprecated = Object.entries(schemas()).flatMap(([name, schema]) =>
       Object.entries<any>(schema.properties ?? {})
         .filter(([, field]) => field.deprecated)
@@ -168,6 +168,8 @@ describe('Responses in the API reference', () => {
     expect(deprecated.sort()).toEqual([
       'DeviceSessionPage.limit: Use `pageSize`.',
       'DeviceSessionPage.sessions: Use `items`.',
+      'DoctorSchedule.fullTimeUtc: Use fullTime and fullTimeZone.',
+      'DoctorSchedule.quickTimeUtc: Use quickTime and quickTimeZone.',
       'SemanticModelRunPage.runs: Use `items`.',
       'StorageObjectPage.meta: Use the fields beside it: `total` is its `totalItems`.',
     ]);

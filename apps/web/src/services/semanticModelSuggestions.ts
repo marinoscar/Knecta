@@ -14,6 +14,7 @@
 import { api, ApiError } from './api';
 import { isTooManyRequests } from './errorCodes';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from './semanticModelElements';
+import { NO_DATE, formatDate } from '../ui/time';
 
 export interface ContextUser {
   id: string;
@@ -178,18 +179,16 @@ export function contextErrorMessage(err: unknown): string {
   return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The context could not be saved');
 }
 
-/** "12 Dec 2026" */
-export function formatContextDate(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+/** "Dec 12, 2026" in the display zone; null without a readable date. */
+function contextDate(iso: string | null | undefined): string | null {
+  const text = formatDate(iso);
+  return text === NO_DATE ? null : text;
 }
 
 /** Who saved and who edited the context, as up to two lines. */
 export function contextAuthorLines(ctx: Pick<GenerationContext, 'context' | 'createdBy' | 'updatedBy' | 'updatedAt'>): string[] {
   if (!ctx.context) return [];
-  const date = formatContextDate(ctx.updatedAt);
+  const date = contextDate(ctx.updatedAt);
   const name = (u: ContextUser | null) => u?.name || 'a former user';
   const lines: string[] = [];
   if (ctx.createdBy) lines.push(`Saved by ${name(ctx.createdBy)}`);
@@ -203,7 +202,7 @@ export function contextSummary(ctx: GenerationContext | null, override: string |
   if (override !== null) return override.trim() ? 'Your context for this request' : 'No context for this request';
   if (!ctx) return "Model's context";
   if (!ctx.context) return 'No context saved for this model';
-  const date = formatContextDate(ctx.updatedAt);
+  const date = contextDate(ctx.updatedAt);
   const who = ctx.updatedBy?.name ?? ctx.createdBy?.name;
   const edited = ctx.updatedBy && ctx.updatedBy.id !== ctx.createdBy?.id;
   if (!who) return "Model's context";

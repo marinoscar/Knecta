@@ -6,6 +6,7 @@ import { ThemeContextProvider, useThemeContext } from './contexts/ThemeContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { ShellLayout } from './components/shell';
+import { TimeZoneSync } from './components/shell/TimeZoneSync';
 import { ConfirmProvider } from './ui';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { RequireSettingsCard } from './components/settings/RequireSettingsCard';
@@ -205,6 +206,7 @@ export default function App() {
   return (
     <ThemeContextProvider>
       <AuthProvider>
+        <TimeZoneSync />
         <NotificationProvider>
           <AppRoutes />
         </NotificationProvider>

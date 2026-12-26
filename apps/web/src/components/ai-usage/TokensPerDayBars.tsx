@@ -6,7 +6,7 @@ import { BarChart, ChartsReferenceLine, ChartsTooltipContainer, useAxesTooltip }
 import type { UsageDay } from '../../types/aiUsage';
 import { useBreakpoint } from '../../ui';
 import { formatTokens, formatTokensAxis } from '../../utils/formatTokens';
-import { formatDay, formatDayLong } from './period';
+import { formatCalendarDay } from '../../ui';
 import { TokenTypeSwatch } from './TokenTypeTiles';
 import { TOKEN_TYPES, useTokenTypeColor } from './tokenTypes';
 
@@ -15,7 +15,7 @@ export function DayTooltip({ day }: { day: UsageDay }) {
   const colorOf = useTokenTypeColor();
   return (
     <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <Typography variant="subtitle2">{formatDayLong(day.date)}</Typography>
+      <Typography variant="subtitle2">{formatCalendarDay(day.date)}</Typography>
       <Table size="small" sx={{ '& td, & th': { border: 0, py: 0.25, px: 0 }, '& td': { pl: 3 } }}>
         <TableBody>
           {TOKEN_TYPES.map((type) => (
@@ -67,7 +67,7 @@ export default function TokensPerDayBars({ days, cap }: TokensPerDayBarsProps) {
         {
           scaleType: 'band',
           data: days.map((day) => day.date),
-          valueFormatter: formatDay,
+          valueFormatter: (day: string) => formatCalendarDay(day, { year: false }),
           tickLabelInterval: (_: string, index: number) => index % step === 0,
           disableTicks: true,
           categoryGapRatio: days.length > 60 ? 0.1 : 0.2,

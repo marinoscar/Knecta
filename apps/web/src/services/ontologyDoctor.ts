@@ -326,11 +326,13 @@ export interface DoctorScheduleSwitches {
 export interface DoctorSchedule extends DoctorScheduleSwitches {
   /** Whether this deployment can send email. */
   emailAvailable: boolean;
-  /** `HH:mm` in UTC, a system setting: the same for every ontology. */
-  quickTimeUtc: string;
-  /** 0 is Sunday, in UTC. */
+  /** The times are system settings, the same for every ontology: `HH:mm` in its zone. */
+  quickTime: string;
+  quickTimeZone: string;
+  /** 0 is Sunday, a weekday in `fullTimeZone`. */
   fullWeekday: number;
-  fullTimeUtc: string;
+  fullTime: string;
+  fullTimeZone: string;
   /** null: none is planned. */
   nextQuickAt: string | null;
   nextFullAt: string | null;
@@ -343,6 +345,47 @@ export function getDoctorSchedule(ontologyId: string): Promise<DoctorSchedule> {
 /** Takes all four switches. */
 export function putDoctorSchedule(ontologyId: string, switches: DoctorScheduleSwitches): Promise<DoctorSchedule> {
   return api.put<DoctorSchedule>(`${base(ontologyId)}/schedule`, switches);
+}
+
+/** One of the two schedules of all ontologies, as stored (TZ.9, #1159). */
+export interface DoctorGlobalScheduleEntry {
+  /** `HH:mm` in `timeZone`. */
+  time: string;
+  timeZone: string;
+  /** `default`: nobody has set this schedule. */
+  source: 'default' | 'set';
+  changedBy: { id: string; displayName: string | null } | null;
+  changedAt: string | null;
+  nextRunAt: string;
+  utcTime: string;
+}
+
+export interface DoctorGlobalSchedule {
+  enabled: boolean;
+  quick: DoctorGlobalScheduleEntry;
+  /** `weekday` 0 is Sunday, in `timeZone`. */
+  full: DoctorGlobalScheduleEntry & { weekday: number; utcWeekday: number };
+}
+
+/** When a schedule that is not saved yet would run next. */
+export interface DoctorSchedulePreview {
+  nextRunAt: string;
+  utcTime: string;
+  utcWeekday: number;
+  /** A clock change moves the next run (`skipped`) or its clock time occurs twice (`repeated`). */
+  adjusted: 'none' | 'skipped' | 'repeated';
+}
+
+/** Needs `system_settings:read`. */
+export function getGlobalDoctorSchedule(): Promise<DoctorGlobalSchedule> {
+  return api.get<DoctorGlobalSchedule>('/ontology-doctor/schedule');
+}
+
+/** Saves nothing. `weekday` absent: every day. */
+export function previewDoctorSchedule(time: string, timeZone: string, weekday?: number): Promise<DoctorSchedulePreview> {
+  const query = new URLSearchParams({ time, timeZone });
+  if (weekday !== undefined) query.set('weekday', String(weekday));
+  return api.get<DoctorSchedulePreview>(`/ontology-doctor/schedule/preview?${query.toString()}`);
 }
 
 /** Words for a run that could not be started or cancelled, by the API's code. */

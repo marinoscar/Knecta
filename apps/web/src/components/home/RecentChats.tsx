@@ -2,8 +2,7 @@ import { Box, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { HomeRecentChat } from '../../types';
 import { chatOutcome } from '../../utils/chatOutcome';
-import { formatRelativeTime } from '../../utils/formatRelativeTime';
-import { ListSkeleton } from '../../ui';
+import { ListSkeleton, RelativeTime } from '../../ui';
 import { HomeListBox, HomeSection, SectionLoadError } from './HomeSection';
 
 export interface RecentChatsProps {
@@ -54,7 +53,7 @@ export function RecentChats({ chats, failed = false, isLoading = false, onRetry,
                   {chat.name}
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                  {chat.ontologyName} · {formatRelativeTime(chat.updatedAt)}
+                  {chat.ontologyName} · <RelativeTime value={chat.updatedAt} interactive={false} />
                   {outcome && (
                     <>
                       {' · '}

@@ -33,6 +33,7 @@ export class CurrentUserDto {
   displayName!: string | null;
   profileImageUrl!: string | null;
   isActive!: boolean;
+  timeZone!: string | null;
   roles!: RoleDto[];
   permissions!: string[];
   signInMethods!: SignInMethodDto[];

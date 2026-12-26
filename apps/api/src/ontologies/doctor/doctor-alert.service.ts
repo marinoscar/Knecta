@@ -6,11 +6,13 @@
  * after the result was stored, so a run is announced at most once and nothing
  * here can change it. A manual run is not announced: a person is looking at it.
  *
- * A message holds the ontology's name, a count and finding codes only.
+ * A message holds the ontology's name, a count, finding codes and the time the
+ * run finished (in the zone of the administrator who gets it) only.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ROLES } from '../../common/constants/roles.constants';
+import { formatZonedDateTime, isValidTimeZone, zonedDateKey } from '../../common/time/time-zone';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
@@ -52,19 +54,22 @@ export class DoctorAlertService {
     });
     if (!ontology?.doctorSchedule?.emailEnabled) return;
 
-    const codes = await this.newBreakingCodes(run);
+    const { codes, finishedAt } = await this.newBreakingFindings(run);
     if (codes.length === 0) return;
     const administrators = await this.prisma.user.findMany({
       where: { isActive: true, userRoles: { some: { role: { name: ROLES.ADMIN } } } },
-      select: { id: true },
+      select: { id: true, userSettings: { select: { value: true } } },
     });
 
     const sending = Promise.allSettled(
-      administrators.map(async ({ id: userId }) => {
+      administrators.map(async ({ id: userId, userSettings }) => {
         try {
           await this.notifications.notify({
             title: `Ontology Doctor: ${ontology.name} needs treatment`,
-            body: `New breaking findings: ${codes.length} (${[...new Set(codes)].sort().join(', ')})`,
+            body: [
+              `New breaking findings: ${codes.length} (${[...new Set(codes)].sort().join(', ')})`,
+              ...(finishedAt ? [checkedLine(finishedAt, savedZone(userSettings?.value))] : []),
+            ].join('\n'),
             module: 'ontologies',
             severity: 'error',
             clickUrl: this.doctorUrl(run.ontologyId),
@@ -84,18 +89,25 @@ export class DoctorAlertService {
   }
 
   /**
-   * Codes of the breaking findings that stand on their own, are not
-   * acknowledged and are not in the completed run before this one. Without
+   * The breaking findings that stand on their own, are not acknowledged and
+   * are not in the completed run before this one (their codes), with the time
+   * the run finished; null when there are none or it is not stored. Without
    * such a run every one is new: nobody has been told of them. A carried
    * finding was in an earlier run.
    */
-  private async newBreakingCodes({ id: runId, ontologyId }: CompletedDoctorRun): Promise<string[]> {
+  private async newBreakingFindings({
+    id: runId,
+    ontologyId,
+  }: CompletedDoctorRun): Promise<{ codes: string[]; finishedAt: Date | null }> {
     const breaking = await this.prisma.ontologyDoctorFinding.findMany({
       where: { runId, severity: 'breaking' satisfies DoctorSeverity, causedBy: null, carriedFromRunId: null, carriedFromCheckedAt: null },
       select: { fingerprint: true, code: true },
     });
-    if (breaking.length === 0) return [];
-    const { createdAt } = await this.prisma.ontologyDoctorRun.findUniqueOrThrow({ where: { id: runId }, select: { createdAt: true } });
+    if (breaking.length === 0) return { codes: [], finishedAt: null };
+    const { createdAt, finishedAt } = await this.prisma.ontologyDoctorRun.findUniqueOrThrow({
+      where: { id: runId },
+      select: { createdAt: true, finishedAt: true },
+    });
     const [acknowledged, previousRunId] = await Promise.all([
       this.acknowledgements.inForce(ontologyId),
       previousCompletedRunId(this.prisma, { id: runId, ontologyId, createdAt }),
@@ -107,13 +119,32 @@ export class DoctorAlertService {
         })
       : [];
     const known = new Set(before.map((f) => f.fingerprint));
-    return breaking.filter((f) => !known.has(f.fingerprint) && !acknowledged.has(f.fingerprint)).map((f) => f.code);
+    const fresh = breaking.filter((f) => !known.has(f.fingerprint) && !acknowledged.has(f.fingerprint));
+    return { codes: fresh.map((f) => f.code), finishedAt };
   }
 
   private doctorUrl(ontologyId: string): string {
     const appUrl = (this.config.get<string>('appUrl') ?? '').replace(/\/+$/, '');
     return `${appUrl}/ontologies/${ontologyId}?section=doctor`;
   }
+}
+
+/** The zone a person saved in their settings, or null. */
+function savedZone(settings: unknown): string | null {
+  const zone = (settings as { timeZone?: unknown } | null | undefined)?.timeZone;
+  return typeof zone === 'string' && isValidTimeZone(zone) ? zone : null;
+}
+
+/**
+ * `Checked Dec 26, 2026, 06:00 America/Mexico_City (12:00 UTC).`, with the UTC
+ * date too when that day differs; `Checked Dec 26, 2026, 12:00 UTC.` without a zone.
+ */
+function checkedLine(at: Date, zone: string | null): string {
+  const utc = formatZonedDateTime(at, 'UTC');
+  if (!zone || zone === 'UTC') return `Checked ${utc} UTC.`;
+  const sameDay = zonedDateKey(at, zone) === zonedDateKey(at, 'UTC');
+  // The clock time is the last five characters
+  return `Checked ${formatZonedDateTime(at, zone)} ${zone} (${sameDay ? utc.slice(-5) : utc} UTC).`;
 }
 
 /** False when the time is up first; the work then goes on. */

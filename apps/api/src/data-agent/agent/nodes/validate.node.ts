@@ -262,6 +262,7 @@ export function createValidateNode(
           previousTurn: state.previousTurn,
           conversationContext: state.conversationContext,
           today: state.today,
+          todayKind: state.todayKind,
         });
         // DA3.5: closest real names for an unknown table or column in the dry run error (context pack only)
         const named = outcome.warehouseError
