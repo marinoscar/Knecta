@@ -17,7 +17,7 @@ export class StorageCleanupTask {
     private readonly storageProvider: StorageProvider,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  @Cron(CronExpression.EVERY_DAY_AT_4AM, { timeZone: 'UTC' })
   async handleCleanup(): Promise<void> {
     this.logger.log('Starting storage cleanup task');
 

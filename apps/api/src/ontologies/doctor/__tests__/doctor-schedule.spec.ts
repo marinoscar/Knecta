@@ -1,4 +1,4 @@
-/** OD.13 (#581): when a scheduled check-up is due. Pure, in UTC. */
+/** OD.13 (#581): when a scheduled check-up is due. Pure; the default zone is UTC. */
 import { DEFAULT_ONTOLOGY_DOCTOR_SETTINGS } from '../../../common/schemas/settings.schema';
 import { MAX_SCHEDULED_ATTEMPTS, TICK_MINUTES, isDue, nextTick, slotOf, type SlotRun } from '../doctor-schedule';
 
@@ -22,13 +22,13 @@ describe('slotOf', () => {
     });
 
     it('a slot at midnight is today from midnight on', () => {
-      expect(slot('quick', '2026-12-23T00:00:00.000Z', { quickTimeUtc: '00:00' })).toEqual(['2026-12-23T00:00:00.000Z', '2026-12-24T00:00:00.000Z']);
-      expect(slot('quick', '2026-12-22T23:59:00.000Z', { quickTimeUtc: '00:00' })).toEqual(['2026-12-22T00:00:00.000Z', '2026-12-23T00:00:00.000Z']);
+      expect(slot('quick', '2026-12-23T00:00:00.000Z', { quickTime: '00:00' })).toEqual(['2026-12-23T00:00:00.000Z', '2026-12-24T00:00:00.000Z']);
+      expect(slot('quick', '2026-12-22T23:59:00.000Z', { quickTime: '00:00' })).toEqual(['2026-12-22T00:00:00.000Z', '2026-12-23T00:00:00.000Z']);
     });
 
     it('a slot at 23:50 is still the slot after midnight, so the next tick catches it', () => {
-      expect(slot('quick', '2026-12-24T00:00:00.000Z', { quickTimeUtc: '23:50' })).toEqual(['2026-12-23T23:50:00.000Z', '2026-12-24T23:50:00.000Z']);
-      expect(slot('quick', '2027-01-01T00:00:00.000Z', { quickTimeUtc: '23:50' })).toEqual(['2026-12-31T23:50:00.000Z', '2027-01-01T23:50:00.000Z']);
+      expect(slot('quick', '2026-12-24T00:00:00.000Z', { quickTime: '23:50' })).toEqual(['2026-12-23T23:50:00.000Z', '2026-12-24T23:50:00.000Z']);
+      expect(slot('quick', '2027-01-01T00:00:00.000Z', { quickTime: '23:50' })).toEqual(['2026-12-31T23:50:00.000Z', '2027-01-01T23:50:00.000Z']);
     });
   });
 

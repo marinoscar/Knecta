@@ -11,7 +11,7 @@ import {
   authSettingsPatchSchema,
   semanticModelSettingsSchema,
   semanticModelSettingsPatchSchema,
-  ontologyDoctorSettingsSchema,
+  ontologyDoctorSettingsInputSchema,
   ontologyDoctorSettingsPatchSchema,
   apiDocsSettingsSchema,
   apiDocsSettingsPatchSchema,
@@ -58,7 +58,7 @@ export const updateSystemSettingsSchema = z.object({
   benchmarks: benchmarksSettingsSchema.optional(),
   auth: authSettingsInputSchema.optional(),
   semanticModel: semanticModelSettingsSchema.optional(),
-  ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
+  ontologyDoctor: ontologyDoctorSettingsInputSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
 });

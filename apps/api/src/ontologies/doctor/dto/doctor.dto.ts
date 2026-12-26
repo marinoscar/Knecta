@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { timeZoneSchema } from '../../../common/time/time-zone';
 
 const SEVERITIES = ['breaking', 'degraded', 'inconclusive', 'info'] as const;
 const LAYERS = ['warehouse', 'semantic_model', 'business_ontology', 'verified_queries'] as const;
@@ -24,6 +25,18 @@ export const doctorScheduleSchema = z.object({
 });
 export class DoctorScheduleDto extends createZodDto(doctorScheduleSchema) {}
 export type DoctorScheduleSwitches = z.infer<typeof doctorScheduleSchema>;
+
+export const doctorSchedulePreviewQuerySchema = z.object({
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time is HH:mm'),
+  timeZone: timeZoneSchema,
+  /** 0 is Sunday; absent: every day. Not z.coerce.number(): it reads an empty value as 0. */
+  weekday: z
+    .string()
+    .regex(/^[0-6]$/, 'Weekday is 0 to 6')
+    .transform(Number)
+    .optional(),
+});
+export class DoctorSchedulePreviewQueryDto extends createZodDto(doctorSchedulePreviewQuerySchema) {}
 
 export const doctorRunsQuerySchema = z.object(paging);
 export class DoctorRunsQueryDto extends createZodDto(doctorRunsQuerySchema) {}

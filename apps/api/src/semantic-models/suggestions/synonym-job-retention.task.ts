@@ -10,7 +10,7 @@ export class SynonymJobRetentionTask {
 
   constructor(private readonly jobs: SynonymJobsService) {}
 
-  @Cron('25 * * * *', { name: 'synonym-job-retention' })
+  @Cron('25 * * * *', { timeZone: 'UTC', name: 'synonym-job-retention' })
   async handleCron(): Promise<void> {
     try {
       await this.jobs.purgeExpired();

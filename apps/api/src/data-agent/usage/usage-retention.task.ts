@@ -7,7 +7,7 @@ import { UsageRetentionService } from './usage-retention.service';
 export class UsageRetentionTask {
   constructor(private readonly retention: UsageRetentionService) {}
 
-  @Cron('30 5 * * *', { name: 'question-usage-retention' })
+  @Cron('30 5 * * *', { timeZone: 'UTC', name: 'question-usage-retention' })
   async handleCron(): Promise<void> {
     await this.retention.purgeExpired();
   }

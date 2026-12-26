@@ -7,7 +7,7 @@ import { SemanticModelTraceRetentionService } from './semantic-model-trace-reten
 export class SemanticModelTraceRetentionTask {
   constructor(private readonly retention: SemanticModelTraceRetentionService) {}
 
-  @Cron('10 5 * * *', { name: 'semantic-model-trace-retention' })
+  @Cron('10 5 * * *', { timeZone: 'UTC', name: 'semantic-model-trace-retention' })
   async handleCron(): Promise<void> {
     await this.retention.purgeExpired();
   }

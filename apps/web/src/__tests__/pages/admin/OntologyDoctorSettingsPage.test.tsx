@@ -83,7 +83,8 @@ describe('OntologyDoctorSettingsPage', () => {
     await user.click(save());
     expect(await screen.findByText('Settings saved')).toBeInTheDocument();
     expect(patches).toEqual([
-      { ifMatch: '4', body: { ontologyDoctor: { ...DOCTOR_DEFAULTS, full: { ...DOCTOR_DEFAULTS.full, concurrency: 4 } } } },
+      // Times go only when the person changed them (#1158)
+      { ifMatch: '4', body: { ontologyDoctor: { ...DOCTOR_DEFAULTS, schedule: { enabled: true }, full: { ...DOCTOR_DEFAULTS.full, concurrency: 4 } } } },
     ]);
     await waitFor(() => expect(save()).toBeDisabled());
   });
