@@ -75,7 +75,7 @@ export const QuestionGroupPageSchema = component(
     verified: z.number().describe('Answers that used a verified query.'),
     tokensPerAnswer: z.number().nullable().describe('The mean of the answers that recorded tokens.'),
     medianDurationMs: z.number().nullable(),
-    sqlFingerprints: z.number().describe('Different queries in the group, apart from their literals.'),
+    sqlFingerprints: z.number().describe('Different queries in the group. The values of conditions do not count; the literals of a calculation do, such as the status in the CASE of a sum.'),
     firstAskedAt: dateTime(),
     lastAskedAt: dateTime(),
     example: z.object({
@@ -113,7 +113,7 @@ export const QuerySuggestionPageSchema = component(
     helpful: z.number().describe('Answers rated `up` with no `down`.'),
     notRight: z.number().describe('Answers with any `down`.'),
     sqlAgreement: z.object({
-      dominant: z.number().describe('Answers with the most common query, apart from its literals.'),
+      dominant: z.number().describe('Answers with the most common query. The values of conditions do not count; the literals of a calculation do.'),
       total: z.number().describe('Answers whose query is known.'),
     }),
     lastAskedAt: dateTime(),

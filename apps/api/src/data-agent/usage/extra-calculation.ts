@@ -1,6 +1,7 @@
 import { STANDARD_RULES, tokenizeSql, type SqlToken } from '../../connections/drivers/read-only-sql';
 import { canonicalMetricSql } from '../agent/evidence/metric-equivalence';
-import { UNSURE, type Place, type PlaceOf } from './column-places';
+import { COMPUTED, UNSURE, type Place, type PlaceOf } from './column-places';
+import { onlyShapes } from './select-list';
 
 /**
  * Whether a statement calculates more than its metrics (QU.2, #1053): the
@@ -16,17 +17,6 @@ const RULES = { ...STANDARD_RULES, dollarQuotes: true, backtickIdentifiers: true
 
 /** Stands for a metric formula; no SQL text reads as it. */
 const METRIC = '\u0000metric';
-
-/** What may be before a parenthesis without a calculation. Any other function is one: an aggregate of an engine is not always known by name. */
-const NO_CALCULATION = new Set(
-  (
-    'select distinct all as from where on and or not in is by over union ' +
-    'round cast try_cast safe_cast convert coalesce ifnull nvl nullif ' +
-    'date_trunc datetrunc date to_date to_char extract date_part datepart year quarter month week day hour ' +
-    'lower upper trim concat ' +
-    'decimal numeric number varchar nvarchar char timestamp float'
-  ).split(' '),
-);
 
 interface Word {
   text: string;
@@ -48,23 +38,22 @@ const longestFirst = (formulas: Source[]): Word[][] =>
 
 /**
  * How the statements use a formula: on its own (`used`), only inside a longer
- * one (`part`), or only its words, over the columns of another dataset
- * (`other_dataset`).
+ * one (`part`), or not as it is written (`differs`): with another literal, over
+ * the columns of another dataset or over a computed one.
  */
-export type FormulaUse = 'used' | 'part' | 'other_dataset';
+export type FormulaUse = 'used' | 'part' | 'differs';
 
 export interface FormulaUses {
-  /** In the order of the formulas. One that is not found at all is `used`: that is left to what the evidence says. */
+  /** In the order of the formulas. */
   uses: FormulaUse[];
-  /** False when a formula was found and the dataset of one of its columns cannot be told. */
+  /** False when a formula was found and the dataset of one of its columns cannot be told, or a text cannot be read. */
   certain: boolean;
 }
 
-/** Statements that cannot be read are left to the evidence too. */
 export function formulaUses(statements: Source[], formulas: Source[]): FormulaUses {
+  const uses = formulas.map((): FormulaUse => 'differs');
   try {
     const read = formulas.map(words);
-    const uses = read.map((): FormulaUse | null => null);
     let certain = true;
     for (const statement of statements.map(words)) {
       let rest = statement;
@@ -74,16 +63,15 @@ export function formulaUses(statements: Source[], formulas: Source[]): FormulaUs
         for (const i of same) {
           const at = find(rest, read[i]);
           if (at.length > 0) uses[i] = 'used';
-          else if (uses[i] !== 'used' && find(statement, read[i]).length > 0) uses[i] = 'part';
-          else if (uses[i] === null && find(statement, read[i].map((w) => ({ ...w, place: null }))).length > 0) uses[i] = 'other_dataset';
+          else if (uses[i] === 'differs' && find(statement, read[i]).length > 0) uses[i] = 'part';
           if (at.some((start) => read[i].some((word, j) => word.place === UNSURE || rest[start + j].place === UNSURE))) certain = false;
         }
         for (const i of same) rest = replaceAll(rest, read[i]);
       }
     }
-    return { uses: uses.map((use) => use ?? 'used'), certain };
+    return { uses, certain };
   } catch {
-    return { uses: formulas.map(() => 'used'), certain: true };
+    return { uses, certain: false };
   }
 }
 
@@ -92,7 +80,7 @@ export function hasExtraCalculation(statement: Source, formulas: Source[]): bool
   try {
     let tokens = words(statement);
     for (const formula of longestFirst(formulas)) tokens = replaceAll(tokens, formula);
-    return selectLists(tokens.map((t) => t.text)).some(calculates);
+    return !selectLists(tokens.map((t) => t.text)).every((selected) => onlyShapes(selected, METRIC));
   } catch {
     return true;
   }
@@ -103,17 +91,41 @@ function words({ sql, placeOf }: Source): Word[] {
   const tokens = tokenizeSql(canonicalMetricSql(sql), RULES).filter((t) => t.type !== 'comment' && t.value !== '[' && t.value !== ']');
   const isName = (t: SqlToken | undefined) => t?.type === 'word' || t?.type === 'quoted_identifier';
   const spelled = (t: SqlToken) => (t.type === 'quoted_identifier' ? t.value.slice(1, -1).toLowerCase() : t.type === 'word' ? t.value.toLowerCase() : t.value);
-  return tokens.flatMap((t, i) => {
+  const read = tokens.flatMap((t, i): Word[] => {
     if (t.type === 'dot' || (isName(t) && tokens[i + 1]?.type === 'dot')) return [];
     const text = spelled(t);
     const qualifier = tokens[i - 1]?.type === 'dot' && isName(tokens[i - 2]) ? spelled(tokens[i - 2]) : null;
     return [{ text, place: placeOf && isName(t) ? placeOf(text, qualifier) : null }];
   });
+  return withoutZeroGuards(read);
 }
 
-/** The same word, and not a column that is known to be another one. */
+/** `a / NULLIF(b, 0)` as `a / b`: the same number wherever there is one. */
+function withoutZeroGuards(tokens: Word[]): Word[] {
+  const at = tokens.findIndex((t, i) => t.text === '/' && tokens[i + 1]?.text === 'nullif' && tokens[i + 2]?.text === '(');
+  if (at < 0) return tokens;
+  const open = at + 2;
+  const end = closing(tokens, open);
+  if (end < 0 || tokens[end - 2].text !== ',' || tokens[end - 1].text !== '0') return [...tokens.slice(0, open), ...withoutZeroGuards(tokens.slice(open))];
+  const inner = tokens.slice(open + 1, end - 2);
+  // Brackets stay around anything but one call
+  const denominator = inner[1]?.text === '(' && closing(inner, 1) === inner.length - 1 ? inner : [tokens[open], ...inner, tokens[end]];
+  return [...tokens.slice(0, at + 1), ...denominator, ...withoutZeroGuards(tokens.slice(end + 1))];
+}
+
+/** Where the bracket that opens at `open` closes; -1 when it does not. */
+function closing(tokens: Word[], open: number): number {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i].text === '(') depth++;
+    else if (tokens[i].text === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** The same word, and not a column that is known to be another one, or none. */
 const matches = (token: Word | undefined, word: Word): boolean =>
-  token?.text === word.text && (typeof token.place !== 'string' || typeof word.place !== 'string' || token.place === word.place);
+  token?.text === word.text && token.place !== COMPUTED && (typeof token.place !== 'string' || typeof word.place !== 'string' || token.place === word.place);
 
 /** Where a formula starts in the tokens. */
 const find = (tokens: Word[], formula: Word[]): number[] =>
@@ -142,17 +154,5 @@ function selectLists(tokens: string[]): string[][] {
       else if (tokens[end] === ')') depth--;
     }
     return [tokens.slice(start + 1, end)];
-  });
-}
-
-function calculates(selected: string[]): boolean {
-  // Rows made distinct before they are aggregated give another total
-  if (selected[0] === 'distinct' && !selected.includes(METRIC)) return true;
-  return selected.some((word, i) => {
-    const before = selected[i - 1];
-    if (word === '(') return /^[^\W\d]/.test(before ?? '') && !NO_CALCULATION.has(before);
-    // `*` after nothing, a comma or a parenthesis is every column
-    if (word === '*') return i > 0 && !['(', ',', 'distinct', 'all'].includes(before);
-    return word === 'over' || word === 'case' || word === '/' || word === '%' || word === '+' || word === '-';
   });
 }

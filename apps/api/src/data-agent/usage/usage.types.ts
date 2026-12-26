@@ -13,6 +13,8 @@ export interface UsageModelFacts {
   timeFields: ReadonlySet<string>;
   /** Relationships of a pair of datasets that has several: a label names them. */
   pairedRelationships: ReadonlySet<string>;
+  /** The datasets the formula of each metric names; none for `COUNT(*)`. */
+  metricDatasets: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface DeriveInput {

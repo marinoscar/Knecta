@@ -155,14 +155,14 @@ export class AnswerUsageService {
       this.prisma.$queryRaw<Array<{ total: number }>>(groupCountSql(scope, status)),
     ]);
     const members = await this.groups.members(scope, rows.map((r) => r.patternKey));
-    const [examples, paired] = await Promise.all([this.examplesOf(scope, members), this.modelFacts.pairedRelationships(ontologyId)]);
+    const [examples, facts] = await Promise.all([this.examplesOf(scope, members), this.modelFacts.labelFacts(ontologyId)]);
     const items = rows.map(({ tokens: _sortedBy, pattern, gaps, ...row }): QuestionGroup => {
       const answers = members.get(row.patternKey) ?? [];
       return {
         ...row,
         pattern: pattern as UsagePattern,
         gaps: USAGE_GAPS.filter((code) => gaps?.includes(code)),
-        label: patternLabel(pattern as UsagePattern, paired),
+        label: patternLabel(pattern as UsagePattern, facts),
         helpful: answers.filter((a) => a.rating === 'up').length,
         notRight: answers.filter((a) => a.rating === 'down').length,
         example: examples.get(row.patternKey) ?? null,

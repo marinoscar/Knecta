@@ -1,18 +1,23 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { errorKind } from '../../common/utils/error-kind';
+import { metricDatasets, metricExpression } from '../../ontologies/suggestions/dimensions';
 import { PrismaService } from '../../prisma/prisma.service';
 import { extractElements } from '../../semantic-models/elements/element-document';
 import { CROSS_SOURCE_ENGINE } from '../../semantic-models/sources/dataset-relation';
+import type { OSIMetric } from '../../semantic-models/agent/osi/types';
 import { isQueryDataset, sourceOfDataset } from '../../semantic-models/sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { datasetsOf, fieldsOf } from '../../semantic-models/suggestions/suggestion-input';
 import { fieldsByColumn } from './model-elements';
+import type { LabelFacts } from './pattern-label';
 import type { UsageModelFacts } from './usage.types';
 
 /** How long the facts of an ontology are used: a source can change while the model's version does not. */
 export const USAGE_FACTS_TTL_MS = 5 * 60_000;
 /** Most ontologies kept; the one read longest ago goes first. */
 export const USAGE_FACTS_MAX = 50;
+
+const NO_FACTS: LabelFacts = { pairedRelationships: new Set(), metricDatasets: new Map() };
 
 interface Entry {
   modelId: string;
@@ -29,13 +34,13 @@ export class UsageModelFactsReader {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The relationships a label names (`UsageModelFacts.pairedRelationships`); none when the model cannot be read. */
-  async pairedRelationships(ontologyId: string): Promise<ReadonlySet<string>> {
+  /** What a label needs of the model; empty when the model cannot be read. */
+  async labelFacts(ontologyId: string): Promise<LabelFacts> {
     try {
-      return (await this.factsOf(ontologyId))?.pairedRelationships ?? new Set();
+      return (await this.factsOf(ontologyId)) ?? NO_FACTS;
     } catch (error) {
-      this.logger.warn(`The relationships of ontology ${ontologyId} could not be read (${errorKind(error)})`);
-      return new Set();
+      this.logger.warn(`The label facts of ontology ${ontologyId} could not be read (${errorKind(error)})`);
+      return NO_FACTS;
     }
   }
 
@@ -93,6 +98,7 @@ export function usageModelFacts(model: unknown, sources: readonly ModelSource[])
     columns: fieldsByColumn(datasets),
     timeFields: new Set(timeFields),
     pairedRelationships: pairedRelationships(model),
+    metricDatasets: datasetsOfMetrics(model, datasets.map((d) => d.name)),
   };
 }
 
@@ -105,4 +111,13 @@ function pairedRelationships(model: unknown): Set<string> {
     byPair.set(pair, (byPair.get(pair) ?? new Set<string>()).add(name));
   }
   return new Set([...byPair.values()].flatMap((names) => (names.size > 1 ? [...names] : [])));
+}
+
+/** Each metric with the datasets its formula names. */
+function datasetsOfMetrics(model: unknown, names: string[]): Map<string, string[]> {
+  return new Map(
+    extractElements(model).flatMap(({ kind, name, fragment }) =>
+      kind === 'metric' ? [[name, metricDatasets(metricExpression(fragment as Pick<OSIMetric, 'expression'>), names)] as const] : [],
+    ),
+  );
 }

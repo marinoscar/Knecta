@@ -12,6 +12,8 @@ import {
   type SqlDialect,
   type StatementOutline,
 } from '../agent/sql/sql-analysis';
+import { shapeRead } from './read-shape';
+import { ctesOf, fromItems, isBareColumn, nodesOf } from './sql-nodes';
 
 /**
  * How a statement groups its rows (QU.2, #1053), read from its parsed form.
@@ -25,13 +27,15 @@ import {
 export const TIME_GRAINS = ['year', 'quarter', 'month', 'week', 'day', 'hour'] as const;
 /** `raw` groups by the column itself. */
 export type Grain = (typeof TIME_GRAINS)[number] | 'raw';
+/** A part of a date that is the same every year: with the year it is a step, alone it is none. */
+export type DatePart = 'month_of_year' | 'quarter_of_year';
 
 export interface GroupKey {
   /** The base table (`tableKey`) of the one column the key reads; null when it cannot be told. */
   table: string | null;
   column: string | null;
   /** Null when the key is computed in a way that is not recognised. */
-  grain: Grain | null;
+  grain: Grain | DatePart | null;
 }
 
 export interface StatementGrouping {
@@ -41,7 +45,7 @@ export interface StatementGrouping {
   certain: boolean;
   /** A condition on a calculated result: HAVING (also without a column, as `COUNT(*) > 5`) or QUALIFY. */
   filtersAfterAggregation: boolean;
-  /** False when a row condition is not a list of comparisons of a column with a value, so the filters do not say it all. */
+  /** False when the statement has a part the reader does not know (`shapeRead`), or a row condition is not a list of comparisons of a column with a value, so the filters do not say it all. */
   conditionsRead: boolean;
   /** Rows are left out before the calculation: a limit, a sample or DISTINCT ON in or below it. A limit on the final result is not one. */
   rowsCutBefore: boolean;
@@ -62,7 +66,7 @@ export function readGrouping(sql: string, dialect: SqlDialect): StatementGroupin
     keys: keys ?? [],
     certain: keys !== null,
     filtersAfterAggregation: selects.some((s) => s.having || s.qualify),
-    conditionsRead: selects.every((s) => [s.where, ...fromItems(s).map((f) => f.on)].every((c) => conditionRead(c, outline.isJoin))),
+    conditionsRead: shapeRead(outline.root, outline.isJoin) && selects.every((s) => [s.where, ...fromItems(s).map((f) => f.on)].every((c) => conditionRead(c, outline.isJoin))),
     rowsCutBefore: selects.some((s) => cutsRows(s, s === outline.root)),
     repeatsRelation: repeatsRelation(selects),
     notColumns: namesReadAsColumns(outline.root, selects),
@@ -85,10 +89,7 @@ function keysOf(outline: StatementOutline, selects: any[]): GroupKey[] | null {
   const ctes = new Map<string, any>();
   let select = outline.root;
   while (select !== grouping[0]) {
-    for (const cte of Array.isArray(select.with) ? select.with : []) {
-      const name = ident(cte.name);
-      if (name) ctes.set(name.toLowerCase(), subqueryAst(cte.stmt) ?? subqueryAst(cte));
-    }
+    for (const cte of ctesOf(select)) ctes.set(cte.name, cte.body);
     const from = fromItems(select);
     if (from.length !== 1 || isDistinct(select)) return null;
     const table = ident(from[0].db) || ident(from[0].schema) ? null : ident(from[0].table);
@@ -97,13 +98,6 @@ function keysOf(outline: StatementOutline, selects: any[]): GroupKey[] | null {
     select = inner;
   }
   return selectKeys(outline, select);
-}
-
-/** The FROM items, those inside brackets (`FROM (a JOIN b ON …)`) after their bracket. */
-function fromItems(select: any): any[] {
-  const flat = (items: any): any[] =>
-    (Array.isArray(items) ? items : [items]).filter(Boolean).flatMap((item) => [item, ...(item.expr?.type === 'tables' ? flat(item.expr.expr) : [])]);
-  return flat(select.from);
 }
 
 /** Whether a SELECT leaves rows out by number. The limit of the final result is outside the pattern. */
@@ -115,7 +109,7 @@ function cutsRows(select: any, isResult: boolean): boolean {
 
 /** Whether two FROM items of the statement read the same table (by its last name) or the same CTE. */
 function repeatsRelation(selects: any[]): boolean {
-  const ctes = new Set(selects.flatMap((s) => (Array.isArray(s.with) ? s.with : [])).map((cte: any) => ident(cte.name)?.toLowerCase()));
+  const ctes = new Set(selects.flatMap(ctesOf).map((cte) => cte.name));
   const seen = new Set<string>();
   return selects.flatMap(fromItems).some((item) => {
     const name = item.expr ? null : ident(item.table)?.toLowerCase();
@@ -183,24 +177,54 @@ function keyOf(outline: StatementOutline, select: any, expr: any): GroupKey {
   return { ...first, grain: grainOf(expr) };
 }
 
-/** Types a truncated date is cast to without changing its step. */
+/** Types a date is cast to without changing its day. */
 const DATE_TYPE = /^(date|datetime2?|timestamp\w*)\b/i;
+/** A date written as text down to the month, by function: `MM` is a month to `FORMAT`, and `mm` its minutes. */
+const MONTH_FORMATS: Array<[RegExp, RegExp]> = [
+  [/^to_char$/, /^(YYYY|yyyy)-MM$/],
+  [/^(date_format|strftime)$/, /^%Y-%m(-01)?$/],
+  [/^(date_format|format)$/, /^yyyy-MM(-01)?$/],
+];
 
-function grainOf(expr: any): Grain | null {
-  if (isColumnRef(expr)) return 'raw';
+/** The step by which a key groups the one column it reads; null for any other calculation. */
+function grainOf(expr: any): GroupKey['grain'] {
+  if (isBareColumn(expr)) return 'raw';
   const type = castType(expr);
-  if (type !== null) {
-    const inner = grainOf(expr.expr);
-    return DATE_TYPE.test(type) && inner !== 'raw' && !(inner === 'hour' && /^date$/i.test(type)) ? inner : null;
+  if (type !== null) return DATE_TYPE.test(type) ? castGrain(grainOf(expr.expr), /^date$/i.test(type)) : null;
+  if (expr?.type === 'extract') return isDateColumn(expr.args?.source) ? partOf(String(expr.args?.field ?? '')) : null;
+  const name = functionName(expr);
+  const args: any[] = Array.isArray(expr?.args?.value) ? expr.args.value : [];
+  if (args.length === 1) {
+    if (/^(date|to_date)$/.test(name)) return castGrain(grainOf(args[0]), true);
+    return /^(year|month|quarter)$/.test(name) && isDateColumn(args[0]) ? partOf(name) : null;
   }
-  if (!/^(date_trunc|datetrunc)$/.test(functionName(expr))) return null;
-  const args: any[] = Array.isArray(expr.args?.value) ? expr.args.value : [];
   if (args.length !== 2) return null;
-  let date = args[1];
-  while (castType(date) !== null && DATE_TYPE.test(castType(date)!)) date = date.expr;
-  if (!isColumnRef(date)) return null;
-  const unit = unitOf(args[0]);
-  return (TIME_GRAINS as readonly string[]).includes(unit) ? (unit as Grain) : null;
+  if (/^(date_part|datepart)$/.test(name)) return isDateColumn(args[1]) ? partOf(unitOf(args[0])) : null;
+  if (/^(date_trunc|datetrunc)$/.test(name)) {
+    const unit = unitOf(args[0]);
+    return isDateColumn(args[1]) && (TIME_GRAINS as readonly string[]).includes(unit) ? (unit as Grain) : null;
+  }
+  const format = ident(args[1]) ?? '';
+  return isDateColumn(args[0]) && MONTH_FORMATS.some(([names, formats]) => names.test(name) && formats.test(format)) ? 'month' : null;
+}
+
+/** The step of a date that is cast; `toDay` when the cast drops the time of day. */
+function castGrain(grain: GroupKey['grain'], toDay: boolean): GroupKey['grain'] {
+  if (grain === 'raw') return toDay ? 'day' : null;
+  if (grain === 'hour') return toDay ? 'day' : 'hour';
+  return grain === 'month_of_year' || grain === 'quarter_of_year' ? null : grain;
+}
+
+/** A column, or its cast to a type that keeps its day. */
+function isDateColumn(expr: any): boolean {
+  const type = castType(expr);
+  return type === null ? isBareColumn(expr) : DATE_TYPE.test(type) && isDateColumn(expr.expr);
+}
+
+function partOf(unit: string): GroupKey['grain'] {
+  if (isYear(unit)) return 'year';
+  if (/^(month|mm)$/i.test(unit)) return 'month_of_year';
+  return /^(quarter|qq)$/i.test(unit) ? 'quarter_of_year' : null;
 }
 
 /** The unit of time of an argument, quoted or not, lower case. */
@@ -235,14 +259,23 @@ function conditionRead(condition: any, isJoin: StatementOutline['isJoin']): bool
       const misread = c !== condition && !c.parentheses;
       return names.size === 1 && !openEnded && !misread && conditionRead(c.left, isJoin) && conditionRead(c.right, isJoin);
     }
-    if (columnRefs(c).length === 0 && nodesOf(c, isSelect).length === 0) return true;
+    if (isAlwaysTrue(c)) return true;
     if (c.type !== 'binary_expr' || !COMPARISON_OPERATORS.has(String(c.operator).toUpperCase())) return false;
     if (isJoin(c)) return true;
+    // The evidence writes `IS TRUE` and `IS NULL` alike
+    if (/^IS\b/i.test(String(c.operator)) && c.right?.type !== 'null') return false;
     // The analysis lists no filter when it takes a second name for a column, as the unit of `DATEPART(year, d)`
     const named: any[] = [];
     collectColumnRefs(c.left, named);
     return named.length === 1 && readsColumn(c.left) && nodesOf(c.right, isSelect).length === 0 && columnRefs(c.right).length === 0;
   });
+}
+
+/** `TRUE`, or a literal that equals itself (`1 = 1`). Any other condition without a column may leave rows out: `random() < 0.1`. */
+function isAlwaysTrue(condition: any): boolean {
+  if (/^bool/.test(String(condition.type))) return String(condition.value).toLowerCase() === 'true';
+  const { left, right } = condition;
+  return condition.operator === '=' && /^(number|single_quote_string)$/.test(String(left?.type)) && left.type === right?.type && left.value === right.value;
 }
 
 /**
@@ -251,10 +284,10 @@ function conditionRead(condition: any, isJoin: StatementOutline['isJoin']): bool
  * calculation (the month of a year, a weekday, a length) is another condition.
  */
 function readsColumn(expr: any): boolean {
-  if (isColumnRef(expr)) return true;
+  if (isBareColumn(expr)) return true;
   const type = castType(expr);
-  // The time of day is not the date
-  if (type !== null) return type !== '' && !/^time(tz)?\b/i.test(type) && readsColumn(expr.expr);
+  // The time of day is not the date, and a truth value is not the number
+  if (type !== null) return type !== '' && !/^(time(tz)?|bool(ean)?|bit)\b/i.test(type) && readsColumn(expr.expr);
   if (expr?.type === 'extract') return isYear(String(expr.args?.field ?? '')) && readsColumn(expr.args?.source);
   const name = functionName(expr);
   const args: any[] = Array.isArray(expr?.args?.value) ? expr.args.value : [];
@@ -304,19 +337,4 @@ export function aliasRefs(select: any): any[] {
   return nodesOf([select.groupby, select.having, select.qualify, select.orderby], isColumnRef, true).filter(
     (r) => !ident(r.table) && aliases.has(ident(r.column)?.toLowerCase()),
   );
-}
-
-/** The nodes below one (itself included) that match, in reading order; with `own`, none inside a subquery. */
-export function nodesOf(root: any, matches: (node: any) => boolean, own = false): any[] {
-  const out: any[] = [];
-  const seen = new Set<any>();
-  const walk = (node: any): void => {
-    if (!node || typeof node !== 'object' || seen.has(node)) return;
-    seen.add(node);
-    if (own && isSelect(node)) return;
-    if (!Array.isArray(node) && matches(node)) out.push(node);
-    for (const value of Object.values(node)) walk(value);
-  };
-  walk(root);
-  return out;
 }

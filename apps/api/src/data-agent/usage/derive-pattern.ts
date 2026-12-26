@@ -2,7 +2,7 @@ import { normalizeSql } from '../../ontologies/verified-queries/verified-query-m
 import { datasetsIn, sqlDialectOf, tableKey, type DatasetTableRef, type SqlDialect } from '../agent/sql/sql-analysis';
 import { columnPlaces, datasetOfKey } from './column-places';
 import { formulaUses, hasExtraCalculation, type Source } from './extra-calculation';
-import { readGrouping, type Grain, type StatementGrouping } from './read-grouping';
+import { readGrouping, type Grain, type GroupKey, type StatementGrouping } from './read-grouping';
 import { list, record, text, texts, type Meta } from './read-metadata';
 import type { FieldRole, MetricRole, UsageGap } from './usage-codes';
 import type { UsageElement, UsageModelFacts, UsagePattern } from './usage.types';
@@ -21,6 +21,10 @@ const UNDECLARED_JOIN = '(not a declared relationship)';
 const AFTER_AGGREGATION = '(after aggregation)';
 /** The operators that name a period of a date. `IS NULL` or `!=` name none. */
 const PERIOD_OPERATORS = new Set(['=', '<', '<=', '>', '>=', 'BETWEEN', 'IN']);
+/** The operators that compare a date as a date. */
+const DATE_OPERATORS = new Set([...PERIOD_OPERATORS, '!=', 'NOT IN', 'NOT BETWEEN', 'IS', 'IS NOT']);
+/** One spelling for the operator that has two. */
+const operatorOf = (operator: string): string => operator.replace('<>', '!=');
 const SHA256 = /^[0-9a-f]{64}$/;
 
 export interface PatternResult {
@@ -54,8 +58,11 @@ export function derivePattern(meta: Meta, statementCount: number, sql: string | 
   const filters = list(evidence.filters)
     .map(record)
     // A declared filter has no column: its text is in `value`, which is never read
-    .flatMap((f) => (text(f?.column) !== null && text(f?.operator) !== null ? [{ field: fields.read(f!.column as string), op: f!.operator as string }] : []));
+    .flatMap((f) => (text(f?.column) !== null && text(f?.operator) !== null ? [{ field: fields.read(f!.column as string), op: operatorOf(f!.operator as string) }] : []));
   if (filters.some((f) => f.op.includes(AFTER_AGGREGATION))) gaps.add('filter_after_aggregation');
+
+  // `LIKE '%-12-%'` on a date is another question than `LIKE '2024%'`
+  if (filters.some((f) => fields.isTime(f.field) && !DATE_OPERATORS.has(f.op.replace(AFTER_AGGREGATION, '').trim().toUpperCase()))) gaps.add('sql_not_parsed');
 
   const grouped = readGroupBy(grouping, datasetsIn(model?.datasets ?? [], sourceKey), fields, gaps);
   if (evidence.source !== 'parsed_sql') gaps.add('sql_not_parsed');
@@ -111,7 +118,8 @@ interface UsedMetric {
 /**
  * The metrics of the evidence, without one that is only a part of another (an
  * average order value does not also use its revenue) and without one whose
- * formula reads a column of the same name in another dataset.
+ * formula is not in the SQL as it is written: the evidence compares neither
+ * literals nor datasets.
  */
 function readMetrics(evidence: Meta, sql: string | null, datasets: string[], model: UsageModelFacts | null, gaps: Set<UsageGap>): UsedMetric[] {
   const named = list(evidence.metrics).flatMap((m): UsedMetric[] => {
@@ -132,16 +140,14 @@ function readMetrics(evidence: Meta, sql: string | null, datasets: string[], mod
   const final = sql === null ? null : statement(sql, queries[queries.length - 1] ?? null);
   const statements = queries.length > 0 ? queries.map((q) => statement(q!.sql as string, q)) : final ? [final] : [];
 
-  const verbatim = named.filter((m) => m.role === 'verbatim');
-  const { uses, certain } = formulaUses(statements, verbatim.map(formula));
+  const { uses, certain } = formulaUses(statements, named.map(formula));
   if (!certain) gaps.add('unmapped_column');
-  const useOf = new Map(verbatim.map((m, i) => [m, uses[i]]));
-  const metrics = named.flatMap((m): UsedMetric[] => {
-    const use = useOf.get(m);
-    if (use === 'part') return [];
-    if (use !== 'other_dataset') return [m];
+  const metrics = named.flatMap((m, i): UsedMetric[] => {
+    // Also one the evidence calls adapted only for the zero guard of its denominator
+    if (uses[i] === 'used') return [{ ...m, role: 'verbatim' }];
+    if (m.role === 'adapted') return [m];
     // Under the name of the metric it is the metric computed differently, as the evidence has it for any other formula
-    return statements.some((s) => namesResult(s.sql, m.name)) ? [{ ...m, role: 'adapted' }] : [];
+    return uses[i] === 'differs' && statements.some((s) => namesResult(s.sql, m.name)) ? [{ ...m, role: 'adapted' }] : [];
   });
 
   const applied = metrics.filter((m) => m.role === 'verbatim');
@@ -210,7 +216,7 @@ function fieldElements(roles: Array<[string, FieldRole]>, filtered: string[], fi
 
 interface GroupedField {
   field: string;
-  grain: Grain | null;
+  grain: GroupKey['grain'];
 }
 
 /** The connection a query of the evidence ran on. The dialect is null without the model, whose connection gives it. */
@@ -260,10 +266,13 @@ function splitTime(grouped: GroupedField[], filtered: string[], fields: FieldRea
     const [field] = sorted(filtered.filter((f) => fields.isTime(f)));
     return { time: field ? { field, grain: null } : null, groupBy: grouped.map((g) => g.field) };
   }
-  /** The one step a date is grouped by; null when it is not recognised or there are several (year and month). */
+  /** The one step a date is grouped by; null when it is not recognised, is a part of a date alone or there are several. */
   const grainOf = (field: string): Grain | null => {
     const grains = new Set(grouped.filter((g) => g.field === field).map((g) => g.grain));
-    return grains.size === 1 ? [...grains][0] : null;
+    // The year and the month of one date are its month
+    if (grains.size === 2 && grains.has('year')) return grains.has('month_of_year') ? 'month' : grains.has('quarter_of_year') ? 'quarter' : null;
+    const [grain] = grains;
+    return grains.size > 1 || grain === 'month_of_year' || grain === 'quarter_of_year' ? null : grain;
   };
   const [field, ...others] = dates;
   const grain = grainOf(field);

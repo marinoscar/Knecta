@@ -77,16 +77,16 @@ export class AnswerSuggestionsService {
     const suggested = ranked.filter((s) => openable.has(s.patternKey));
 
     const shown = suggested.slice((page - 1) * pageSize, page * pageSize);
-    const [patterns, answers, paired] = await Promise.all([
+    const [patterns, answers, facts] = await Promise.all([
       this.groups.patterns(ontologyId, shown.map((s) => s.patternKey)),
       this.groups.withQuestions(shown.map((s) => openable.get(s.patternKey)!)),
-      this.modelFacts.pairedRelationships(ontologyId),
+      this.modelFacts.labelFacts(ontologyId),
     ]);
     const items = shown.flatMap(({ openable: _answers, ...suggestion }): QuerySuggestion[] => {
       const pattern = patterns.get(suggestion.patternKey);
       const answer = answers.get(openable.get(suggestion.patternKey)!);
       // Deleted since it was found
-      return pattern && answer ? [{ ...suggestion, label: patternLabel(pattern, paired), pattern, answer }] : [];
+      return pattern && answer ? [{ ...suggestion, label: patternLabel(pattern, facts), pattern, answer }] : [];
     });
     const total = suggested.length;
     await this.audit(userId, 'data_agent.query_suggestions_listed', ontologyId, {
@@ -116,10 +116,10 @@ export class AnswerSuggestionsService {
       }),
       this.prisma.dataAgentQuerySuggestionDismissal.count({ where: { ontologyId } }),
     ]);
-    const [patterns, paired] = await Promise.all([this.groups.patterns(ontologyId, rows.map((r) => r.patternKey)), this.modelFacts.pairedRelationships(ontologyId)]);
+    const [patterns, facts] = await Promise.all([this.groups.patterns(ontologyId, rows.map((r) => r.patternKey)), this.modelFacts.labelFacts(ontologyId)]);
     const items = rows.map(({ patternKey, createdAt, dismissedBy }): DismissedSuggestion => {
       const pattern = patterns.get(patternKey);
-      return { patternKey, label: pattern ? patternLabel(pattern, paired) : null, dismissedBy: personName(dismissedBy), dismissedAt: createdAt };
+      return { patternKey, label: pattern ? patternLabel(pattern, facts) : null, dismissedBy: personName(dismissedBy), dismissedAt: createdAt };
     });
     return { items, total, page, pageSize, totalPages: totalPagesOf(total, pageSize) };
   }
