@@ -643,6 +643,46 @@ describe('McpToolsService', () => {
       });
     });
 
+    describe('the Agent configuration of the run (#1093)', () => {
+      const openai = { model: 'gpt-configured', phases: { sql: { model: 'gpt-sql' } } };
+      const anthropic = { model: 'claude-configured' };
+
+      const ask = async (defaultProvider: string | undefined, dataAgentConfigs: unknown, mode?: 'deep_research') => {
+        userSettings.getSettings.mockResolvedValue({ defaultProvider });
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: { dataAgent: dataAgentConfigs } });
+        agent.getDefaultProviderType = jest.fn().mockResolvedValue('openai');
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
+        });
+        await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?', ...(mode ? { mode } : {}) }, {});
+        expect(agent.executeAgent).toHaveBeenCalledTimes(1);
+        const args = agent.executeAgent.mock.calls[0];
+        return { provider: args[5], providerConfig: args[6] };
+      };
+
+      it.each([undefined, 'deep_research' as const])(
+        'a person with no default provider gets the entry of the system default (mode %p)',
+        async (mode) => {
+          const { provider, providerConfig } = await ask(undefined, { openai, anthropic }, mode);
+          expect(providerConfig).toEqual(openai);
+          expect(provider).toBeUndefined();
+        },
+      );
+
+      it('a person with a default provider gets its entry', async () => {
+        const { provider, providerConfig } = await ask('anthropic', { openai, anthropic });
+        expect(providerConfig).toEqual(anthropic);
+        expect(provider).toBe('anthropic');
+        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
+      });
+
+      it('with no Agent configuration the run has none, as before', async () => {
+        const { providerConfig } = await ask(undefined, undefined);
+        expect(providerConfig).toBeUndefined();
+        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
+      });
+    });
+
     describe('mode deep_research (DA4.15)', () => {
       const finding = (over: Record<string, unknown> = {}) => ({
         id: 'f1',

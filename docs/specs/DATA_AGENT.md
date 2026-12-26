@@ -1293,7 +1293,7 @@ The agent (`agent/`) does not know that it is recorded, and nothing recorded rea
 
 ### Provider and model selection
 
-A chat stores its provider (`data_chats.llm_provider`); without one the system default applies (`LLM_DEFAULT_PROVIDER` or the default provider configured in the database). The model, temperature and reasoning level come from `agentConfigs.dataAgent[provider]`, with per-phase overrides (section 12). Provider configuration is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md). A user's default provider (User Settings) only pre-selects the provider for new chats.
+A chat stores its provider (`data_chats.llm_provider`); without one the system default applies (`LLM_DEFAULT_PROVIDER` or the default provider configured in the database). The model, temperature and reasoning level come from `agentConfigs.dataAgent[provider]`, with per-phase overrides (section 12). The entry is that of the provider the run uses, so a chat or an MCP `ask_question` call with no provider of its own gets the default provider's configuration (#1093). Provider configuration is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md). A user's default provider (User Settings) only pre-selects the provider for new chats.
 
 ### Web search
 

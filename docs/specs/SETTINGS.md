@@ -285,7 +285,7 @@ Initial system settings row created during seed:
 
 ### Data Agent Provider Configuration
 
-Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases.
+Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases. A provider's entry applies to every answer that runs on that provider, also when the chat names none and so runs on the default provider (#1093); it is looked up under the provider type as given, then under its alias (`azure` is `azure_openai`).
 
 #### Reasoning Level Mapping
 

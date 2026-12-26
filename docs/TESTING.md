@@ -621,7 +621,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Ontology Doctor End to End (1/2 and 2/2) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 2 shards |
 | Semantic Model and Ontology Integration `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j: data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, deletions, interrupted work, synonym jobs, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
-| Long-running Work in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display (see "Long-running Work") |
+| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -1481,7 +1481,7 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
-**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. The run takes about 5 minutes with both builds.
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change. Each part builds both apps and takes less time than the whole.
 
 ### In the browser: question usage (#1060, epic #1051)
 
@@ -1504,7 +1504,7 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
 
 Only a word-for-word re-ask can match a verified query here, because the stand-in's embeddings are alike for identical text only.
 
-**CI:** the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
+**CI:** part 1 of the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
 
 **PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in the "Semantic Model and Ontology Integration" job.
 
