@@ -304,6 +304,27 @@ describe('AnswersService', () => {
       expect((await service.insights(ONTOLOGY, { from })).period).toEqual({ from: from.toISOString(), to: from.toISOString() });
     });
 
+    it('allTime starts at the oldest answer read, without empty years, and is empty without answers', async () => {
+      const now = Date.now();
+      const old = new Date(now - 45 * 86_400_000);
+      rows = [answer('new', { createdAt: new Date(now) }), answer('old', { createdAt: old })];
+      const { period, weekly, totals } = await service.insights(ONTOLOGY, { allTime: true });
+      expect(period.from).toBe(old.toISOString());
+      expect(Date.parse(period.to)).toBeGreaterThanOrEqual(now);
+      expect(totals.answers).toBe(2);
+      expect([7, 8]).toContain(weekly.length);
+
+      // Over the limit: the answer that is not read does not start the period
+      rows = Array.from({ length: INSIGHTS_MAX_ANSWERS + 1 }, (_, i) => answer(`m${i}`, { createdAt: new Date(now - i * 1000) }));
+      const cut = await service.insights(ONTOLOGY, { allTime: true });
+      expect(cut).toMatchObject({ truncated: true, period: { from: rows[INSIGHTS_MAX_ANSWERS - 1].createdAt.toISOString() } });
+
+      rows = [];
+      const empty = await service.insights(ONTOLOGY, { allTime: true });
+      expect(empty.period.from).toBe(empty.period.to);
+      expect(empty.weekly).toEqual([]);
+    });
+
     it('404 for an unknown ontology, before anything is read', async () => {
       prisma.ontology.findUnique.mockResolvedValue(null);
       await expect(service.insights(ONTOLOGY, {})).rejects.toBeInstanceOf(NotFoundException);

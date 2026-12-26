@@ -415,6 +415,19 @@ describe('Data Agent Answers (Integration)', () => {
     expect(upTo).toEqual({ from: '2026-03-01T00:00:00.000Z', to: '2026-03-31T00:00:00.000Z' });
   });
 
+  it('Insights with allTime=true starts at the oldest answer; allTime=false is the default period', async () => {
+    const before = Date.now();
+    const { period, totals } = (await get(`${base()}/insights?allTime=true`).expect(200)).body.data;
+    expect(period.from).toBe(created(2).toISOString());
+    expect(Date.parse(period.to)).toBeGreaterThanOrEqual(before);
+    expect(totals.answers).toBe(2);
+    expect(statements()[0].values.filter((v: unknown) => v instanceof Date)).toEqual([new Date(period.to)]);
+    const upTo = (await get(`${base()}/insights?allTime=true&to=2026-01-20T00:00:00Z`).expect(200)).body.data.period;
+    expect(upTo).toEqual({ from: created(2).toISOString(), to: '2026-01-20T00:00:00.000Z' });
+    const off = (await get(`${base()}/insights?allTime=false`).expect(200)).body.data.period;
+    expect(Date.parse(off.to) - Date.parse(off.from)).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+
   it('400 for a filter, page or id that is not valid', async () => {
     const bad = [
       'outcome=nope',
@@ -435,6 +448,9 @@ describe('Data Agent Answers (Integration)', () => {
       `${base()}/summary?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
       `${base()}/insights?from=2026-01-01`,
       `${base()}/insights?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z`,
+      `${base()}/insights?allTime=yes`,
+      `${base()}/insights?allTime=1`,
+      `${base()}/insights?allTime=true&from=2026-01-01T00:00:00Z`,
       `${base()}/not-a-uuid`,
       '/api/ontologies/not-a-uuid/answers',
       '/api/ontologies/not-a-uuid/answers/summary',
