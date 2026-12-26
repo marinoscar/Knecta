@@ -577,7 +577,7 @@ A build reads the document of the semantic model and its version number together
 
 ## Retention
 
-A daily job (05:40, in the API process's time zone; `apps/api/src/change-history/retention/`) deletes the versions of the UTC days before today minus `changeHistory.retentionDays`. 0 keeps everything. When the setting cannot be read, or its stored value is not valid, nothing is deleted.
+A daily job (05:40 UTC; `apps/api/src/change-history/retention/`) deletes the versions of the UTC days before today minus `changeHistory.retentionDays`. 0 keeps everything. When the setting cannot be read, or its stored value is not valid, nothing is deleted.
 
 **Never deleted by age:**
 
@@ -830,7 +830,6 @@ What the build does not do, or does differently from what a person could expect.
 - Recording cannot be switched off.
 - Several bulk writes of many elements before the next full copy make each following write slower, because the state is rebuilt from the last full copy first ([Limits](#limits)).
 - Very large histories were not load-tested beyond the sizes in [Limits](#limits), and several people at once were not tested.
-- The daily retention job runs at 05:40 in the time zone of the API process. The cut-off is a UTC day.
 - After a version was deleted by age, an element that comes back later (when the deleted version was the one that removed it) starts a new history. Its older entries stay under the old one.
 - A version that changed more than 5,000 elements lists none of them. Its page reads them from the two full copies, search by element name does not find it, and an element that comes back after it can start a new history.
 - A renamed business relationship is recorded as one removed and one added.

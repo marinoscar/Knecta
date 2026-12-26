@@ -7,7 +7,7 @@ import { ChangeHistoryRetentionService } from './change-history-retention.servic
 export class ChangeHistoryRetentionTask {
   constructor(private readonly retention: ChangeHistoryRetentionService) {}
 
-  @Cron('40 5 * * *', { name: 'change-history-retention' })
+  @Cron('40 5 * * *', { timeZone: 'UTC', name: 'change-history-retention' })
   async handleCron(): Promise<void> {
     await this.retention.purgeExpired();
   }

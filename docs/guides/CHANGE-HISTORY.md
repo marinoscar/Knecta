@@ -138,7 +138,7 @@ A shorter period asks you to confirm first.
 
 These are never deleted by age: the current version, pinned versions, versions an ontology was built from, and the version just before an import or a restore. A few others stay so that the remaining history can still be read. See [Retention](../specs/CHANGE-HISTORY.md#retention).
 
-The daily job runs at 05:40 in the time zone of the API process.
+The daily job runs at 05:40 UTC.
 
 ## From the command line
 
