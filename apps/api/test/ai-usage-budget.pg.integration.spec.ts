@@ -1,7 +1,8 @@
 /**
- * #991 against a real PostgreSQL: the migrations of the daily token cap and of
- * the permission `ai_usage:read` on a database that has users already, no cap
- * on a fresh database, the CHECK of the column, and what a budget counts.
+ * #991 against a real PostgreSQL: the migrations of the usage ledger (#989), the
+ * daily token cap and the permission `ai_usage:read` on a database that has users
+ * and chats already, no cap on a fresh database, the CHECKs of the cap and of the
+ * ledger, and what a budget counts.
  *
  * Opt-in: runs with MIGRATION_IT=1, or with SEMANTIC_AUTHORING_IT=1. The
  * connection comes from the AUTH_E2E_PG_* variables; the user needs CREATEDB:
@@ -22,7 +23,7 @@ import { createFreshDatabase, dropDatabase, migrateDatabase, openClient, pgSetti
 const describeIfDb = process.env.MIGRATION_IT === '1' || process.env.SEMANTIC_AUTHORING_IT === '1' ? describe : describe.skip;
 
 const DB = 'knecta_991_token_budget';
-const CAP_MIGRATION = '20261226010000_add_user_daily_token_cap';
+const LEDGER_MIGRATION = '20261226000000_add_ai_usage_events';
 const PERMISSION_MIGRATION = '20261226010100_seed_ai_usage_permission';
 const MIGRATIONS = join(__dirname, '../prisma/migrations');
 
@@ -37,6 +38,13 @@ describeIfDb('Daily token caps on PostgreSQL (#991)', () => {
 
   const addUser = (id: string) =>
     db.query('INSERT INTO users (id, email, updated_at) VALUES ($1, $2, now())', [id, `${id}@example.com`]);
+  /** A chat of the person, with the semantic model and ontology it needs. */
+  const addChat = async (ownerId: string) => {
+    const [model, ontology] = [randomUUID(), randomUUID()];
+    await db.query(`INSERT INTO semantic_models (id, name, updated_at) VALUES ($1, 'Sales', now())`, [model]);
+    await db.query(`INSERT INTO ontologies (id, name, semantic_model_id, updated_at) VALUES ($1, 'Sales', $2, now())`, [ontology, model]);
+    await db.query(`INSERT INTO data_chats (id, name, ontology_id, owner_id, updated_at) VALUES ($1, 'Sales', $2, $3, now())`, [randomUUID(), ontology, ownerId]);
+  };
   const rolesWithPermission = async () =>
     (await db.query(
       `SELECT r.name FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id WHERE p.name = 'ai_usage:read'`,
@@ -54,12 +62,14 @@ describeIfDb('Daily token caps on PostgreSQL (#991)', () => {
   beforeAll(async () => {
     await createFreshDatabase(DB);
     // The release before: with its roles and a user
-    const later = readdirSync(MIGRATIONS).filter((name) => /^\d/.test(name) && name >= CAP_MIGRATION);
+    const later = readdirSync(MIGRATIONS).filter((name) => /^\d/.test(name) && name >= LEDGER_MIGRATION);
     migrateDatabase(DB, { exclude: later });
     seedDatabase(DB);
     db = await openClient(DB);
     await db.query(`DELETE FROM permissions WHERE name = 'ai_usage:read'`);
     await addUser(user);
+    await addChat(user);
+    expect((await db.query(`SELECT to_regclass('ai_usage_events') AS ledger`)).rows).toEqual([{ ledger: null }]);
     migrateDatabase(DB);
     await addUser(other);
 
@@ -74,6 +84,31 @@ describeIfDb('Daily token caps on PostgreSQL (#991)', () => {
     await dropDatabase(DB);
   });
   afterEach(() => jest.useRealTimers());
+
+  it('adds an empty ledger to a database that has users and chats, and keeps them', async () => {
+    const count = async (table: string) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+    expect([await count('users'), await count('data_chats'), await count('ai_usage_events')]).toEqual([2, 1, 0]);
+  });
+
+  it('refuses a ledger row whose total is not the sum of the five types, or with a negative number', async () => {
+    // input, cached input, output, reasoning, embedding, total
+    const insert = (tokens: number[]) =>
+      db.query(
+        `INSERT INTO ai_usage_events (id, usage_date, feature, kind, provider, model, counts_toward_cap,
+           input_tokens, cached_input_tokens, output_tokens, reasoning_tokens, embedding_tokens, total_tokens)
+         VALUES (gen_random_uuid(), '2026-01-01', 'data_agent', 'chat', 'openai', 'test', false, $1, $2, $3, $4, $5, $6)`,
+        tokens,
+      );
+    for (const total of [14, 16]) await expect(insert([1, 2, 3, 4, 5, total])).rejects.toThrow('ai_usage_events_total_is_sum');
+    for (let type = 0; type < 5; type++) {
+      const tokens = [10, 10, 10, 10, 10, 39];
+      tokens[type] = -1;
+      await expect(insert(tokens)).rejects.toThrow('ai_usage_events_tokens_not_negative');
+    }
+    await expect(insert([0, 0, 0, 0, 0, -1])).rejects.toThrow(/ai_usage_events_(tokens_not_negative|total_is_sum)/);
+    await insert([1, 2, 3, 4, 5, 15]);
+    await db.query('DELETE FROM ai_usage_events');
+  });
 
   it('gives nobody a cap: no user, before or after the migration, and no default', async () => {
     expect((await db.query('SELECT daily_token_cap FROM users')).rows).toEqual([{ daily_token_cap: null }, { daily_token_cap: null }]);
