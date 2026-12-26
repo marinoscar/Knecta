@@ -2596,7 +2596,7 @@ Stored models are Ossie 0.1.1 documents (the schema is vendored; see [Ossie sche
 
 ## Change history (#1164)
 
-Every write of a model's document, element rows or generation context stores one version of its [change history](CHANGE-HISTORY.md), in the same transaction: who, what and the number `modelVersion` has after it. Nothing shows it yet.
+Every write of a model's document, element rows or generation context stores one version of its [change history](CHANGE-HISTORY.md), in the same transaction: who, what and the number `modelVersion` has after it. The History tab shows it.
 
 - A writer runs its statements inside `withModelHistory`; a new model is recorded by `recordModelCreated` (`apps/api/src/change-history/model-history.ts`). `apps/api/test/architecture/change-history.spec.ts` lists every writer and fails for one that skips them.
 - A model from before change history gets a `baseline` at its current version on its first write. A write that is refused, fails or changes nothing stores no version, nor does a `PATCH` of only `name` or `description`.
@@ -3384,7 +3384,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Domains** (SMQ.21, #484): see "Domains tab" below.
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
-- **History** (`HistoryList`, #1173): the recorded versions of the model with filters, for `semantic_models:read`; see [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md), "The screens".
+- **History** (`HistoryList`, #1173): the recorded versions of the model with filters, for `semantic_models:read`, with a page for one version, for two compared and for one element (#1174; `pages/SemanticModelHistoryPages.tsx`). The panels of datasets, fields, relationships and metrics link to the history of their element; see [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md), "The screens".
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
 

@@ -3313,6 +3313,19 @@ const SHOTS = [
     action: async (p) => { await p.getByRole('button', { name: 'Filters (1)' }).click(); await p.waitForTimeout(500); },
   },
   { name: 'semantic-model-history-empty', path: '/semantic-models/m-1/history?change=check', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  // #1174: one version (mock 02) with its list of elements and the pin dialog, two versions compared, and one element through time (mock 03)
+  { name: 'semantic-model-version', path: '/semantic-models/m-1/history/48', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  {
+    name: 'semantic-model-version-elements', path: '/semantic-models/m-1/history/48', viewports: ['phone'], modes: ['dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p) => { await p.getByRole('button', { name: 'All 2 elements' }).click(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'semantic-model-version-pin', path: '/semantic-models/m-1/history/44', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p, vp) => { await headerAction(p, vp, 'Rename the pin'); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); },
+  },
+  { name: 'semantic-model-compare', path: '/semantic-models/m-1/history/compare?from=44&to=48', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  { name: 'semantic-model-element-history', path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  { name: 'semantic-model-element-history-compare', path: '/semantic-models/m-1/history/elements/l-net?version=44', viewports: ['phone'], modes: ['light', 'dark'], settle: 1200, respond: HISTORY.respond },
   // SMQ.14: the run report (mock 4), the Runs list, the wizard's table step with its search.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },

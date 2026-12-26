@@ -1,8 +1,7 @@
-// Fixtures of the change history (epic #1146, #1173) for web.mjs.
+// Fixtures of the change history (epic #1146: #1173, #1174) for web.mjs.
 //
 // The versions of mock 01 (docs/ux/mocks/change-history/) on the model m-1.
-// Shapes follow apps/web/src/services/changeHistory.ts: codes, names and counts
-// only, as the API returns. The people and names are invented.
+// Shapes follow apps/web/src/services/changeHistory.ts, as the API returns. The people and names are invented.
 const PEOPLE = [
   { id: 'u-andres', displayName: 'Andrés Morales' },
   { id: 'u-javier', displayName: 'Javier Castillo' },
@@ -43,7 +42,67 @@ export function historyFixtures({ ago, me, model }) {
     const search = (q.get('q') ?? '').toLowerCase();
     const items = versions.filter((v) => (!q.get('userId') || v.actor?.id === q.get('userId')) && v.labels.some((l) => l.key.toLowerCase().includes(search)) && !(q.get('type') === 'check'));
     const all = items.length === versions.length;
+    if (q.get('pageSize') === '100') return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1, currentVersion: 48, historyStartsAt: ago(DAY * 54), retentionDays: 365 };
     return { items, total: all ? 48 : items.length, page: 1, pageSize: 8, totalPages: all ? 6 : 1, currentVersion: 48, historyStartsAt: ago(DAY * 54), retentionDays: 365 };
+  };
+
+  const row = (over = {}) => ({ origin: 'ai', reviewStatus: 'accepted', checkStatus: 'passed', reasonCode: null, inModel: true, editedByUser: true, proposal: null, evidence: {}, decidedByUserId: null, decidedAt: null, ...over });
+  const metric = (name, formula, description, synonyms, over) => ({ fragment: { name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: formula }] }, description, ai_context: { synonyms } }, row: row(over) });
+  const SYNONYMS = ['net sales', 'revenue after discounts'];
+  const NET = {
+    now: metric('net_revenue', 'SUM(orders.total_amount - orders.discount)\n  FILTER (WHERE orders.status <> \'cancelled\')', 'Revenue after discounts, without cancelled orders.', SYNONYMS),
+    before: metric('net_revenue', 'SUM(orders.total_amount - orders.discount)', 'Revenue after discounts.', SYNONYMS),
+    pinned: metric('net_revenue', 'SUM(orders.total_amount)', 'Revenue after discounts.', ['net sales'], { checkStatus: 'warning', reasonCode: 'plain_aggregate' }),
+  };
+  const rate = (checkStatus) => metric('return_rate', 'COUNT(DISTINCT returns.order_id) * 1.0 / COUNT(DISTINCT orders.order_id)', 'Share of orders with a return.', ['returns share'], { checkStatus });
+  const query = (joins) => ({
+    fragment: {
+      name: 'daily_sales', primary_key: ['store_id', 'sales_date'], description: 'Sales of each store and day.',
+      source: [
+        'SELECT o.store_id,', '       CAST(o.ordered_at AS DATE) AS sales_date,', '       COUNT(*) AS orders,', '       SUM(o.total_amount) AS total_amount,', '       SUM(o.discount) AS discount,',
+        '       SUM(o.shipping) AS shipping,', '       SUM(o.tax) AS tax,', '       COUNT(DISTINCT o.customer_id) AS customers,', '       MIN(o.ordered_at) AS first_order,', '       MAX(o.ordered_at) AS last_order,',
+        '       AVG(o.total_amount) AS average_order,', '       SUM(o.items) AS items', 'FROM sales.orders o', ...joins, 'GROUP BY o.store_id, CAST(o.ordered_at AS DATE)',
+      ].join('\n'),
+    },
+    row: row(),
+  });
+  const element = (id, kind, key, fields, before, after, usedBy, over = {}) => ({
+    lineageId: `l-${id}`, parentLineageId: null, elementId: `e-${id}`, kind, key, previousKey: null, change: before === null ? 'added' : after === null ? 'removed' : 'changed',
+    fields, affectedOnly: false, before, after, usedBy: { verifiedQueries: 0, concepts: 0, metrics: 0, ...usedBy }, ...over,
+  });
+  const list = (items) => ({ items, total: items.length, page: 1, pageSize: 50, totalPages: 1 });
+  const NET_USES = { verifiedQueries: 2, concepts: 1, metrics: 1 };
+  const elementsOf = {
+    48: [
+      element('net', 'metric', 'net_revenue', ['expression', 'description'], NET.before, NET.now, NET_USES),
+      element('rate', 'metric', 'return_rate', ['check_status'], rate('passed'), rate('not_checked'), { verifiedQueries: 1 }, { affectedOnly: true }),
+    ],
+    44: [
+      element('net', 'metric', 'net_revenue', ['expression'], metric('net_revenue', 'SUM(orders.subtotal)', 'Revenue after discounts.', ['net sales']), NET.pinned, NET_USES),
+    ],
+  };
+  const compared = [
+    element('daily', 'dataset', 'daily_sales', ['source'], query([]), query(["WHERE o.status <> 'cancelled'"]), { verifiedQueries: null, concepts: 1, metrics: 2 }),
+    element('net', 'metric', 'net_revenue', ['expression', 'description', 'synonyms', 'check_status'], NET.pinned, NET.now, NET_USES),
+    element('rate', 'metric', 'return_rate', [], null, rate('not_checked'), {}),
+    element('ship', 'metric', 'shipping_total', [], metric('shipping_total', 'SUM(orders.shipping)', 'What customers paid for shipping.', []), null, {}),
+  ];
+  const entry = (number, fields, after, over = {}) => {
+    const { action, createdAt, actor } = versions.find((v) => v.version === number) ?? { action: 'generated', createdAt: ago(DAY * 54), actor: MARIA };
+    return { version: number, action, createdAt, actor, key: 'net_revenue', previousKey: null, change: 'changed', fields, after, ...over };
+  };
+  const timeline = {
+    lineageId: 'l-net', kind: 'metric', key: 'net_revenue', currentVersion: 48, exists: true, omittedVersions: [],
+    ...list([
+      entry(48, ['expression', 'description'], NET.now),
+      entry(47, ['expression', 'synonyms', 'check_status'], NET.before),
+      entry(44, ['expression'], NET.pinned),
+      entry(1, [], metric('net_revenue', 'SUM(orders.subtotal)', 'Revenue after discounts.', ['net sales']), { change: 'added' }),
+    ]),
+  };
+  const one = (number) => {
+    const v = versions.find((x) => x.version === number);
+    return v && elementsOf[number] ? { ...v, previousVersion: number - 1, restorableWhole: true, ...list(elementsOf[number]) } : undefined;
   };
 
   /** The model at version 48, its history, and a person with a time zone in the profile. */
@@ -54,6 +113,9 @@ export function historyFixtures({ ago, me, model }) {
       if (/\/auth\/me$/.test(route)) return { ...me, timeZone: 'America/Mexico_City' };
       if (/\/semantic-models\/m-1$/.test(route)) return { ...model(), modelVersion: 48 };
       if (/\/semantic-models\/m-1\/history\/authors$/.test(route)) return { items: PEOPLE };
+      if (/\/semantic-models\/m-1\/history\/compare$/.test(route)) return { from: 44, to: 48, counts: { dataset: of({ changed: 1 }), metric: of({ added: 1, changed: 1, removed: 1 }) }, ...list(compared) };
+      if (/\/semantic-models\/m-1\/history\/elements\/l-net$/.test(route)) return timeline;
+      if (/\/semantic-models\/m-1\/history\/\d+$/.test(route)) return one(Number(route.split('/').pop()));
       if (/\/semantic-models\/m-1\/history$/.test(route)) return page(new URLSearchParams(query));
       return undefined;
     },

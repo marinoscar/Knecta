@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)); the other screens are not built yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)), with the pages of one version, of two versions compared and of one element ([#1174](https://github.com/marinoscar/knecta/issues/1174)); restoring and the other screens are not built yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -613,7 +613,7 @@ Route `/semantic-models/{id}/history`, a tab after Metrics.
 - `semantic_models:read` is enough. The list shows no action of its own.
 - The filters and the page are in the address: `who` (person id), `change` (type), `period` (`30`, `365` or `all`; without it the last 90 days), `find` (part of an element's name) and `page`. A period starts at midnight in the person's time zone.
 - The list names an element that was renamed by its new name only, and a review without its decision: the list route returns codes and names, and the version page has the detail.
-- "Compare two versions" and "View" come with the version page: `HistoryList` has the places for them (`tools`, `renderAction`).
+- "Compare two versions" and "View" (#1174) only read, so everyone who sees the list has them. `HistoryList` takes them through `tools` and `renderAction`.
 
 ### 2. One version
 
@@ -623,6 +623,14 @@ Route `/semantic-models/{id}/history/{version}`.
 
 *What changed and what was only affected, side by side before and after, with "Restore this metric", "Restore the whole model to an earlier version", "Pin this version" and "Used by".*
 
+**Built** (#1174, `VersionView`, `DiffView`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Version, comparison and element history"), without the restore actions, which have places of their own (`actions`, `renderElementAction`):
+
+- The open element and the page of elements are in the address: `element` (lineage id) and `page`.
+- "Pin this version", "Rename the pin" and "Unpin" need `semantic_models:write`.
+- "Used by" is what uses the element today, not at that version. A count the API does not know is named as not known.
+- A version that changed too many elements to list them says so, and its list comes from the stored copies. One that cannot be read back says that and shows nothing.
+- `/semantic-models/{id}/history/compare?from=&to=` (`CompareView`) shows two versions the same way. It offers the newest 100 versions; "Compare with current" on an older version opens it there.
+
 ### 3. The history of one element
 
 Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the element panel.
@@ -630,6 +638,13 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 ![Mock of the timeline of one metric over four versions, each with compare and restore actions, beside a comparison with the current formula](../ux/mocks/change-history/03-element-history-dark.png)
 
 *One element through time, each entry with "Compare with current" and "Restore this one".*
+
+**Built** (#1174, `ElementHistoryView`), without "Restore this one" (its place is `renderEntryAction`):
+
+- `version` in the address is the version compared with the current one; without it the page compares the one before.
+- Red lines, marked "−", are how the element is now; green lines, marked "+", how it was.
+- Versions that do not list their elements are named above the timeline. When one of them is newer than the last entry, how the element is now is not known here, so nothing is compared with it.
+- The panels of a dataset, field, relationship and metric link to `/semantic-models/{id}/elements/{elementId}/history`, which finds the lineage and goes on to this page.
 
 ### 4. Preview of a restore
 
