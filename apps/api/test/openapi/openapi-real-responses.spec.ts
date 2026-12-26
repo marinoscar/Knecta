@@ -13,9 +13,12 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
+import type { HistoryState } from '../../src/change-history/change-types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { authHeader, createMockAdminUser, createMockContributorUser, type TestUser } from '../helpers/auth-mock.helper';
+import { historyTables } from '../helpers/change-history-mock';
 import { prismaRow } from '../helpers/prisma-row.helper';
 import { ResponseSchemas } from '../helpers/response-schema.helper';
 import { closeTestApp, createTestApp, type TestContext } from '../helpers/test-app.helper';
@@ -299,6 +302,78 @@ describe('Real responses match the API reference', () => {
     it('unknown model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('change history', () => {
+    const person = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
+    const pin = { pinName: 'Before the audit', pinnedAt: new Date(), pinnedByUser: person };
+
+    /** Every route of a layer: the list and its people, a version, a comparison, and one element three ways. */
+    async function everyRoute(base: string, version: number, lineageId: string, byName: [path: string, params: Record<string, string>]) {
+      const params = { id: ID };
+      const list = (await matches('get', base, 200, { params, query: '?type=edit&q=a' })).data;
+      expect(list.items[0]).toMatchObject({ version, actor: { id: OTHER, displayName: 'Lucía Herrera' }, pin: { name: 'Before the audit' }, current: true });
+      expect((await matches('get', `${base}/authors`, 200, { params })).data.items.length).toBeGreaterThan(0);
+      const detail = (await matches('get', `${base}/{version}`, 200, { params: { ...params, version: String(version) } })).data;
+      expect(detail.items.length).toBeGreaterThan(0);
+      const compared = (await matches('get', `${base}/compare`, 200, { params, query: `?from=1&to=${version}` })).data;
+      expect(compared.items.length).toBeGreaterThan(0);
+      const timeline = (await matches('get', `${base}/elements/{lineageId}`, 200, { params: { ...params, lineageId } })).data;
+      expect(timeline.items.map((e: any) => e.change)).toContain('unchanged');
+      expect((await matches('get', byName[0], 200, { params: byName[1] })).data).toEqual(timeline);
+
+      await matches('get', base, 400, { params, query: '?type=nothing' });
+      expect((await matches('get', `${base}/{version}`, 404, { params: { ...params, version: '99' } })).code).toBe('HISTORY_VERSION_NOT_FOUND');
+      expect((await matches('get', `${base}/elements/{lineageId}`, 404, { params: { ...params, lineageId: OTHER } })).code).toBe('HISTORY_ELEMENT_NOT_FOUND');
+      expect(JSON.stringify([list, detail, compared, timeline])).not.toContain('lucia.herrera@');
+    }
+
+    it('of a semantic model', async () => {
+      const document = salesDocument();
+      const stored = { document, rows: rowsFor(document), parts: [{ id: OTHER, kind: 'text', title: 'Rules', text: 'Net of refunds' } as any] };
+      const before = read(stored);
+      const next = copy(stored) as typeof stored;
+      next.document.semantic_model[0].metrics.find((m: any) => m.name === 'net_revenue').description = 'Without refunds';
+      next.parts[0].text = 'Gross';
+      next.rows.find((r) => r.key === 'orders_customers')!.checkStatus = 'passed';
+      db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: next.document, modelVersion: 2 });
+      db.semanticModelElement.findMany.mockResolvedValue(next.rows);
+      db.ontology.findMany.mockResolvedValue([]);
+      db.$queryRaw.mockResolvedValue([]);
+      const tables = historyTables(db, { semanticModelId: ID });
+      const after = read(next, before);
+      await tables.record(before, null, {}, { actorUser: person });
+      await tables.record(after, before, {}, { actorUser: person, ...pin });
+
+      const metric = itemByKey(after, 'metric', 'net_revenue');
+      await everyRoute('/api/semantic-models/{id}/history', 2, metric.lineageId, [
+        '/api/semantic-models/{id}/elements/{elementId}/history',
+        { id: ID, elementId: metric.elementId! },
+      ]);
+    });
+
+    it('of a business layer', async () => {
+      const CLIENT = '123e4567-e89b-42d3-a456-426614174111';
+      const state = (description: string): HistoryState => ({
+        items: new Map([
+          [ID, { kind: 'root', key: 'root', parentLineageId: null, elementId: ID, side: { fragment: { name: 'Sales' }, row: null } }],
+          [CLIENT, { kind: 'concept', key: 'Client', parentLineageId: null, elementId: CLIENT, side: { fragment: { name: 'Client', description }, row: null } }],
+        ]),
+        order: { concepts: [CLIENT] },
+      });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), businessModel: { version: 2 } });
+      db.ontologyConcept.findFirst.mockResolvedValue({ id: CLIENT });
+      db.ontologyConcept.findMany.mockResolvedValue([]);
+      db.$queryRaw.mockResolvedValue([]);
+      const tables = historyTables(db, { ontologyId: ID });
+      await tables.record(state('Who buys'), null, {}, { actorUser: person });
+      await tables.record(state('Who buys a lot'), state('Who buys'), { action: 'concept_edited' }, { actorUser: person, ...pin });
+
+      await everyRoute('/api/ontologies/{id}/business/history', 2, CLIENT, [
+        '/api/ontologies/{id}/business/concepts/{name}/history',
+        { id: ID, name: 'Client' },
+      ]);
     });
   });
 

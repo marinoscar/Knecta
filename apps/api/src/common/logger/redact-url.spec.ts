@@ -80,6 +80,16 @@ describe('redactUrl (BO.8)', () => {
   });
 });
 
+describe('redactUrl (#1166)', () => {
+  const id = '66666666-6666-4666-8666-666666666666';
+
+  it.each([`/api/semantic-models/${id}/history`, `/api/ontologies/${id}/business/history`])('redacts the search text of %s only', (path) => {
+    expect(redactUrl(`${path}?q=net%20revenue&page=2`)).toBe(`${path}?q=${REDACTED}&page=2`);
+    expect(redactUrl(`${path}/?q=x`)).toBe(`${path}/?q=${REDACTED}`);
+    expect(redactUrl(`${path}/compare?from=1&to=2`)).toBe(`${path}/compare?from=1&to=2`);
+  });
+});
+
 describe('redactUrl (#640)', () => {
   it.each(['/api/catalog/connections', '/api/catalog/tables', '/api/catalog/tables/'])('redacts q of %s only', (path) => {
     expect(redactUrl(`${path}?connectionIds=abc&q=customer%20list&page=2`)).toBe(
