@@ -5,6 +5,7 @@ import { answersToSaveSql } from '../answers/answers.sql';
 import { canSaveVerified } from '../answers/answers.types';
 import type { HistoryWindow } from '../answers/history-window';
 import { splitRatings } from '../diagnostics/rating-scope';
+import { foundNoData, type AnswerResultFacts } from './found-data';
 import { groupMembersSql, patternsOfKeysSql, type GroupMemberRow, type UsageScope } from './answer-usage.sql';
 import type { UsagePattern } from './usage.types';
 
@@ -65,16 +66,19 @@ export class UsageGroupsReader {
 
   /**
    * The first answer of each list that can be saved as a verified query
-   * (`canSaveVerified`), is still stored and is inside the history window
-   * (QU.6, #1057). Its metadata is read, only the parts that decide it, and for
-   * one answer per list unless that one cannot be saved.
+   * (`canSaveVerified`), found data (`foundNoData`: QU.13, #1095), is still
+   * stored and is inside the history window (QU.6, #1057). Its metadata is
+   * read, only the parts that decide it, and for one answer per list unless
+   * that one cannot be offered.
    */
   async firstSavable(lists: ReadonlyMap<string, readonly GroupMember[]>, history: HistoryWindow | null): Promise<Map<string, string>> {
     return this.firstOf(lists, history, 1, async (ids) => {
       const savable: string[] = [];
       for (let i = 0; i < ids.length; i += SAVABLE_PER_READ) {
-        const rows = await this.prisma.$queryRaw<Array<{ id: string; status: string; metadata: unknown }>>(answersToSaveSql(ids.slice(i, i + SAVABLE_PER_READ)));
-        for (const row of rows) if (canSaveVerified(row).allowed) savable.push(row.id);
+        const rows = await this.prisma.$queryRaw<Array<{ id: string; status: string; metadata: unknown } & AnswerResultFacts>>(
+          answersToSaveSql(ids.slice(i, i + SAVABLE_PER_READ)),
+        );
+        for (const row of rows) if (canSaveVerified(row).allowed && !foundNoData(row)) savable.push(row.id);
       }
       return savable;
     });

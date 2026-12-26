@@ -2,7 +2,7 @@ import { UsageGroupsReader, type GroupMember } from '../usage-groups.reader';
 
 const scope = { ontologyId: 'o', from: new Date(0), to: new Date() };
 const at = (day: number) => new Date(Date.UTC(2026, 11, day));
-const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', verifiedQueryId: null, rating: null });
+const member = (messageId: string, day = 20): GroupMember => ({ messageId, userId: 'u', answeredAt: at(day), sqlFingerprint: 'f', verifiedQueryId: null, periodKind: null, rating: null });
 
 function setup({ rows = [], feedback = [], stored = [] }: { rows?: unknown[]; feedback?: unknown[]; stored?: string[] } = {}) {
   const prisma = {

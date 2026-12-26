@@ -5,7 +5,7 @@ const at = (day: number) => new Date(Date.UTC(2026, 11, day));
 let ids = 0;
 /** An answer; by default nobody rated it and its query is `f`. */
 const answer = (over: Partial<GroupMember> = {}): GroupMember => ({
-  messageId: `m${ids++}`, userId: 'ana', answeredAt: at(20), sqlFingerprint: 'f', verifiedQueryId: null, rating: null, ...over,
+  messageId: `m${ids++}`, userId: 'ana', answeredAt: at(20), sqlFingerprint: 'f', verifiedQueryId: null, periodKind: null, rating: null, ...over,
 });
 const times = (n: number, over: Partial<GroupMember> = {}) => Array.from({ length: n }, () => answer(over));
 const up = (over: Partial<GroupMember> = {}) => answer({ rating: 'up', ...over });
@@ -73,7 +73,7 @@ describe('rankSuggestions', () => {
       latest: times(2, { answeredAt: at(6) }),
       answers: times(3, { answeredAt: at(1) }),
       people: [answer({ userId: 'ana', answeredAt: at(1) }), answer({ userId: 'luis', answeredAt: at(1) })],
-      helpful: [up({ answeredAt: at(1) })],
+      helpful: [up({ answeredAt: at(1) }), answer({ answeredAt: at(1) })],
     };
     expect(keys(groups)).toEqual(['helpful', 'people', 'answers', 'latest', 'a_tie', 'z_tie']);
   });
