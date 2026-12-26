@@ -199,3 +199,91 @@ export interface InsightsTopic {
   questions: number;
   people: number;
 }
+
+// ─── Question usage (epic #1051). Mirrors docs/specs/QUESTION-USAGE.md, "Routes" ───
+
+export type UsagePatternStatus = 'complete' | 'partial' | 'none';
+export type UsageElementKind = 'dataset' | 'field' | 'metric' | 'concept' | 'relationship';
+export type UsagePatternSort = 'answers' | 'people' | 'tokens';
+export type UsageExportFormat = 'csv' | 'jsonl';
+
+/** What an answer computed, in business terms. No filter value and no date. */
+export interface UsagePattern {
+  v: 1;
+  metrics: string[];
+  adaptedMetrics: string[];
+  groupBy: string[];
+  filters: Array<{ field: string; op: string }>;
+  time: { field: string; grain: string | null } | null;
+  datasets: string[];
+  sqlFingerprint?: string;
+}
+
+/** Counts of the usage records of a period: the web divides. */
+export interface UsageSummary {
+  /** `to` is exclusive. */
+  period: { from: string; to: string };
+  answers: number;
+  /** Answers with outcome `answer` that ran at least one statement. */
+  dataAnswers: number;
+  /** Of the answers with outcome `answer`; `distinct` counts different patterns. */
+  patterns: { complete: number; partial: number; none: number; distinct: number };
+  /** Patterns asked at least twice, and their answers. */
+  repeated: { answers: number; patterns: number };
+  /** Most first. An answer can have several codes. */
+  gaps: Array<{ code: string; answers: number }>;
+  /** Of the data answers. */
+  nearVerified: { matched: number; high: number; medium: number; low: number; none: number };
+  byTier: Array<{ tier: string | null; answers: number; tokensTotal: number; answersWithTokens: number; llmCalls: number; medianDurationMs: number | null }>;
+  periodKinds: Array<{ kind: string | null; answers: number }>;
+}
+
+/** One group of answers that computed the same. */
+export interface UsagePatternGroup {
+  patternKey: string;
+  pattern: UsagePattern;
+  patternStatus: UsagePatternStatus;
+  gaps: string[];
+  label: string;
+  answers: number;
+  people: number;
+  helpful: number;
+  notRight: number;
+  verified: number;
+  /** Null when none of its answers recorded tokens. */
+  tokensPerAnswer: number | null;
+  medianDurationMs: number | null;
+  sqlFingerprints: number;
+  firstAskedAt: string;
+  lastAskedAt: string;
+  /** The latest answer that can still be opened. */
+  example: { messageId: string; question: string | null } | null;
+}
+
+interface UsagePage<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export type UsagePatternsResponse = UsagePage<UsagePatternGroup>;
+
+/** A used element has its counts, one row per role; one that was never used has its name only. */
+export interface UsageElementItem {
+  name: string;
+  role?: string | null;
+  answers?: number;
+  people?: number;
+  lastUsedAt?: string;
+}
+
+export interface UsageElementsResponse extends UsagePage<UsageElementItem> {
+  /** The elements of the kind in the current model; null when it cannot be read. */
+  modelTotal: number | null;
+  /** How many of them an answer of the period used. */
+  usedInModel: number | null;
+  /** The list of unused fields was cut. */
+  truncated?: boolean;
+}
