@@ -1281,9 +1281,9 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
 | `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
-| `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)) |
+| `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)), and read every user's answers with their questions, Insights and spreadsheet downloads ([ANSWERS.md](ANSWERS.md)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
-| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews |
+| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews, opening one answer that has feedback or a review |
 
 ### Provider and model selection
 
