@@ -16,6 +16,7 @@ import type { CannotAnswerArtifact, EmptyResultProbeInfo, PeriodCoverage } from 
 import { GENERIC_WORDS } from '../../utils/concept-coverage';
 import type { QueryExecutionRecord, RunValidatedQueryOptions } from '../../utils/validated-query';
 import type { ResearchBudget } from '../budget';
+import { NEAREST_MEASURE_MAX_CHARS, type NearestMeasure } from '../types';
 import { wrapAsData } from './concept-tool-format';
 import type { InvestigationBudget } from './investigation-budget';
 import { INVESTIGATION_DATA_PREAMBLE, declaredTypes, mergePacks, renderRetrieval, withJoins, type PackMerge, type RetrieveNeed, type WorkingPack } from './pack-view';
@@ -131,8 +132,10 @@ export type AcceptedSubmit =
       result: QueryResult;
       emptyResultProbe: EmptyResultProbeInfo | null;
       periodCoverage: PeriodCoverage | null;
+      /** #1140: the statement measures something else than was asked, as the model declared it. */
+      substitution?: { asked: string; used: string; basis?: string };
     }
-  | { kind: 'cannot_answer'; reason: CannotAnswerReason; missing: string[]; assumptions: string[] }
+  | { kind: 'cannot_answer'; reason: CannotAnswerReason; missing: string[]; assumptions: string[]; /** #1140: the nearest measure the model's own calls showed. */ nearest?: NearestMeasure }
   | { kind: 'refused'; cannotAnswer: CannotAnswerArtifact };
 
 /** What `submit` needs besides the statement checks. Without it the tool is not built. */
@@ -210,14 +213,45 @@ export const probeSqlSchema = z.object({
 
 const shortText = z.string().trim().min(1).max(SUBMIT_CAPS.textMax);
 
+/** What `cannotAnswer.nearest` is for (#1140). */
+export const NEAREST_DESCRIPTION =
+  'Only with reason no_matching_data, and only when your own `retrieve` or `probe_sql` calls showed a measure close to the one asked for: ' +
+  'that measure. Names of metrics, fields and units only, never a value from a result. Leave it out when nothing close exists.';
+
+/** One line of at most `NEAREST_MEASURE_MAX_CHARS` characters. */
+const shortLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, NEAREST_MEASURE_MAX_CHARS).trim();
+
+/** The nearest measure of a not-found submit, cut in code; undefined when absent, empty or not for this reason. */
+export function nearestOf(cannotAnswer: { reason: CannotAnswerReason; nearest?: { what: string; basis: string } }): NearestMeasure | undefined {
+  if (cannotAnswer.reason !== 'no_matching_data' || !cannotAnswer.nearest) return undefined;
+  const what = shortLine(cannotAnswer.nearest.what);
+  const basis = shortLine(cannotAnswer.nearest.basis);
+  return what && basis ? { what, basis } : undefined;
+}
+
 export const submitSchema = z.object({
   sql: z.string().trim().min(1).max(PROBE_CAPS.sqlMax).optional().describe('The one read-only SELECT that answers the sub-question'),
   measures: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('The metrics (by name) and the dataset.field names the statement measures'),
   assumptions: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('What you assumed, one short sentence each; empty when nothing'),
+  substitution: z
+    .object({
+      asked: shortText.describe('The measure the sub-question asks for, which the data does not have'),
+      used: shortText.describe('The measure your statement uses in its place, by name or as you define it'),
+      basis: shortText.optional().describe('How it is defined or in which unit it is, in a few words'),
+    })
+    .optional()
+    .describe('Only with sql, and only when the statement measures something else than the sub-question asks for because that does not exist. Names and units only, never a value.'),
   cannotAnswer: z
     .object({
       reason: z.enum(CANNOT_ANSWER_REASONS),
       missing: z.array(shortText).max(SUBMIT_CAPS.listMax).default([]).describe('What is missing, in the words of the business'),
+      nearest: z
+        .object({
+          what: shortText.describe('The nearest measure the data does have, by the name of its metric or dataset.field'),
+          basis: shortText.describe('How that measure is defined or in which unit it is, in a few words'),
+        })
+        .optional()
+        .describe(NEAREST_DESCRIPTION),
     })
     .optional()
     .describe('Instead of sql: why the data shown to you cannot answer'),
@@ -419,7 +453,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
     let emptyFilterReturned = false;
 
     return makeTool(
-      async ({ sql, measures, assumptions, cannotAnswer }: z.infer<typeof submitSchema>) => {
+      async ({ sql, measures, assumptions, cannotAnswer, substitution }: z.infer<typeof submitSchema>) => {
         const startedAt = Date.now();
         const checks: SubmitChecks = { readOnly: 'not_run', datasetsOnly: 'not_run', joins: 'not_run', fanOut: 'not_run', metrics: 'not_run', emptyResult: 'not_run' };
         let rows: { rowCount: number; truncated: boolean } | null = null;
@@ -452,11 +486,21 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
           if (cannotAnswer!.reason === 'no_data_for_period' && submit.periodFromQuestion === false) {
             return reject('period_not_asked', [], NO_PERIOD_REFUSAL_MESSAGE);
           }
-          return accept({ kind: 'cannot_answer', reason: cannotAnswer!.reason, missing: cannotAnswer!.missing, assumptions });
+          const nearest = nearestOf(cannotAnswer!);
+          return accept({ kind: 'cannot_answer', reason: cannotAnswer!.reason, missing: cannotAnswer!.missing, assumptions, ...(nearest ? { nearest } : {}) });
         }
 
         const { discoveryService, connection } = options;
         const { pack } = workingPack;
+        // #1140: a measure used in place of the one asked for is recorded, never silent
+        const declared =
+          substitution && shortLine(substitution.asked) && shortLine(substitution.used)
+            ? {
+                asked: shortLine(substitution.asked),
+                used: shortLine(substitution.used),
+                ...(substitution.basis && shortLine(substitution.basis) ? { basis: shortLine(substitution.basis) } : {}),
+              }
+            : null;
         try {
           // Checks 1 to 3: nothing is sent
           const checked = checkStatement({ sql, discoveryService, connection, sources: options.groundingSettings.sources, pack });
@@ -538,6 +582,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
             result,
             emptyResultProbe: examined.probe,
             periodCoverage: submit.periodFromQuestion === false ? asAssumedPeriod(examined.periodCoverage) : examined.periodCoverage,
+            ...(declared ? { substitution: declared } : {}),
           });
         } catch (error) {
           logger.warn(`Investigation tool submit failed for ontology ${options.ontologyId}: ${error instanceof Error ? error.constructor.name : 'error'}`);
@@ -548,6 +593,7 @@ export function createInvestigationTools(options: InvestigationToolsOptions): St
         name: 'submit',
         description:
           'Finish. Give the one read-only SELECT that answers the sub-question, or `cannotAnswer` with the reason. ' +
+          'When the measure asked for does not exist but your calls showed one close to it, name it in `cannotAnswer.nearest`; leave that out when nothing close exists. ' +
           'The statement is checked and run. When it is not accepted you get the reason: correct it and submit again.',
         schema: submitSchema,
       },

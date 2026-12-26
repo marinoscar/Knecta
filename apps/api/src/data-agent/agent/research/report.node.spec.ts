@@ -12,9 +12,19 @@ import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT } from '../utils/result
 import { StubChatModel } from '../utils/__tests__/stub-chat-model';
 import { ResearchBudget } from './budget';
 import { buildReportPrompt, type ReportPromptFinding, type ReportPromptInput } from './prompts/report.prompt';
-import { createResearchReportNode, findingIsOrdered, type ResearchReportInput } from './report.node';
+import {
+  buildUnanswered,
+  createResearchReportNode,
+  ensureAssumptionsFirst,
+  ensureUnansweredSection,
+  findingIsOrdered,
+  substitutionAssumption,
+  substitutionLead,
+  unansweredReason,
+  type ResearchReportInput,
+} from './report.node';
 import { buildValueSlots } from './report/value-slots';
-import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
+import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits, SubstitutedMeasure } from './types';
 
 const LIMITS: ResearchLimits = {
   maxSubQuestions: 8,
@@ -456,6 +466,129 @@ describe('research report node (DA4.14)', () => {
     const rows = await run(() => cutAfter('Revenue was 987,654 in total.'));
     expect(rows.report.writer).toBe('rows');
     expect(rows.caveats).not.toContain(CUT);
+  });
+});
+
+// ─── A measure used in place of the one asked for (#1140) ───
+
+describe('research report: a measure that does not exist (#1140)', () => {
+  const NEAREST = { what: 'production per 1,000 ft', basis: 'gas equivalent' };
+  const SUB: SubstitutedMeasure = { subQuestionId: 'sq1', substitutesFor: 'sq2', asked: 'oil peer benchmark', used: NEAREST.what, basis: NEAREST.basis, source: 'nearest' };
+  const LEAD = 'This answer uses "production per 1,000 ft" (gas equivalent) in place of "oil peer benchmark", which the data does not have.';
+  const STATED =
+    'The measure asked for ("oil peer benchmark") was not found in the data. "production per 1,000 ft" (gas equivalent), the nearest measure the data has, was used in its place.';
+  const F_NF: Finding = { ...F2, reason: 'no_matching_data' };
+  const RAW_NF = raw('f2', BRIEF.subQuestions[1], {
+    outcome: 'not_answerable',
+    reason: 'no_matching_data',
+    nearest: NEAREST,
+    cannotAnswer: { reason: 'no_matching_data', missingConcepts: ['oil peer benchmark'] },
+  });
+  const nfInput = (over: Partial<ResearchReportInput> = {}) => input({ findings: [F1, F_NF], findingsRaw: [RAW1, RAW_NF], ...over });
+  const emit = () => undefined;
+  const tracer = () => new DataAgentTracer('msg-1', 'anthropic', 'claude', 0, emit);
+  const write = async (text: string, over: Partial<ResearchReportInput> = {}) => {
+    const llm = { stream: jest.fn(async () => streamOf(text)), invoke: jest.fn().mockRejectedValue(new Error('down')) };
+    const t = tracer();
+    const out = await createResearchReportNode({ llm, emit, tracer: t })(nfInput(over));
+    return { ...out, prompt: () => t.getTraces()[0].promptMessages[0].content };
+  };
+  const assumptionsOf = (answer: string) =>
+    answer.split('## Assumptions')[1].split(/\n## /)[0].split('\n').map((l) => l.trim()).filter(Boolean);
+  const body = (assumptions: string | null) =>
+    ['Corporate led.', '## What we found', '[f1] Revenue was {{f1.revenue.sum}}.', ...(assumptions === null ? [] : ['## Assumptions', assumptions])].join('\n\n');
+
+  it('states the substitution in the first sentence of the answer and tells the writer', async () => {
+    const out = await write(GOOD, { substitutedMeasure: [SUB] });
+    expect(out.report.answer.startsWith(`${LEAD}\n\nCorporate`)).toBe(true);
+    expect(out.report.substitutedMeasure).toEqual([SUB]);
+    expect(out.report.assumptions[0]).toBe(STATED);
+    expect(out.prompt()).toContain(`do not repeat it: ${LEAD}`);
+  });
+
+  it.each([
+    ['the section is missing', body(null)],
+    ['the line is left out', body('- Revenue is net of discounts')],
+    ['the line is lower down', body(`- Revenue is net of discounts\n- ${STATED}`)],
+    ['the section says none', body('None.')],
+  ])('puts it first under "Assumptions" when %s', async (_name, text) => {
+    const out = await write(text, { substitutedMeasure: [SUB] });
+    const lines = assumptionsOf(out.report.answer);
+    expect(lines[0]).toBe(`- ${STATED}`);
+    expect(lines.filter((l) => l === `- ${STATED}`)).toHaveLength(1);
+    expect(lines).not.toContain('None.');
+  });
+
+  it('states it in a report of rows too', async () => {
+    const out = await write('Revenue was 987,654 in total.', { substitutedMeasure: [SUB] });
+    expect(out.report.writer).toBe('rows');
+    expect(out.report.answer.startsWith(LEAD)).toBe(true);
+    expect(assumptionsOf(out.report.answer)[0]).toBe(`- ${STATED}`);
+  });
+
+  it('states nothing of a substitution whose replacement was not answered', async () => {
+    const out = await write(GOOD, { substitutedMeasure: [{ ...SUB, subQuestionId: 'sq2' }] });
+    expect(out.report.answer.startsWith('Corporate')).toBe(true);
+    expect(out.report).not.toHaveProperty('substitutedMeasure');
+    expect(out.report.assumptions).not.toContain(STATED);
+    expect(out.prompt()).not.toContain('This answer uses');
+  });
+
+  it('states a restated sub-question that has a result, and no other', async () => {
+    const out = await write(GOOD, { restatedSubQuestions: [{ subQuestionId: 'sq1', without: ['sq2'] }, { subQuestionId: 'sq2', without: ['sq9'] }] });
+    const line = '"Revenue per segment in 2024" was asked without the result of an earlier step (sq2) that was not found, so it covers the whole population.';
+    expect(out.report.assumptions[0]).toBe(line);
+    expect(out.report.assumptions.filter((a) => a.includes('whole population'))).toHaveLength(1);
+    expect(assumptionsOf(out.report.answer)[0]).toBe(`- ${line}`);
+  });
+
+  it('names a measure the agent chose itself as its own, and joins several in one sentence', () => {
+    const own: SubstitutedMeasure = { subQuestionId: 'sq3', substitutesFor: 'sq3', asked: 'uptime', used: 'days producing', source: 'agent' };
+    expect(substitutionAssumption(own)).toContain('"days producing", a measure the agent chose itself, was used in its place.');
+    expect(substitutionLead([SUB, own])).toBe(`${LEAD.replace(', which the data does not have.', '')}, and "days producing" in place of "uptime", which the data does not have.`);
+    expect(substitutionLead([])).toBeNull();
+  });
+
+  it('leaves a text alone when nothing has to be stated', () => {
+    expect(ensureAssumptionsFirst('x\n\n## Assumptions\n\n- a', [], ['a'])).toBe('x\n\n## Assumptions\n\n- a');
+  });
+
+  it('carries the nearest measure to the unanswered part and its section', () => {
+    const [part] = buildUnanswered(nfInput());
+    expect(part).toEqual({ what: 'Returns per segment', reason: 'no_matching_data', missing: ['oil peer benchmark'], nearest: NEAREST });
+    const sentence = 'The data does not have oil peer benchmark. The nearest measure it has is "production per 1,000 ft" (gas equivalent)';
+    expect(unansweredReason(part)).toContain(sentence);
+    expect(ensureUnansweredSection('x', [part], null)).toContain(`- Returns per segment: ${unansweredReason(part)}.`);
+    // Added to a section the model wrote without it, and not twice
+    const written = ensureUnansweredSection('## What we could not answer\n\n- Returns per segment: not there.', [part], null);
+    expect(written).toContain(`- Returns per segment: ${sentence}.`);
+    expect(ensureUnansweredSection(written, [part], null)).toBe(written);
+  });
+
+  it('takes the nearest measure from the refusal when the finding has none of its own, and omits both without one', () => {
+    const fromRefusal = { ...RAW_NF, nearest: undefined, cannotAnswer: { reason: 'no_matching_data' as const, nearest: NEAREST } };
+    expect(buildUnanswered(nfInput({ findingsRaw: [RAW1, fromRefusal] }))[0]).toEqual({ what: 'Returns per segment', reason: 'no_matching_data', nearest: NEAREST });
+    const none = { ...RAW_NF, nearest: undefined };
+    expect(buildUnanswered(nfInput({ findingsRaw: [RAW1, none] }))[0]).toEqual({ what: 'Returns per segment', reason: 'no_matching_data' });
+  });
+
+  it('a figure inside the name of the nearest measure is no typed figure', async () => {
+    const text = GOOD.replace('## What we found', 'The data has production per 1,000 ft.\n\n## What we found');
+    for (const over of [{}, { substitutedMeasure: [SUB] }]) {
+      const out = await write(text, over);
+      expect(out.report.writer).toBe('model');
+      expect(out.report.answerCheck?.outcome).toBe('ok');
+    }
+    // Without the nearest measure the same figure is unsupported
+    const control = await write(text, { findingsRaw: [RAW1, { ...RAW_NF, nearest: undefined }] });
+    expect(control.report.writer).toBe('rows');
+  });
+
+  it('nothing answered and no substitute: cannot answer with no_matching_data, naming the nearest measure', async () => {
+    const out = await write('', { findings: [F_NF], findingsRaw: [RAW_NF] });
+    expect(out.cannotAnswer).toMatchObject({ reason: 'no_matching_data' });
+    expect(out.report.writer).toBe('code');
+    expect(out.report.answer).toContain('The nearest measure it has is "production per 1,000 ft" (gas equivalent).');
   });
 });
 

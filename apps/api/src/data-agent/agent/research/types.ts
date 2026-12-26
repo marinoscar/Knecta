@@ -114,6 +114,47 @@ export interface ConceptToolsUnavailable {
   code: 'tools_not_supported' | 'model_error';
 }
 
+/**
+ * The nearest measure an investigation found when the one asked for does not
+ * exist (#1140): `what` names it, `basis` says how it is measured (its unit or
+ * definition). Written by the model from what its own `retrieve` and
+ * `probe_sql` calls returned; names of model elements and units only, never a
+ * data value. Cut in code to `NEAREST_MEASURE_MAX_CHARS` each.
+ */
+export interface NearestMeasure {
+  what: string;
+  basis: string;
+}
+
+/** Longest `what` and `basis` of a `NearestMeasure`, and longest measure text of a substitution (characters). */
+export const NEAREST_MEASURE_MAX_CHARS = 160;
+
+/**
+ * A measure used in place of the one asked for (#1140), at
+ * `metadata.research.substitutedMeasure[]`. Recorded in code when a
+ * reflection adds a replacement sub-question; the report states it first
+ * under "Assumptions" and in its first sentence.
+ */
+export interface SubstitutedMeasure {
+  /** The replacement sub-question a reflection added. */
+  subQuestionId: string;
+  /** The sub-question that found no matching measure. */
+  substitutesFor: string;
+  /** What was asked for: what the investigation reported missing, else the text of its sub-question. */
+  asked: string;
+  /** The measure used in its place. */
+  used: string;
+  /** How it is measured (unit or definition); absent when not given. */
+  basis?: string;
+  /**
+   * `nearest`: the measure the investigation itself reported as the nearest
+   * one in the data. `agent`: the agent chose or defined the measure itself
+   * (a review step with no nearest reported, or an investigation that
+   * declared it at `submit`; `subQuestionId` then equals `substitutesFor`).
+   */
+  source: 'nearest' | 'agent';
+}
+
 /** Why Locate marks a sub-question `not_answerable` (it is then not run). */
 export type NotAnswerableReason =
   | 'no_data_yet'
@@ -309,6 +350,10 @@ export interface ResearchFindingRaw {
   investigation?: SubQuestionInvestigation;
   /** The tool calls of its loop, in run order (graph state only). */
   exploration?: ToolCallRecord[];
+  /** The nearest measure its investigation reported with a not-found outcome (#1140); absent in mode `pipeline`. */
+  nearest?: NearestMeasure;
+  /** The statement measures something else than the sub-question asks for, as its investigation declared (#1140). */
+  substitution?: { asked: string; used: string; basis?: string };
 }
 
 /**
@@ -412,6 +457,10 @@ export interface ResearchReflection {
   added?: string[];
   /** Ids of planned sub-questions dropped. */
   dropped?: string[];
+  /** Ids of planned sub-questions restated to be asked without a result that was not found (#1140). */
+  restated?: string[];
+  /** Added sub-questions that use another measure than the one asked for (#1140): `<added id>` for `<not-found id>`. */
+  substitutions?: Array<{ subQuestionId: string; substitutesFor: string }>;
   /** Additions or drops code refused (unknown concept, unknown id, cap), names and ids only. */
   refused?: string[];
   /** The call failed or was refused: the loop continued with the plan. */
@@ -424,6 +473,10 @@ export interface ResearchReflection {
 export interface ResearchUnanswered {
   what: string;
   reason: string;
+  /** What the investigation reported missing, in the words of the business (#1140). */
+  missing?: string[];
+  /** The nearest measure the data has, when the investigation reported one (#1140). */
+  nearest?: NearestMeasure;
 }
 
 /**
@@ -465,6 +518,8 @@ export interface ResearchReport {
   slots: { placed: number; unknown: number };
   /** Text of the separate outside-context call (web search on); null otherwise. Never mixed into findings. */
   outsideContext: string | null;
+  /** Measures used in place of the one asked for (#1140); absent when none. Also at `metadata.research.substitutedMeasure`. */
+  substitutedMeasure?: SubstitutedMeasure[];
 }
 
 // ─── Combine (DA4.12, #345) ───
@@ -567,5 +622,9 @@ export interface MessageResearchMetadata {
   /** The run's budget when it ended. */
   budget?: ResearchBudgetSnapshot;
   /** How each sub-question that ran was investigated (#859); absent for a run in mode `pipeline`. */
-  subQuestions?: Array<{ subQuestionId: string; investigation: SubQuestionInvestigation }>;
+  subQuestions?: Array<{ subQuestionId: string; investigation: SubQuestionInvestigation; nearest?: NearestMeasure }>;
+  /** Measures used in place of the one asked for (#1140): what was asked, what was used, for which sub-question. Absent when none. */
+  substitutedMeasure?: SubstitutedMeasure[];
+  /** Planned sub-questions a reflection restated because a result they needed was not found (#1140). Absent when none. */
+  restatedSubQuestions?: Array<{ subQuestionId: string; without: string[] }>;
 }

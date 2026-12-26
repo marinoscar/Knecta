@@ -26,8 +26,12 @@ export const REPLY_SCHEMAS: Partial<Record<TemplateName, Shape>> = {
     object: {
       decision: { enum: ['continue', 'add', 'drop', 'stop'] },
       reason: 'text',
-      add: { list: { object: { text: 'text', purpose: 'text', dependsOn: { list: 'text' }, concepts: { list: 'text' } } } },
+      add: {
+        list: { object: { text: 'text', purpose: 'text', dependsOn: { list: 'text' }, concepts: { list: 'text' }, substitutesFor: 'text', measure: 'text' } },
+      },
       drop: { list: 'text' },
+      // #1140: only that a sub-question was restated, never its id or text
+      restate: { list: { object: { id: 'text', text: 'text' } } },
     },
   },
 };
