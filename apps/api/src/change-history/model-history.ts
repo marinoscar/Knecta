@@ -11,8 +11,9 @@
  * needs the limits of a bulk write (`BULK_TRANSACTION_OPTIONS`).
  */
 import { NotFoundException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
+import { runBulkTransaction } from '../semantic-models/elements/element-batch';
 import { createFirstRows } from '../semantic-models/elements/element-sync';
 import { insertVersion, latestVersion, lineagesFor, putBlobs } from './change-store';
 import { emptyState, type ChangeMeta, type HistoryState } from './change-types';
@@ -30,12 +31,12 @@ interface ModelNow {
 }
 
 /** The model as this transaction sees it. `previous` gives the elements their lineages. */
-async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState | null): Promise<ModelNow> {
+async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState | null, returning?: ChangeMeta['lineages']): Promise<ModelNow> {
   const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true, modelVersion: true } });
   if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
   const rows = await tx.semanticModelElement.findMany({ where: { semanticModelId }, select: MODEL_ELEMENT_SELECT });
   const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
-  const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts));
+  const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts), returning);
   return { version: model.modelVersion, state: modelStateOf(model.model, rows, parts, lineageOf), texts: parts.map((p) => p.text) };
 }
 
@@ -68,7 +69,7 @@ export async function withModelHistory<T>(tx: Tx, semanticModelId: string, meta:
   await lockModelUnlessDeleting(tx, semanticModelId);
   const before = await startOf(tx, semanticModelId);
   const result = await write();
-  const after = await readModel(tx, semanticModelId, before.state);
+  const after = await readModel(tx, semanticModelId, before.state, meta.lineages);
   if (after.version === before.version) {
     if (stateHash(after.state) === stateHash(before.state)) return result;
     throw new Error(`Change history: semantic model ${semanticModelId} was changed without raising its version`);
@@ -98,4 +99,9 @@ export async function ensureModelHistory(tx: Tx, semanticModelId: string): Promi
   // Another transaction can have recorded one while this one waited for the lock
   if (await tx.changeVersion.findFirst({ where: { semanticModelId }, select: { id: true } })) return;
   await startOf(tx, semanticModelId);
+}
+
+/** The same outside a transaction, for a request that reads the history of one model. */
+export async function openModelHistory(prisma: PrismaClient, semanticModelId: string): Promise<void> {
+  await runBulkTransaction(prisma, (tx) => ensureModelHistory(tx, semanticModelId));
 }

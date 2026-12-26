@@ -45,7 +45,8 @@ export const HistoryPageSchema = component(
 
 export const HistoryAuthorsSchema = component('HistoryAuthors', z.object({ items: z.array(PersonSchema) }));
 
-const ElementSideSchema = component(
+/** An element as a version has it. */
+export const ElementSideSchema = component(
   'HistoryElementState',
   z.object({
     fragment: openObject(
