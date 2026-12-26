@@ -1,7 +1,19 @@
 // The Answers client (ANS.5, #976): the list, the figures and the spreadsheet.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api } from '../../services/api';
-import { exportAllAnswers, exportOntologyAnswers, getAnswerInsights, getAnswersSummary, getOntologyAnswer, getOntologyAnswers } from '../../services/answers';
+import {
+  exportAllAnswers,
+  exportOntologyAnswers,
+  exportUsage,
+  getAnswerInsights,
+  getAnswersSummary,
+  getOntologyAnswer,
+  getOntologyAnswers,
+  getUsageSummary,
+  listUsageElements,
+  listUsagePatterns,
+  usageExportUrl,
+} from '../../services/answers';
 import { DiagnosticsRateLimitError } from '../../services/diagnostics';
 
 const fetchMock = vi.fn();
@@ -108,5 +120,43 @@ describe('the spreadsheet', () => {
     expect(limited.message).toBe('Too many downloads. Try again in 30 seconds.');
     fetchMock.mockImplementationOnce(async () => new Response('{}', { status: 404 }));
     await expect(exportOntologyAnswers('o1', {}, 'csv')).rejects.toMatchObject({ message: 'Answers are not available here.' });
+  });
+});
+
+describe('question usage', () => {
+  const day = { from: '2026-12-01', to: '2026-12-01' };
+  const instants = { from: '2026-12-01T06:00:00.000Z', to: '2026-12-02T06:00:00.000Z' };
+  beforeEach(() => fetchMock.mockImplementation(async () => json({})));
+
+  it('asks for the summary of local days, and for all time from the start', async () => {
+    await getUsageSummary('o/1', day);
+    expect(pathOf()).toMatch(/^\/ontologies\/o%2F1\/answers\/usage\/summary\?/);
+    expect(paramsOf()).toEqual(instants);
+    fetchMock.mockClear();
+    await getUsageSummary('o1');
+    expect(paramsOf()).toEqual({ from: '1970-01-01T00:00:00.000Z' });
+  });
+
+  it('asks for the groups in an order and by page', async () => {
+    await listUsagePatterns('o1', { ...day, sort: 'people', page: 2, pageSize: 10 });
+    expect(pathOf()).toMatch(/\/answers\/usage\/patterns\?/);
+    expect(paramsOf()).toEqual({ ...instants, sort: 'people', page: '2', pageSize: '10' });
+  });
+
+  it('asks for the elements that were used, or for those that were not', async () => {
+    await listUsageElements('o1', { ...day, kind: 'metric', used: true });
+    expect(pathOf()).toMatch(/\/answers\/usage\/elements\?/);
+    expect(paramsOf()).toEqual({ ...instants, kind: 'metric' });
+    fetchMock.mockClear();
+    await listUsageElements('o1', { ...day, kind: 'field', used: false, page: 3, pageSize: 30 });
+    expect(paramsOf()).toEqual({ ...instants, kind: 'field', used: 'false', page: '3', pageSize: '30' });
+  });
+
+  it('downloads the records, and says when the file is cut', async () => {
+    fetchMock.mockImplementation(async () => new Response('x', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="usage.jsonl"', 'X-Usage-Truncated': 'true' } }));
+    const file = await exportUsage('o1', day, 'jsonl');
+    expect(pathOf()).toBe(usageExportUrl('o1', day, 'jsonl'));
+    expect(paramsOf()).toEqual({ ...instants, format: 'jsonl' });
+    expect(file).toMatchObject({ filename: 'usage.jsonl', truncated: true });
   });
 });

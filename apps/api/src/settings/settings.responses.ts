@@ -209,6 +209,10 @@ export const SystemSettingsSchema = component(
       feedback: z.object({
         enabled: z.boolean().describe('Whether an answer can be rated in a chat.'),
       }),
+      usage: z.object({
+        enabled: z.boolean().describe('Whether what each answer used is recorded and shown.'),
+        retentionDays: z.number().describe('Days usage records are kept; 0 keeps everything.'),
+      }),
     }),
     benchmarks: z.object({
       enabled: z.boolean(),

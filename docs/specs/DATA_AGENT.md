@@ -1267,6 +1267,12 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 - **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
 - **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`, `stopped`). It is written by `data-agent/answer-completed-audit.ts`, called from `DataAgentService.updateAssistantMessage` and, for a stop before any process started on the answer, `LiveAnswersService.requestStop`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. An answer ended by the [sweep](#interrupted-answers-819) writes `data_agent.answer_interrupted` instead. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
 
+### Question usage (QU.3, #1054)
+
+When an answer ends, `AnswerUsageRecorder` (`usage/answer-usage.recorder.ts`) stores which metrics, fields, datasets, concepts and joins it used, read from the stored message metadata. It is called from `DataAgentService.updateAssistantMessage` and `LiveAnswersService`, after the message is stored and without being awaited. A failure is one warning with the message id and the error class: the answer, its message and its timing do not change. Benchmark chats are not recorded, and nothing is while `dataAgent.usage.enabled` is off.
+
+The agent (`agent/`) does not know that it is recorded, and nothing recorded reaches a prompt, routing, grounding or a query (`apps/api/test/architecture/answer-usage.spec.ts`). Spec: [QUESTION-USAGE.md](QUESTION-USAGE.md).
+
 ### Security
 
 - All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology.
@@ -1353,6 +1359,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
 | Answer feedback, review queue, answer audit (DA4.18) | `feedback/` (`answer-feedback.service.ts`, `answer-feedback.controller.ts`, `answer-feedback.types.ts`) |
 | Answer reviews (DIAG2.3) | `feedback/` (`answer-review.service.ts`, `answer-review.controller.ts`, `answer-review.dto.ts`, `answer-review.types.ts`) |
+| Question usage (QU.2, QU.3) | `usage/` (`answer-usage.recorder.ts`, `usage-model-facts.ts`, `derive-usage.ts`, `answer-usage.store.ts`) |
 | Grounding | `apps/api/src/ontologies/grounding/` |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` |
 | Value index, verified queries | `apps/api/src/ontologies/value-index/`, `apps/api/src/ontologies/verified-queries/` |

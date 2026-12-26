@@ -29,7 +29,7 @@ It replaced the Administration → Diagnostics page, renamed and extended. The d
 
 What was built differs from the mocks in that it also has the Mode and Model filters, "Diagnostics (Markdown)" and the "Other" history choice: the issues asked for them and the mocks left them out.
 
-The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights** and **Settings**. The tab is kept in the address (`?tab=answers|insights|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. The Settings tab needs `system_settings:read` besides.
+The page is at `/admin/settings/answers`, with the tabs **Answers**, **Insights**, **Questions** and **Settings**. **Questions** is described in [QUESTION-USAGE.md](QUESTION-USAGE.md#questions-tab) and is hidden while question usage is off. The tab is kept in the address (`?tab=answers|insights|questions|settings`), as are the ontology, filters and page. The old address `/admin/settings/diagnostics` redirects there and keeps the query string. The Settings tab needs `system_settings:read` besides.
 
 ### Answers list
 
@@ -153,7 +153,7 @@ States: a skeleton while loading; an error with retry; "No answers in this perio
 
 ### Settings
 
-![Settings with the two switches, the history length and the download of the whole history (sample data)](../ux/screenshots/web-admin-answers-settings-desktop-dark.png)
+![Settings with the three switches, how long the history and usage are kept, a usage rebuild that runs and the download of the whole history (sample data)](../ux/screenshots/web-admin-answers-settings-desktop-dark.png)
 
 The tab is shown with `system_settings:read`. Without `system_settings:write` it says it is read-only, its controls are disabled and there is no Save button. It reads and writes the system settings, not the Answers routes, so it works while Answers is off.
 
@@ -161,6 +161,7 @@ The tab is shown with `system_settings:read`. Without `system_settings:write` it
 - **Feedback in chats** (`dataAgent.feedback.enabled`): on or off.
 - **History** (`dataAgent.diagnostics.retentionDays`): 30, 90 or 180 days, 1 year, Keep everything, or **Other** with a number of days (0, or 7 to 3650).
 - **Download the data:** Excel or CSV for every ontology, at most the newest 10,000 answers. The card says how many answers the file holds, or that it was cut. It is hidden without `data_agent:diagnostics`, and disabled while Answers is off.
+- **Record question usage**, **Keep usage for** and **Rebuild usage:** see [QUESTION-USAGE.md](QUESTION-USAGE.md#settings).
 - **Always recorded:** each answer stores its duration, tokens, model and outcome as part of the chat. The switches do not change that.
 
 **Saving.** One **Save changes** and one **Discard** cover the switches and the history. Only the changed keys are sent. If the settings were changed elsewhere (409), they are read again, the person's edits stay and an error says to review and try again.
@@ -235,7 +236,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 **Summary** (`.../answers/summary`)
 
 - `answers`, `rated`, `helpful`, `notRight`, `openReviews`, `cannotAnswer`, `toVerify`: counts of answers for `from` (inclusive) to `to` (exclusive).
-- `toVerify` is outcome `answer`, rating `up`, not verified and savable: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`. A helpful Deep research report is not counted, because it can never be saved ([#1061](https://github.com/marinoscar/knecta/issues/1061)).
+- `toVerify` is outcome `answer`, rating `up`, not verified and savable: what the list returns for `outcome=answer&rating=up&verified=no&savable=yes`. A helpful Deep research report is not counted, because it can never be saved ([#1061](https://github.com/marinoscar/knecta/issues/1061)). It counts single answers. The [suggested verified queries](QUESTION-USAGE.md#suggestions) are groups of the same question, rated or not, so the two numbers need not match.
 
 **One answer** (`.../answers/:messageId`)
 

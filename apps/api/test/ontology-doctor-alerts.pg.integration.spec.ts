@@ -116,8 +116,6 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
     // The testing module drops all but error lines; the log checks need what the API writes
     const { ConsoleLogger, Logger } = require('@nestjs/common');
     Logger.overrideLogger(new ConsoleLogger());
-    const { SchedulerRegistry } = require('@nestjs/schedule');
-    real.module.get(SchedulerRegistry, { strict: false }).getCronJob('ontology-doctor-schedule').stop();
     provider('../src/notifications/notifications.service', 'NotificationsService').registerChannel(email);
     prisma = provider('../src/prisma/prisma.service', 'PrismaService');
     runs = provider('../src/ontologies/doctor/doctor-run.service', 'DoctorRunService');

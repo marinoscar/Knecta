@@ -108,9 +108,6 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     seedDatabase(DB);
     useEnvironment(DB, { INITIAL_ADMIN_AUTH: 'password', INITIAL_ADMIN_EMAIL: ADMIN, INITIAL_ADMIN_PASSWORD: FIRST_PASSWORD });
     real = await bootRealApp();
-    // The cron of the booted application must not add runs of its own during the test
-    const { SchedulerRegistry } = require('@nestjs/schedule');
-    real.module.get(SchedulerRegistry, { strict: false }).getCronJob('ontology-doctor-schedule').stop();
     const { NeoOntologyService } = require('../src/ontologies/neo-ontology.service');
     Object.assign(real.module.get(NeoOntologyService, { strict: false }), {
       loadGraph: async () => ({ nodeCount: 3, relationshipCount: 1 }),

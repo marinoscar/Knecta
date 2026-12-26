@@ -166,7 +166,7 @@ describe('the page', () => {
     open(detail(), { width: 390 });
     expect(await screen.findByRole('link', { name: /Answers/ })).toBeInTheDocument();
     // jsdom has no layout: the grid's own rules say it
-    const className = screen.getByTestId('answer-layout').className.split(' ').find((c) => c.startsWith('css-'))!;
+    const className = (await screen.findByTestId('answer-layout')).className.split(' ').find((c) => c.startsWith('css-'))!;
     const css = [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.cssText).filter((r) => r.includes(className)).join('\n');
     expect(css).toMatch(/min-width:\s*0px[^@]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     expect(css).toMatch(/min-width:\s*900px[^@]*minmax\(0,\s*2\.4fr\)/);

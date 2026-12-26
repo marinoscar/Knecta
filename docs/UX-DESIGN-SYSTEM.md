@@ -1890,15 +1890,15 @@ Contract:
 - **Address:** the ontology, tab, period, filters and page are query parameters. A page past the end goes back to the first page.
 - **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers in this period" with **Show all time**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested. "History starts on {date}" shows when the API returns `historyFrom`.
 - **Answers off** (from `GET /api/data-agent/features`, not from a 404): the tabs other than Settings show `EmptyState` "Answers is off" with **Open Settings** (only for someone who can see that tab), and no pickers.
-- **Settings tab** (`components/answers/AnswersSettingsTab.tsx`): outlined cards, at most 840 px wide. Two switches (**Answers for administrators**, **Feedback in chats**), each with a chip and a sentence for the saved state; **History** as a toggle group with **Other** and a number field; **Download the data** (Excel, CSV; hidden without `data_agent:diagnostics`, disabled while Answers is off); **Always recorded**.
-- **Saving:** one **Save changes** and one **Discard** for the tab; only changed keys are sent; a 409 keeps the edits (§7.8). A shorter history is confirmed with `useConfirm` (destructive). Without `system_settings:write`: the read-only line, disabled controls and no Save.
+- **Settings tab** (`components/answers/AnswersSettingsTab.tsx`): outlined cards, at most 840 px wide. Three switches (**Answers for administrators**, **Feedback in chats**, **Record question usage**), each with a chip and a sentence for the saved state; **History** as a toggle group with **Other** and a number field; **Keep usage for** (Always, or a number of days from 30 to 3650); **Rebuild usage** (`RebuildUsage.tsx`, #1059: its own ontology picker, kept in the address, then the progress of the latest rebuild; hidden without `data_agent:diagnostics`, disabled with the reason while Answers or question usage is off); **Download the data** (Excel, CSV; hidden without `data_agent:diagnostics`, disabled while Answers is off); **Always recorded**.
+- **Saving:** one **Save changes** and one **Discard** for the tab; only changed keys are sent; a 409 keeps the edits (§7.8). A shorter history or a shorter time for usage is confirmed with `useConfirm` (destructive). The tab bar reads the switches again after a save, so Questions comes and goes at once. Without `system_settings:write`: the read-only line, disabled controls and no Save.
 - **Feedback off** (chat): no feedback buttons; a rating already given is one line of text under the answer ("Your rating: Not right · …").
-- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-answers`, `admin-answers-to-verify`, `admin-answers-empty`, `admin-answers-download`, `admin-answers-insights`, `admin-answers-questions`, `admin-answers-questions-unused`, `admin-answers-suggestions`, `admin-answers-settings`, `admin-answers-shorten`, `admin-answers-off`, `agent-feedback-off`.
 
 ![The Answers list for one ontology with its figures, filters, and the outcome, rating, verified state, model, tokens and duration of each question, dark](ux/screenshots/web-admin-answers-desktop-dark.png)
 *Answers of one ontology (sample data).*
 
-![The Settings tab of Answers with the two switches, the history length, the download and the note on what is always recorded, dark](ux/screenshots/web-admin-answers-settings-desktop-dark.png)
+![The Settings tab of Answers with the three switches, how long the history and usage are kept, a usage rebuild that runs, the download and the note on what is always recorded, dark](ux/screenshots/web-admin-answers-settings-desktop-dark.png)
 *The Settings tab (sample data).*
 
 **Insights tab** (`?tab=insights`; `components/answers/InsightsTab.tsx`, with the derived figures and links in `insightsView.ts` and the chart in `RatingsPerWeekChart.tsx`; screenshots and rules in `docs/specs/ANSWERS.md`, "Insights"):
@@ -1912,6 +1912,26 @@ Contract:
 - **Weakest:** an outlined `warning` chip beside the dataset name; it is text, so colour is not the only sign.
 - **Rates:** under 5 rated answers, the counts and "too few to judge".
 - **States:** `CardSkeleton`; `ErrorBanner` with retry; `EmptyState` "No answers in this period" (**Show all time**) or "No answers yet"; an info `Alert` when the figures are cut; a block with nothing to show says so in one sentence.
+
+**Questions tab** (`?tab=questions`, #1058; `components/answers/QuestionsTab.tsx`; contract in `docs/specs/QUESTION-USAGE.md`, "Screens"). Shown only while `GET /api/data-agent/features` says `usage.enabled`; a 404 from its routes goes back to the Answers tab and reads the switches again.
+
+- **Order:** the days covered, four tiles, **What people ask** (`QuestionGroups.tsx`), **What is used** (`ElementsUsed.tsx`), then **Why an answer has no complete pattern** beside **Download** (stacked below `lg`). **Suggested verified queries** go first, above the days, because they do not follow the period.
+- **Suggested verified queries** (`SuggestedVerifiedQueries.tsx`, #1059): always the last 90 days, and the card says so. Five per page (`suggestionsPage` in the address): label, question, one outlined chip per reason, figures, then **Review** (contained, a link to the answer) and **Dismiss** (outlined, only with `ontologies:write`, asks first). On a phone the two buttons share the width under the row. **Dismissed (n)** below the card opens who dismissed what and when, with **Restore**; it is not there when nothing is dismissed.
+- **Tiles:** a percentage with the two counts behind it, or a dash when there is nothing to divide by. **Tokens per answer** also lists Simple, Analytical and Other under a line; answers that recorded no tokens are left out and the caption says so. No cost.
+- **What people ask:** the label, then the latest question in quotes. **Open** goes to that answer; a row without one says why. Sort by answers, people or tokens. The pattern chip has its sentence as a tooltip.
+- **What is used:** buttons for Metrics, Fields, Datasets, Concepts and Joins, and for **Used** and **Never used**. Metrics and fields have one row per way of use. The line above the list also says how many fields are not counted. Names that were never used are a list in up to three columns, one on a phone, with an info `Alert` when it is cut.
+- **Pages** (`Pager.tsx`): "Showing 1 to 10 of 190", then "Page 1 of 19" between two 44 px buttons. The API pages; `page` and `elementsPage` in the address are independent, as are `sort`, `kind` and `used`.
+- **Sentences:** every code is worded in `usageText.ts` only; a code this build does not know shows as its own words.
+- **States:** each block has its own skeleton, `ErrorBanner` with retry and empty sentence. A period with no records shows `EmptyState` "No answers recorded in this period" with **Show all time** and, for someone who can see it, **Open Settings**.
+
+![The Questions tab with four figures, the questions people ask, the metrics used, why answers have no complete pattern, and the download, dark](ux/screenshots/web-admin-answers-questions-desktop-dark.png)
+*The Questions tab (sample data).*
+
+![Five suggested verified queries with their reasons, figures, Review and Dismiss, and one dismissed suggestion that can be restored, dark](ux/screenshots/web-admin-answers-suggestions-desktop-dark.png)
+*Suggested verified queries, with the dismissed list open (sample data).*
+
+![What is used with Fields and Never used selected, and the note that the list is cut, dark](ux/screenshots/web-admin-answers-questions-unused-desktop-dark.png)
+*Fields no answer used (sample data).*
 
 ### 9.7l One answer (admin drill-down and ontology page)
 
@@ -1996,6 +2016,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Ontology Doctor's check-up | `DoctorProgressCard` | `doctorProgressText.ts` |
 | Semantic model run (generation, regeneration) | `RunProgressCard` | `runs/runText.ts` |
 | Synonym suggestions for many fields | `SynonymJobCard` | `synonymJob.ts` |
+| Rebuild of the question usage | `RebuildUsage` | `rebuildText.ts` |
 | Data import | `ImportProgressCard` | `importText.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
@@ -2040,7 +2061,7 @@ The Data imports list (a live import), the synonym banner of the Datasets tab an
 
 **Words.** "Step x of n"; only the counts the API reports; **no remaining time**; elapsed time counted from the start the server recorded; "Started by {name} at {time}" where the API says who. "You can leave this page" says what goes on without the page, and "even if Knecta restarts" is added only where that is true (the deletion of an ontology or a semantic model, not a build, a run or an import). Step titles and error sentences live in the web, in one `…Text.ts` file per process; an error code is never shown raw.
 
-**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs (**Stop the run**), synonym suggestions (**Stop**), data imports, answer benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build, a deletion and the operations on a benchmark suite cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
+**Cancel.** Only where the process supports it: a button on its view that asks first through `useConfirm` and calls the process's cancel route; a refused or failed request is said on the page. Semantic model runs (**Stop the run**), synonym suggestions (**Stop**), a usage rebuild (**Cancel**), data imports, answer benchmarks and the Ontology Doctor's check-up (**Stop the check-up**) ask. An ontology build, a deletion and the operations on a benchmark suite cannot be cancelled. The chat's **Stop** on an answer asks no confirmation.
 
 **Shared type.** `types/jobProgress.ts` holds `JobProgressView`, the one shape a job's API returns (`kind`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]` with `key`, `state`, `done`, `total` and `errorCode`, the times, `startedBy`, `errorCode`, `canCancel`, `canRetry`). Every job returns it except the ontology build and the ontology deletion, which still return their own shapes. The card takes its step states from it (`JobStepState`).
 
@@ -2066,6 +2087,7 @@ Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone)
 | Deletion of a semantic model | `semantic-model-delete-*`, `semantic-models-deleting`, `semantic-models-deleted` |
 | Ontology Doctor | `ontology-doctor-running`, `-running-full`, `-connection-lost`, `-run-cancelled`, `-run-failed` |
 | Value index | `ontology-values-*` |
+| Rebuild of the question usage | `admin-answers-settings` |
 | Data import | `data-import-*`, `data-imports` |
 | Sample data install and removal | `admin-sample-data-installing`, `-failed`, `-ready` |
 | Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
@@ -2602,9 +2624,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-answers-empty` | `/admin/settings/answers` (no ontology chosen) | desktop, phone | dark |
 | `admin-answers-download` | `/admin/settings/answers?ontology=o-1` (Download menu open) | desktop, phone | dark |
 | `admin-answers-insights` | `/admin/settings/answers?ontology=o-1&tab=insights` (tall) | desktop, phone | dark |
+| `admin-answers-questions` | `/admin/settings/answers?ontology=o-1&tab=questions` (tall) | desktop, phone | dark |
+| `admin-answers-questions-unused` | `/admin/settings/answers?ontology=o-1&tab=questions&kind=field&used=no` (tall) | desktop, phone | dark |
+| `admin-answers-suggestions` | `/admin/settings/answers?ontology=o-1&tab=questions` (the first block, dismissed list open) | desktop, phone | dark |
 | `admin-answer` | `/admin/settings/answers/o-1/am-1` (tall) | desktop, phone | dark |
 | `admin-answer-saved` | `/admin/settings/answers/o-1/am-1-saved` (tall) | desktop, phone | dark |
-| `admin-answers-settings` | `/admin/settings/answers?tab=settings` (tall) | desktop, phone | dark |
+| `admin-answers-settings` | `/admin/settings/answers?tab=settings&ontology=o-1` (a usage rebuild runs; tall) | desktop, phone | dark |
 | `admin-answers-shorten` | `/admin/settings/answers?tab=settings` (30 days, then the confirmation) | desktop, phone | dark |
 | `admin-answers-off` | `/admin/settings/answers?ontology=o-1` (Answers switched off) | desktop, phone | dark |
 | `admin-ai-usage` | `/admin/settings/ai-usage` (full page) | desktop, phone | light, dark |

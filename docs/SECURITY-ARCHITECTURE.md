@@ -1162,9 +1162,13 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Data Agent answers (`data_agent.answer_completed`, and `data_agent.answer_stopped` when the owner stops one) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Answers reads and downloads (`data_agent.answers_listed`, `data_agent.answer_viewed`, `data_agent.answers_exported`), with ids, filters, page numbers, format and counts only (see "Answers")
+- Question usage reads and downloads (`data_agent.question_groups_listed`, `data_agent.usage_exported`), with ids, filters, page numbers, format and counts only (see "Question usage")
+- Suggested verified queries read, dismissed and restored (`data_agent.query_suggestions_listed`, `data_agent.query_suggestion_dismissed`, `data_agent.query_suggestion_restored`), with ids, period, page numbers, pattern key and counts only (see "Question usage")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention"). The same for the traces of AI suggestions and drafts on a semantic model (`semantic_model.traces_purged`)
+- Question usage rebuild started (`data_agent.usage_rebuild_started`), with ids only
+- Question usage retention (`data_agent.usage_purged`): system actor (no user), with the cut-off and the number of records deleted
 - AI usage retention (`ai_usage.purged`): system actor (no user), with the cut-off day and the number of rows deleted
 
 **Audit Event Structure:**
@@ -1733,6 +1737,19 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Audited with ids only.** `data_agent.answers_listed`: `ontologyId`, `filters` (codes, ids, times and a model name without spaces), `page`, `pageSize`, `count`, `total`. `data_agent.answer_viewed`: `ontologyId`, `chatId`, `messageId`. The summary is not audited. `data_agent.answers_exported`: `scope` (`ontology` or `all`), `ontologyId`, `filters`, `format`, `count`, `truncated`. No question, comment, SQL, answer or value is ever logged or audited. A failed audit write never fails the request.
 - **No MCP, no share view.** `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` forbids `src/mcp` importing the Answers code.
 - **Writes nothing** but its audit rows. A verified query is still created only through the verified-query endpoints.
+
+### Question usage
+
+`GET /api/ontologies/:id/answers/usage/summary`, `.../patterns`, `.../elements` and `.../export` (QU.5), and the suggested verified queries at `GET /api/ontologies/:id/answers/suggestions`, `.../dismissed` and `PUT`/`DELETE .../:patternKey/dismissal` (QU.6) (`apps/api/src/data-agent/usage/`; design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md)). A web session or a personal access token may use them.
+
+- **Who.** `data_agent:diagnostics` (Admin); dismissing and restoring a suggestion also needs `ontologies:write`. A reviewer has no access. 404 while `dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off.
+- **What it shows.** Counts, codes, names of model elements and times. Question text appears in two places, `patterns[].example` and `answer.question` of a suggestion: read from the chat at request time, only for an answer that still exists and is inside the Answers history window, or that a review keeps. No name of a person, except the display name (never an email) of who dismissed a suggestion; the download holds user ids.
+- **Suggestions never save anything.** A person saves a verified query through its own route. To find what is covered, the service reads the SQL of the active verified queries and hashes it; to find what can be saved, it reads the stored tool calls of answers. Neither leaves the service. The routes write dismissals only (ontology, pattern key, user, time).
+- **Download.** At most 50,000 records, `Cache-Control: no-store`, a file name of ids only. Text is never read as a formula.
+- **Limits.** 30 requests per route and 10 downloads per user per minute (429, in memory, per API process).
+- **Audited with ids, filters and counts only.** `data_agent.question_groups_listed` and `data_agent.usage_exported`. The suggestions list and each change of a dismissal are audited too. The summary, the elements and the dismissed list are not. No question, label, pattern, SQL or value is logged or audited. A failed audit write never fails the request.
+- **Rebuild and retention.** `POST .../answers/usage/rebuild`, its two reads and its cancel need `data_agent:diagnostics`. A rebuild reads stored answers, calls no model and writes usage records only; its job row holds ids, codes, counts and times. It also records answers given while recording was off. A daily job deletes records older than `dataAgent.usage.retentionDays` (0 keeps everything).
+- **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). The routes write dismissals, rebuild jobs, usage records and audit rows, nothing else.
 
 ### Answer audit
 

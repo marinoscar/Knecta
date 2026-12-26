@@ -110,7 +110,8 @@ function researchAnswer(properties, messages, research) {
   if ('decision' in properties) return { decision: 'continue', reason: 'The plan answers the question', add: [], drop: [] };
   const human = [...messages].reverse().find((m) => m.role === 'user');
   const asked = human ? textOf(human).trim() : '';
-  const known = research.subQuestions.find((sq) => asked.includes(sq.text)) ?? research.subQuestions[0];
+  // A suite may script the router's answer to a question (#1060): its statement, or the reply itself
+  const known = research.answers?.find((a) => asked === a.text) ?? research.subQuestions.find((sq) => asked.includes(sq.text)) ?? research.subQuestions[0];
   const query = {
     sql: known.sql,
     description: 'Answer from the reference query',
@@ -136,6 +137,7 @@ function researchAnswer(properties, messages, research) {
     query,
     requiredConcepts: [],
     requirements: [],
+    ...known.router,
   };
 }
 

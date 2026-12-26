@@ -31,6 +31,9 @@ export const LIST_FILTER_KEYS = ['outcome', 'rating', 'verified', 'savable', 'mo
 export type ListFilterKey = (typeof LIST_FILTER_KEYS)[number];
 export type ListFilters = Pick<AnswersFilters, ListFilterKey>;
 
+/** The pages of the lists of a tab: the other two are lists of Questions. */
+const PAGE_KEYS = ['page', 'elementsPage', 'suggestionsPage'] as const;
+
 /** The filters that list exactly the answers "To verify" counts. */
 export const TO_VERIFY = { outcome: 'answer', rating: 'up', verified: 'no', savable: 'yes' } as const satisfies ListFilters;
 
@@ -97,7 +100,7 @@ export function useAnswersAddress(): AnswersAddress {
       setParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          if (!keepPage) next.delete('page');
+          if (!keepPage) PAGE_KEYS.forEach((key) => next.delete(key));
           for (const [key, value] of Object.entries(values)) {
             if (value) next.set(key, value);
             else next.delete(key);

@@ -1473,6 +1473,38 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API, the web app or these files. The run takes about 5 minutes with both builds.
 
+### In the browser: question usage (#1060, epic #1051)
+
+One headful test of the Questions tab, on the same throwaway stack, with the same needs, ports and `E2E_*` variables as above.
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
+```
+
+`--suite` picks the spec: `tests/e2e/specs/question-usage.spec.ts`. The stand-in model answers the questions in `scripts/e2e/question-usage-questions.mjs`; no provider is called.
+
+| Step | Asserted |
+|---|---|
+| Ask four questions in chats | Administration > Answers > Questions shows two groups |
+| Review a suggestion and save it as a verified query | The suggestion is gone |
+| Dismiss and restore the other | It leaves the list and comes back |
+| Rebuild usage, then reload | 4 answers read, 0 records written |
+| Switch recording off and ask | The routes answer 404 and the tab is hidden |
+| Switch it on again | Still 4 records |
+
+Only a word-for-word re-ask can match a verified query here, because the stand-in's embeddings are alike for identical text only.
+
+**CI:** the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
+
+**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in the "Ontology Doctor End to End" job.
+
+```bash
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=answer_usage npm run prisma:migrate
+ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
+```
+
 ## Test Configuration
 
 ### Backend Configuration

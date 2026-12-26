@@ -29,9 +29,12 @@ const TOUCH_FIELD = { '& .MuiInputBase-root': { minHeight: { xs: 44, md: 0 } } }
 export default function AnswersPage() {
   const { params, ontologyId, period, setValues } = useAnswersAddress();
   const { hasPermission } = usePermissions();
-  const tabs = ANSWERS_TABS.filter((t) => !t.permission || hasPermission(t.permission));
-  const tab = tabs.find((t) => t.key === params.get('tab')) ?? tabs[0];
-  const answersSwitch = useAnswersSwitch(tab.scope === 'ontology');
+  const asked = params.get('tab');
+  const allowed = ANSWERS_TABS.filter((t) => !t.permission || hasPermission(t.permission));
+  const { state: answersSwitch, usage, reload: reloadSwitches } = useAnswersSwitch(allowed.find((t) => t.key === asked)?.scope !== 'none');
+  // Until the switch is read, the tab the address asks for keeps its place.
+  const tabs = allowed.filter((t) => !t.needsUsage || usage || (usage === null && t.key === asked));
+  const tab = tabs.find((t) => t.key === asked) ?? tabs[0];
   const canOpenSettings = tabs.some((t) => t.key === 'settings');
 
   const [ontologies, setOntologies] = useState<Ontology[] | null>(null);
@@ -111,8 +114,8 @@ export default function AnswersPage() {
       <Tabs
         value={tab.key}
         onChange={(_, key: string) => setValues({ tab: key === ANSWERS_TABS[0].key ? null : key })}
+        // No scroll buttons on a phone: they appear after the selected tab was scrolled to, and cover it.
         variant="scrollable"
-        allowScrollButtonsMobile
         aria-label="Answers sections"
         sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >
@@ -122,7 +125,7 @@ export default function AnswersPage() {
       </Tabs>
       <Box role="tabpanel" id="answers-tabpanel" aria-labelledby={`answers-tab-${tab.key}`}>
         {tab.scope === 'none' ? (
-          <tab.Component ontologyId="" ontologyName="" />
+          <tab.Component ontologyId="" ontologyName="" onSwitchesChanged={reloadSwitches} />
         ) : answersSwitch === 'loading' ? (
           <ListSkeleton rows={6} />
         ) : answersSwitch === 'off' ? (
@@ -137,7 +140,7 @@ export default function AnswersPage() {
             <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
             {ontologyId ? (
               // Keyed: a new ontology starts from nothing.
-              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} semanticModelId={selected?.semanticModelId} />
+              <tab.Component key={ontologyId} ontologyId={ontologyId} ontologyName={selected?.name ?? 'this ontology'} semanticModelId={selected?.semanticModelId} onSwitchesChanged={reloadSwitches} />
             ) : (
               <EmptyState Icon={QuestionAnswerOutlinedIcon} title="Choose an ontology" body="What people asked about it is listed here, with how each answer went." />
             )}

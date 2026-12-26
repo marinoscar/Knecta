@@ -51,7 +51,7 @@ import {
   type AnswersListQuery,
   type AnswersSummaryQuery,
 } from './dto/answers-query.dto';
-import { ANSWER_OUTSIDE_HISTORY, clampPeriod, historyCutoff, type HistoryWindow } from './history-window';
+import { ANSWER_OUTSIDE_HISTORY, clampPeriod, periodOrLastDays, readHistoryWindow, type HistoryWindow } from './history-window';
 import {
   buildInsights,
   countVerifiedQueriesByDataset,
@@ -75,12 +75,6 @@ export interface AnswersExport {
 
 /** The newest change first, so the first `down` is the newest one. */
 const FEEDBACK_NEWEST_FIRST = [{ updatedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.DataAgentAnswerFeedbackOrderByWithRelationInput[];
-
-/** The period asked of Insights: `to` is now unless given, `from` 30 days before it. A `from` in the future gives an empty period. */
-function insightsPeriod({ from, to }: AnswersInsightsQuery): { from: Date; to: Date } {
-  const end = to ?? new Date(Math.max(Date.now(), from?.getTime() ?? 0));
-  return { from: from ?? new Date(end.getTime() - INSIGHTS_DEFAULT_DAYS * 24 * 60 * 60 * 1000), to: end };
-}
 
 /**
  * Answers (ANS.2, #973; Insights: ANS.7, #978; docs/specs/ANSWERS.md): what people asked on an
@@ -175,7 +169,7 @@ export class AnswersService {
   async insights(ontologyId: string, query: AnswersInsightsQuery): Promise<AnswerInsights> {
     await this.assertOntology(ontologyId);
     const started = Date.now();
-    const { from, to } = query.allTime ? { from: undefined, to: query.to ?? new Date() } : insightsPeriod(query);
+    const { from, to } = query.allTime ? { from: undefined, to: query.to ?? new Date() } : periodOrLastDays(query, INSIGHTS_DEFAULT_DAYS);
     const history = await this.historyOf({ ontologyId, from });
     const [rows, ratings, activeQueries, datasets] = await Promise.all([
       // One more than the limit tells whether the period was cut
@@ -350,26 +344,10 @@ export class AnswersService {
 
   // ─── Shared by the list, one answer and the downloads ───
 
-  /**
-   * The history window (ANS.4, #975) of one ontology or, with null, of every
-   * one. Null when it leaves nothing out: everything is kept
-   * (`dataAgent.diagnostics.retentionDays` 0), or the period starts inside it.
-   * `chatId` limits the kept answers that are read to one chat.
-   */
-  private async historyOf({ ontologyId, from, chatId }: { ontologyId: string | null; from?: Date; chatId?: string }): Promise<HistoryWindow | null> {
+  /** The history window (ANS.4, #975); see `readHistoryWindow`. */
+  private async historyOf(scope: Parameters<typeof readHistoryWindow>[2]): Promise<HistoryWindow | null> {
     const { dataAgent } = await this.systemSettings.getSettings();
-    const cutoff = historyCutoff(new Date(), resolveDataAgentSettings(dataAgent).diagnostics.retentionDays);
-    if (!cutoff || (from && from >= cutoff)) return null;
-    const kept = await this.prisma.dataAgentAnswerReview.findMany({
-      where: {
-        ...(ontologyId === null ? {} : { ontologyId }),
-        ...(chatId ? { chatId } : {}),
-        keepTraces: true,
-        message: { createdAt: { lt: cutoff } },
-      },
-      select: { messageId: true },
-    });
-    return { from: cutoff, keptMessageIds: (kept ?? []).map((r) => r.messageId) };
+    return readHistoryWindow(this.prisma, resolveDataAgentSettings(dataAgent).diagnostics.retentionDays, scope);
   }
 
   /**

@@ -106,6 +106,23 @@ For administrators (**Administration** → **Answers**): see what people asked a
 
 Details: [docs/specs/ANSWERS.md](docs/specs/ANSWERS.md).
 
+### Question usage
+
+<p align="center">
+  <a href="docs/specs/QUESTION-USAGE.md"><img src="docs/ux/screenshots/web-admin-answers-questions-desktop-dark.png" alt="The Questions tab of Answers: suggested verified queries, figures for the period, what people ask and what is used (sample data)" width="49%"></a>
+  <a href="docs/specs/QUESTION-USAGE.md"><img src="docs/ux/screenshots/web-admin-answers-suggestions-desktop-dark.png" alt="Suggested verified queries with their reasons, Review and Dismiss, and one dismissed question with Restore (sample data)" width="49%"></a>
+  <br>
+  <sub>The Questions tab and suggested verified queries (sample data).</sub>
+</p>
+
+The **Questions** tab of Answers shows what people ask on each ontology and what Knecta used to answer:
+
+- **Repeated questions**, grouped by what they compute, not by their wording.
+- **What is used** and never used: metrics, fields, datasets, concepts and joins.
+- **Suggested verified queries.** A person approves each one.
+
+It changes no answer, adds no model call and stores no question, query or value in its records. One switch turns it off. Details: [docs/specs/QUESTION-USAGE.md](docs/specs/QUESTION-USAGE.md).
+
 ## Deep research
 
 <p align="center">
@@ -360,7 +377,7 @@ cd apps/web && npm test
 
 **Specs** (`docs/specs/`)
 
-- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md)
+- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md), [Question usage](docs/specs/QUESTION-USAGE.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)

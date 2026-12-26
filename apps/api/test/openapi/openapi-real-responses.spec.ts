@@ -60,7 +60,7 @@ describe('Real responses match the API reference', () => {
 
   /** Sends a request, checks its status and compares the body. `path` is the one of the reference. */
   async function matches(
-    method: 'get' | 'post' | 'patch' | 'delete',
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete',
     path: string,
     status: number,
     { params = {}, query = '', body, credential = authHeader(admin.accessToken) }: { params?: Record<string, string>; query?: string; body?: object; credential?: object } = {},
@@ -408,6 +408,7 @@ describe('Real responses match the API reference', () => {
     );
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
     db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
+    db.dataAgentUsageRebuild.findMany.mockResolvedValue([heldRow('DataAgentUsageRebuild', { status: 'running', steps: [], startedBy: starter, ontology: { id: ID, name: 'Ventas' } })]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -423,11 +424,37 @@ describe('Real responses match the API reference', () => {
       'semantic_model_deletion',
       'semantic_model_run',
       'synonym_suggestions',
+      'usage_rebuild',
     ]);
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(13);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(14);
+  });
+
+  it('usage rebuild: started, running and stopping', async () => {
+    const path = '/api/ontologies/{id}/answers/usage/rebuild';
+    const row = heldRow('DataAgentUsageRebuild', {
+      id: ID,
+      status: 'running',
+      steps: [step('read_answers', 'running', 800, 1240)],
+      counts: { answersRead: 800, recordsWritten: 512, skipped: 288 },
+      startedBy: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia@example.com' },
+    });
+    db.$transaction.mockImplementation((work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
+    db.$queryRaw.mockResolvedValue([{ status: 'ready', total: 0 }]);
+    db.dataAgentUsageRebuild.create.mockResolvedValue(row);
+    db.dataAgentUsageRebuild.updateMany.mockResolvedValue({ count: 1 });
+    db.dataAgentUsageRebuild.findFirst.mockResolvedValue(row);
+    expect((await matches('post', path, 202, { params: { id: ID } })).data.jobId).toBe(ID);
+    await matches('get', `${path}/latest`, 200, { params: { id: ID } });
+    const { data } = await matches('get', `${path}/{jobId}`, 200, { params: { id: ID, jobId: ID } });
+    expect(data.progress).toMatchObject({ percent: 64, counts: { recordsWritten: 512 } });
+    await matches('post', `${path}/{jobId}/cancel`, 202, { params: { id: ID, jobId: ID } });
+    db.dataAgentUsageRebuild.updateMany.mockResolvedValue({ count: 0 });
+    await matches('post', `${path}/{jobId}/cancel`, 409, { params: { id: ID, jobId: ID } });
+    db.dataAgentUsageRebuild.findFirst.mockResolvedValue(null);
+    await matches('get', `${path}/latest`, 404, { params: { id: ID } });
   });
 
   describe('sample data', () => {
@@ -754,6 +781,104 @@ describe('Real responses match the API reference', () => {
       db.dataChatMessage.findFirst.mockResolvedValue(null);
       await matches('get', '/api/ontologies/{id}/answers/{messageId}', 404, { params: { id: ID, messageId: OTHER } });
     });
+
+    it('suggested verified queries: list, dismissed, dismiss and restore, with and without the optional parts', async () => {
+      const base = '/api/ontologies/{id}/answers/suggestions';
+      const params = { id: ID };
+      const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+      const pattern = { v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [], time: null, datasets: ['orders'], relationships: [] };
+      const withoutMetric = { ...pattern, metrics: [], sqlFingerprint: 'f', time: { field: 'orders.order_date', grain: null } };
+      const member = { patternKey: a, messageId: ID, userId: OTHER, answeredAt: new Date(), sqlFingerprint: 'f', verifiedQueryId: null };
+      db.$queryRaw.mockImplementation(async (sql: any) => {
+        const text = (sql.strings ?? sql).join('?');
+        if (text.includes('FOR SHARE')) return [{ status: 'ready' }];
+        if (text.includes('AS "messageId"')) return [member, member, ...[1, 2].map(() => ({ ...member, patternKey: b, messageId: OTHER, userId: null, sqlFingerprint: null }))];
+        if (text.includes('AS "pattern"')) return [{ patternKey: a, pattern }, { patternKey: b, pattern: withoutMetric }];
+        return [ID, OTHER].map((id) => ({ id, status: 'complete', metadata: { toolCalls: [{ name: 'query_database', args: { sql: 'SELECT 1' } }] } }));
+      });
+      // The second chat has no question
+      db.dataChatMessage.findMany.mockImplementation(async ({ where, select }: any) => {
+        if (where.metadata) return [];
+        if (select.content) return [{ chatId: ID, content: 'How many orders?', createdAt: new Date(0) }];
+        return [ID, OTHER].map((id) => ({ id, chatId: id, createdAt: new Date() }));
+      });
+      db.dataAgentAnswerFeedback.findMany.mockResolvedValue([]);
+      db.dataAgentVerifiedQuery.findMany.mockResolvedValue([]);
+      db.dataAgentQuerySuggestionDismissal.findMany.mockResolvedValue([]);
+      const list = (await matches('get', base, 200, { params })).data;
+      expect(list.items.map((i: any) => i.answer)).toEqual([{ messageId: ID, question: 'How many orders?' }, { messageId: OTHER, question: null }]);
+
+      db.dataAgentQuerySuggestionDismissal.findMany.mockResolvedValue([
+        { patternKey: a, createdAt: new Date(), dismissedBy: { displayName: 'Elena Mora', providerDisplayName: null } },
+        { patternKey: 'c'.repeat(64), createdAt: new Date(), dismissedBy: null },
+      ] as never);
+      db.dataAgentQuerySuggestionDismissal.count.mockResolvedValue(2);
+      const dismissed = (await matches('get', `${base}/dismissed`, 200, { params })).data;
+      expect(dismissed.items.map((i: any) => [i.label === null, i.dismissedBy])).toEqual([[false, 'Elena Mora'], [true, null]]);
+
+      db.$transaction.mockImplementation(async (work: any) => work(db));
+      db.dataAgentAnswerUsage.findFirst.mockResolvedValue({ id: ID } as never);
+      db.dataAgentQuerySuggestionDismissal.createMany.mockResolvedValue({ count: 1 });
+      db.dataAgentQuerySuggestionDismissal.deleteMany.mockResolvedValue({ count: 1 });
+      const dismissal = `${base}/{patternKey}/dismissal`;
+      await matches('put', dismissal, 204, { params: { id: ID, patternKey: a } });
+      await matches('delete', dismissal, 204, { params: { id: ID, patternKey: a } });
+      db.dataAgentAnswerUsage.findFirst.mockResolvedValue(null);
+      await matches('put', dismissal, 404, { params: { id: ID, patternKey: b } });
+      await matches('put', dismissal, 400, { params: { id: ID, patternKey: 'x' } });
+    });
+
+    it('question usage: summary, groups, elements and export, with and without the optional parts', async () => {
+      const base = '/api/ontologies/{id}/answers/usage';
+      const usage = { answers: 2, dataAnswers: 1, complete: 1, partial: 0, none: 0, matched: 0, high: 1, medium: 0, low: 0, noScore: 0 };
+      const tier = { answers: 1, tokensTotal: 0, answersWithTokens: 0, llmCalls: 0 };
+      const pattern = {
+        v: 1, metrics: ['revenue'], adaptedMetrics: [], groupBy: ['orders.status'], filters: [{ field: 'orders.region', op: '=' }],
+        time: { field: 'orders.order_date', grain: 'month' }, datasets: ['orders'], relationships: ['order_customer'],
+      };
+      const group = {
+        patternKey: 'a', pattern, patternStatus: 'complete', gaps: null, answers: 2, people: 1, verified: 0, tokens: 10, tokensPerAnswer: 5,
+        medianDurationMs: 1200, sqlFingerprints: 1, firstAskedAt: new Date(), lastAskedAt: new Date(),
+      };
+      const bareGroup = {
+        ...group, patternKey: 'b', patternStatus: 'partial', gaps: ['no_model_metric'], tokensPerAnswer: null, medianDurationMs: null,
+        pattern: { ...pattern, time: null, sqlFingerprint: 'f' },
+      };
+      const used = { name: 'orders.status', role: 'group_by', answers: 1, people: 1, lastUsedAt: new Date() };
+      db.$queryRaw.mockImplementation(async (sql: any) => {
+        const text = sql.strings.join('?');
+        if (text.includes('AS "dataAnswers"')) return [usage];
+        if (text.includes('AS "distinct"')) return [{ distinct: 1, patterns: 1, answers: 2 }];
+        if (text.includes('AS "code"')) return [{ code: 'no_model_metric', answers: 1 }];
+        if (text.includes('AS "tokensTotal"')) return [{ ...tier, tier: 'simple', medianDurationMs: 10 }, { ...tier, tier: null, medianDurationMs: null }];
+        if (text.includes('AS "kind"')) return [{ kind: 'stated', answers: 1 }, { kind: null, answers: 1 }];
+        if (text.includes('AS "total"')) return [{ total: 2 }];
+        if (text.includes('AS "pattern"')) return [group, bareGroup];
+        if (text.includes('AS "messageId"')) return [{ patternKey: 'a', messageId: ID, userId: OTHER, answeredAt: new Date(), sqlFingerprint: 'f' }];
+        if (text.includes('AS "lastUsedAt"')) return [used, { ...used, name: 'orders.region', role: '' }];
+        return [{ name: 'orders.status', role: 'group_by' }, { name: 'orders.region', role: '' }];
+      });
+      const params = { id: ID };
+      await matches('get', `${base}/summary`, 200, { params });
+
+      db.dataChatMessage.findMany.mockImplementation(async ({ where, select }: any) =>
+        where.metadata ? [] : select.content ? [{ chatId: ID, content: 'How many orders?', createdAt: new Date(0) }] : [{ id: ID, chatId: ID, createdAt: new Date() }],
+      );
+      const groups = (await matches('get', `${base}/patterns`, 200, { params })).data;
+      expect(groups.items.map((g: any) => g.example)).toEqual([{ messageId: ID, question: 'How many orders?' }, null]);
+
+      const elements = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=field' })).data;
+      expect(elements).toMatchObject({ total: 2, modelTotal: null, untracked: 0 });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'db.shop.orders' }] }] } } });
+      const unused = (await matches('get', `${base}/elements`, 200, { params, query: '?kind=dataset&used=false' })).data;
+      expect(unused).toMatchObject({ items: [{ name: 'orders' }], modelTotal: 1, usedInModel: 0 });
+      await matches('get', `${base}/elements`, 400, { params });
+
+      db.dataAgentAnswerUsage.count.mockResolvedValue(0);
+      // A file without a documented schema: the type and headers only
+      const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/answers/usage/export`).set(authHeader(admin.accessToken) as any).expect(200);
+      expect(file.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'x-usage-truncated': 'false', 'cache-control': 'no-store' });
+    });
   });
 
   it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {
@@ -928,6 +1053,7 @@ describe('Real responses match the API reference', () => {
     it('a suite, with a job and without', async () => {
       const get = () => matches('get', '/api/benchmarks/suites/{key}', 200, { params: { key: KEY } });
       db.semanticModel.findUnique.mockResolvedValue(model());
+      db.dataAgentAnswerFeedback.findMany.mockResolvedValue([]);
       db.dataAgentVerifiedQuery.findMany.mockResolvedValue([]);
       db.ontology.findUnique.mockResolvedValue(ontology());
       db.ontologyFieldValueStat.findMany.mockResolvedValue([]);

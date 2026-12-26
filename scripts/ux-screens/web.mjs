@@ -2010,6 +2010,7 @@ const systemSettings = {
     // DIAG.3/DIAG.5 (#517, #519) and ANS.4 (#975): Answers and diagnostics downloads, the history, and feedback in chats
     diagnostics: { enabled: true, retentionDays: 90 },
     feedback: { enabled: true },
+    usage: { enabled: true, retentionDays: 365 },
     // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
     // on Agent configuration (#736, #853, #855).
     guards: {
@@ -2835,6 +2836,82 @@ const answersInsights = () => {
       .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
   };
 };
+// QU.7 (#1058): Administration > Answers > Questions, in the shapes of `GET /api/ontologies/:id/answers/usage/...`
+// (`UsageSummary` and the types after it in apps/web/src/types/answers.ts). Names follow the Adventure Works
+// example; the questions and figures are invented and add up.
+const usagePeriod = () => {
+  const day = 86_400_000;
+  const today = Math.floor(Date.now() / day) * day;
+  return { from: new Date(today - 29 * day).toISOString(), to: new Date(today + day).toISOString() };
+};
+const usageSummary = () => ({
+  period: usagePeriod(),
+  answers: 412, dataAnswers: 372,
+  patterns: { complete: 268, partial: 98, none: 12, distinct: 190 },
+  repeated: { answers: 247, patterns: 54 },
+  gaps: [['no_model_metric', 46], ['extra_calculation', 21], ['adapted_metric', 19], ['several_statements', 17], ['grain_untyped', 14], ['filter_after_aggregation', 9], ['deep_research', 8], ['no_sql', 6]].map(([code, answers]) => ({ code, answers })),
+  nearVerified: { matched: 58, high: 47, medium: 96, low: 0, none: 171 },
+  byTier: [['simple', 236, 2_265_600, 940, 5200], ['analytical', 134, 4_824_000, 1204, 11800], ['information', 30, 201_000, 61, 3900], [null, 12, 84_600, 40, 2400]]
+    .map(([tier, answers, tokensTotal, llmCalls, medianDurationMs]) => ({ tier, answers, tokensTotal, answersWithTokens: answers, llmCalls, medianDurationMs })),
+  periodKinds: [{ kind: 'stated', answers: 231 }, { kind: 'none', answers: 142 }, { kind: 'recency', answers: 39 }],
+});
+const USAGE_GROUPS = [
+  ['net_sales_revenue by product.category, per month', 'What was net sales revenue by product category each month this year?', 24, 9, 11, 1, 11200, 14],
+  ['net_sales_revenue by customer.region, per quarter', 'Show net sales revenue by customer region for each quarter of 2026', 19, 8, 8, 0, 12400, 60 * 3],
+  ['average_order_value by salesterritory.name', 'What is the average order value in each sales territory?', 16, 7, 6, 1, 9700, 60 * 47],
+  ['estimated_gross_margin_rate by product.category, filtered by customer.region', 'What is the gross margin by product category in Europe?', 14, 5, 3, 3, 21900, 60 * 70],
+  ['rows of product and salesorderdetail by product.productline, per month', 'How many units did we sell per product line each month?', 12, 6, 2, 2, 28300, 60 * 49, ['no_model_metric']],
+  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 11, 4, 5, 0, 13600, 60 * 95],
+  ['rows of productreview by product.productline', 'How many reviews did each product line get?', 9, 4, 0, 1, 16800, 60 * 120, ['no_model_metric']],
+  ['quota_attainment_rate by salesperson_quota_performance.quota_start_date', 'How close were we to the sales quota in each period?', 8, 3, 4, 0, 10900, 60 * 168],
+  ['net_sales_revenue and a changed metric by salesperson.name', 'Compare net sales revenue and commission by salesperson', 7, 3, 1, 1, 24700, 60 * 190, ['adapted_metric']],
+  ['average_order_value by customer.customer_type, per quarter', null, 6, 2, 0, 0, null, 60 * 24 * 21],
+].map(([label, question, answers, people, helpful, notRight, tokensPerAnswer, minutes, gaps = []], i) => ({
+  patternKey: String(i).padStart(64, '0'), label, patternStatus: gaps.length ? 'partial' : 'complete', gaps,
+  pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
+  answers, people, helpful, notRight, verified: 0, tokensPerAnswer, medianDurationMs: 6800, sqlFingerprints: 1, firstAskedAt: ago(minutes + 60 * 200), lastAskedAt: ago(minutes),
+  example: question ? { messageId: `am-${i + 1}`, question } : null,
+}));
+const USAGE_ELEMENTS = {
+  metric: { modelTotal: 12, usedInModel: 10, untracked: 0, total: 11, items: [['net_sales_revenue', 'verbatim', 142, 14, 0], ['average_order_value', 'verbatim', 48, 11, 0], ['estimated_gross_margin_rate', 'verbatim', 37, 9, 2], ['on_time_shipment_rate', 'verbatim', 22, 6, 3], ['quota_attainment_rate', 'verbatim', 19, 4, 4], ['units_sold', 'verbatim', 14, 6, 4], ['net_sales_revenue', 'adapted', 11, 5, 6], ['active_customers', 'verbatim', 9, 4, 7], ['return_rate', 'verbatim', 6, 3, 9], ['average_discount_rate', 'verbatim', 4, 2, 12]] },
+};
+const USAGE_UNUSED_FIELDS = Object.entries({
+  countryregioncurrency: 'modifieddate', currencyrate: 'averagerate currencyratedate endofdayrate fromcurrencycode modifieddate tocurrencycode', customer: 'accountnumber modifieddate rowguid',
+  product: 'class color daystomanufacture discontinueddate finishedgoodsflag makeflag modifieddate reorderpoint rowguid safetystocklevel sellenddate size style weight',
+  productreview: 'comments emailaddress modifieddate reviewername', salesorderdetail: 'carriertrackingnumber modifieddate rowguid specialofferid',
+  salesorderheader: 'accountnumber billtoaddressid comment creditcardapprovalcode creditcardid currencyrateid modifieddate purchaseordernumber revisionnumber rowguid shipmethodid shiptoaddressid taxamt',
+  salesperson: 'bonus commissionpct modifieddate rowguid saleslastyear', salesterritory: 'costlastyear costytd modifieddate rowguid', specialoffer: 'category description enddate maxqty minqty modifieddate',
+}).flatMap(([dataset, fields]) => fields.split(' ').map((field) => ({ name: `${dataset}.${field}` })));
+function usagePatterns(q) {
+  const by = { people: (g) => g.people, tokens: (g) => (g.tokensPerAnswer ?? 0) * g.answers }[q.get('sort')] ?? ((g) => g.answers);
+  return { items: [...USAGE_GROUPS].sort((a, b) => by(b) - by(a)), total: 190, page: Number(q.get('page') ?? 1), pageSize: 10, totalPages: 19 };
+}
+function usageElements(q) {
+  if (q.get('used') === 'false') return { items: USAGE_UNUSED_FIELDS.slice(0, 30), total: 2000, page: 1, pageSize: 30, totalPages: 67, modelTotal: 2614, usedInModel: 96, untracked: 0, truncated: true };
+  const { items, total, ...counts } = USAGE_ELEMENTS.metric;
+  return { ...counts, total, page: 1, pageSize: 10, totalPages: 2, items: items.map(([name, role, answers, people, days]) => ({ name, role, answers, people, lastUsedAt: ago(60 * 24 * days + 30) })) };
+}
+// QU.8 (#1059): the suggestions of the Questions tab, one of them dismissed, and a running rebuild on Settings.
+const QUERY_SUGGESTIONS = [
+  ['on_time_shipment_rate by salesterritory.name, per month', 'What share of orders shipped on time in each territory, month by month?', 14, 5, 7, 14, 14, 4, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
+  ['net_sales_revenue by product.category, per month, filtered by customer.region', 'What was net sales revenue by product category per month in Europe?', 6, 4, 5, 6, 6, 1, ['asked_often', 'rated_helpful', 'several_people', 'same_query_every_time']],
+  ['units_per_order by product.productline, per quarter', 'How many units are in an average order for each product line, per quarter?', 7, 3, 3, 5, 7, 8, ['asked_often', 'rated_helpful', 'several_people']],
+  ['freight_to_sales_ratio by salesterritory.countryregioncode', 'How much of our sales goes to freight in each country?', 4, 2, 2, 4, 4, 15, ['rated_helpful', 'same_query_every_time']],
+  ['discount_rate by product.category', 'What discount do we give on each product category?', 3, 2, 1, 2, 3, 22, ['rated_helpful']],
+].map(([label, question, answers, people, helpful, dominant, total, days, reasons], i) => ({
+  patternKey: String(i + 100).padStart(64, '0'), label, pattern: { v: 1, metrics: [], adaptedMetrics: [], groupBy: [], filters: [], time: null, datasets: ['salesorderheader'], relationships: [] },
+  answers, people, helpful, notRight: 0, sqlAgreement: { dominant, total }, lastAskedAt: ago(60 * 24 * days), answer: { messageId: `am-${i + 1}`, question }, reasons,
+}));
+const DISMISSED_SUGGESTIONS = [{ patternKey: '7'.padStart(64, '0'), label: 'quota_attainment_rate by salesperson_quota_performance.quota_start_date', dismissedBy: 'Lucía Fernández', dismissedAt: ago(60 * 24 * 4) }];
+const onePage = (items, pageSize) => ({ items, total: items.length, page: 1, pageSize, totalPages: 1 });
+const runningUsageRebuild = () => ({
+  jobId: 'ur-1',
+  progress: {
+    kind: 'usage_rebuild', status: 'running', steps: [{ key: 'read_answers', status: 'running', done: 800, total: 1240 }], percent: 65,
+    startedAt: new Date(Date.now() - 16_000).toISOString(), heartbeatAt: new Date().toISOString(), finishedAt: null, errorCode: null, canCancel: true, canRetry: false,
+    counts: { answersRead: 800, recordsWritten: 512, skipped: 288 },
+  },
+});
 // ANS.6 (#977): the first of those answers, opened, in the shape of `GET /api/ontologies/:id/answers/:messageId`;
 // `am-1-saved` is the same one after "Save as verified query".
 const storeRevenue = [['Centro', 48210], ['Escazú', 41975], ['Heredia', 33640], ['Cartago', 27105], ['Liberia', 19880]];
@@ -2985,6 +3062,13 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/answers$/, () => answersList(q)],
     [/^\/ontologies\/([^/]+)\/answers\/summary$/, () => ANSWERS_SUMMARY],
     [/^\/ontologies\/([^/]+)\/answers\/insights$/, answersInsights],
+    // QU.7 (#1058): what people ask and what the answers used.
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/summary$/, usageSummary],
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/patterns$/, () => usagePatterns(q)],
+    [/^\/ontologies\/([^/]+)\/answers\/usage\/elements$/, () => usageElements(q)],
+    // QU.8 (#1059): the suggested verified queries
+    [/^\/ontologies\/([^/]+)\/answers\/suggestions$/, () => onePage(QUERY_SUGGESTIONS, 5)],
+    [/^\/ontologies\/([^/]+)\/answers\/suggestions\/dismissed$/, () => onePage(DISMISSED_SUGGESTIONS, 20)],
     [/^\/ontologies\/([^/]+)\/answers\/([^/]+)$/, (m) => answerDetail(m[2])],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
@@ -3924,10 +4008,16 @@ const SHOTS = [
   // ANS.8 (#979): the Insights tab.
   { name: 'admin-answers-insights', path: '/admin/settings/answers?ontology=o-1&tab=insights', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // ANS.6 (#977): one answer, with "Save as verified query" and its warning, and after it was saved.
+  // QU.7 (#1058): the Questions tab, and Fields with "Never used".
+  { name: 'admin-answers-questions', path: '/admin/settings/answers?ontology=o-1&tab=questions', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  { name: 'admin-answers-questions-unused', path: '/admin/settings/answers?ontology=o-1&tab=questions&kind=field&used=no', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
+  // QU.8 (#1059): the first block of the same tab, with the dismissed list open.
+  { name: 'admin-answers-suggestions', path: '/admin/settings/answers?ontology=o-1&tab=questions', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true, maxHeight: { desktop: 1390, phone: 2420 }, action: async (p) => { await p.getByRole('button', { name: 'Dismissed (1)' }).click(); await p.getByRole('list', { name: 'Dismissed suggestions' }).waitFor(); await p.mouse.move(0, 0); await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(400); } },
   { name: 'admin-answer', path: '/admin/settings/answers/o-1/am-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   { name: 'admin-answer-saved', path: '/admin/settings/answers/o-1/am-1-saved', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: true },
   // ANS.9 (#980): the Settings tab, the question before a shorter history, and the other tabs while Answers is off.
-  { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true },
+  // Since QU.8 (#1059) with a rebuild of the question usage that runs.
+  { name: 'admin-answers-settings', path: '/admin/settings/answers?tab=settings&ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true, respond: (method, path) => (/\/answers\/usage\/rebuild\//.test(path) ? runningUsageRebuild() : undefined) },
   { name: 'admin-answers-shorten', path: '/admin/settings/answers?tab=settings', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: '30 days' }).click(); await p.getByRole('button', { name: 'Save changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
   { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
   // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
@@ -4064,7 +4154,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
@@ -4080,6 +4170,8 @@ try {
           let body = shot.respond?.(req.method(), path);
           // Nobody asked for bulk synonyms (#827)
           if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
+          // Nobody rebuilt the question usage (#1059)
+          if (body === undefined && /\/answers\/usage\/rebuild\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'USAGE_REBUILD_NOT_FOUND', message: 'No rebuild found' } });
           if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).

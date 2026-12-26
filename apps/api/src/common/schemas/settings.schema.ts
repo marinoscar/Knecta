@@ -803,6 +803,30 @@ export const feedbackSettingsSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+/**
+ * Question usage (epic #1051, QU.3 #1054). `enabled`: store which metrics,
+ * fields, datasets, concepts and joins each finished answer used, and show it.
+ * Off, nothing is recorded, stored records are kept and answers are the same.
+ * `retentionDays`: days records are kept; 0 keeps everything, otherwise 30-3650.
+ * Spec: docs/specs/QUESTION-USAGE.md.
+ */
+export const USAGE_RETENTION_DAYS_MIN = 30;
+export const USAGE_RETENTION_DAYS_MAX = 3650;
+
+export const usageRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(USAGE_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= USAGE_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${USAGE_RETENTION_DAYS_MIN}-${USAGE_RETENTION_DAYS_MAX}`,
+  });
+
+export const usageSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  retentionDays: usageRetentionDaysSchema.default(0),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -817,6 +841,7 @@ export const dataAgentSettingsSchema = z.object({
   llm: dataAgentLlmSettingsSchema.default({}),
   diagnostics: diagnosticsSettingsSchema.default({}),
   feedback: feedbackSettingsSchema.default({}),
+  usage: usageSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -848,6 +873,7 @@ export const dataAgentSettingsPatchSchema = z.object({
     })
     .optional(),
   feedback: feedbackSettingsSchema.partial().optional(),
+  usage: usageSettingsSchema.partial().optional(),
 });
 
 /**

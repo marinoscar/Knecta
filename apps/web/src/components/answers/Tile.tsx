@@ -9,12 +9,14 @@ export interface TileProps {
   label: string;
   value: ReactNode;
   caption?: ReactNode;
+  /** More under the caption, such as the figure by group. Not for a tile that is a button. */
+  children?: ReactNode;
   onClick?: () => void;
   /** The filter this tile sets is on. */
   active?: boolean;
 }
 
-export function Tile({ label, value, caption, onClick, active = false }: TileProps) {
+export function Tile({ label, value, caption, children, onClick, active = false }: TileProps) {
   const body = (
     <>
       <Typography variant="body2" color="text.secondary" component="span" sx={{ display: 'block' }}>
@@ -28,6 +30,7 @@ export function Tile({ label, value, caption, onClick, active = false }: TilePro
           {caption}
         </Typography>
       )}
+      {children}
     </>
   );
   const padding = { p: { xs: 1.5, sm: 2 } };

@@ -3,7 +3,25 @@
 // opens with `ontologies:write`.
 import { api } from './api';
 import { downloadAttachment, filterParams } from './diagnostics';
-import type { AnswerDetail, AnswerInsights, AnswersExportFormat, AnswersFile, AnswersFilters, AnswersListResponse, AnswersSummary } from '../types/answers';
+import { hasErrorCode } from './errorCodes';
+import type {
+  AnswerDetail,
+  AnswerInsights,
+  AnswersExportFormat,
+  AnswersFile,
+  AnswersFilters,
+  AnswersListResponse,
+  AnswersSummary,
+  DismissedSuggestionsResponse,
+  QuerySuggestionsResponse,
+  UsageElementKind,
+  UsageElementsResponse,
+  UsageExportFormat,
+  UsagePatternSort,
+  UsagePatternsResponse,
+  UsageRebuild,
+  UsageSummary,
+} from '../types/answers';
 
 const enc = encodeURIComponent;
 
@@ -67,4 +85,109 @@ export function exportOntologyAnswers(ontologyId: string, filters: AnswersFilter
     headerPrefix: 'X-Answers',
     notFound: 'Answers are not available here.',
   });
+}
+
+// ─── Question usage (epic #1051, docs/specs/QUESTION-USAGE.md, "Routes") ─────
+// Every route answers 404 while `dataAgent.usage.enabled` or Answers is off.
+
+type UsagePeriod = Pick<AnswersFilters, 'from' | 'to'>;
+
+/** The most answers one usage file holds. */
+export const USAGE_EXPORT_MAX = 50_000;
+
+/** Without a first day: all time. The routes' own default is the last 30 days. */
+const USAGE_START = '1970-01-01T00:00:00.000Z';
+
+function usageParams(period: UsagePeriod): URLSearchParams {
+  const params = filterParams({ from: period.from, to: period.to });
+  if (!params.has('from')) params.set('from', USAGE_START);
+  return params;
+}
+
+const usagePath = (ontologyId: string, route: string, params: URLSearchParams) => withQuery(`/ontologies/${enc(ontologyId)}/answers/usage/${route}`, params);
+
+/** The counts of the Questions tab for a period; the web divides. */
+export function getUsageSummary(ontologyId: string, period: UsagePeriod = {}): Promise<UsageSummary> {
+  return api.get<UsageSummary>(usagePath(ontologyId, 'summary', usageParams(period)));
+}
+
+/** The questions of a period, grouped by what they computed. Each has an example question, so every call is recorded in the audit log. */
+export function listUsagePatterns(ontologyId: string, query: UsagePeriod & { sort?: UsagePatternSort; page?: number; pageSize?: number } = {}): Promise<UsagePatternsResponse> {
+  const params = usageParams(query);
+  if (query.sort) params.set('sort', query.sort);
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<UsagePatternsResponse>(usagePath(ontologyId, 'patterns', params));
+}
+
+/** The elements of one kind that the answers of a period used, or (`used: false`) those of the model that none used. */
+export function listUsageElements(ontologyId: string, query: UsagePeriod & { kind: UsageElementKind; used?: boolean; page?: number; pageSize?: number }): Promise<UsageElementsResponse> {
+  const params = usageParams(query);
+  params.set('kind', query.kind);
+  if (query.used === false) params.set('used', 'false');
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<UsageElementsResponse>(usagePath(ontologyId, 'elements', params));
+}
+
+/** Where the usage records of a period are downloaded from, for `exportUsage`: the route needs the session's token. */
+export function usageExportUrl(ontologyId: string, period: UsagePeriod, format: UsageExportFormat): string {
+  const params = usageParams(period);
+  params.set('format', format);
+  return usagePath(ontologyId, 'export', params);
+}
+
+/** The usage records of a period as a file, one row per answer, at most `USAGE_EXPORT_MAX`. No question, query or value. */
+export function exportUsage(ontologyId: string, period: UsagePeriod, format: UsageExportFormat): Promise<AnswersFile> {
+  return downloadAttachment(usageExportUrl(ontologyId, period, format), `question-usage-${ontologyId}.${format}`, {
+    headerPrefix: 'X-Usage',
+    notFound: 'Question usage is not available here.',
+  });
+}
+
+const suggestionsPath = (ontologyId: string) => `/ontologies/${enc(ontologyId)}/answers/suggestions`;
+
+/** The questions worth saving as verified queries, best first, over the last 90 days (the route's default). Each has a question, so every call is recorded in the audit log. */
+export function listQuerySuggestions(ontologyId: string, query: { page?: number; pageSize?: number } = {}): Promise<QuerySuggestionsResponse> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  return api.get<QuerySuggestionsResponse>(withQuery(suggestionsPath(ontologyId), params));
+}
+
+/** The dismissed suggestions, latest first, 20 per page. No question. */
+export function listDismissedSuggestions(ontologyId: string, page = 1): Promise<DismissedSuggestionsResponse> {
+  return api.get<DismissedSuggestionsResponse>(`${suggestionsPath(ontologyId)}/dismissed?page=${page}`);
+}
+
+/** Nobody gets the suggestion until it is restored. Needs `ontologies:write` too. */
+export function dismissQuerySuggestion(ontologyId: string, patternKey: string): Promise<void> {
+  return api.put<void>(`${suggestionsPath(ontologyId)}/${enc(patternKey)}/dismissal`);
+}
+
+/** Needs `ontologies:write` too. */
+export function restoreQuerySuggestion(ontologyId: string, patternKey: string): Promise<void> {
+  return api.delete<void>(`${suggestionsPath(ontologyId)}/${enc(patternKey)}/dismissal`);
+}
+
+const rebuildPath = (ontologyId: string) => `/ontologies/${enc(ontologyId)}/answers/usage/rebuild`;
+
+/** Record the stored answers that have no up-to-date usage record, in the background. 409 `USAGE_REBUILD_RUNNING` with `details.jobId`. */
+export function startUsageRebuild(ontologyId: string): Promise<UsageRebuild> {
+  return api.post<UsageRebuild>(rebuildPath(ontologyId));
+}
+
+/** One rebuild, or the latest without an id; null when there is none (any more). */
+export async function getUsageRebuild(ontologyId: string, jobId = 'latest'): Promise<UsageRebuild | null> {
+  try {
+    return await api.get<UsageRebuild>(`${rebuildPath(ontologyId)}/${enc(jobId)}`);
+  } catch (err) {
+    if (hasErrorCode(err, 'USAGE_REBUILD_NOT_FOUND')) return null;
+    throw err;
+  }
+}
+
+/** Ask a rebuild to stop; it ends after the answers it is at. 409 `USAGE_REBUILD_NOT_RUNNING` once it has ended. */
+export function cancelUsageRebuild(ontologyId: string, jobId: string): Promise<UsageRebuild> {
+  return api.post<UsageRebuild>(`${rebuildPath(ontologyId)}/${enc(jobId)}/cancel`);
 }

@@ -7,6 +7,7 @@ import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } 
 import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
 import { auditAnswerCompleted } from './answer-completed-audit';
+import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 
 type Where = Prisma.DataChatMessageWhereInput;
 
@@ -30,7 +31,12 @@ export class LiveAnswersService extends LiveRows<Where> {
   /** Stops the answers this process writes, by message id. */
   private readonly stops = new Map<string, AbortController>();
 
-  constructor(prisma: PrismaService, @Optional() host?: HttpAdapterHost, @Optional() jobs?: JobRunner) {
+  constructor(
+    prisma: PrismaService,
+    @Optional() host?: HttpAdapterHost,
+    @Optional() jobs?: JobRunner,
+    @Optional() private readonly usageRecorder?: AnswerUsageRecorder,
+  ) {
     super(prisma, host, jobs);
   }
 
@@ -70,17 +76,17 @@ export class LiveAnswersService extends LiveRows<Where> {
       where: { ...liveAnswer(messageId), OR: UNCLAIMED },
       data: { status: 'cancelled' },
     });
-    if (notStarted.count > 0) await this.auditNotStarted(messageId);
+    if (notStarted.count > 0) await this.notStarted(messageId);
     this.stops.get(messageId)?.abort();
     return true;
   }
 
-  /** The audit event of an answer that was stopped before any process started on it. Never throws: the answer has ended. */
-  private async auditNotStarted(messageId: string): Promise<void> {
+  /** The audit event and the usage record of an answer that was stopped before any process started on it. Never throws: the answer has ended. */
+  private async notStarted(messageId: string): Promise<void> {
     try {
       const message = await this.prisma.dataChatMessage.findUnique({
         where: { id: messageId },
-        select: { chatId: true, metadata: true, chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
+        select: { chatId: true, metadata: true, createdAt: true, chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
       });
       if (!message) return;
       const { mode } = (message.metadata ?? {}) as { mode?: string };
@@ -90,6 +96,14 @@ export class LiveAnswersService extends LiveRows<Where> {
         metadata: { mode, llmCallCount: 0 },
         chatId: message.chatId,
         chat: message.chat,
+      });
+      void this.usageRecorder?.record({
+        messageId,
+        chatId: message.chatId,
+        ...message.chat,
+        status: 'cancelled',
+        metadata: message.metadata,
+        answeredAt: message.createdAt,
       });
     } catch (error) {
       this.logger.warn(`Could not audit the end of answer ${messageId} (${errorKind(error)})`);
@@ -142,16 +156,18 @@ export class LiveAnswersService extends LiveRows<Where> {
   protected async end(id: string, code: LeftBehindCode, where: Where) {
     const message = await this.prisma.dataChatMessage.findUnique({
       where: { id },
-      select: { chatId: true, metadata: true, chat: { select: { ontologyId: true, benchmarkId: true } } },
+      select: { chatId: true, metadata: true, createdAt: true, chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
     });
     if (!message) return null;
     const { mode } = (message.metadata ?? {}) as { mode?: string };
+    const metadata = { ...(mode ? { mode } : {}), error: code };
     const { count } = await this.prisma.dataChatMessage.updateMany({
       where: { AND: [{ id }, where] },
-      data: { status: 'failed', content: LEFT_BEHIND_MESSAGE[code], metadata: { ...(mode ? { mode } : {}), error: code } },
+      data: { status: 'failed', content: LEFT_BEHIND_MESSAGE[code], metadata },
     });
     if (count === 0) return null;
     if (message.chat.benchmarkId) return { audit: null };
+    void this.usageRecorder?.record({ messageId: id, chatId: message.chatId, ...message.chat, status: 'failed', metadata, answeredAt: message.createdAt });
     return {
       audit: {
         action: 'data_agent.answer_interrupted',

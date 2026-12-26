@@ -18,7 +18,14 @@ vi.mock('../../../services/answers', () => ({
 }));
 vi.mock('../../../services/api', () => ({ getOntologies: vi.fn(), getUsers: vi.fn(), getDataAgentFeatures: vi.fn() }));
 // The Settings tab has its own tests.
-vi.mock('../../../components/answers/AnswersSettingsTab', () => ({ AnswersSettingsTab: () => <p>the settings</p> }));
+vi.mock('../../../components/answers/AnswersSettingsTab', () => ({
+  AnswersSettingsTab: ({ onSwitchesChanged }: { onSwitchesChanged: () => void }) => (
+    <>
+      <p>the settings</p>
+      <button onClick={onSwitchesChanged}>saved</button>
+    </>
+  ),
+}));
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 
 import { exportOntologyDiagnostics } from '../../../services/diagnostics';
@@ -136,6 +143,15 @@ describe('the page', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Answers', 'Insights']);
     expect(screen.getByRole('tabpanel', { name: 'Answers' })).toBeInTheDocument();
     await screen.findByRole('table');
+  });
+
+  it('shows Questions once question usage was switched on in Settings', async () => {
+    const user = renderPage('?ontology=o1&tab=settings', { user: { ...viewer, permissions: ['data_agent:diagnostics', 'system_settings:read'] } });
+    expect(screen.queryByRole('tab', { name: 'Questions' })).not.toBeInTheDocument();
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({ ...features({ enabled: true }), usage: { enabled: true } });
+    await user.click(screen.getByRole('button', { name: 'saved' }));
+    expect(await screen.findByRole('tab', { name: 'Questions' })).toBeInTheDocument();
+    expect(screen.getByText('the settings')).toBeInTheDocument();
   });
 
   it('adds Settings for someone who may read the system settings', async () => {

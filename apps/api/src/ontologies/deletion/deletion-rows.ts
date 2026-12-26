@@ -1,8 +1,9 @@
 /**
  * Deletes the PostgreSQL rows of an ontology that is being deleted, in batches
  * (#747). The one place besides the owning services that removes concepts,
- * verified queries, value index rows, Doctor history and chats: it deletes, and
- * creates or changes nothing (test/architecture/ontology-deletion.spec.ts).
+ * verified queries, value index rows, Doctor history, usage records,
+ * suggestion dismissals and chats:
+ * it deletes, and creates or changes nothing (test/architecture/ontology-deletion.spec.ts).
  */
 import { countRows, DELETE_BATCH_ROWS, deleteRows, type DeleteHooks, type RowTable } from '../../common/jobs/row-batches';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -34,8 +35,26 @@ const GLOSSARY: readonly RowTable[] = [
   },
 ];
 
-/** Findings go before their run. Whatever is not listed is a handful of rows, and goes with the ontology. */
+/**
+ * Usage elements go before their record, findings before their run. Whatever is
+ * not listed is a handful of rows, and goes with the ontology.
+ */
 const REST: readonly RowTable[] = [
+  {
+    count: (p, ontologyId) => p.dataAgentAnswerUsageElement.count({ where: { ontologyId } }),
+    ids: (p, ontologyId) => p.dataAgentAnswerUsageElement.findMany(page(ontologyId)),
+    remove: (p, id) => p.dataAgentAnswerUsageElement.deleteMany({ where: { id } }),
+  },
+  {
+    count: (p, ontologyId) => p.dataAgentAnswerUsage.count({ where: { ontologyId } }),
+    ids: (p, ontologyId) => p.dataAgentAnswerUsage.findMany(page(ontologyId)),
+    remove: (p, id) => p.dataAgentAnswerUsage.deleteMany({ where: { id } }),
+  },
+  {
+    count: (p, ontologyId) => p.dataAgentQuerySuggestionDismissal.count({ where: { ontologyId } }),
+    ids: (p, ontologyId) => p.dataAgentQuerySuggestionDismissal.findMany(page(ontologyId)),
+    remove: (p, id) => p.dataAgentQuerySuggestionDismissal.deleteMany({ where: { id } }),
+  },
   {
     count: (p, ontologyId) => p.dataAgentVerifiedQuery.count({ where: { ontologyId } }),
     ids: (p, ontologyId) => p.dataAgentVerifiedQuery.findMany(page(ontologyId)),
