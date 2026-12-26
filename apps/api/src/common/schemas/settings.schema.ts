@@ -253,6 +253,9 @@ export const traceRetentionDaysSchema = z
     message: `retentionDays is 0 (keep everything) or ${TRACE_RETENTION_DAYS_MIN}-${TRACE_RETENTION_DAYS_MAX}`,
   });
 
+/** `aiUsage.retentionDays` (#994): how long AI usage rows are kept. */
+export const AI_USAGE_RETENTION_DAYS_DEFAULT = 365;
+
 /**
  * Most output tokens of one model call (DA6.1, #845): 0 = no limit, else
  * 1,000-128,000. Reasoning tokens count as output tokens, so it is not small.

@@ -1,11 +1,16 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
+import { RecordingEmbeddingProvider } from '../ai-usage/recording-embedding-provider';
 import { EmbeddingProvider, EmbeddingProviderInfo } from './providers/embedding-provider.interface';
 import { OpenAIEmbeddingProvider } from './providers/openai-embedding.provider';
 
 @Injectable()
 export class EmbeddingService {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional() private readonly usage?: AiUsageRecorder,
+  ) {}
 
   getEnabledProviders(): EmbeddingProviderInfo[] {
     const providers: EmbeddingProviderInfo[] = [];
@@ -25,7 +30,13 @@ export class EmbeddingService {
     return providers;
   }
 
+  /** The provider, which records the usage of each of its requests (#990). Getting one records nothing. */
   getProvider(provider?: string): EmbeddingProvider {
+    const built = this.buildProvider(provider);
+    return this.usage ? new RecordingEmbeddingProvider(built, this.usage) : built;
+  }
+
+  private buildProvider(provider?: string): EmbeddingProvider {
     const targetProvider = provider || this.configService.get<string>('embedding.defaultProvider') || 'openai';
 
     switch (targetProvider) {

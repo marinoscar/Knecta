@@ -142,6 +142,11 @@ export class SystemSettingsService {
     return ((await this.readStoredValue()) as any)?.semanticModel?.traces?.retentionDays;
   }
 
+  /** `aiUsage.retentionDays` as stored (#994), unresolved for the same reason. */
+  async getStoredAiUsageRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.aiUsage?.retentionDays;
+  }
+
   /**
    * Replace system settings (PUT)
    */

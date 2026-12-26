@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as yaml from 'js-yaml';
+import { startAiUsage } from '../ai-usage/ai-usage-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { DataAgentService } from '../data-agent/data-agent.service';
@@ -462,7 +463,14 @@ export class McpToolsService {
         },
         getConceptOutput,
       ),
-      (args) => this.run('get_concept', auth, () => this.getConcept(args)),
+      (args) =>
+        this.run('get_concept', auth, () =>
+          // A concept of a layer whose last projection failed embeds it again (#990)
+          startAiUsage(
+            { userId: auth.userId, feature: 'ontology_build', sourceType: 'ontology', sourceId: args.ontologyId },
+            () => this.getConcept(args),
+          ),
+        ),
     );
 
     reg(

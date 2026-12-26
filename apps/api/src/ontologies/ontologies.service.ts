@@ -11,6 +11,7 @@ import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
+import { startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
@@ -119,6 +120,14 @@ interface ConceptStepResult {
   skipped?: boolean;
 }
 
+/** The embedding calls of a build are those of the person who started it (#990). A build has the id of its ontology. */
+const buildUsage = (ontologyId: string, userId: string): AiUsageContext => ({
+  userId,
+  feature: 'ontology_build',
+  sourceType: 'ontology_build',
+  sourceId: ontologyId,
+});
+
 /** The outcome of a build in audit meta: keys and codes only. */
 function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'steps'>) {
   const step = steps.find((s) => s.state === 'failed');
@@ -221,7 +230,9 @@ export class OntologiesService {
   async create(dto: CreateOntologyDto, userId: string) {
     // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
     const { ontology, model, sources, recorder } = await this.createRecord(dto, userId, null);
-    return this.whileHeld(recorder, ontology.id, () => this.build(ontology, model, sources, userId, recorder));
+    return this.whileHeld(recorder, ontology.id, () =>
+      withAiUsageDefault(buildUsage(ontology.id, userId), () => this.build(ontology, model, sources, userId, recorder)),
+    );
   }
 
   /**
@@ -234,7 +245,7 @@ export class OntologiesService {
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
     const { ontology, model, sources, recorder } = await this.createRecord(dto, userId);
-    return this.inBackground(ontology, recorder, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
+    return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, model, sources, userId, recorder));
   }
 
   /**
@@ -245,6 +256,7 @@ export class OntologiesService {
   private inBackground(
     ontology: any,
     recorder: OntologyBuildRecorder,
+    userId: string,
     startedByUser: JobStarter | null | undefined,
     work: () => Promise<unknown>,
   ) {
@@ -268,7 +280,7 @@ export class OntologiesService {
       }
     };
     this.jobs.start(ONTOLOGY_BUILD, recorder, () =>
-      this.whileHeld(recorder, id, marked)
+      startAiUsage({ ...buildUsage(id, userId), checkEachCall: true }, () => this.whileHeld(recorder, id, marked))
         .catch((error) => {
           if (error instanceof BuildClaimLostError) return;
           this.logger.error(`Could not mark ontology ${id} failed (${errorClass(error)})`);
@@ -693,7 +705,7 @@ export class OntologiesService {
   async rebuild(id: string, userId: string) {
     // As in `create`: the person started the job this is part of
     const job = await this.claimBuild(id, userId, 'rebuild', null);
-    return this.mapOntology(await this.whileHeld(job.recorder, id, () => this.runFullBuild(job)));
+    return this.mapOntology(await this.whileHeld(job.recorder, id, () => withAiUsageDefault(buildUsage(id, userId), () => this.runFullBuild(job))));
   }
 
   /** `rebuild` without the wait (#696): the checks and the claim are done, and the ontology comes back `creating`. */
@@ -716,7 +728,7 @@ export class OntologiesService {
   private startJob(job: BuildJob) {
     const full = job.from === 'load_graph';
     const ontology = { ...job.ontology, status: full ? 'creating' : 'ready', errorMessage: null };
-    return this.inBackground(ontology, job.recorder, job.startedByUser, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
+    return this.inBackground(ontology, job.recorder, job.userId, job.startedByUser, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
   }
 
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when the claim is refused. */

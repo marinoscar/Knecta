@@ -12,6 +12,7 @@ import {
   Put,
   Query,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { validate } from 'nestjs-zod';
@@ -25,6 +26,7 @@ import { BusinessOntologyReadService, businessExportFileName, fileStem, serializ
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
 import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
+import { BusinessUsageInterceptor } from './business-usage.interceptor';
 import { BusinessSearchService } from './business-search.service';
 import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import { DomainSuggestionService } from './domain-suggestion.service';
@@ -73,6 +75,7 @@ function etag(version: number): string {
  */
 @ApiTag('BUSINESS_CONCEPTS')
 @Controller('ontologies/:id/business')
+@UseInterceptors(BusinessUsageInterceptor)
 export class BusinessOntologyController {
   constructor(
     private readonly service: BusinessOntologyService,
@@ -621,6 +624,6 @@ export class BusinessOntologyController {
     @CurrentUser('id') userId: string,
   ) {
     this.searchService.checkRateLimit(userId);
-    return this.searchService.search(id, query);
+    return this.searchService.searchFor(userId, id, query);
   }
 }
