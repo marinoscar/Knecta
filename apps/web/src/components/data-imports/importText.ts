@@ -103,6 +103,13 @@ function leftOutText({ sheetsWithoutData: count = 0 }: DataImportProgress): stri
   return count === 1 ? ' 1 sheet has no data and was left out.' : ` ${formatCount(count)} sheets have no data and were left out.`;
 }
 
+/** " 3 values did not fit …"; empty when every value did. Which columns: the Tables tab of the import. */
+function unfitText({ unfitValues: count = 0 }: DataImportProgress): string {
+  if (count === 0) return '';
+  const values = count === 1 ? '1 value did not fit its column type and was' : `${formatCount(count)} values did not fit their column types and were`;
+  return ` ${values} left empty. The Tables tab of the import names the columns.`;
+}
+
 export interface ImportCardText {
   title: string;
   status: string;
@@ -122,15 +129,16 @@ export function importCardText({ progress, errorMessage }: Pick<DataImportRun, '
     case 'partial':
       return {
         title: 'Some tables were not imported',
-        status: `${tables ? `${countOf(tables)} tables were imported.` : 'The others were imported.'} Check the sheets that are missing, then try again.${leftOutText(progress)}`,
+        status: `${tables ? `${countOf(tables)} tables were imported.` : 'The others were imported.'} Check the sheets that are missing, then try again.${leftOutText(progress)}${unfitText(progress)}`,
         statusDetail: null,
         tone: 'warning',
       };
     case 'completed': {
       if (tables?.total === 0) return { title: 'Nothing was imported', status: 'The file has no table to import.', statusDetail: null, tone: 'warning' };
       const counts = tables?.total ? `${formatCount(tables.total)} ${tables.total === 1 ? 'table' : 'tables'} · ${formatCount(progress.rowsDone)} rows` : 'All tables were imported';
-      const leftOut = leftOutText(progress);
-      return { title: 'The import is complete', status: `${counts}${tookText(progress)}${leftOut && `.${leftOut}`}`, statusDetail: null, tone: null };
+      const notes = `${leftOutText(progress)}${unfitText(progress)}`;
+      const tone = progress.unfitValues ? 'warning' : null;
+      return { title: 'The import is complete', status: `${counts}${tookText(progress)}${notes && `.${notes}`}`, statusDetail: null, tone };
     }
     default:
       return { title: 'Importing this file', status: stepOf(progress), statusDetail: currentStep(progress), tone: null };

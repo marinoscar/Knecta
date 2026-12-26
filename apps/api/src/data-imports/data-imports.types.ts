@@ -141,5 +141,6 @@ export interface OutputTable {
   rowCount: number;
   sizeBytes: number;
   connectionId?: string;
-  columns: Array<{ name: string; type: string }>;
+  /** `unfitValues`: values the column's type could not hold, left empty. Absent when none (#1134). */
+  columns: Array<{ name: string; type: string; unfitValues?: number }>;
 }
