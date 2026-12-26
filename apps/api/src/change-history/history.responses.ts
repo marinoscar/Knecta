@@ -150,6 +150,7 @@ const REFUSAL_CODES = [
   'QUERY_TOO_LONG',
   'QUERY_FAILS',
   'PRIMARY_KEY_REQUIRED',
+  'RUN_IN_PROGRESS',
   'ONTOLOGY_BUILDING',
   'ONTOLOGY_DELETING',
 ] as const;
@@ -179,7 +180,7 @@ const RestoreWarningSchema = component(
         'RELATIONSHIP_NOT_RESTORED',
         'VERSION_NOT_LISTED',
       ])
-      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer.'),
+      .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer; `MAPPING_TARGET_MISSING` is also of a whole model.'),
     message: z.string(),
     details: openObject('Names, codes and counts').optional(),
   }),

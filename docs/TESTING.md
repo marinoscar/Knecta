@@ -1542,6 +1542,8 @@ The routes themselves (permissions, statuses, limits, what is logged) are tested
 
 The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
 
+The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
+
 `test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
 
 ```bash
@@ -1556,7 +1558,7 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
   POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|business-restore)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
 ```
 
 ## Test Configuration

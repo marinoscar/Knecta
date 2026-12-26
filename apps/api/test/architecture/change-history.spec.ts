@@ -53,6 +53,7 @@ const RECORDED: Record<string, { outside?: string[] }> = {
     outside: ['createFirstRows('],
   },
   'semantic-models/history/element-restore.service.ts': {},
+  'semantic-models/history/model-restore.service.ts': {},
   'semantic-models/interchange/model-from-file.service.ts': {},
   'semantic-models/interchange/semantic-model-interchange.service.ts': {
     // `validate` of the stored model: the result of the check (`spec_*`), which is not in a version

@@ -32,6 +32,8 @@ const DEPENDENTS = 'ontologies/field-dependents.ts';
 const HISTORY_SERVICE = 'semantic-models/history/semantic-model-history.service.ts';
 /** A restore (CH.6, #1167) lists the verified queries that use the element, for the person to look at; it changes none. */
 const RESTORE_SERVICE = 'semantic-models/history/element-restore.service.ts';
+/** So does a restore of a whole model (CH.7, #1168), for all that goes away or reads other data. */
+const MODEL_RESTORE_SERVICE = 'semantic-models/history/model-restore.service.ts';
 const REMAP_SERVICE = 'semantic-models/elements/field-remap.service.ts';
 
 describe('verified queries: only a user action writes them (architecture)', () => {
@@ -122,7 +124,7 @@ describe('verified queries: only a user action writes them (architecture)', () =
 
   it('only the field remap, change history and restore services import the field dependents, and only the remap controller and module import that', () => {
     const importersOf = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.path).sort();
-    expect(importersOf(/\/field-dependents['"]/)).toEqual([REMAP_SERVICE, RESTORE_SERVICE, HISTORY_SERVICE]);
+    expect(importersOf(/\/field-dependents['"]/)).toEqual([REMAP_SERVICE, RESTORE_SERVICE, MODEL_RESTORE_SERVICE, HISTORY_SERVICE]);
     expect(importersOf(/\/field-remap\.service['"]/)).toEqual([
       'semantic-models/elements/field-remap.controller.ts',
       'semantic-models/semantic-models.module.ts',

@@ -9,6 +9,7 @@ import { HttpException } from '@nestjs/common';
 import { HistoryUnreadableError } from '../../change-history/change-store';
 import { HistoryStateError } from '../../change-history/change-types';
 import { ElementDocumentError, extractElements, insertElement, type ElementKind } from '../elements/element-document';
+import type { LocatedProblem } from '../interchange/import-document';
 import { isQueryDataset, statedSourceKey } from '../sources/dataset-source';
 import { connectionOfDataset, type RunSource } from '../sources/run-sources';
 
@@ -24,6 +25,7 @@ export const RESTORE_REFUSALS = {
   RESTORE_ELEMENT_ABSENT: 409,
   RESTORE_NOTHING_TO_CHANGE: 409,
   HISTORY_UNREADABLE: 409,
+  RUN_IN_PROGRESS: 409,
   QUERY_DATASETS_DISABLED: 403,
   QUERY_NOT_READ_ONLY: 422,
   QUERY_TABLE_NOT_FOUND: 422,
@@ -92,6 +94,16 @@ export function missingSource(dataset: Obj, sources: readonly RunSource[]): Rest
 export const missingSourcesOf = (document: unknown, sources: readonly RunSource[]): RestoreRefusal[] =>
   extractElements(document).flatMap((e) => (e.kind === 'dataset' ? missingSource(e.fragment, sources) : []));
 
+/** The problems of the query rules of a document (`checkChangedQueries`), one refusal per code. */
+export function refusalsOfQueries(problems: readonly LocatedProblem[]): RestoreRefusal[] {
+  return [...new Set(problems.map((p) => p.code ?? ''))].map((code) => {
+    const own = problems.filter((p) => (p.code ?? '') === code);
+    const details = { problems: own.slice(0, 100), truncated: own.length > 100 };
+    if (code === 'SOURCE_REQUIRED') return refusal('RESTORE_SOURCE_MISSING', own[0].message, details);
+    return refusal(SAME_CODE.includes(code) ? (code as RestoreRefusalCode) : 'RESTORE_INVALID', own[0].message, details);
+  });
+}
+
 /** The outcome of a check of an element of the create and replace. */
 interface CheckOutcome {
   status: string;
@@ -148,6 +160,7 @@ export function refusalOf(error: unknown): RestoreRefusal | null {
     case 'DOMAINS_INVALID':
       return refusal('RESTORE_INVALID', 'The model would not be valid with the older version', details);
     case 'HISTORY_UNREADABLE':
+    case 'RUN_IN_PROGRESS':
       return refusal(code, message, details);
     default:
       return null;

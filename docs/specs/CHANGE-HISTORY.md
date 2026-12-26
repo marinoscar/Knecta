@@ -1,6 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)); a whole model not yet. Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
+**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)); no screen uses them yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)), and a whole model ([#1168](https://github.com/marinoscar/knecta/issues/1168)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)). Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
 
 The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
 
@@ -420,8 +420,8 @@ Both layers answer this shape; the schemas are in `apps/api/src/change-history/h
 |---|---|---|
 | `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
 | `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
-| `impact.concepts[].effect` | `mapping_affected` | `not_connected` |
-| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `VERSION_NOT_LISTED` |
+| `impact.concepts[].effect` | `mapping_affected`; `not_connected` for a whole model | `not_connected` |
+| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `VERSION_NOT_LISTED` |
 | `changes` | The element and its own parts. What else changes is in `impact.dependents` only | Every element that changes |
 | `element` of a done restore | The element row with its `fragment`, and `lineageId`, `kind`, `key`; `null` for the model, the domains and the context | `lineageId`, `kind`, `key` |
 
@@ -543,6 +543,16 @@ Used to undo a bulk review, an import in replace mode or a regeneration.
 
 The same content gives `409 RESTORE_NOTHING_TO_CHANGE`. Element rows are matched by lineage, then by kind and key; concepts by lineage, then by name. `counts` and `impact` of the dry run are those of the restore.
 
+As built for a semantic model ([#1168](https://github.com/marinoscar/knecta/issues/1168), `apps/api/src/semantic-models/history/model-restore.service.ts`, the plan in `model-restore-plan.ts`):
+
+- **Matching.** An element that is in the model under another lineage but with the same kind and name (deleted and added again) is written over, and keeps the lineage it has now. Any other element that comes back gets the lineage it had. So the new version has the state hash of the older one, except after such a match, or when the context changed since.
+- **People.** Who decided comes back with the review state. A person who no longer exists becomes null; the time stays.
+- **A second source since.** Datasets of a model with one source may name none. When the model reads several now, such a dataset gets the key that the same dataset has today. One without a match gets the key of the first source, which was the only one then, unless its database already tells the source.
+- **Queries.** Only a query dataset that is new or different from the one in the model is checked, by the rules alone. Its tables are not looked up, because that is a statement on the data source: `QUERY_TABLE_NOT_FOUND` is only for a table outside every source.
+- **Refusals** come in this order: live run, sources, query rules, invalid. A dry run lists all of them, with the counts and the impact. `RESTORE_NOTHING_TO_CHANGE` and `HISTORY_UNREADABLE` of the older version come alone, with empty counts. The live run is looked for again inside the transaction.
+- **Impact.** `check` is null and `dependents` is empty. `CHECK_NOT_RUN` is always there. A concept is listed when its mapping names a dataset or field that the model has now and would lose; one that was already without data is not.
+- **Audit** `semantic_model.restored`: `semanticModelId`, `fromVersion`, `modelVersion` and `counts`.
+
 ## After a restore
 
 - A new version with `action: restored`, `restoredFromVersion` and the reason.
@@ -642,6 +652,8 @@ No migration script. The first read or write of an existing model or layer store
 | Stored size | change sets plus compressed full copies; shown on the admin card |
 
 **Measured** (#1164, dev container, PostgreSQL 16, about 100 datasets and 5,000 fields, median of 5): reviewing one element takes 0.98 s instead of 0.15 s; accepting all 5,006 fields 1.2 s instead of 0.4 s (above the listing limit); accepting 4,906 fields, all listed, 3.3 s instead of 0.4 s. That last one is over the 1.5 s above: only a write that lists nearly 5,000 elements at once is. The first write of an older model also stores its baseline: 0.2 to 0.6 s more.
+
+**Restore of a whole model** (#1168, dev container, PostgreSQL 16, one run): 500 datasets with 5,000 fields and 6,099 elements. The dry run takes 1.2 s. Bringing back 100 datasets with their fields and changing 400 takes 3.4 s, and the other way, with 100 verified queries that lose their dataset, 4.3 s. A request may take 50 s.
 
 `scripts/change-history-scale-check.mjs` measures these against a throwaway database and exits 1 on a miss.
 
