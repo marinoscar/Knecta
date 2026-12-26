@@ -928,14 +928,19 @@ Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elem
 
 ## Change history rules
 
-Read `docs/specs/CHANGE-HISTORY.md` before changing `apps/api/src/change-history/` or adding a write of a semantic model (epic #1146).
+Read `docs/specs/CHANGE-HISTORY.md` before changing `apps/api/src/change-history/`, a `history/` folder of `semantic-models/` or `ontologies/business/`, or adding a write of a semantic model or a business layer (epic #1146).
 
 - **Every write of a model's document, element rows or generation context runs inside `withModelHistory`, or ends with `recordModelCreated`** (`apps/api/src/change-history/model-history.ts`), in its own transaction with `BULK_TRANSACTION_OPTIONS`. `apps/api/test/architecture/change-history.spec.ts` lists the writers; a write left out is there with its reason.
 - **A change raises `modelVersion`**, by an increment under the model's lock.
-- **Only retention deletes versions** (`change-history/retention/`, daily). Every version it leaves must rebuild to its hash, so it gives a full copy to one that stood on a deleted version. `fullCopyEvery()` reads no database: it is called inside the transaction of a write.
+- **Every write of a business layer records one version** in its transaction (see "Business ontology rules"; `apps/api/test/architecture/business-history.spec.ts`).
 - **Only `change-history/` writes the `change_*` tables**, besides the deletion of a model or an ontology.
-- **A restore is a person's action.** Only their controllers and module import `ElementRestoreService` and `ModelRestoreService`: no MCP tool, no Data Agent code and no job reaches it (`apps/api/test/architecture/change-history-restore.spec.ts`). One element is written through the usual create and replace, with their rules; a whole model with the checks of any stored document and no statement on the data source. Neither changes a verified query or a concept.
-- **A file name, reason or text of the history is never logged or audited.**
+- **Raw SQL writes a model or its history only where `change-history.spec.ts` names it**: at most the one insert of a version's items.
+- **Reading history is not reached by MCP, OAuth or the Data Agent.** Only the module and controller of a layer use its history service; the read code writes no audit row and logs no error message (`apps/api/test/architecture/change-history-reads.spec.ts`).
+- **A restore is a person's action.** Only their controllers and module import `ElementRestoreService` and `ModelRestoreService` (`change-history-restore.spec.ts`); a business layer is restored through its controller only. No MCP tool, no Data Agent code and no job restores, and no MCP tool name starts with `restore_` (`business-ontology.spec.ts`).
+- **A restore is one new version.** One element of a model is written through the usual create and replace, with their rules; a whole model with the checks of any stored document and no statement on the data source. It never changes a verified query or an ontology, and a restore of a model never changes a concept.
+- **A pin is set only through the two history controllers** (`HistoryPinsService`); its name is never logged or audited.
+- **Only retention deletes versions** (`change-history/retention/`, started only by its daily task). Every version it leaves must rebuild to its hash, so it gives a full copy to one that stood on a deleted version. `fullCopyEvery()` reads no database: it is called inside the transaction of a write.
+- **A file name, reason, pin name or text of the history is never logged or audited.**
 
 ## Generation context rules
 
