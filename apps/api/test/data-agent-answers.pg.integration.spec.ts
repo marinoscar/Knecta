@@ -368,6 +368,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       const result = await insights(JANUARY);
       expect(result).toEqual({
         period: { from: '2026-01-05T00:00:00.000Z', to: '2026-01-26T00:00:00.000Z' },
+        timeZone: 'UTC',
         truncated: false,
         totals: {
           answers: 9,
@@ -408,6 +409,22 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
         ],
       });
       expect(JSON.stringify(result)).not.toContain('planted');
+    });
+
+    it('cuts the weeks in the time zone asked for, and changes no other figure', async () => {
+      const utc = await insights(JANUARY);
+      const local = await insights({ ...JANUARY, timeZone: 'America/Mexico_City' });
+      // `first`, Monday 00:00 UTC, was Sunday evening there, as was the start of the period
+      expect(local).toEqual({
+        ...utc,
+        timeZone: 'America/Mexico_City',
+        weekly: [
+          { weekStart: '2025-12-29', helpful: 1, notRight: 0 },
+          { weekStart: '2026-01-05', helpful: 1, notRight: 0 },
+          { weekStart: '2026-01-12', helpful: 0, notRight: 0 },
+          { weekStart: '2026-01-19', helpful: 0, notRight: 1 },
+        ],
+      });
     });
 
     it('has the counts of the summary for any period, `from` inclusive and `to` exclusive', async () => {
