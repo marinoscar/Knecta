@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { compareHistoryVersions, getElementTimeline, getHistoryVersion, listHistory, listHistoryAuthors } from '../../services/changeHistory';
+import { compareHistoryVersions, getElementTimeline, getHistoryVersion, getTimelineOfElement, listHistory, listHistoryAuthors, pinHistoryVersion, unpinHistoryVersion } from '../../services/changeHistory';
 import { server } from '../mocks/server';
 
 const model = { layer: 'model', id: 'm-1' } as const;
@@ -38,5 +38,30 @@ describe('changeHistory', () => {
     await listHistory(model, { page: 2, userId: 'u-1', type: 'import', from: '2026-09-28T06:00:00.000Z', q: 'a&b', to: undefined });
     const query = new URLSearchParams(asked[0].split('?')[1]);
     expect(Object.fromEntries(query)).toEqual({ pageSize: '25', page: '2', userId: 'u-1', type: 'import', from: '2026-09-28T06:00:00.000Z', q: 'a&b' });
+  });
+
+  it('pins and unpins a version of either layer', async () => {
+    const calls: unknown[] = [];
+    server.use(
+      http.put('*/api/*', async ({ request }) => {
+        calls.push(['PUT', new URL(request.url).pathname, await request.json()]);
+        return HttpResponse.json({ data: { version: 47, pin: { name: 'Before year-end', by: null, at: '2026-12-26T15:14:00.000Z' } } });
+      }),
+      http.delete('*/api/*', ({ request }) => {
+        calls.push(['DELETE', new URL(request.url).pathname]);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    expect((await pinHistoryVersion(model, 47, 'Before year-end')).pin.name).toBe('Before year-end');
+    await unpinHistoryVersion(business, 12);
+    expect(calls).toEqual([
+      ['PUT', '/api/semantic-models/m-1/history/47/pin', { name: 'Before year-end' }],
+      ['DELETE', '/api/ontologies/o-1/business/history/12/pin'],
+    ]);
+  });
+
+  it('finds the history of an element by its row', async () => {
+    await getTimelineOfElement('m-1', 'e-1', { pageSize: 1 });
+    expect(asked).toEqual(['/api/semantic-models/m-1/elements/e-1/history?pageSize=1']);
   });
 });
