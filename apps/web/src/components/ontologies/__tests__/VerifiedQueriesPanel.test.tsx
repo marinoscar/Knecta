@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { act, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../__tests__/mocks/server';
+import { heldAnswer, stateChangesDuring } from '../../../__tests__/helpers/lateAnswer';
 import { render } from '../../../__tests__/utils/test-utils';
 import { VerifiedQueriesPanel } from '../VerifiedQueriesPanel';
 import type { VerifiedQuery } from '../../../types';
@@ -120,5 +121,77 @@ describe('VerifiedQueriesPanel', () => {
     await user.click(within(dialog).getByRole('button', { name: /^delete$/i }));
     await waitFor(() => expect(deleted).toBe(true));
     expect(await screen.findByText('No verified queries yet')).toBeInTheDocument();
+  });
+});
+
+describe('VerifiedQueriesPanel, a request that settles too late', () => {
+  /** Each list request stays open until the test answers it, in any order. */
+  function holdLists() {
+    const open: Array<{ ontologyId: string; answer: (response: Response) => Promise<void> }> = [];
+    server.use(
+      http.get('*/api/ontologies/:id/verified-queries', ({ params }) => {
+        const { held, answer } = heldAnswer();
+        open.push({ ontologyId: String(params.id), answer: (response) => act(() => answer(response)) });
+        return held;
+      }),
+    );
+    return open;
+  }
+  const list = (...items: VerifiedQuery[]) => HttpResponse.json({ data: { items, total: items.length } });
+  const refused = () => HttpResponse.json({ code: 'INTERNAL', message: 'The old list failed' }, { status: 500 });
+
+  it('keeps the list of the new ontology when the old one answers last', async () => {
+    const open = holdLists();
+    const { rerender } = render(<VerifiedQueriesPanel ontologyId="ont-1" canWrite={false} />);
+    await waitFor(() => expect(open).toHaveLength(1));
+    rerender(<VerifiedQueriesPanel ontologyId="ont-2" canWrite={false} />);
+    await waitFor(() => expect(open.map((o) => o.ontologyId)).toEqual(['ont-1', 'ont-2']));
+
+    await open[1].answer(list({ ...base, id: 'vq-9', ontologyId: 'ont-2', question: 'Invoices by month' }));
+    expect(screen.getAllByText('Invoices by month').length).toBeGreaterThan(0);
+    await open[0].answer(list(base));
+
+    expect(screen.getAllByText('Invoices by month').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Revenue by region')).not.toBeInTheDocument();
+  });
+
+  it('shows no error of the old ontology over the list of the new one', async () => {
+    const open = holdLists();
+    const { rerender } = render(<VerifiedQueriesPanel ontologyId="ont-1" canWrite={false} />);
+    await waitFor(() => expect(open).toHaveLength(1));
+    rerender(<VerifiedQueriesPanel ontologyId="ont-2" canWrite={false} />);
+    await waitFor(() => expect(open).toHaveLength(2));
+
+    await open[1].answer(list({ ...base, id: 'vq-9', ontologyId: 'ont-2', question: 'Invoices by month' }));
+    await open[0].answer(refused());
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Invoices by month').length).toBeGreaterThan(0);
+  });
+
+  it('keeps the newer list after a reload when the earlier read answers last', async () => {
+    const open = holdLists();
+    const { rerender } = render(<VerifiedQueriesPanel ontologyId="ont-1" canWrite={false} reloadKey={0} />);
+    await waitFor(() => expect(open).toHaveLength(1));
+    rerender(<VerifiedQueriesPanel ontologyId="ont-1" canWrite={false} reloadKey={1} />);
+    await waitFor(() => expect(open).toHaveLength(2));
+
+    await open[1].answer(list({ ...base, status: 'disabled' }));
+    await open[0].answer(list(base));
+
+    expect(screen.getAllByText('Disabled').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['answers', () => list(base)],
+    ['fails', refused],
+  ])('changes no state when the request %s after the panel is gone', async (_name, response) => {
+    const open = holdLists();
+    const { unmount } = render(<VerifiedQueriesPanel ontologyId="ont-1" canWrite={false} />);
+    await waitFor(() => expect(open).toHaveLength(1));
+    unmount();
+
+    expect(await stateChangesDuring(() => open[0].answer(response()))).toBe(0);
   });
 });
