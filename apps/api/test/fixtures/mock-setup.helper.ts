@@ -1,3 +1,4 @@
+import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import { prismaMock, mockPrismaTransaction } from '../mocks/prisma.mock';
 import {
   createMockUser,
@@ -615,6 +616,9 @@ export function setupBaseMocks(): void {
 
   // No semantic model has the name of a new run (#643)
   (prismaMock.semanticModel.findMany as jest.Mock).mockResolvedValue([]);
+
+  // Every write of a semantic model stores a version (#1164)
+  mockChangeHistoryTables(prismaMock);
 
   // Mock LLM provider operations (needed by LlmProviderService)
   (prismaMock.llmProvider.findMany as jest.Mock).mockResolvedValue([]);

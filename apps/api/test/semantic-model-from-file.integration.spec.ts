@@ -108,6 +108,8 @@ describe('POST /api/semantic-models/import (integration)', () => {
     const prisma = context.prismaMock;
     prisma.semanticModel.findMany.mockResolvedValue([]);
     prisma.semanticModel.create.mockImplementation(async ({ data }: any) => ({ id: MODEL_ID, name: data.name, modelVersion: 1 }));
+    // The change history reads the created model back
+    prisma.semanticModel.findUnique.mockImplementation(async () => ({ model: createData().model, modelVersion: 1 }));
     prisma.semanticModelElement.findMany.mockResolvedValue([]);
     prisma.semanticModelElement.createMany.mockResolvedValue({ count: 0 });
     prisma.dataConnection.findUnique.mockImplementation(async ({ where }: any) => CONNECTIONS[where.id] ?? null);
