@@ -2460,7 +2460,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
 | `chats` | `/agent` (the Chats page, full height) | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, 360 px (`w360`), phone | light, dark |
-| `chat-budget-warning`, `chat-budget-reached` | `/agent/ch-1` (near the daily AI budget, and at it) | desktop, phone | light, dark |
+| `chat-budget-warning`, `chat-budget-reached` | `/agent/ch-2` (near the daily AI budget, and at it) | desktop, phone | light, dark |
 | `home-budget-reached` | `/` (at the daily AI budget) | desktop, phone | light, dark |
 | `agent-more-menu` | `/agent/ch-1` (opens "More actions") | desktop, phone | dark |
 | `agent-chat-diagnostics-menu` | `/agent/ch-1` (More actions, then "Download chat diagnostics") | desktop, phone | dark |
