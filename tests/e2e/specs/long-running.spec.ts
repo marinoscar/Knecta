@@ -64,8 +64,14 @@ async function signIn(page: Page): Promise<string> {
     maxRedirects: 0,
   });
   const callback = response.headers().location;
+  // After the callback the app refreshes the session once, which rotates the refresh cookie. A navigation that
+  // cuts that request off leaves the spent token in the browser, and the API then signs the user out (#1119).
+  const refreshed = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/auth/refresh',
+  );
   await page.goto(callback);
   await page.waitForURL((url) => !url.pathname.startsWith('/auth'));
+  await (await refreshed).finished();
   // The token is in the fragment of the callback address (sign-in-redirect.ts)
   const token = new URLSearchParams(new URL(callback, BASE_URL).hash.slice(1)).get('token');
   if (!token) throw new Error('the test sign-in did not return a token in the fragment of its callback address');

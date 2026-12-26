@@ -21,8 +21,14 @@ let token = '';
 async function signIn(page: Page): Promise<void> {
   const response = await page.request.post('/api/auth/test/login', { data: { email: env('E2E_ADMIN_EMAIL'), role: 'admin' }, maxRedirects: 0 });
   const callback = response.headers().location;
+  // After the callback the app refreshes the session once, which rotates the refresh cookie. A navigation that
+  // cuts that request off leaves the spent token in the browser, and the API then signs the user out (#1119).
+  const refreshed = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/auth/refresh',
+  );
   await page.goto(callback);
   await page.waitForURL((url) => !url.pathname.startsWith('/auth'));
+  await (await refreshed).finished();
   token = new URLSearchParams(new URL(callback, BASE_URL).hash.slice(1)).get('token') ?? '';
   expect(token).not.toBe('');
 }
