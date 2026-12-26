@@ -621,11 +621,17 @@ jobs:
   # value index refreshes, deletions, interrupted work, synonym jobs, work in
   # progress, answer usage and Answers. No provider key.
   model-integration:
-    name: Semantic Model and Ontology Integration
+    name: Semantic Model and Ontology Integration (${{ matrix.part }}/2)
     needs: changes
     if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Two parts of about the same length, each with its own containers. Every
+    # spec step says which part runs it.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     services:
       postgres:
         image: postgres:16
@@ -677,6 +683,7 @@ jobs:
       # A data import that outlives its connection, is cancelled and runs once
       # at a time (#818), on the same PostgreSQL. `migrate deploy` creates the database.
       - name: Run the data import run specs
+        if: matrix.part == 1
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'data-imports-runs\.pg'
@@ -697,6 +704,7 @@ jobs:
       # `ai-usage\.pg` is the end-to-end proof of AI usage (#1000): the real application
       # with PostgreSQL and Neo4j, the model provider faked at `fetch`.
       - name: Run the semantic model authoring specs
+        if: matrix.part == 1
         run: >-
           npx jest --config ./test/jest.config.js -w 1
           'semantic-model-authoring\.e2e'
@@ -726,6 +734,7 @@ jobs:
       # against the whole business layer (#713); and who may build an ontology,
       # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
       - name: Run the business reads and ontology build specs
+        if: matrix.part == 1
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|ontology-build)\.pg'
@@ -742,6 +751,7 @@ jobs:
       # process, simultaneous starts, cancellation and a stopped process.
       # `migrate deploy` creates the database.
       - name: Run the value index refresh specs
+        if: matrix.part == 1
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'value-refresh\.pg'
@@ -759,6 +769,7 @@ jobs:
       # the preview's counts and the semantic model that is in use.
       # The same for the deletion of a semantic model (#826).
       - name: Run the ontology deletion specs
+        if: matrix.part == 2
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'ontology-deletion\.pg' 'ontology-deletion-preview\.pg' 'semantic-model-deletion\.pg' 'semantic-model-in-use\.pg' 'ontology-build-claims\.pg'
@@ -774,6 +785,7 @@ jobs:
       # Semantic runs, answers and imports left running by a stopped API (#819):
       # the sweep, two processes and shutdown. `migrate deploy` creates the database.
       - name: Run the interrupted work specs
+        if: matrix.part == 1
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'interrupted-work\.pg'
@@ -789,6 +801,7 @@ jobs:
       # Synonym suggestions as background jobs (#827): one live job, cancel,
       # time limit, a stopped API, retention. `migrate deploy` creates the database.
       - name: Run the synonym suggestion job specs
+        if: matrix.part == 1
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'semantic-model-synonym-jobs\.pg'
@@ -804,6 +817,7 @@ jobs:
       # The work in progress of one person (#830): the query of each job type.
       # `migrate deploy` creates the database.
       - name: Run the work in progress spec
+        if: matrix.part == 2
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'my-jobs\.pg'
@@ -821,6 +835,7 @@ jobs:
       # 50,000 records; the rebuild from stored answers and the retention (#1055).
       # `migrate deploy` creates the database.
       - name: Run the answer usage spec
+        if: matrix.part == 2
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
@@ -836,6 +851,7 @@ jobs:
       # The Answers list, summary, download (#973, #974) and Insights (#978): their SQL,
       # the filters and one answer. `migrate deploy` creates the database.
       - name: Run the Answers spec
+        if: matrix.part == 2
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'data-agent-answers(-[a-z]+)?\.pg'

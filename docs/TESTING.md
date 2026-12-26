@@ -619,7 +619,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
 | Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
 | Ontology Doctor End to End (1/2 and 2/2) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 2 shards |
-| Semantic Model and Ontology Integration `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j: data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, deletions, interrupted work, synonym jobs, work in progress, answer usage and Answers |
+| Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
 | Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
@@ -639,6 +639,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 - The number of web shards is set only by the `shard` list of the `web` job's matrix; the job name and the command read the count from it.
 - The `doctor` filter lists the folders the Doctor specs import directly, the database schema and the specs themselves. Almost every API source file is reachable from those specs through imports, so the filter is a choice, not a proof: a pull request that breaks the Doctor from a folder outside it passes its own run and fails on `main`.
 - The number of Doctor shards is set only by the `shard` list of the `ontology-doctor-e2e` job's matrix; the job name and the command read the count from it.
+- The two parts of the `model-integration` job each have their own PostgreSQL and Neo4j containers. A new spec step in that job must carry `if: matrix.part == <n>`: a step without it runs in both parts.
 - "CI Result" is the single check to require in branch protection. A skipped job (path filter or `full`) counts as passed.
 
 Run one shard locally:
@@ -1077,7 +1078,7 @@ It covers one password-only deployment: the sign-in page with no single sign-on,
 
 ## Ontology Deletion Tests (epic #744)
 
-Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/ontology-deletion-guards.integration.spec.ts`, `test/ontology-deletion-preview.integration.spec.ts`, `test/architecture/ontology-deletion.spec.ts`). These specs need a real database and run only when `ONTOLOGY_DELETION_IT_DATABASE` names a throwaway PostgreSQL database with all migrations applied (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; `NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD` where Neo4j is used). They delete what they create. CI runs them in the job **Semantic Model and Ontology Integration**:
+Unit and in-memory specs run in CI (`src/ontologies/deletion/__tests__/`, `test/ontology-deletion-guards.integration.spec.ts`, `test/ontology-deletion-preview.integration.spec.ts`, `test/architecture/ontology-deletion.spec.ts`). These specs need a real database and run only when `ONTOLOGY_DELETION_IT_DATABASE` names a throwaway PostgreSQL database with all migrations applied (`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; `NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD` where Neo4j is used). They delete what they create. CI runs them in part 2 of the job **Semantic Model and Ontology Integration**:
 
 | Spec | Checks |
 |---|---|
@@ -1276,7 +1277,7 @@ SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
 
 Without `NEO4J_HOST` the two ontology steps are reported as skipped and the rest runs. With `CI` set they are never skipped.
 
-The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in the job **Semantic Model and Ontology Integration**.
+The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in part 1 of the job **Semantic Model and Ontology Integration**.
 
 ## Query Dataset Readers Tests (#673)
 
@@ -1367,7 +1368,7 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'trace-retention\.pg' -w 1
 AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'ai-usage-retention\.pg' -w 1
 ```
 
-`ai-usage.pg.integration.spec.ts` (#1000) is the end-to-end proof of AI usage. Through the HTTP API of the real application it generates a semantic model, builds its ontology, asks the Data Agent and MCP, and runs a benchmark, then checks the daily caps, the statistics, the export, the retention job and that no usage row, audit row or log line holds a prompt or an answer. Only `fetch` to api.openai.com is faked (`test/helpers/fake-openai.ts`), so no key is used, and the expected figures are those the fake reported. It needs PostgreSQL and Neo4j, creates and drops its own two databases, and its steps build on each other, so run the whole file. CI runs it in the job **Semantic Model and Ontology Integration**:
+`ai-usage.pg.integration.spec.ts` (#1000) is the end-to-end proof of AI usage. Through the HTTP API of the real application it generates a semantic model, builds its ontology, asks the Data Agent and MCP, and runs a benchmark, then checks the daily caps, the statistics, the export, the retention job and that no usage row, audit row or log line holds a prompt or an answer. Only `fetch` to api.openai.com is faked (`test/helpers/fake-openai.ts`), so no key is used, and the expected figures are those the fake reported. It needs PostgreSQL and Neo4j, creates and drops its own two databases, and its steps build on each other, so run the whole file. CI runs it in part 1 of the job **Semantic Model and Ontology Integration**:
 
 ```bash
 SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ai-usage\.pg' -w 1
@@ -1506,7 +1507,7 @@ Only a word-for-word re-ask can match a verified query here, because the stand-i
 
 **CI:** part 1 of the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
 
-**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in the "Semantic Model and Ontology Integration" job.
+**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
 ```bash
 cd apps/api
