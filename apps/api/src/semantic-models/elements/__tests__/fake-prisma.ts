@@ -153,6 +153,7 @@ export function createFakePrisma() {
   const sources: Row[] = [];
   const contextParts: Row[] = [];
   const suggestionJobs: Row[] = [];
+  const ontologies: Row[] = [];
   const modelTable = table(models, () => ({ modelVersion: 1 }));
   const sourceTable = table(sources, () => ({ databaseName: null, connection: { name: 'Shop', dbType: 'postgresql' } }));
   /** The `contextParts` and `sources` relations of a selected model, in position order. */
@@ -188,6 +189,8 @@ export function createFakePrisma() {
     sources,
     contextParts,
     suggestionJobs,
+    ontologies,
+    ontology: table(ontologies, () => ({ sourceModelHash: null, sourceModelVersion: null })),
     semanticModel: { ...modelTable, create: createModel, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
       contextParts,

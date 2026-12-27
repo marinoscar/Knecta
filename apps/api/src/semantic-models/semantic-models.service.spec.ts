@@ -60,6 +60,7 @@ function setup(stored: Record<string, unknown> = {}) {
     ...changeHistoryTables(),
     semanticModelRun: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
     auditEvent: { create: jest.fn(async () => ({})) },
+    ontology: { findMany: jest.fn(async () => []) },
     // SMQ.5: a new document reconciles the element rows in the same transaction
     semanticModelElement: {
       count: jest.fn(async () => 0),
