@@ -3566,12 +3566,12 @@ Leave `semanticModelId` out to start from the business concepts (`null` is a 400
 { "name": "Sales Analytics Ontology", "description": "Optional" }
 ```
 
-The answer (201) has `status: "ready"`, `semanticModelId`, `semanticModel` and `build` `null`, counts 0 and `dataAgentEnabled: false`. Nothing is built or seeded, and no model is called. `ontology.created` is audited with `semanticModelId: null`.
+The answer (201) has `status: "ready"`, `semanticModelId`, `semanticModel` and `build` `null`, counts 0 and `dataAgentEnabled: true`. Nothing is built or seeded, and no model is called. `ontology.created` is audited with `semanticModelId: null`.
 
 - **Works:** the business layer (concepts, domains, import, export, search, change history with pins and restores) and deletion.
-- **409 `ONTOLOGY_NO_SEMANTIC_MODEL`:** `PATCH` with `dataAgentEnabled: true`, rebuild, build retry, `values/refresh`, verified query create, update and validate, `doctor/runs`, `business/seed` in every mode, a concept mapping (`PUT .../mapping` with one, or an import that has mappings) and `PUT .../answer-reviews/:messageId`.
-- **Empty:** the graph, its slices and the RDF export, the values, the verified queries and the answers. `semanticModel` of the deletion preview is `null`.
-- **Closed to the Data Agent:** chats, messages, the stream and the starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, and MCP treats it as unknown.
+- **409 `ONTOLOGY_NO_SEMANTIC_MODEL`:** rebuild, build retry, `values/refresh`, verified query create, update and validate, `doctor/runs`, `business/seed` in every mode, a concept mapping (`PUT .../mapping` with one, or an import that has mappings) and `PUT .../answer-reviews/:messageId`.
+- **Empty:** the graph, its slices and the RDF export, the values and the verified queries. `semanticModel` of the deletion preview is `null`.
+- **The Data Agent** answers from the definitions only, in both modes and in MCP `ask_question`. A question about a term gets its definition. A question about data is refused in `metadata.cannotAnswer` with `no_data_yet` and the missing items, or `no_matching_data` when the business model defines none of what it asks. The message has `metadata.businessOnly: true`, and no query is run ([DATA_AGENT.md](specs/DATA_AGENT.md#21-business-only-ontologies)). `PATCH` switches it off and on as for any ontology.
 - **Skipped** by scheduled and triggered check-ups and by the list of benchmark suites.
 
 #### DELETE /ontologies/:id
@@ -3649,7 +3649,7 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 - 400 Bad Request - Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - `ONTOLOGY_DELETING`, or `ONTOLOGY_NO_SEMANTIC_MODEL` when switching on [an ontology without a semantic model](#an-ontology-without-a-semantic-model)
+- 409 Conflict - `ONTOLOGY_DELETING`
 
 **Data Agent on a switched-off ontology:** `POST /data-agent/chats`, `POST /data-agent/chats/:id/messages` and `POST /data-agent/chats/:chatId/messages/:messageId/stream` answer 409 with body code `ONTOLOGY_NOT_AVAILABLE`:
 ```json
@@ -5229,7 +5229,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 }
 ```
 
-At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. [An ontology without a semantic model](#an-ontology-without-a-semantic-model) gets questions about its definitions instead ("What is a Supplier?", `source: "template"`), or `[]` when it defines nothing yet. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
 **Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
@@ -6077,10 +6077,10 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | Field | Meaning |
 |-------|---------|
 | `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
-| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
-| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then by name |
+| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`, so one without a semantic model only when there is no other or the caller used it; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
+| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
 | `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
-| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` if the model is gone) |
+| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` without one) |
 | `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
 | `ontologies[].valuesRefreshedAt` | Newest `refreshed_at` of its value-index stats; `null` when it has none or the value index is off (`dataAgent.valueIndex.enabled`) |
 | `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |

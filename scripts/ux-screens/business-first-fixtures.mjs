@@ -7,7 +7,7 @@
 export function businessFirstFixtures({ ago, modelOntology }) {
   const ontology = (over) => ({
     semanticModelId: null, semanticModel: null, sourceModelVersion: null, status: 'ready', nodeCount: 0, relationshipCount: 0, errorMessage: null,
-    dataAgentEnabled: false, build: null, deletion: null, createdByUserId: 'u-1', createdAt: ago(60 * 24), updatedAt: ago(60), ...over,
+    dataAgentEnabled: true, build: null, deletion: null, createdByUserId: 'u-1', createdAt: ago(60 * 24), updatedAt: ago(60), ...over,
   });
   const SUPPLY = ontology({ id: 'o-supply', name: 'Supplier management', description: 'How we choose, contract and pay the companies we buy from' });
   const EMPTY = ontology({ id: 'o-new', name: 'Workplace safety', description: 'How we report and follow up incidents at our sites' });

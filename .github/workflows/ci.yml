@@ -782,13 +782,13 @@ jobs:
 
       # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
       # and pinned, the one an ontology was built from, the graph after a restore, and a restore after retention (#1178), on a real PostgreSQL.
-      # Also every route of an ontology without a semantic model (#1228).
+      # Also every route of an ontology without a semantic model (#1228), and the answers on one (#1232).
       # `migrate deploy` creates the database.
       - name: Run the change history specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins|-retention-restore)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins|-retention-restore)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model|business-only-answers)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/change_history

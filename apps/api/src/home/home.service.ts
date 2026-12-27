@@ -149,7 +149,8 @@ export class HomeService {
 
   /**
    * Ready ontologies available in the Data Agent, most recently used by the
-   * caller first, then by name; at most 20. Eight queries at most, whatever
+   * caller first, then those with data before those with business concepts
+   * only, then by name; at most 20. Eight queries at most, whatever
    * the number of ontologies.
    */
   private async computeOntologies(userId: string, span?: Span): Promise<HomeOntology[]> {
@@ -170,7 +171,7 @@ export class HomeService {
       if (u._max.updatedAt) lastUsed.set(u.ontologyId, new Date(u._max.updatedAt).getTime());
     }
     const top = [...offered]
-      .sort((a, b) => (lastUsed.get(b.id) ?? -1) - (lastUsed.get(a.id) ?? -1) || a.name.localeCompare(b.name))
+      .sort((a, b) => (lastUsed.get(b.id) ?? -1) - (lastUsed.get(a.id) ?? -1) || Number(!a.semanticModelId) - Number(!b.semanticModelId) || a.name.localeCompare(b.name))
       .slice(0, HOME_MAX_ONTOLOGIES);
     span?.setAttributes({ 'home.offered_ontologies.count': offered.length, 'home.ontologies.count': top.length });
     if (top.length === 0) return [];

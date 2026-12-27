@@ -24,6 +24,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 18. [Answers across connections](#18-answers-across-connections)
 19. [Query datasets](#19-query-datasets)
 20. [Datasets only](#20-datasets-only)
+21. [Business-only ontologies](#21-business-only-ontologies)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -771,6 +772,8 @@ A user who does not know what to ask gets questions the ontology can answer: sta
 
 **Names of fields (#856).** Starter and follow-up questions name a field with `questionLabel` (`dimensions.ts`): the display name the business model gives to the attribute the field is mapped to, else the field's label, else its name in words. The dataset's label, in singular, comes first when that name says too little: its first word, without the dataset's own words, is `name`, `type`, `status`, `code`, `category`, `description`, `date` or `id` ("order status"), or the field belongs to another dataset than the ones the metric reads ("Actual cost net share by supplier legal name"). A dataset the name already mentions is not repeated ("product name"), and a specific label of the metric's own dataset stays as it is ("play"). Display names come from `BusinessOntologyReadService.attributeDisplayNames`, which reads only the mappings of the datasets concerned: the relationship's own `knecta:display_name`, else that of its value type when no other relationship uses it. Only an attribute mapped to one bare field counts. If the read fails, the labels are used and a warning is logged.
 
+An ontology without a semantic model has neither. It gets "What is a {term}?" for its first defined entity concepts, `source: "template"` (`definition-questions.ts`), or an empty list.
+
 Duplicates (case, spacing and a final "?" ignored) are dropped. Never a value of a field: only names and labels of the model, and the text of verified queries. The templates are cached in memory per ontology and `source_model_hash` (the stored model's update time when no hash is recorded), version of the business model and deny patterns; the verified questions are read on every call. On the fixture ontology the templates are "Gross revenue by product name", "Net revenue by store name", "Order count by store name", "Units sold by product name", "Average order value by store name", "Gross margin by product name" and "Units on hand by product name".
 
 **Follow-up questions.** After a data answer (one with `metadata.evidence`, not a cannot-answer) the agent service stores `metadata.followUps: [{ text, kind }]`, at most 3, built by `buildFollowUps` (`agent/suggestions/follow-ups.ts`, pure) from the evidence receipt, the context pack's dataset YAML and the rows of the answer's last statement. The measure is the first pack metric in `evidence.metrics` (applied as defined before adapted); without one there are no follow-ups.
@@ -1434,6 +1437,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`, `metric-equivalence.ts`), `agent/verification/metric-conformance-check.ts` |
+| Answers on an ontology without a semantic model (#1232) | `agent/business-only/` |
 | Suggested questions (DA4.22) | `agent/suggestions/follow-ups.ts`; starter questions in `../ontologies/suggestions/` (`dimensions.ts`, `starter-questions.ts`, `starter-questions.service.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
@@ -2200,3 +2204,45 @@ A refusal is a failed dry run, so the statement's one repair can correct it. The
 - A subquery in `WHERE` is not a join for the join check, but its tables are checked here.
 - A refusal the join check makes first is not counted in `metadata.guards.datasetsOnly`.
 - Refusals on the reference SQL and verified examples of the built-in suites: 0 of 277 (`test/benchmark/__tests__/datasets-only.spec.ts`). The answer benchmark was not run: no model key was provided.
+
+## 21. Business-only ontologies
+
+An ontology can have business concepts and no semantic model ([ONTOLOGY.md](ONTOLOGY.md#ontology-without-a-semantic-model)). Its questions are answered by `agent/business-only/` (#1232), chosen at one point in `agent.service.ts`. Nothing in the sections above runs for it, and nothing in it runs for an ontology with a semantic model.
+
+It shares the life of every answer: availability, daily cap, events, activity, stop, interruption, traces, diagnostics, usage and audit. It imports no graph, node, prompt, grounding service, discovery service, connection driver or SQL code (`apps/api/test/architecture/business-only-agent.spec.ts`).
+
+```mermaid
+flowchart LR
+  Q[Question] --> T[Read terms<br/>code]
+  T --> C[Classify<br/>model call 1]
+  C --> M[Match<br/>code]
+  M -->|data| R[Refusal<br/>code]
+  M -->|definition| D[Explain<br/>model call 2]
+  M -->|write request, conversation| F[Fixed sentence<br/>code]
+  C -->|no usable reply| W[Match the words<br/>code] --> R
+```
+
+| Question | Answer | Model calls |
+|---|---|---|
+| Data | Refused. `no_data_yet` names each item the question needs ("Supplier · Risk level") with its definition. `no_matching_data` when the business model defines none of them. Never guarded by a switch | 1 |
+| Definition | Worded from the matched terms only, with "Source: the business model of this ontology. No data was queried." Only a whole name is a match: name, display name, other name, plural | 2 |
+| Definition of a word that is no name | "The business model does not define …", `no_matching_data`; terms with a similar name are listed by name only. When the first call took the word for a listed term, for example in another language, the answer says there is no term with that name and gives the closest one with its definition, in code and with no refusal | 1 |
+| Definition, no term named | A list of the terms | 1 |
+| Conversational, write request | A fixed sentence | 1 |
+| The first call fails, times out or gives an invalid reply | Code matches the words of the question and refuses, with a caveat. Never an error | 1 |
+| The second call fails | The definitions as stored, with a caveat | 2 |
+
+**What a prompt holds.** Names, definitions, attributes and links of terms, never the whole business model of a large ontology:
+
+- At most 20 concepts: found by the words of the question and of the one before it (the search by words of the business model, no embedding call), then filled from the list.
+- At most 12 attributes and 8 links per concept, each definition cut at 200 characters, and 12,000 characters in all.
+- When the ontology has more concepts, a phrase the first call returned with no match is searched for once more, in code.
+- The second call gets at most 8 matched concepts.
+
+**Text of the business model is shown as plain words.** Images, links, HTML and web addresses in a name or a definition are undone before an answer or a prompt gets it (`plain.ts`).
+
+**Which model.** The first call uses the `router` phase, purpose `business_only_question`; the second the `explainer` phase, purpose `business_only_definition`.
+
+**Metadata.** The usual keys, plus `businessOnly: true`. `routing.route` is `null` when code matched the words. `followUps` holds at most 2 questions about other terms.
+
+**Deep research** takes the same path: the message keeps its mode, and no investigation starts.
