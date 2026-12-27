@@ -778,7 +778,7 @@ GET /api/ontologies/:id/deletion/preview
 
 **Progress in responses.** `deletion` also has `updatedAt` (last progress or sign of life), `canCancel` (always `false`) and `canRetry` (`true` when `stopped`): [API.md](../API.md#the-deletion-object-744). The deletion is a `resume` job of the [job module](../ARCHITECTURE.md#57-background-jobs); its percentage counts items, not step weights.
 
-**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
+**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds or when the ontology has no semantic model, and so no data graph.
 
 **Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
 
@@ -1353,10 +1353,11 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | File | Role |
 |---|---|
 | `business-ontology.controller.ts` | The HTTP surface. Reads `ontologies:read`, writes `ontologies:write`; web JWT or personal access token |
-| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`, `getConceptOverview`, `getSemanticModelIndex`, `getConceptStatuses`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools, Deep research and slices |
+| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `getComposedConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`, `getConceptOverview`, `getSemanticModelIndex`, `getConceptStatuses`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools, Deep research and slices |
 | `business-concept-reads.ts` | The queries behind `getConcept`, `listConcepts`, `getConceptMapping`, `exportConcept` and `getConceptStatuses` (#713, #732, see below). Writes nothing |
-| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `restoreElement`, `restoreLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
+| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `composeConcept`, `recomposeConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `restoreElement`, `restoreLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
 | `business-restore.ts` | Pure: `planElementRestore`, `planLayerRestore`: what a restore of [change history](CHANGE-HISTORY.md#restore-of-one-element) writes (#1169) |
+| `business-compose.ts` | Pure: `composedConcept`, `composeNew`, `composeEdit`: a concept as a form and back (#1230, [A concept as a form](#a-concept-as-a-form-bf3)) |
 | `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers` (and `diffLayersYielding`), `annotateProblems` |
 | `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
 | `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy`, `attributes` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
@@ -1382,6 +1383,26 @@ The write path, the same for every write (and the seed):
 6. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write. The seed refreshes in a separate step (`BusinessOntologyService.refreshProjection`), after it has let go of its documents.
 
 **A restore is a write like the others** ([Restore of one element](CHANGE-HISTORY.md#restore-of-one-element), #1169). `POST /business/history/:version/elements/:lineageId/restore` and `POST /business/history/:version/restore` (`restoreElement`, `restoreLayer`) build the documents from an earlier version in step 2; the other steps are the same. Three things are its own: origin and review status come from history, a concept is matched to its row by lineage (so concepts can swap names in one write), and a concept that is added again carries no `seed_description_hash`, so `refresh_descriptions` never replaces its text.
+
+#### A concept as a form (BF.3)
+
+The compose routes (#1230) translate between a form and the documents of the layer. The body, the answer and the codes are in [`docs/API.md`](../API.md#a-concept-as-a-form-bf3); the translation is `business-compose.ts`, and the write is the usual one, with `concept_added` or `concept_edited`.
+
+**What a form writes** has the shape of the seed: an attribute is a relationship to a value type of its own, named `<Concept><Attribute>`, which extends the built-in type of its kind of value and carries the display name and the description. A relationship is the sentence `{Concept} verb {Other}`, many to one. A sole identifier is one to one. A concept related to itself gives the second role a name. Technical names are made from the names given, in any script; accents on Latin letters are dropped. A name that is taken by a value type or a built-in type gets another technical name.
+
+**An edit changes only what the form shows differently.** Each field of the body is compared with what `GET` would show now, and a document changes only where they differ. So a `PUT` of what the `GET` answered changes no document, and rules, hierarchy, calculated parts, relationships of more than two concepts, unknown annotations and mappings stay byte for byte. In particular:
+
+- A rename goes through `renameConcept`, as `PUT /concepts/:name`. The value types of its attributes keep their technical names.
+- An attribute keeps its technical name when its display name changes, and a relationship keeps it when its verb or its other concept changes.
+- A relationship that names another concept than before loses its link to data and its other sentences: both were about the concept it named.
+- A removed attribute or relationship leaves the concept mapping too. A value type goes with its attribute when nothing else names it. When the mapping finds the objects of the concept by it, or that of another concept does, the edit is refused.
+- An attribute whose value type another relationship uses, or a concept extends, is not shown (`custom_value_types`): a change of it would change the other one.
+
+`GET` reads the concept, the concepts its relationships name and who else uses their value types, never the whole layer.
+
+An edit costs what the existing route costs. On a layer of 9,000 concepts (3,000 with two attributes and a relationship each) and real PostgreSQL, without the projection, the median of seven was 1.3 s for `PUT .../compose`, 1.6 s for `PUT /concepts/:name`, 1.7 s for a new concept, 2.1 s for a rename and 0.03 s for the `GET` (2026-12-27, a shared machine with 4 cores).
+
+Tests: `src/ontologies/business/business-compose.spec.ts` (the seeded sample and the Ossie examples there and back, each problem and its path), `test/business-ontology.integration.spec.ts` (HTTP), and on PostgreSQL `test/business-history.pg.integration.spec.ts` (one version, going back) and `test/business-reads.pg.integration.spec.ts` (the `GET` against the whole layer).
 
 #### Large layers (#712)
 

@@ -304,7 +304,7 @@ The code is `change-history/business-history.ts`:
 | `regenerated` | The merge of a regeneration run | the run's starter |
 | `maintenance` | `fix-time-flags`, the extension backfill | none |
 | `suite_reinstalled` | Benchmark suite install or restore of an existing model | the starter |
-| `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes | caller |
+| `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes; one request of a compose route is one version with the concept, its attributes, its relationships and the concepts it created | caller |
 | `mapping_edited` | `PUT concepts/:name/mapping` | caller |
 | `seeded` | The business seed (creation, build, `POST seed`) | the starter |
 | `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
