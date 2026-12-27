@@ -502,6 +502,7 @@ export default function DataAgentPage() {
               diagnosticsEnabled={diagnosticsFeatureEnabled}
               // Only a stated "off" hides it: an older API does not say.
               feedbackEnabled={features?.feedback?.enabled !== false}
+              usageRecorded={features?.usage?.enabled === true}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>

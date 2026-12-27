@@ -1586,6 +1586,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Explore.** Search field (meaning, not keywords), results grouped Concepts, Relationships, KPIs, Rules in rank order with a "matched by" hint and a relevance bar; choosing one draws that concept's neighbourhood ("12 of 2,900 concepts", never more than 150 cards, "Show more" widens in steps of 60). A lexical answer says so. Filters (domain, hops) live in the URL.
 - **Browse.** "Kinds of things" (a tree of "is a kind of"; a concept with two parents appears under both) beside a `ResponsiveList` of concepts (50 per page) filtered by domain, Calculated, Not connected and Needs attention, with a name search. On a phone the tree collapses behind a "Kinds of things" button.
 - **Glossary.** A tab beside Graph and Verified queries: every concept A to Z with its domain and meaning, a letter index, "Read more", and a print layout.
+- **Data gaps** (#1235; `data-gaps/DataGapsPanel.tsx`). A tab after Glossary: three `Tile` totals, selects for period, domain, kind and order (in the address), "Download list", then a `ResponsiveList` whose rows open the concept drawer. The bar in `secondary.main` compares the listed rows and its number is always written. No counts: the columns go and an info `Alert` says why. Answers from before gaps were recorded: a quiet line under the totals, with a link to Rebuild usage for `data_agent:diagnostics`. `EmptyState` "Every item has data" or "No concepts yet". Screens: `ontology-data-gaps`, `ontology-data-gaps-older-answers`, `ontology-data-gaps-not-recorded`, `ontology-data-gaps-with-data`.
 - **Partial layer** (#699; `business/LayerNotice.tsx`). Above the API's safety limit, an info `Alert` "Part of this business model is not shown" gives the true totals above the graph panel views and the Glossary; links left out of a graph view are told as "Showing X of Y links". Hidden in full screen. Screens: `ontology-over-limit`, `ontology-over-limit-glossary`.
 
 **Concept drawer** (BO.10 #212, BO.11 #213; `business/ConceptDrawer.tsx`, one `Concept*Tab.tsx` per tab).
@@ -1716,6 +1717,15 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 <tr>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
+</tr>
+</table>
+
+**Missing items** (#1235; `MissingItemsCard.tsx`): under a refusal "What this question needs", under a partial answer "What this answer leaves out". One bordered row per item: its name as a link to the concept, and "No data yet" with the hollow dot of the Business view. A refusal adds only the kind, beside the name (below it on a phone), because its text already defines the items. A partial answer adds the definition and what was left out ("This answer is not filtered by it."). Below, "Added to data gaps" with a link, only while usage is recorded. A shared chat has no links. No item, no card. When it shows: `docs/specs/BUSINESS-FIRST-ONTOLOGY.md`, "Data gaps and missing items in a chat".
+
+<table>
+<tr>
+<td align="center"><b>Partial answer, desktop, dark</b><br><img src="ux/screenshots/web-agent-partial-answer-desktop-dark.png" width="420" alt="An answer card with a table and the item it leaves out, dark"></td>
+<td align="center"><b>Refusal, phone, dark</b><br><img src="ux/screenshots/web-agent-missing-data-phone-dark.png" width="200" alt="The items a question needs, on a phone, dark"></td>
 </tr>
 </table>
 
@@ -2659,6 +2669,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-business-only-empty` | `/ontologies/o-new` (no concepts yet) | desktop, phone | dark |
 | `ontology-business-only-mapping` | `/ontologies/o-supply?view=mapping` (waits for data) | desktop, phone | dark |
 | `ontology-business-only-verified` | `/ontologies/o-supply?section=verified` (waits for data) | desktop, phone | dark |
+| `ontology-data-gaps` | `/ontologies/o-supply?section=gaps` | desktop, phone | dark |
+| `ontology-data-gaps-older-answers` | `/ontologies/o-supply?section=gaps` (some answers are from before gaps were recorded) | desktop, phone | dark |
+| `ontology-data-gaps-not-recorded` | `/ontologies/o-supply?section=gaps` (usage is not recorded) | desktop, phone | dark |
+| `ontology-data-gaps-with-data` | `/ontologies/o-1?section=gaps` (an ontology with data) | desktop, phone | dark |
 | `ontology-business-only-concept` | `/ontologies/o-supply?entry=explore&concept=Contract&tab=data` (the Data tab of a concept) | desktop, phone | dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
@@ -2763,6 +2777,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-query-dataset` | `/agent/ch-677` (an answer over a query dataset) | desktop, phone | light, dark |
 | `agent-query-dataset-queries` | `/agent/ch-677` (its SQL) | desktop, phone | light, dark |
 | `agent-query-dataset-refusal` | `/agent/ch-677-no` (cannot answer: a query dataset cannot be read) | desktop, phone | light, dark |
+| `agent-missing-data` | `/agent/ch-gaps` (a refusal with its missing items) | desktop, phone | dark |
+| `agent-partial-answer` | `/agent/ch-partial` (an answer that leaves an item out) | desktop, phone | dark |
+| `shared-missing-data` | `/share/ch-gaps` (the refusal in a shared chat, no links) | desktop, phone | dark |
 | `data-imports` | `/data-imports` | desktop, phone | light, dark |
 | `data-import-running` | `/data-imports/i-2` (a run is live) | desktop, phone | light, dark |
 | `data-import-running-again` | `/data-imports/i-2` (it runs again) | desktop, phone | light, dark |

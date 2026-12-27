@@ -2246,3 +2246,5 @@ flowchart LR
 **Metadata.** The usual keys, plus `businessOnly: true`. `routing.route` is `null` when code matched the words. `followUps` holds at most 2 questions about other terms.
 
 **Deep research** takes the same path: the message keeps its mode, and no investigation starts.
+
+**In the chat** (#1235; `components/data-agent/missingItems.ts`, `MissingItemsCard.tsx`), a refusal lists the items of `cannotAnswer.concepts` under its text, and a partial answer those of `partialGaps`. A refusal gets the list only with `businessOnly` or `dataGaps` in its metadata, so chats stored before look the same. `dataGaps` alone shows nothing. All cases: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
