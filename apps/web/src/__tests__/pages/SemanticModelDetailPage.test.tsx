@@ -823,3 +823,80 @@ describe('SemanticModelDetailPage with a regeneration link', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('SemanticModelDetailPage: Instructions for AI (#1223)', () => {
+  const documentWith = (instructions: string) => ({ version: '0.1.1', semantic_model: [{ name: 'retail_sales', ai_context: { instructions }, datasets: [] }] });
+  const modelWith = (model: unknown, modelVersion = 7) => ({
+    id: 'model-1', name: 'retail_sales', description: null, connectionId: 'conn-1', databaseName: 'retail', status: 'ready', model, modelVersion,
+    tableCount: 1, fieldCount: 1, relationshipCount: 0, metricCount: 0, createdByUserId: 'u', createdAt: '2026-12-01T10:00:00Z',
+    updatedAt: '2026-12-20T10:00:00Z', hasGenerationContext: false,
+  });
+  let stored: ReturnType<typeof modelWith>;
+  const serve = () => server.use(http.get('*/api/semantic-models/model-1', () => HttpResponse.json({ data: stored })));
+  const page = () => (
+    <ConfirmProvider>
+      <SemanticModelDetailPage />
+    </ConfirmProvider>
+  );
+
+  beforeEach(() => {
+    mockCanWrite = true;
+    mockParams = { id: 'model-1' };
+    stored = modelWith(documentWith('Amounts are in USD.'));
+    serve();
+  });
+
+  async function typeAndSave(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: 'Edit instructions for AI' }));
+    const field = screen.getByRole('textbox', { name: 'Instructions' });
+    await user.clear(field);
+    await user.type(field, 'Weeks start on Monday.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+  }
+
+  it('is the first card of the Overview tab', async () => {
+    render(page());
+    const region = await screen.findByRole('region', { name: 'Instructions for AI' });
+    expect(screen.getByRole('tabpanel').firstElementChild?.firstElementChild).toBe(region);
+  });
+
+  it('is not there for a model without a document', async () => {
+    stored = modelWith(null);
+    render(page());
+    await screen.findByRole('heading', { level: 1, name: 'retail_sales' });
+    expect(screen.queryByRole('region', { name: 'Instructions for AI' })).not.toBeInTheDocument();
+  });
+
+  it('after a save the version chip and the YAML tab show the new text without reading the model again', async () => {
+    let reads = 0;
+    server.use(
+      http.get('*/api/semantic-models/model-1', () => {
+        reads += 1;
+        return HttpResponse.json({ data: stored });
+      }),
+      http.patch('*/api/semantic-models/model-1', () =>
+        HttpResponse.json({ data: { ...modelWith(documentWith('Weeks start on Monday.'), 8), ontologiesOutOfDate: [] } }),
+      ),
+    );
+    const user = userEvent.setup();
+    const view = render(page());
+    await typeAndSave(user);
+    expect(await screen.findByText('Version 8')).toBeInTheDocument();
+    mockParams = { id: 'model-1', tab: 'yaml' };
+    view.rerender(page());
+    expect(await screen.findByRole('textbox', { name: 'Semantic model YAML' })).toHaveTextContent('Weeks start on Monday.');
+    expect(reads).toBe(1);
+  });
+
+  it('Reload after a stale version reads the model and keeps the typed text', async () => {
+    server.use(http.patch('*/api/semantic-models/model-1', () => HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 })));
+    const user = userEvent.setup();
+    render(page());
+    await typeAndSave(user);
+    stored = modelWith(documentWith('Amounts are in EUR.'), 9);
+    await user.click(await screen.findByRole('button', { name: 'Reload' }));
+    expect(await screen.findByText('Version 9')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Weeks start on Monday.');
+    expect(screen.getByText('The stored instructions changed while you were editing')).toBeInTheDocument();
+  });
+});
