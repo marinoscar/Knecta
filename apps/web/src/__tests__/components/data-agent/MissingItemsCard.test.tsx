@@ -72,8 +72,10 @@ describe('a partial answer', () => {
   it.each([
     ['column', 'This answer does not show it.'],
     ['filter', 'This answer is not filtered by it.'],
-  ])('says what it leaves out (%s)', (leftOut, words) => {
-    show({ partialGaps: [{ ...riskLevel, definition: 'How exposed we are if this supplier fails', leftOut }], dataGaps: [riskLevel] }, { gapsRecorded: true });
+    ['both', 'This answer does not show it, and is not filtered by it.'],
+  ])('says what it leaves out (%s)', (what, words) => {
+    const leftOut = what === 'both' ? { leftOut: 'filter', notShown: true } : { leftOut: what };
+    show({ partialGaps: [{ ...riskLevel, definition: 'How exposed we are if this supplier fails', ...leftOut }], dataGaps: [riskLevel] }, { gapsRecorded: true });
     const region = screen.getByRole('region', { name: 'What this answer leaves out' });
     expect(region).toHaveTextContent('Supplier · Risk level');
     expect(region).toHaveTextContent('How exposed we are if this supplier fails');
