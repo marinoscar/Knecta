@@ -1,4 +1,5 @@
 import { indexSemanticModel } from '../../src/ontologies/business/business-expressions';
+import { composedConcept, layerContext } from '../../src/ontologies/business/business-compose';
 import {
   describeConcept,
   type BusinessOntologyReadService,
@@ -24,6 +25,11 @@ export async function expectReadsMatchLayer(reader: Reader, ontologyId: string):
       expect(JSON.stringify(read)).toBe(JSON.stringify(details[i]));
       expect(await reader.getConceptMapping(ontologyId, stored.name)).toEqual({ concept: stored.name, version: stored.version, mapping: stored.mapping });
       expect(await reader.exportConcept(ontologyId, stored.name)).toEqual({ document: stored.document, version: stored.version });
+      if (stored.document.type !== 'EntityType') continue;
+      expect(await reader.getComposedConcept(ontologyId, stored.name)).toEqual({
+        ...composedConcept(stored.document, layerContext(layer.document, layer.mappings, stored.document)),
+        layerVersion: layer.model?.version ?? 0,
+      });
     }
 
     const summaries = details.map(({ kindOf: _k, subtypes: _s, inherited: _i, referencedBy: _r, ...own }): ConceptSummary => own);

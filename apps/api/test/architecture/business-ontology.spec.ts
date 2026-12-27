@@ -59,6 +59,9 @@ const WRITE_METHODS = [
   // CH.8 (#1169): restores of change history
   'restoreElement',
   'restoreLayer',
+  // BF.3 (#1230): a concept from a form
+  'composeConcept',
+  'recomposeConcept',
   ...SEED_METHODS,
 ];
 const CONTROLLER_METHODS = WRITE_METHODS.filter((m) => !SEED_METHODS.includes(m));

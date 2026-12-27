@@ -13,6 +13,7 @@ import { businessDocumentsOf, businessStateOf, ensureBusinessHistory } from '../
 import { loadState } from '../src/change-history/change-store';
 import { stateHash } from '../src/change-history/rebuild';
 import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
+import { composedConcept, layerContext } from '../src/ontologies/business/business-compose';
 import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
 import { BusinessOntologyController } from '../src/ontologies/business/business-ontology.controller';
 import { BusinessOntologyService } from '../src/ontologies/business/business-ontology.service';
@@ -352,6 +353,70 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
     await api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined);
     expect((await versionsOf(id)).map((v) => [v.version, v.untrackedBefore, v.snapshot !== null])).toEqual([[1, false, true], [2, true, true]]);
     await loadState(db, { ontologyId: id }, 2);
+  });
+
+  describe('a concept from a form (#1230)', () => {
+    const documents = async (id: string) => {
+      const { document, mappings } = await reader.loadLayer(id);
+      return { ontology: document, mappings };
+    };
+    const body = {
+      displayName: 'Service contract',
+      synonyms: [],
+      attributes: [{ displayName: 'Number', valueKind: 'text', identifier: true }],
+      relationships: [{ verb: 'is signed by', concept: 'Partner', createIfMissing: true }],
+    };
+
+    it('stores one version with every element it touched, and going back gives the layer as it was', async () => {
+      const id = await ontology();
+      const { step, rebuildsAll } = recorder(id);
+      await step('imported', async () => api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined));
+      const before = await documents(id);
+      const added = await step('concept_added', async () => api.composeConcept(id, body as any, userId, reply, await match(id)));
+      expect(change(added)).toEqual([
+        'added concept Partner []',
+        'added concept ServiceContract []',
+        'added concept ServiceContractNumber []',
+        'added concept_relationship is_signed_by_partner []',
+        'added concept_relationship number []',
+      ]);
+      expect(added.items.every((i) => i.before === null && i.after !== null)).toBe(true);
+
+      const shown = await reader.getComposedConcept(id, 'ServiceContract');
+      const edit = { ...body, displayName: 'Contract', attributes: [{ ...shown.attributes[0], valueKind: 'integer' }], relationships: [] };
+      const edited = await step('concept_edited', async () => api.recomposeConcept(id, 'ServiceContract', edit as any, userId, reply, await match(id)));
+      expect(change(edited).map((c) => c.replace(/ \[.*/, ''))).toEqual(expect.arrayContaining(['changed concept ServiceContractNumber', 'removed concept_relationship is_signed_by_partner']));
+      expect(edited.items.some((i) => i.key === 'Contract' && i.previousKey === 'ServiceContract')).toBe(true);
+      // Every version still rebuilds, and each element comes back on its own
+      expect(await rebuildsAll()).toBe(3);
+      const lineage = edited.items.find((i) => i.key === 'ServiceContractNumber')!.lineageId;
+      await step('restored', async () => api.restoreElement(id, added.version, lineage, {} as any, userId, await match(id)));
+      expect((await reader.getComposedConcept(id, 'Contract')).attributes[0].valueKind).toBe('text');
+      await step('restored', async () => api.restoreLayer(id, 1, {} as any, userId, await match(id)));
+      expect(await documents(id)).toEqual(before);
+    });
+
+    it('a refused one and one that changes nothing store nothing', async () => {
+      const id = await ontology();
+      await api.composeConcept(id, body as any, userId, reply, '"0"');
+      const before = await documents(id);
+      const shown = await reader.getComposedConcept(id, 'ServiceContract');
+      const form = { ...body, attributes: shown.attributes, relationships: shown.relationships };
+      await api.recomposeConcept(id, 'ServiceContract', form as any, userId, reply, '"1"');
+      await expect(api.recomposeConcept(id, 'ServiceContract', { ...form, displayName: 'Partner' } as any, userId, reply, '"1"')).rejects.toMatchObject({ status: 422 });
+      await expect(api.composeConcept(id, body as any, userId, reply, '"0"')).rejects.toMatchObject({ status: 409 });
+      expect(await versionsOf(id)).toHaveLength(1);
+      expect(await documents(id)).toEqual(before);
+    });
+
+    it('reads every concept of the seeded sample as the whole layer gives it', async () => {
+      const id = await ontology();
+      await seeder.seedOntology(id, 'initial', userId);
+      const { document, mappings, model } = await reader.loadLayer(id);
+      for (const concept of document.concepts.filter((c) => c.type === 'EntityType')) {
+        expect(await reader.getComposedConcept(id, concept.name)).toEqual({ ...composedConcept(concept, layerContext(document, mappings, concept)), layerVersion: model!.version });
+      }
+    });
   });
 
   it('audit rows and versions name what changed, never its text', async () => {

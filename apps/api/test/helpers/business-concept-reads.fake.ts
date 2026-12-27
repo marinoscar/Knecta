@@ -13,6 +13,7 @@ function matches(row: Row, where: Row = {}): boolean {
     if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
       if (Array.isArray(cond.in)) return cond.in.includes(row[k]);
       if ('has' in cond) return (row[k] ?? []).includes(cond.has);
+      if (Array.isArray(cond.hasSome)) return cond.hasSome.some((v: unknown) => (row[k] ?? []).includes(v));
       if ('gt' in cond) return row[k] > cond.gt;
       throw new Error(`condition not supported by the fake: ${k} ${JSON.stringify(cond)}`);
     }
