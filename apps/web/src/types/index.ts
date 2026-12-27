@@ -364,7 +364,7 @@ export interface DataAgentSystemSettings {
   /** Question usage (QU.3, #1054); absent on an older API. `retentionDays` 0 keeps everything, else 30-3650. */
   usage?: { enabled: boolean; retentionDays: number };
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; partialAnswer?: PartialAnswerGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -400,6 +400,11 @@ export interface DatasetsOnlyGuardSettings {
 /** `dataAgent.guards.periodCoverage` (#855): compares the period of a question with the dates the data has; default on. */
 export interface PeriodCoverageGuardSettings {
   enabled: boolean;
+}
+
+/** `dataAgent.guards.partialAnswer` (BF.6, #1233): what happens when an attribute a question needs has no data; default observe. */
+export interface PartialAnswerGuardSettings {
+  mode: 'off' | 'observe' | 'on';
 }
 
 /** `dataAgent.guards.sourceChanges` (OD.17): default off; a check-up older than `maxAgeHours` (1 to 720) is not used. */

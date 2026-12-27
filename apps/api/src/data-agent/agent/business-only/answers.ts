@@ -1,5 +1,5 @@
 /** The answers written in code (BF.5, #1232). Pure; nothing here is logged. */
-import type { CannotAnswerArtifact } from '../types';
+import type { CannotAnswerArtifact, GapItem } from '../types';
 import type { FollowUp } from '../suggestions/follow-ups';
 import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import { definitionQuestion } from '../../../ontologies/suggestions/definition-questions';
@@ -10,6 +10,8 @@ import type { BusinessTerms } from './terms';
 export interface CodeAnswer {
   text: string;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Of a refusal: what the question needs that has no data (BF.6). */
+  dataGaps?: GapItem[];
 }
 
 export const MAX_BUSINESS_FOLLOW_UPS = 2;
@@ -67,6 +69,10 @@ function termsLine(terms: BusinessTerms): string {
 export function noDataAnswer(match: MatchResult, terms: BusinessTerms): CodeAnswer {
   if (match.items.length === 0) return noMatchAnswer(match.unmatched, terms);
   const titles = match.items.map(itemTitle);
+  const dataGaps = match.items.map((i): GapItem => {
+    const definition = itemDefinition(i);
+    return { kind: i.attribute ? 'attribute' : 'concept', name: itemKey(i), displayName: itemTitle(i), definition: definition ? clip(definition, MAX_DEFINITION_CHARS) : null };
+  });
   const it = titles.length === 1 ? 'it' : 'them';
   const text = [
     [`The business model defines ${joined(titles)}, but no data is mapped to ${it}.`, notDefined(match.unmatched), 'No query was run.'].filter(Boolean).join(' '),
@@ -78,11 +84,9 @@ export function noDataAnswer(match: MatchResult, terms: BusinessTerms): CodeAnsw
       reason: NO_DATA_YET,
       detail: 'The business model defines what the question needs, but no data is mapped to it.',
       missingConcepts: [...titles, ...match.unmatched],
-      concepts: match.items.map((i) => {
-        const definition = itemDefinition(i);
-        return { name: itemKey(i), displayName: itemTitle(i), definition: definition ? clip(definition, MAX_DEFINITION_CHARS) : null };
-      }),
+      concepts: dataGaps.map(({ name, displayName, definition }) => ({ name, displayName, definition })),
     },
+    dataGaps,
   };
 }
 

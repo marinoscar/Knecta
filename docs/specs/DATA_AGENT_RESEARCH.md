@@ -994,6 +994,8 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.guards.datasetsOnly.enabled` | boolean | `true` | | The SQL of every sub-question and of corroboration reads the datasets of the model only ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)); one outcome per run at `metadata.guards.datasetsOnly` |
 | `dataAgent.guards.periodCoverage.enabled` | boolean | `true` | | The period of every sub-question's queries is compared with the dates the data has ([DATA_AGENT.md](DATA_AGENT.md#period-coverage-855)); one outcome per run at `metadata.periodCoverage`, each filter with its `subQuestionId` |
 
+`dataAgent.guards.partialAnswer.mode` (BF.6, #1233) does not apply to Deep research, in any mode. The default investigation (`tools`) makes no list of the concepts a sub-question needs, so attributes without data are not recorded, and the report says itself what it could not answer.
+
 Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 
 Notes:

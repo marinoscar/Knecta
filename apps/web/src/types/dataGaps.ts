@@ -16,6 +16,8 @@ export interface DataGapItem {
 /** One a partial answer left out: a column it does not show, or a filter it did not apply. */
 export interface PartialGap extends DataGapItem {
   leftOut: 'column' | 'filter';
+  /** With `filter`: the question also asked to see it, or may have. */
+  notShown?: true;
 }
 
 export const DATA_GAP_SORTS = ['questions', 'people', 'lastAsked', 'name'] as const;

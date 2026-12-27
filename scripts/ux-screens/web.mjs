@@ -2072,10 +2072,11 @@ const systemSettings = {
     diagnostics: { enabled: true, retentionDays: 90 },
     feedback: { enabled: true },
     usage: { enabled: true, retentionDays: 365 },
-    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
-    // on Agent configuration (#736, #853, #855).
+    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the four
+    // on Agent configuration (#736, #853, #855, #1233).
     guards: {
       sourceChanges: { enabled: false, maxAgeHours: 48 }, datasetsOnly: { enabled: true }, competingMeasures: { enabled: false }, periodCoverage: { enabled: true },
+      partialAnswer: { mode: 'observe' },
     },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
@@ -4225,6 +4226,8 @@ const SHOTS = [
   { name: 'admin-web-search', path: '/admin/settings/web-search', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  // BF.6 (#1233): the three modes for attributes without data, as stored, and "Answer the rest" chosen with its warning
+  ...['', '-on'].map((state) => ({ name: `admin-agents-partial-answer${state}`, path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { if (state) await p.getByRole('radio', { name: 'Answer the rest (not measured)' }).check(); await p.getByRole('heading', { name: 'Attributes without data' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } })),
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).

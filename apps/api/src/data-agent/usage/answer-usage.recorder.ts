@@ -46,10 +46,14 @@ export class AnswerUsageRecorder {
    * Records an answer that just ended, unless the switch is off or it is a
    * benchmark trial. Best effort: never throws and never rejects, so callers
    * do not await it. What cannot be read of the question or the model is a gap
-   * of the record.
+   * of the record. `dataGaps`: what of the question has no data, still being
+   * looked up (BF.6, #1233); the record waits for it and reads it in the metadata.
    */
-  async record(answer: EndedAnswer & { benchmarkId: string | null }): Promise<void> {
+  async record({ dataGaps, ...ended }: EndedAnswer & { benchmarkId: string | null; dataGaps?: Promise<readonly unknown[]> }): Promise<void> {
+    let answer = ended;
     try {
+      const gaps = dataGaps ? await dataGaps : [];
+      if (gaps.length > 0) answer = { ...ended, metadata: { ...(ended.metadata as object), dataGaps: gaps } };
       if (answer.benchmarkId || !(await this.isEnabled())) return;
       const [question, model, businessItems] = await Promise.all([
         this.questionsOf([answer]).then((found) => found.get(answer.messageId) ?? null).catch(() => null),

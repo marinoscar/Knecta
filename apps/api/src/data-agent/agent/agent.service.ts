@@ -68,6 +68,8 @@ import {
   SqlErrorLog,
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
+import { DataGapsService, neededConcepts } from './partial-answer/data-gaps.service';
+import type { UnresolvedConcepts } from './partial-answer/partial-answer';
 import type { PhaseModelInfoMap, ToolModelMap } from './phase-models';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
@@ -204,6 +206,8 @@ export class DataAgentAgentService {
     @Optional() private readonly doctorReadService?: DoctorReadService,
     // Signs of life of a running answer (#819)
     @Optional() private readonly liveAnswers?: LiveAnswersService,
+    // Attributes without data that a question needs (BF.6): read here in mode `on` only
+    @Optional() private readonly dataGaps?: DataGapsService,
   ) {
     this.researchRuns = researchRuns ?? new ResearchRunRegistry();
     this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
@@ -624,6 +628,7 @@ export class DataAgentAgentService {
     }
 
     const sourceChanges = this.sourceChangeGuard(ontology.id, agentSettings.guards);
+    const partialAnswerMode = agentSettings.guards.conceptCoverage.enabled ? agentSettings.guards.partialAnswer?.mode ?? 'observe' : 'off';
     const graph = buildDataAgentGraph({
       llm: phaseModels.default,
       structuredLlm: phaseModels.default,
@@ -651,6 +656,9 @@ export class DataAgentAgentService {
       ...(sourceChanges ? { sourceChanges } : {}),
       coverageRetry,
       measureCatalog,
+      ...(partialAnswerMode === 'on' && this.dataGaps
+        ? { partialAnswer: { gapsFor: (asked: UnresolvedConcepts) => this.dataGaps!.gapsFor(ontology.id, messageId, asked) } }
+        : {}),
       // #649: results of several connections are complete or refused
       ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
     });
@@ -820,6 +828,7 @@ export class DataAgentAgentService {
         caveats: caveats.length ? caveats : undefined,
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
+        ...(finalState.partialAnswer && !finalState.cannotAnswer ? { partialGaps: finalState.partialAnswer.gaps } : {}),
         ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
         resolvedQuestion,
         ...(conversationNotUsed ? { conversation: conversationNotUsed } : {}),
@@ -894,11 +903,16 @@ export class DataAgentAgentService {
       const diagnostics = withDiagnostics(metadata, 'complete', traces).diagnostics;
       if (diagnostics) metadata.diagnostics = diagnostics;
 
+      // BF.6: what the question needed and has no data is looked up after the answer is stored, beside this run
+      const needed = partialAnswerMode === 'off' || chat.benchmarkId
+        ? null
+        : neededConcepts(finalState, finalPack, resolved.question);
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,
         metadata,
         'complete',
+        ...(needed ? [needed] : []),
       );
 
       onEvent({

@@ -64,6 +64,12 @@ function refusePasswordSwitchChange(requested: boolean | undefined, stored: bool
   }
 }
 
+/** For the audit row: the change of `dataAgent.guards.partialAnswer.mode` (#1233), which can change what an answer says. */
+function partialAnswerModeChange(before: unknown, after: unknown): { partialAnswerMode?: { from: string; to: string } } {
+  const [from, to] = [before, after].map((value) => resolveDataAgentSettings(value).guards.partialAnswer.mode);
+  return from === to ? {} : { partialAnswerMode: { from, to } };
+}
+
 @Injectable()
 export class SystemSettingsService {
   private readonly logger = new Logger(SystemSettingsService.name);
@@ -222,6 +228,7 @@ export class SystemSettingsService {
     // Create audit event
     await this.createAuditEvent(userId, 'system_settings:replace', settings.id, {
       newValue: validated,
+      ...partialAnswerModeChange(stored?.dataAgent, validated.dataAgent),
     });
 
     this.logger.log(`System settings replaced by user: ${userId}`);
@@ -444,6 +451,7 @@ export class SystemSettingsService {
     await this.createAuditEvent(userId, 'system_settings:patch', settings.id, {
       changes: dto,
       resultingValue: validated,
+      ...partialAnswerModeChange(current.dataAgent, validated.dataAgent),
     });
 
     this.logger.log(`System settings patched by user: ${userId}`);

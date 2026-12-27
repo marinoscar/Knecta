@@ -2,7 +2,7 @@
 import type { DataChatMessage } from '../../types';
 import type { DataGapItem, PartialGap } from '../../types/dataGaps';
 
-export type MissingItem = Omit<DataGapItem, 'kind'> & Partial<Pick<PartialGap, 'kind' | 'leftOut'>>;
+export type MissingItem = Omit<DataGapItem, 'kind'> & Partial<Pick<PartialGap, 'kind' | 'leftOut' | 'notShown'>>;
 
 export interface MissingItems {
   /** Nothing was answered, or an answer that leaves these items out. */

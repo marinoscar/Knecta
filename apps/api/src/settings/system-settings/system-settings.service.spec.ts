@@ -302,6 +302,29 @@ describe('SystemSettingsService', () => {
       expect(meta.resultingValue.dataAgent).toMatchObject(patch.dataAgent);
     });
 
+    it('audits a change of the partial answer mode with what it was and what it is (#1233)', async () => {
+      let value: any = { ...DEFAULT_SYSTEM_SETTINGS };
+      mockPrisma.systemSettings.findUnique.mockImplementation((async () => ({ ...mockSystemSettings, value })) as any);
+      const write = async (next: any) => ({ ...mockSystemSettings, value: (value = next), version: 2 });
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => write(data.value));
+      (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => write(update.value));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const lastMeta = () => (mockPrisma.auditEvent.create.mock.calls.at(-1)![0] as any).data.meta;
+      const mode = (m: string) => ({ dataAgent: { guards: { partialAnswer: { mode: m } } } }) as any;
+
+      const on = await service.patchSettings(mode('on'), mockUserId);
+      expect(on.dataAgent.guards.partialAnswer).toEqual({ mode: 'on' });
+      expect(lastMeta().partialAnswerMode).toEqual({ from: 'observe', to: 'on' });
+
+      await service.patchSettings({ dataAgent: { guards: { periodCoverage: { enabled: false } } } } as any, mockUserId);
+      expect(value.dataAgent.guards.partialAnswer).toEqual({ mode: 'on' });
+      expect(lastMeta()).not.toHaveProperty('partialAnswerMode');
+
+      // A replace without the block gives the default back
+      await service.replaceSettings({ ui: value.ui, security: value.security, features: value.features } as any, mockUserId);
+      expect(lastMeta().partialAnswerMode).toEqual({ from: 'on', to: 'observe' });
+    });
+
     it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {
       const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { llm: { callTimeoutSeconds: 60 } } } as any };
       mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);

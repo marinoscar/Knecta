@@ -22,6 +22,7 @@ import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } 
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
 import { isWriteRequest, readOnlyArtifact } from '../utils/write-request';
 import { placeholderToNull } from '../utils/placeholder-text';
+import { buildEssentialSection } from '../partial-answer/partial-answer.prompt';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -109,6 +110,15 @@ export const RequiredConceptsSchema = z
   .array(RequiredConceptSchema)
   .describe('Every business concept the question needs. A concept with no object in the context pack is missing data (mappedTo null), not an ambiguity.');
 
+/** `requiredConcepts` in mode `on` of `dataAgent.guards.partialAnswer` (BF.6). */
+export const RequiredConceptsWithEssentialSchema = z
+  .array(
+    RequiredConceptSchema.extend({
+      essential: z.boolean().describe('false only when the question still has a useful, true answer without it; true when unsure'),
+    }),
+  )
+  .describe(RequiredConceptsSchema.description!);
+
 /** The router's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
 export const RouterOutputWithConceptsSchema = RouterOutputSchema.extend({ requiredConcepts: RequiredConceptsSchema });
 
@@ -127,6 +137,8 @@ export const RouterOutputWithConceptsAndInformationSchema = RouterOutputWithConc
 export interface OutputSchemaGuards {
   /** `requiredConcepts` (DA3.1) */
   conceptCoverage?: boolean;
+  /** `essential` on each required concept (BF.6) */
+  essential?: boolean;
   /** `requirements` (DA3.3) */
   requirementsCheck?: boolean;
   /** the `information` route or complexity (DA3.6) */
@@ -139,11 +151,12 @@ export interface OutputSchemaGuards {
  * is `RouterOutputSchema` itself.
  */
 export function routerOutputSchemaFor(guards: OutputSchemaGuards = {}): z.AnyZodObject {
-  const { conceptCoverage = false, requirementsCheck = false, information = false } = guards;
+  const { conceptCoverage = false, requirementsCheck = false, information = false, essential = false } = guards;
   const base: z.AnyZodObject = information
     ? conceptCoverage ? RouterOutputWithConceptsAndInformationSchema : RouterOutputWithInformationSchema
     : conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema;
-  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
+  const schema = conceptCoverage && essential ? base.extend({ requiredConcepts: RequiredConceptsWithEssentialSchema }) : base;
+  return requirementsCheck ? schema.extend({ requirements: QuestionRequirementsSchema }) : schema;
 }
 
 /** Question label of a query assumption in the synthesized plan's ambiguities. */
@@ -259,6 +272,8 @@ export function createRouterNode(
   coverageRetry: CoverageRetry | null = null,
   /** The competing measures guard's names (#853); null when it is off. */
   measureCatalog: MeasureCatalogReader | null = null,
+  /** Mode `on` of `dataAgent.guards.partialAnswer` (BF.6); false keeps the router as before. */
+  essential = false,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
@@ -297,13 +312,14 @@ export function createRouterNode(
       today: state.today,
       todayKind: state.todayKind,
     }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '')
+      + (essential ? buildEssentialSection() : '')
       + (requirementsCheck ? buildRequirementsSection() : '')
       + (information ? buildRouterInformationSection() : '');
 
     // No server-side tools here: they break withStructuredOutput (see the Planner).
     let structuredLlm: any;
     try {
-      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor({ conceptCoverage, requirementsCheck, information }), {
+      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor({ conceptCoverage, requirementsCheck, information, essential }), {
         name: 'route_question',
         includeRaw: true,
       });
@@ -370,6 +386,7 @@ export function createRouterNode(
     let conceptCoverageResult: RoutingInfo['conceptCoverage'] | undefined;
     let concepts: CoveredConcept[] | null = null;
     let recovered: CoverageDecision['recovered'] = null;
+    const routerConcepts = output.requiredConcepts ?? null;
     // Requirements check (DA3.3): keep only requirements grounded in the question
     const questionRequirements: GroundedRequirements | null =
       requirementsCheck && output.route !== 'conversational' ? groundRequirements(output.requirements, state.userQuestion) : null;
@@ -405,6 +422,7 @@ export function createRouterNode(
           routerQuery: null,
           cannotAnswer,
           conceptCoverage: info,
+          routerConcepts,
           currentPhase: 'router',
           tokensUsed: tokens,
         };
@@ -439,6 +457,7 @@ export function createRouterNode(
         routerQuery: null,
         cannotAnswer,
         ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+        routerConcepts,
         currentPhase: 'router',
         tokensUsed: tokens,
       };
@@ -575,6 +594,7 @@ export function createRouterNode(
       ...(refused ? { cannotAnswer: refused } : {}),
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
       ...(questionRequirements ? { questionRequirements } : {}),
+      routerConcepts,
       currentPhase: 'router',
       tokensUsed: tokens,
     };
