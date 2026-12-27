@@ -2257,7 +2257,8 @@ flowchart LR
 | Question | Answer | Model calls |
 |---|---|---|
 | Data | Refused. `no_data_yet` names each item the question needs ("Supplier · Risk level") with its definition. `no_matching_data` when the business model defines none of them. Never guarded by a switch | 1 |
-| Definition | Worded from the matched terms only, with "Source: the business model of this ontology. No data was queried." A term the business model does not define is said so, never explained with another one | 2 |
+| Definition | Worded from the matched terms only, with "Source: the business model of this ontology. No data was queried." Only a whole name is a match: name, display name, other name, plural | 2 |
+| Definition of a word that is no name | "The business model does not define …", `no_matching_data`; terms with a similar name are listed by name only. When the first call took the word for a listed term, for example in another language, the answer says there is no term with that name and gives the closest one with its definition, in code and with no refusal | 1 |
 | Definition, no term named | A list of the terms | 1 |
 | Conversational, write request | A fixed sentence | 1 |
 | The first call fails, times out or gives an invalid reply | Code matches the words of the question and refuses, with a caveat. Never an error | 1 |
@@ -2269,6 +2270,8 @@ flowchart LR
 - At most 12 attributes and 8 links per concept, each definition cut at 200 characters, and 12,000 characters in all.
 - When the ontology has more concepts, a phrase the first call returned with no match is searched for once more, in code.
 - The second call gets at most 8 matched concepts.
+
+**Text of the business model is shown as plain words.** Images, links, HTML and web addresses in a name or a definition are undone before an answer or a prompt gets it (`plain.ts`).
 
 **Which model.** The first call uses the `router` phase, purpose `business_only_question`; the second the `explainer` phase, purpose `business_only_definition`.
 

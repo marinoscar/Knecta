@@ -103,6 +103,26 @@ describe('HomeService sections without permission', () => {
     return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any) };
   };
 
+  it('offers an ontology without data after those with data, and by default only when there is no other or it was used', async () => {
+    const { prisma, service } = build();
+    const row = (id: string, name: string, semanticModelId: string | null) => ({ id, name, description: null, semanticModelId, sourceModelHash: null });
+    for (const [model, method] of [['ontologyBusinessModel', 'findMany'], ['dataAgentVerifiedQuery', 'groupBy'], ['ontologyFieldValueStat', 'groupBy']]) {
+      prisma[model] = { [method]: jest.fn().mockResolvedValue([]) };
+    }
+    prisma.ontologyConcept.groupBy.mockResolvedValue([]);
+    const summary = () => service.getSummary(user(['data_agent:read', 'ontologies:read']));
+
+    prisma.ontology.findMany.mockResolvedValue([row('words', 'A glossary', null), row('data', 'Sales', 'sm-1')]);
+    expect(await summary()).toMatchObject({ defaultOntologyId: 'data', ontologies: [{ id: 'data' }, { id: 'words' }], sectionErrors: [] });
+
+    prisma.dataChat.groupBy.mockResolvedValue([{ ontologyId: 'words', _max: { updatedAt: new Date() } }]);
+    expect((await summary()).defaultOntologyId).toBe('words');
+
+    prisma.dataChat.groupBy.mockResolvedValue([]);
+    prisma.ontology.findMany.mockResolvedValue([row('words', 'A glossary', null)]);
+    expect((await summary()).defaultOntologyId).toBe('words');
+  });
+
   it('a user with no permissions gets null sections, no attention and no queries on them', async () => {
     const { prisma, llm, service } = build();
     const res = await service.getSummary(user([]));

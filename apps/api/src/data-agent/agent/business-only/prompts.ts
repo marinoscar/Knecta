@@ -83,7 +83,8 @@ export function explainPrompt(): string {
 - Answer the question in its language, in short, plain sentences. No heading.
 - Take every definition, attribute and link from the terms given. Add nothing from your own knowledge: no example, no figure, no rule, no reason.
 - When a term has no definition recorded, say so. Do not write one.
-- When the question asks for something the terms do not say, say that the business model does not say it.
+- When the question asks something about a given term that its text does not say, say that the business model does not say it.
+- Do not explain a word of the question with the definition of another term. What the terms given do not name is answered below your text: leave it out.
 - Never give or suggest a data value: no data is mapped to this business model.
 - Do not name the source. It is added below your text.
 

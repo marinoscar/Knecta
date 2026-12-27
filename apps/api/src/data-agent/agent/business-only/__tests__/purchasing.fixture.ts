@@ -13,7 +13,7 @@ import { DATA_AGENT_PHASES } from '../../../../common/types/agent-phases';
 import { DataAgentAgentService } from '../../agent.service';
 
 const knecta = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).map(([k, value]) => [`knecta:${k}`, value]));
-const attribute = (name: string, type: string, over: Partial<RelationshipDocument> = {}): RelationshipDocument =>
+export const attribute = (name: string, type: string, over: Partial<RelationshipDocument> = {}): RelationshipDocument =>
   ({ name, roles: [{ concept: type }], verbalizes: [`{X} has {${type}}`], ...over }) as RelationshipDocument;
 export const entity = (name: string, description: string | undefined, relationships: RelationshipDocument[] = [], annotations: Record<string, unknown> = {}): ConceptDocument =>
   ({ name, type: 'EntityType', ...(description ? { description } : {}), relationships, annotations: knecta(annotations) }) as unknown as ConceptDocument;
@@ -92,12 +92,14 @@ export interface Ask {
   /** Limit of a model call, below the least the settings allow. */
   callTimeoutMs?: number;
   readError?: Error;
+  /** The first store of the answer fails. */
+  storeError?: Error;
   ontology?: Record<string, unknown>;
 }
 
 const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
 
-export async function ask({ question, script = {}, documents = PURCHASING, history = [], dataAgent = {}, mode, stop, callTimeoutMs, readError, ontology = {} }: Ask) {
+export async function ask({ question, script = {}, documents = PURCHASING, history = [], dataAgent = {}, mode, stop, callTimeoutMs, readError, storeError, ontology = {} }: Ask) {
   for (const level of ['warn', 'error', 'debug', 'verbose'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
   const logged: string[] = [];
   jest.spyOn(Logger.prototype, 'log').mockImplementation((m: unknown) => void logged.push(String(m)));
@@ -192,6 +194,7 @@ export async function ask({ question, script = {}, documents = PURCHASING, histo
     const options = (service as any).activityOptions.bind(service);
     (service as any).activityOptions = (...args: unknown[]) => ({ ...options(...args), callTimeoutMs });
   }
+  if (storeError) messages.updateAssistantMessage.mockRejectedValueOnce(storeError);
   if (readError) reads.listConcepts.mockRejectedValue(readError);
 
   const events: any[] = [];

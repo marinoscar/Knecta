@@ -8,6 +8,7 @@ import type { BusinessOntologyReadService, StoredConcept } from '../../../ontolo
 import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
 import type { RelationshipDocument } from '../../../ontologies/business/business.types';
 import { classifyRelationship, knectaAnnotations } from '../../../ontologies/business/business-validator';
+import { plain } from './plain';
 import { DEFINITION_CANDIDATES } from '../../../ontologies/suggestions/definition-questions';
 
 export type BusinessReads = Pick<BusinessOntologyReadService, 'listConcepts' | 'loadStoredConcepts'>;
@@ -67,34 +68,36 @@ export function humanize(name: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const text = (value: string | null | undefined): string | null => value?.replace(/\s+/g, ' ').trim() || null;
+const text = (value: string | null | undefined): string | null => (value ? plain(value) || null : null);
 const unique = (names: Array<string | null | undefined>): string[] => [...new Set(names.filter((n): n is string => !!n?.trim()))];
+/** Names as an answer and a prompt show them. */
+const shown = (names: Array<string | null | undefined>): string[] => unique(names.map((n) => n && plain(n)));
 
-const titleOf = (c: StoredConcept): string => knectaAnnotations(c.document).displayName ?? c.name;
+const titleOf = (c: StoredConcept): string => plain(knectaAnnotations(c.document).displayName ?? '') || c.name;
 
 function attributeTerm(concept: StoredConcept, rel: RelationshipDocument, value: StoredConcept | undefined, shared: boolean): AttributeTerm {
   const own = knectaAnnotations(rel);
   const type = value ? knectaAnnotations(value.document) : null;
   // A value type two attributes of the concept use names neither of them
-  const title = own.displayName ?? (shared ? undefined : type?.displayName) ?? humanize(rel.name);
+  const title = text(own.displayName) ?? (shared ? null : text(type?.displayName)) ?? humanize(rel.name);
   return {
     key: `${concept.name}.${rel.name}`,
     title,
     definition: text(rel.description) ?? text(value?.document.description),
-    names: unique([title, humanize(rel.name), ...own.synonyms, ...(shared ? [] : (type?.synonyms ?? []))]),
+    names: shown([title, humanize(rel.name), ...own.synonyms, ...(shared ? [] : (type?.synonyms ?? []))]),
   };
 }
 
 function linkTerm(concept: StoredConcept, rel: RelationshipDocument, titles: ReadonlyMap<string, string>): LinkTerm {
   const own = knectaAnnotations(rel);
-  const title = own.displayName ?? humanize(rel.name);
+  const title = text(own.displayName) ?? humanize(rel.name);
   const sentence = text(rel.verbalizes?.[0]?.replace(/\{([^}:]+)(?::[^}]+)?\}/g, (_all, name: string) => titles.get(name) ?? name));
   return {
     key: `${concept.name}.${rel.name}`,
     sentence: sentence ?? `${titles.get(concept.name)} ${title.toLowerCase()}`,
     definition: text(rel.description),
     concepts: (rel.roles ?? []).map((r) => r.concept),
-    names: unique([title, humanize(rel.name), ...own.synonyms]),
+    names: shown([title, humanize(rel.name), ...own.synonyms]),
   };
 }
 
@@ -119,7 +122,7 @@ export async function readTerms(reads: BusinessReads, ontologyId: string, names:
         key: concept.name,
         title,
         definition: text(concept.document.description),
-        names: unique([title, concept.name, ...knectaAnnotations(concept.document).synonyms]),
+        names: shown([title, concept.name, ...knectaAnnotations(concept.document).synonyms]),
         attributes: relationships.filter((r) => !isLink(r)).map((r) => {
           const value = r.roles?.[0]?.concept;
           return attributeTerm(concept, r, value ? byName.get(value) : undefined, !!value && uses(value) > 1);

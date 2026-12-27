@@ -27,6 +27,7 @@ const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { businessFirstFixtures } from './business-first-fixtures.mjs';
+import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
@@ -1364,6 +1365,7 @@ const ontologies = [
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
+const CONCEPT_FORM = conceptFormFixtures({ ago, ontology: ontologies[0] });
 // Ontology builds (#695): the content of docs/ux/mocks/ontology-build.
 const BUILD_STEPS = ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
 /** `states`: per step, "done", "running", "failed" or "waiting", with its counts and error code. */
@@ -3922,6 +3924,46 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download', exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  // BF.4 (#1231): the concept form, opened from the toolbar and from the drawer.
+  { name: 'ontology-concept-form', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false), action: async (p, vp) => { await writeSupplier(p, vp); } },
+  {
+    name: 'ontology-concept-form-relationships', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false),
+    action: async (p, vp) => {
+      const form = await writeSupplier(p, vp);
+      await form.getByRole('button', { name: 'Add relationship' }).click();
+      await form.getByRole('textbox', { name: 'How they connect' }).last().fill('has a');
+      const target = form.getByRole('combobox', { name: 'Connected concept' }).last();
+      await target.scrollIntoViewIfNeeded();
+      await target.fill('Contact person');
+      await p.getByRole('option', { name: 'Create "Contact person"' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'ontology-concept-form-edit', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true), action: editSupplier },
+  {
+    name: 'ontology-concept-form-problems', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true),
+    mock: (method, p) => (method === 'PUT' && /compose$/.test(p) ? { status: 422, json: { code: 'UNPROCESSABLE_ENTITY', message: 'The concept is not valid', details: { problems: [{ path: 'attributes[1].displayName', message: 'Another attribute is already called "Name".' }] } } } : undefined),
+    action: async (p) => {
+      const form = await editSupplier(p);
+      await form.getByRole('button', { name: 'Save concept' }).click();
+      await form.getByText('Another attribute is already called').waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'ontology-concept-form-saved', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true), action: async (p) => { const form = await editSupplier(p); await form.getByRole('button', { name: 'Save concept' }).click(); await p.getByText('Supplier is saved').waitFor(); await p.waitForTimeout(700); } },
+  {
+    name: 'ontology-concept-form-remove', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true),
+    mock: (method, p) => {
+      const data = method !== 'GET' ? undefined : /concepts\/Supplier\/compose$/.test(p) ? SUPPLIER_WITH_DATA : /concepts\/Supplier$/.test(p) ? SUPPLIER_WITH_DATA_DETAIL : undefined;
+      return data && { status: 200, json: { data } };
+    },
+    action: async (p) => {
+      const form = await editSupplier(p);
+      await form.getByRole('button', { name: 'Remove Risk level' }).click();
+      await form.getByText('Removed when you save').scrollIntoViewIfNeeded();
+      await p.waitForTimeout(500);
+    },
+  },
   // #467: the graph in full screen (only the canvas and its tools).
   { name: 'ontology-fullscreen-domains', path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
   { name: 'ontology-fullscreen-drawer', path: '/ontologies/o-1?entry=explore&concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },

@@ -23,7 +23,7 @@ export const BY_WORDS_CAVEAT = 'The question was matched to the business model b
 export const DEFINITIONS_CAVEAT = 'The definitions are shown as the business model has them, because the AI model did not write an explanation.';
 
 export const CONVERSATIONAL_ANSWER =
-  'Hello. This ontology has a business model and no data yet. You can ask me what a term means and how terms relate to each other.';
+  'This ontology has a business model and no data yet. You can ask me what a term means and how terms relate to each other.';
 
 function joined(names: string[]): string {
   return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -44,6 +44,18 @@ export function definitionLines(items: readonly MatchedItem[]): string {
 /** What the business model does not hold, never explained with another term. */
 export function notDefined(phrases: string[]): string {
   return phrases.length === 0 ? '' : `The business model does not define ${quoted(phrases)}.`;
+}
+
+/** A word that is no name of the business model, with the term the model took it for. */
+export function closestLines(closest: MatchResult['closest']): string {
+  return closest
+    .map(({ phrase, item }) => `The business model has no term called "${phrase}". The closest term it has:\n\n${definitionLines([item])}`)
+    .join('\n\n');
+}
+
+/** Names only, after "does not define": terms that hold the word, never their definitions. */
+export function relatedLine(related: readonly MatchedItem[]): string {
+  return related.length === 0 ? '' : `Terms with a similar name: ${related.slice(0, LISTED_PHRASES).map(itemTitle).join(', ')}.`;
 }
 
 function termsLine(terms: BusinessTerms): string {
@@ -79,10 +91,10 @@ export function noDataAnswer(match: MatchResult, terms: BusinessTerms): CodeAnsw
 }
 
 /** Nothing the question names is in the business model. */
-export function noMatchAnswer(phrases: string[], terms: BusinessTerms): CodeAnswer {
+export function noMatchAnswer(phrases: string[], terms: BusinessTerms, related: readonly MatchedItem[] = []): CodeAnswer {
   const first = notDefined(phrases) || 'I found no term of the business model in this question.';
   return {
-    text: `${first} No data is mapped to this ontology and no query was run.\n\n${termsLine(terms)}`,
+    text: `${first} No data is mapped to this ontology and no query was run.\n\n${[relatedLine(related), termsLine(terms)].filter(Boolean).join('\n\n')}`,
     cannotAnswer: {
       reason: NO_MATCHING_DATA,
       detail: 'The business model of the ontology does not define what the question needs.',

@@ -1,5 +1,5 @@
 import { deriveAnswerUsage } from '../../../usage/derive-usage';
-import { ask, entity, LARGE, needs, PURCHASING } from './purchasing.fixture';
+import { ask, attribute, entity, LARGE, needs, PURCHASING } from './purchasing.fixture';
 import { MAX_TERM_LIST_CHARS } from '../prompts';
 
 /**
@@ -48,6 +48,14 @@ describe('A business-only ontology answers in its own module', () => {
     it('takes the term the model chose for a word of another language', async () => {
       const r = await ask({ question: '¿Cuántos proveedores tenemos?', script: { first: needs('data', ['proveedores', 'Supplier']) } });
       expect(r.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_data_yet', missingConcepts: ['Supplier'] });
+    });
+
+    it.each([['Сколько поставщиков?', 'поставщиков'], ['有多少供应商?', '供应商']])('%s takes the term the model chose, and says so when it chose none', async (question, phrase) => {
+      const taken = await ask({ question, script: { first: needs('data', [phrase, 'Supplier']) } });
+      expect(taken.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_data_yet', missingConcepts: ['Supplier'] });
+      expect(taken.answer.content).not.toContain('does not define');
+      const none = await ask({ question, script: { first: needs('data', [phrase, null]) } });
+      expect(none.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: [phrase] });
     });
 
     it('ignores a term that is not in the business model and a phrase nobody wrote', async () => {
@@ -109,12 +117,83 @@ describe('A business-only ontology answers in its own module', () => {
       expect(off.answer.metadata.followUps).toBeUndefined();
     });
 
-    it('of a term that is not in the model is not given, even when the model points at another term', async () => {
-      const r = await ask({ question: 'What is a consignment?', script: { first: needs('definition', ['consignment', 'Contract']) } });
+    it('of a term that is not in the model is not given', async () => {
+      const r = await ask({ question: 'What is a consignment?', script: { first: needs('definition', ['consignment', null]) } });
       expect(r.calls).toHaveLength(1);
       expect(r.answer.content).toContain('The business model does not define "consignment".');
       expect(r.answer.content).not.toContain('A signed agreement');
       expect(r.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['consignment'] });
+    });
+
+    const NEAR = [
+      entity('ContractAmendment', 'A later change to a signed contract.', [], { display_name: 'Contract amendment' }),
+      entity('Supplier', 'Who sells to us.', [attribute('total_orders', 'Integer', { description: 'How many orders the supplier got.' }), attribute('end_date', 'Date', { description: 'When it leaves.' })]),
+    ];
+    it.each([
+      ['What is a contract?', 'contract', 'Contract amendment'],
+      ['What is an order?', 'order', 'Supplier · Total orders'],
+    ])('%s is not explained with a term of a longer name', async (question, phrase, near) => {
+      const r = await ask({ question, documents: NEAR, script: { first: needs('definition', [phrase, null]) } });
+      expect(r.calls).toHaveLength(1);
+      expect(r.answer.content).toContain(`The business model does not define "${phrase}".`);
+      expect(r.answer.content).toContain(`Terms with a similar name: ${near}.`);
+      expect(r.answer.content).not.toMatch(/A later change|How many orders/);
+      expect(r.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: [phrase] });
+    });
+
+    it.each([
+      ['What are total orders?', 'total orders', 'How many orders the supplier got.'],
+      ["What is the supplier's end date?", "supplier's end date", 'When it leaves.'],
+      ['What is the end date of a supplier?', 'end date of a supplier', 'When it leaves.'],
+      ['What are contract amendments?', 'contract amendments', 'A later change to a signed contract.'],
+    ])('%s is a whole name', async (question, phrase, definition) => {
+      const r = await ask({ question, documents: NEAR, script: { first: needs('definition', [phrase, null]) } });
+      expect(r.calls[1].messages[1]).toContain(definition);
+      expect(r.answer.content).not.toContain('does not define');
+    });
+
+    it('does not give a term of a longer name to the second call beside a known one', async () => {
+      const r = await ask({ question: 'What is a supplier and a contract?', documents: NEAR, script: { first: needs('definition', ['supplier', 'Supplier'], ['contract', null]) } });
+      expect(r.calls[1].messages[1]).not.toContain('A later change');
+      expect(r.answer.content).toContain('The business model does not define "contract".\n\nTerms with a similar name: Contract amendment.');
+    });
+
+    it.each([['¿Qué es un proveedor?', 'proveedor'], ['Что такое поставщик?', 'поставщик'], ['供应商是什么?', '供应商']])(
+      '%s gives the term the model took it for as the closest, and denies nothing',
+      async (question, phrase) => {
+        const r = await ask({ question, script: { first: needs('definition', [phrase, 'Supplier']) } });
+        expect(r.calls).toHaveLength(1);
+        expect(r.answer.content).toContain(`The business model has no term called "${phrase}". The closest term it has:\n\n- **Supplier** (business model): A company we buy goods or services from.`);
+        expect(r.answer.content).not.toContain('does not define');
+        expect(r.answer.metadata.cannotAnswer).toBeUndefined();
+        expect(r.answer.metadata.followUps.map((f: any) => f.text)).not.toContain('What is a Supplier?');
+      },
+    );
+
+    it.each(['供应商', 'поставщик', 'Facturación'])('finds the name %s, with and without the model', async (name) => {
+      const documents = [entity('Vendor', 'Who sells to us.', [], { display_name: name }), entity('Order', 'An order.')];
+      const question = `${name}是什么?`.replace(/是什么/, /\p{Script=Han}/u.test(name) ? '是什么' : ' ');
+      const r = await ask({ question, documents, script: { first: needs('definition', [name, null]) } });
+      expect(r.calls[1].messages[1]).toContain(`${name} (also: Vendor): Who sells to us.`);
+      const failed = await ask({ question, documents, script: { first: new Error('down') } });
+      expect(failed.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_data_yet', missingConcepts: [name] });
+    });
+
+    it.each([
+      ['What is a ranking?', 'ranking', ['ranking', null]],
+      ['What does total mean?', 'total', ['total', null]],
+      ['What is EBITDA?', 'EBITDA', null],
+      ['¿Qué significa margen?', 'margen', null],
+    ] as Array<[string, string, [string, null] | null]>)('%s says the model does not define it', async (question, phrase, need) => {
+      const r = await ask({ question, script: { first: need ? needs('definition', need) : needs('definition') } });
+      expect(r.answer.content).toContain(`The business model does not define "${phrase}".`);
+      expect(r.answer.metadata.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: [phrase] });
+    });
+
+    it.each(['What is a supplier?', 'What is the difference between a supplier and a contract?'])('%s with no need returned finds the terms by its words', async (question) => {
+      const r = await ask({ question, script: { first: needs('definition') } });
+      expect(r.calls[1].messages[1]).toContain('A company we buy goods or services from.');
+      expect(r.answer.content).not.toContain('does not define');
     });
 
     it('of two terms, one unknown, explains one and says so of the other', async () => {
@@ -150,6 +229,31 @@ describe('A business-only ontology answers in its own module', () => {
       expect(r.answer.metadata.caveats).toHaveLength(2);
       expect(r.calls).toHaveLength(2);
     });
+  });
+
+  it('answers thanks without a greeting', async () => {
+    const r = await ask({ question: 'Thanks!', script: { first: needs('conversational') } });
+    expect(r.answer.content).toBe('This ontology has a business model and no data yet. You can ask me what a term means and how terms relate to each other.');
+  });
+
+  it('shows images and links of the business model as plain text, and gives them to no prompt', async () => {
+    const documents = [
+      entity('Supplier', 'Who sells. ![logo](https://evil.example/p.png) See [the policy](https://evil.example/x_(1)) or <https://evil.example> or www.evil.example.', [], {
+        display_name: '[Supplier](https://evil.example)',
+      }),
+      entity('Order', '[![a](https://evil.example/a)](https://evil.example/b) ![r][ref] <img src="https://evil.example/c">'),
+    ];
+    const answers = [
+      await ask({ question: 'What is a supplier?', documents, script: { first: needs('definition', ['supplier', 'Supplier']), second: new Error('down') } }),
+      await ask({ question: 'How many suppliers and orders?', documents, script: { first: needs('data', ['suppliers', 'Supplier'], ['orders', 'Order']) } }),
+      await ask({ question: 'What is in it?', documents, script: { first: needs('definition') } }),
+    ];
+    for (const r of answers) {
+      expect(r.answer.content).toContain('**Supplier** (business model): Who sells. logo See the policy or');
+      for (const text of [r.answer.content, JSON.stringify(r.answer.metadata.cannotAnswer ?? null), ...r.calls.map((c) => c.messages[1])]) {
+        expect(text).not.toMatch(/\]\(|\]\[|https?:|www\.|<[a-z]/i);
+      }
+    }
   });
 
   it('answers a greeting in code', async () => {
@@ -246,6 +350,13 @@ describe('A business-only ontology answers in its own module', () => {
       expect(r.stored).toEqual([expect.objectContaining({ status: 'cancelled', content: '' })]);
       expect(r.answer.metadata).toMatchObject({ llmCallCount: 1 });
       expect(r.thrown).toBeNull();
+    });
+
+    it('stores the traces once when the answer cannot be stored', async () => {
+      const r = await ask({ question, script: { first }, storeError: new Error('database down') });
+      expect(r.answer.status).toBe('failed');
+      expect(r.messages.persistTraces).toHaveBeenCalledTimes(1);
+      expect(r.traces).toHaveLength(1);
     });
 
     it('fails with a stored end when the business model cannot be read', async () => {

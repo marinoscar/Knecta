@@ -101,11 +101,11 @@ And three ways in, because a large ontology cannot be shown at once:
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
-**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **Import business model**.
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Import business model**.
 
 <table>
 <tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
-<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers the import, phone, dark"></td></tr>
+<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and the import, phone, dark"></td></tr>
 </table>
 
 ### 4.2 Open a concept
@@ -117,6 +117,28 @@ The dark theme is shown above; the design mock in light is [02-business-view-lig
 </table>
 
 Selecting a concept lights its neighbours and opens its details: meaning first, data last.
+
+**Write or edit a concept.** **New concept** in the toolbar and **Edit** in the details open a form in plain words: what it is called, what it means, what you need to know about it and how it connects to the rest. Design intent: [02-new-concept-dark.png](ux/mocks/business-first-ontology/02-new-concept-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-desktop-dark.png" width="420" alt="The New concept form, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-phone-dark.png" width="200" alt="The New concept form, phone, dark"></td></tr>
+</table>
+
+A relationship is a sentence. When no concept has the name you type, the form offers to create it.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-desktop-dark.png" width="420" alt="Creating a concept from a relationship, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-phone-dark.png" width="200" alt="Creating a concept from a relationship, phone, dark"></td></tr>
+</table>
+
+Editing says what the form does not show and links to the YAML tab. Saving keeps the data mapping, except the links of an attribute or relationship you remove, which the form says first; and the confirmation links to the new version in the history.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-desktop-dark.png" width="420" alt="Editing a concept, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-phone-dark.png" width="200" alt="Editing a concept, phone, dark"></td></tr>
+</table>
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
+</table>
 
 ### 4.3 Mapping view
 

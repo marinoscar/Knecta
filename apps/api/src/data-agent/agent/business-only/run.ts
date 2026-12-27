@@ -29,6 +29,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { isWriteRequest, READ_ONLY_ANSWER, readOnlyArtifact } from '../utils/write-request';
 import {
   BY_WORDS_CAVEAT,
+  closestLines,
   CONVERSATIONAL_ANSWER,
   DEFINITIONS_CAVEAT,
   definitionFollowUps,
@@ -37,6 +38,7 @@ import {
   noMatchAnswer,
   notDefined,
   overviewAnswer,
+  relatedLine,
   SOURCE_LINE,
   type CodeAnswer,
 } from './answers';
@@ -212,18 +214,24 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
       return { ...noDataAnswer(match, terms), routing: { route: 'simple', tier: 'simple' }, caveats: [], match };
     }
     const routing = { route: 'information', tier: 'information' } as const;
+    const aside = [closestLines(match.closest), notDefined(match.unmatched), relatedLine(match.related)];
+    if (match.items.length === 0 && match.closest.length > 0) {
+      return { text: [...aside, SOURCE_LINE].filter(Boolean).join('\n\n'), routing, caveats: [INFORMATION_CAVEAT], match };
+    }
     if (match.items.length === 0) {
       return match.unmatched.length > 0
-        ? { ...noMatchAnswer(match.unmatched, terms), routing, caveats: [], match }
+        ? { ...noMatchAnswer(match.unmatched, terms, match.related), routing, caveats: [], match }
         : { ...overviewAnswer(terms), routing, caveats: [INFORMATION_CAVEAT], match };
     }
     const explained = await explain(match);
-    const text = [explained?.text ?? definitionLines(match.items), notDefined(match.unmatched), SOURCE_LINE].filter(Boolean).join('\n\n');
+    const text = [explained?.text ?? definitionLines(match.items), ...aside, SOURCE_LINE].filter(Boolean).join('\n\n');
     return { text, routing, caveats: [INFORMATION_CAVEAT, ...(explained?.caveats ?? [DEFINITIONS_CAVEAT])], match };
   };
 
+  let tracesStored = false;
   const persistTraces = async (traces: CollectedTrace[]) => {
-    if (traces.length === 0) return;
+    if (traces.length === 0 || tracesStored) return;
+    tracesStored = true;
     await deps.messages.persistTraces(messageId, traces).catch((err: Error) => deps.logger.error(`Failed to persist LLM traces: ${err.message}`));
   };
 
@@ -245,12 +253,13 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
     throwIfStopped(signal);
 
     const matched = (): MatchResult =>
-      asked ? matchNeeds(asked, question, conversation, terms.concepts) : { items: matchWords(question, terms.concepts), unmatched: [] };
+      asked ? matchNeeds(asked, question, conversation, terms.concepts) : { items: matchWords(question, terms.concepts), unmatched: [], closest: [], related: [] };
     let match = matched();
     // A large business model: what the first call named is searched for among the terms it did not see
-    if (terms.more && match.unmatched.length > 0) {
+    const missed = [...match.unmatched, ...match.closest.map((c) => c.phrase)];
+    if (terms.more && missed.length > 0) {
       const have = new Set(terms.concepts.map((c) => c.key));
-      const found = (await untilStopped(signal, searchConcepts(deps.search, ontologyId, match.unmatched.join(' ')))).filter((n) => !have.has(n));
+      const found = (await untilStopped(signal, searchConcepts(deps.search, ontologyId, missed.join(' ')))).filter((n) => !have.has(n));
       const added = await untilStopped(signal, readTerms(deps.reads, ontologyId, found.slice(0, 20)));
       if (added.length > 0) {
         terms = { ...terms, concepts: [...terms.concepts, ...added] };
@@ -264,7 +273,7 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
 
     const traces = tracer.getTraces();
     await persistTraces(traces);
-    const followUps = answer.suggestionsEnabled ? definitionFollowUps(match.items, terms) : [];
+    const followUps = answer.suggestionsEnabled ? definitionFollowUps([...match.items, ...match.closest.map((c) => c.item)], terms) : [];
     const base: BusinessOnlyMetadata = withActivity({
       ...(deepResearch ? { mode: 'deep_research' as const } : {}),
       businessOnly: true as const,
