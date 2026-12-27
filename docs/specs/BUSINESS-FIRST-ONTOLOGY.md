@@ -300,7 +300,7 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 
 - Code decides, from an `essential` mark in the router's and planner's `requiredConcepts`. Unclear counts as essential. The prompts and schemas gain the mark only in mode `on`.
 - Never a substitute column or filter. Whatever is left out, a condition, a comparison, a calculation, a cut or the order of a cut in the query that does not come from the question, the plan or the measure asked for refuses it. A value that may belong to the left-out attribute ("high" beside "risk") makes it a filter, also when the data has that value for something else. [What is accepted, refused and not checked](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
-- An attribute that code cannot name as one without data is refused, never left out silently. So is a period that the query does not keep to.
+- An attribute that code cannot name as one without data is refused, never left out silently. A left-out period is also refused when the query has no condition on a date and no grouping by one ([its limits](DATA_AGENT.md#partial-answers-and-data-gaps)).
 - **Leaving out a filter changes which rows come back.** The sentence must say that the list is **not** filtered by it.
 - `metadata.partialGaps` records it, and a caveat is always stored.
 - Follow-up buttons only ask what can be answered now.
