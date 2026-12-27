@@ -61,13 +61,21 @@ const sum = (v: HistoryVersion, of: (c: ChangeCounts) => number) => Object.value
 /** How many elements the labels stand for: those changed, else those only affected. */
 const touched = (v: HistoryVersion) => v.elementCount || sum(v, (c) => c.affected);
 
+/** Parts of the whole: the API labels them with a fixed word, not a name. */
+const PARTS: Partial<Record<HistoryKind, string>> = {
+  model: 'the model properties',
+  domains: 'the domains',
+  context: 'the generation context',
+  root: 'the ontology properties',
+};
+
 /** "the metric x", "x, y and 4 more"; null when the version names nothing. */
 function named(v: HistoryVersion): SentencePart[] | null {
   const [first] = v.labels;
   if (!first) return null;
   const total = Math.max(touched(v), v.labels.length);
-  if (total === 1) return [`the ${kindNoun(first.kind)} `, { name: first.key }];
-  const names: SentencePart[] = v.labels.map((l) => ({ name: l.key }));
+  if (total === 1) return PARTS[first.kind] ? [PARTS[first.kind]!] : [`the ${kindNoun(first.kind)} `, { name: first.key }];
+  const names: SentencePart[] = v.labels.map((l) => PARTS[l.kind] ?? { name: l.key });
   return joined(total > names.length ? [...names, `${num(total - names.length)} more`] : names);
 }
 
@@ -160,7 +168,7 @@ const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) =>
   proposal_applied: (v) => about(v, 'Applied the regenerated version of', 'Applied a regenerated version'),
   proposal_dismissed: (v) => about(v, 'Dismissed the regenerated version of', 'Dismissed a regenerated version'),
   model_edited: (v) => withTally(v, 'Edited the whole document'),
-  imported: (v) => withTally(v, 'Imported ', v.fileName ? { name: v.fileName } : 'a document'),
+  imported: (v) => (v.fileName ? withTally(v, 'Imported ', { name: v.fileName }) : withTally(v, 'Imported a document')),
   domains_changed: () => ['Changed the business domains'],
   context_updated: () => ['Changed the generation context'],
   field_remapped: (v) => {

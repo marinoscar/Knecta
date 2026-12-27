@@ -1,8 +1,6 @@
 # Change history
 
-**Status:** In progress. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146). The tables and the library that diffs, stores and rebuilds versions are built ([#1163](https://github.com/marinoscar/knecta/issues/1163), `apps/api/src/change-history/`), and every write of a semantic model ([#1164](https://github.com/marinoscar/knecta/issues/1164)) or of a business layer ([#1165](https://github.com/marinoscar/knecta/issues/1165)) records a version. The read routes are built ([#1166](https://github.com/marinoscar/knecta/issues/1166)), and the History tab of a semantic model shows the version list ([#1173](https://github.com/marinoscar/knecta/issues/1173)), with the pages of one version, of two versions compared and of one element ([#1174](https://github.com/marinoscar/knecta/issues/1174)). Its restores have a preview and a notice ([#1175](https://github.com/marinoscar/knecta/issues/1175)), and administrators have a settings page ([#1172](https://github.com/marinoscar/knecta/issues/1172)); the screens of an ontology are not built yet. One element of a semantic model can be restored ([#1167](https://github.com/marinoscar/knecta/issues/1167)), and a whole model ([#1168](https://github.com/marinoscar/knecta/issues/1168)); so can a business layer, whole or in part ([#1169](https://github.com/marinoscar/knecta/issues/1169)). Pins and the version an ontology was built from are built ([#1170](https://github.com/marinoscar/knecta/issues/1170)), and so are retention and its settings ([#1171](https://github.com/marinoscar/knecta/issues/1171)). This document is the design that the child issues build. Every image in it is a **design mock** with sample data, not a product screenshot.
-
-The mocks and how to regenerate them: [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md). The mocks carry a numbered orange step chip and a "Mock · sample data" chip that the product will not show. Where a mock and an issue differ, the issue wins (known differences: [Differences from the mocks](#differences-from-the-mocks)).
+**Status:** Built. Epic [#1146](https://github.com/marinoscar/knecta/issues/1146), child issues [#1163](https://github.com/marinoscar/knecta/issues/1163) [#1164](https://github.com/marinoscar/knecta/issues/1164) [#1165](https://github.com/marinoscar/knecta/issues/1165) [#1166](https://github.com/marinoscar/knecta/issues/1166) [#1167](https://github.com/marinoscar/knecta/issues/1167) [#1168](https://github.com/marinoscar/knecta/issues/1168) [#1169](https://github.com/marinoscar/knecta/issues/1169) [#1170](https://github.com/marinoscar/knecta/issues/1170) [#1171](https://github.com/marinoscar/knecta/issues/1171) [#1172](https://github.com/marinoscar/knecta/issues/1172) [#1173](https://github.com/marinoscar/knecta/issues/1173) [#1174](https://github.com/marinoscar/knecta/issues/1174) [#1175](https://github.com/marinoscar/knecta/issues/1175) [#1176](https://github.com/marinoscar/knecta/issues/1176) [#1177](https://github.com/marinoscar/knecta/issues/1177) [#1178](https://github.com/marinoscar/knecta/issues/1178) [#1209](https://github.com/marinoscar/knecta/issues/1209). The images are product screenshots with sample data (dark theme). The design mocks they replaced are kept as the design record in [`docs/ux/mocks/change-history`](../ux/mocks/change-history/README.md); where the product differs from them, see [Differences from the mocks](#differences-from-the-mocks). What the build does not do is in [Known limits](#known-limits). The guide for people who use and run Knecta is [`docs/guides/CHANGE-HISTORY.md`](../guides/CHANGE-HISTORY.md).
 
 ## What it is for
 
@@ -53,7 +51,7 @@ History is never rewritten. A restore adds a new version.
 
 ## Findings
 
-What the code does today. Line numbers are those of `main` when this was written; paths are under `apps/api/src/` unless they start otherwise.
+What the code did before this feature. Line numbers are those of `main` when this was written; paths are under `apps/api/src/` unless they start otherwise.
 
 | # | Finding | Evidence | Consequence |
 |---|---|---|---|
@@ -585,7 +583,7 @@ A build reads the document of the semantic model and its version number together
 
 ## Retention
 
-A daily job (05:40, in the API process's time zone; `apps/api/src/change-history/retention/`) deletes the versions of the UTC days before today minus `changeHistory.retentionDays`. 0 keeps everything. When the setting cannot be read, or its stored value is not valid, nothing is deleted.
+A daily job (05:40 UTC; `apps/api/src/change-history/retention/`) deletes the versions of the UTC days before today minus `changeHistory.retentionDays`. 0 keeps everything. When the setting cannot be read, or its stored value is not valid, nothing is deleted.
 
 **Never deleted by age:**
 
@@ -686,7 +684,7 @@ Times are shown in the person's profile time zone (epic #1145, [`TIME-ZONES.md`]
 
 Route `/semantic-models/{id}/history`, a tab after Metrics.
 
-![Mock of the History tab of a semantic model with filters and a list of versions with what changed, who, when and how many elements](../ux/mocks/change-history/01-history-tab-dark.png)
+![The History tab of a semantic model with filters and a list of versions with what changed, who, when and how many elements](../ux/screenshots/web-semantic-model-history-desktop-dark.png)
 
 *The version list: filters for person, kind of change, period and element; chips "Current", "Before import", "Pinned" and "Ontology built"; "Compare two versions"; the time zone line.*
 
@@ -701,9 +699,9 @@ Route `/semantic-models/{id}/history`, a tab after Metrics.
 
 Route `/semantic-models/{id}/history/{version}`.
 
-![Mock of one version showing the changed metric with its formula and description before and after, the elements affected but not changed, and the restore and pin actions](../ux/mocks/change-history/02-version-changes-dark.png)
+![One version showing the changed metric with its formula and description before and after, the element affected but not changed, and the restore and pin actions](../ux/screenshots/web-semantic-model-version-desktop-dark.png)
 
-*What changed and what was only affected, side by side before and after, with "Restore this metric", "Restore the whole model to an earlier version", "Pin this version" and "Used by".*
+*What changed and what was only affected, before and after, with "Restore this metric", "Restore the whole model", "Pin this version" and "Used by, today".*
 
 **Built** (#1174, `VersionView`, `DiffView`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Version, comparison and element history"):
 
@@ -718,9 +716,9 @@ Route `/semantic-models/{id}/history/{version}`.
 
 Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the element panel.
 
-![Mock of the timeline of one metric over four versions, each with compare and restore actions, beside a comparison with the current formula](../ux/mocks/change-history/03-element-history-dark.png)
+![The timeline of one metric over four versions, each with compare, view and restore actions, beside a comparison with the current formula](../ux/screenshots/web-semantic-model-element-history-desktop-dark.png)
 
-*One element through time, each entry with "Compare with current" and "Restore this one".*
+*One element through time, each older entry with "Compare with current" and "Restore this one".*
 
 **Built** (#1174, `ElementHistoryView`):
 
@@ -732,9 +730,9 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 ### 4. Preview of a restore
 
-![Mock of the restore preview of a metric listing what will change and what else it touches, with a reason field and a button to restore as version 49](../ux/mocks/change-history/04-restore-element-preview-dark.png)
+![The restore preview of a metric listing what will change and what else it touches, with a button to restore as version 49](../ux/screenshots/web-semantic-model-restore-element-desktop-dark.png)
 
-*The dry run: the change, the checks, the verified queries and ontologies it touches, an optional reason. Nothing is written yet.*
+*The dry run: the change, the check, the other metric, the verified queries and the concept it touches. Nothing is written yet.*
 
 **Built** (#1175, `RestoreElementDialog`, `useRestoreFlow`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Restore"), for either layer:
 
@@ -744,9 +742,9 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 ### 5. After the restore
 
-![Mock of the version list after a restore with a success notice, a warning that the ontology is out of date and the new version on top](../ux/mocks/change-history/05-after-restore-dark.png)
+![The history of the metric after a restore, with a success notice, a warning that the ontology is out of date and two verified queries to validate](../ux/screenshots/web-semantic-model-restored-desktop-dark.png)
 
-*The restore is version 49. "Undo" restores the element from the version before. The warning offers "Rebuild ontology".*
+*The restore is version 49. "Undo" restores the element from the version before. The notices offer "Rebuild ontology" and "Validate now".*
 
 **Built** (#1175, `RestoredNotice`):
 
@@ -757,7 +755,7 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 ### 6. Restore of the whole model
 
-![Mock of the whole-model restore preview listing the versions that will be undone, counts removed, changed back and added back, and the mappings, query and ontology affected](../ux/mocks/change-history/06-restore-whole-model-dark.png)
+![The whole-model restore preview listing the versions that will be undone, counts removed, changed back and added back, and the query, concept and ontology affected](../ux/screenshots/web-semantic-model-restore-whole-desktop-dark.png)
 
 *The dry run of a whole restore: undone versions, counts per kind, what else it touches.*
 
@@ -767,9 +765,9 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 `/ontologies/{id}?section=history`.
 
-![Mock of the History tab of an ontology with a list of layer versions and a panel showing a deleted concept with its definition, mapping and relationships and a restore button](../ux/mocks/change-history/07-business-ontology-history-dark.png)
+![The History tab of an ontology with a panel showing a deleted concept and a button to restore it](../ux/screenshots/web-ontology-history-deleted-desktop-dark.png)
 
-*The same history for the business layer: a deleted concept and "Restore this concept".*
+*The same history for the business layer: a deleted concept and "Restore this concept from version 111".*
 
 **Built** (#1176, `BusinessHistoryPanel`, `VersionPanel`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "History tab of an ontology"):
 
@@ -785,7 +783,7 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 `/admin/settings/change-history`, `system_settings:read`.
 
-![Mock of the Change history settings with retention days, full copy interval, what is always kept, what is stored today and who can do what](../ux/mocks/change-history/08-history-settings-dark.png)
+![The Change history settings with retention days, full copy interval, what is always kept and what is stored today](../ux/screenshots/web-admin-change-history-desktop-dark.png)
 
 *Retention, full copy interval, what is always kept and what is stored.*
 
@@ -803,6 +801,10 @@ Below `sm`: the version list is cards (`ResponsiveList`); filters open in a shee
 - Mock 02 names no version on "Restore the whole model to an earlier version". The product names it.
 - In mock 07 the panel stands beside the list. The product opens it over the list, from the right.
 - In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so a person removed it in an earlier version; `includeReferences` brings it back.
+- Mock 03 has the model as the page title. The product has the element, with the model and the kind beneath it.
+- The History tab reads "Showing 1 to 8 of 48" under the list, the wording of the other lists.
+- On Administration → Change history, "Save Changes" is in the Retention card, not in the page header.
+- The default period of the list is the last 90 days.
 
 ## Command line
 
@@ -817,7 +819,7 @@ Times are printed in the time zone of the profile with the zone named, or in UTC
 
 ## Observability
 
-Logs: subject id, version, action code, counts, duration, error code. Never a key list longer than 3, never text. Spans `history.record`, `history.rebuild`, `history.restore` with ids and counts. No new metric system.
+Logs: ids, versions, counts, codes and error kinds. Never a key list longer than 3, never text. No spans of its own and no new metric system.
 
 ## Test plan
 
@@ -837,6 +839,36 @@ Logs: subject id, version, action code, counts, duration, error code. Never a ke
 
 Retention ships before the screens, so history never grows without a limit in a released version.
 
+## Known limits
+
+What the build does not do, or does differently from what a person could expect.
+
+**History and storage**
+
+- History starts at the first write or read after the upgrade. Earlier changes cannot be shown or restored.
+- Recording cannot be switched off.
+- Several bulk writes of many elements before the next full copy make each following write slower, because the state is rebuilt from the last full copy first ([Limits](#limits)).
+- Very large histories were not load-tested beyond the sizes in [Limits](#limits), and several people at once were not tested.
+- After a version was deleted by age, an element that comes back later (when the deleted version was the one that removed it) starts a new history. Its older entries stay under the old one.
+- A version that changed more than 5,000 elements lists none of them. Its page reads them from the two full copies, search by element name does not find it, and an element that comes back after it can start a new history.
+- A renamed business relationship is recorded as one removed and one added.
+- A business import records no file name. So does an import of pasted text in a semantic model.
+
+**Restore**
+
+- The ends of a relationship are not translated after a dataset rename: the restore is refused with `RESTORE_PARENT_MISSING`.
+- A dataset that was removed and is restored does not get its business domain back. Restore the domains for that.
+- A whole-model restore runs no statement on the data source. Check results are those of the old version, and whether the tables of a query dataset still exist is not looked up.
+- A whole-model restore lists only the verified queries that read a dataset or field it removes, renames or changes. A change of a metric alone lists none, unlike the restore of that one metric.
+- What the seed wrote is not brought back with a restored concept, so `refresh_descriptions` may skip it.
+- A restore validates no verified query and rebuilds no ontology by itself.
+
+**Screens and tools**
+
+- "Used by" is what uses an element today, not at that version.
+- "Compare two versions" offers the newest 100 versions; an older one is opened with "Compare with current" on its page.
+- The command line reads only.
+
 ## Out of scope
 
 - Versioning of verified queries, value index, chats, settings, sources or the graph.
@@ -845,9 +877,3 @@ Retention ships before the screens, so history never grows without a limit in a 
 - Restore of several chosen elements in one write.
 - Export of history. Notifications of changes.
 - Restore from the command line or from an AI client.
-
-## To update when it is built
-
-- `AGENTS.md`: "API Endpoints" (Semantic Models, Ontologies, System), "Database Tables", a new "Change history rules" section, system settings keys, deletion rules (history tables), "Key Commands" (`app history`, scale check).
-- `docs/API.md`, `docs/specs/SETTINGS.md`, `docs/specs/SEMANTIC-MODELS.md`, `docs/specs/ONTOLOGY.md` (business layer, delete), `docs/ARCHITECTURE.md` (tables, daily job), `docs/SECURITY-ARCHITECTURE.md` (history text), `docs/UX-DESIGN-SYSTEM.md` (routes, diff view), `docs/TESTING.md` (scale check), `tools/app/README.md`, `README.md` (real screenshots).
-- This status line.

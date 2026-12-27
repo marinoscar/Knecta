@@ -199,23 +199,22 @@ Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [review
 
 ## Change history
 
-**Planned, not built yet.** The images below are design mocks with sample data, not product screenshots. Knecta will record who changed a semantic model or a business ontology and what changed, and let a person restore it.
+Knecta records who changed a semantic model or a business ontology and what changed, and lets a person restore it.
 
 - **Every write is a version:** who, when, and each element before and after.
 - **Restore one element** (a dataset, field, relationship, metric or concept) or **the whole model or business ontology**. A preview shows what changes and what else it touches.
 - **History is never rewritten:** a restore adds a new version.
 - **Pin** a version to keep it for good. A setting says how long the others are kept (365 days at first; 0 keeps everything).
 - **People only:** no AI tool or connected app can restore.
+- **History starts** at the first write or read after the upgrade.
 
 <p align="center">
-  <a href="docs/specs/CHANGE-HISTORY.md"><img src="docs/ux/mocks/change-history/01-history-tab-dark.png" alt="Design mock of the History tab of a semantic model, listing versions with what changed, who and when" width="49%"></a>
-  <a href="docs/specs/CHANGE-HISTORY.md"><img src="docs/ux/mocks/change-history/02-version-changes-dark.png" alt="Design mock of one version showing a metric formula and description before and after" width="49%"></a>
+  <a href="docs/guides/CHANGE-HISTORY.md"><img src="docs/ux/screenshots/web-semantic-model-version-desktop-dark.png" alt="One version of a semantic model: a metric formula and description before and after, with buttons to restore it and to pin the version" width="80%"></a>
   <br>
-  <a href="docs/specs/CHANGE-HISTORY.md"><img src="docs/ux/mocks/change-history/04-restore-element-preview-dark.png" alt="Design mock of the preview of a restore, with what will change and what else it touches" width="49%"></a>
-  <a href="docs/specs/CHANGE-HISTORY.md"><img src="docs/ux/mocks/change-history/06-restore-whole-model-dark.png" alt="Design mock of the preview of a whole-model restore, with the versions undone and counts per kind" width="49%"></a>
-  <br>
-  <sub>Design mocks with sample data. The feature is not built yet.</sub>
+  <sub>Screenshot with sample data.</sub>
 </p>
+
+Details: [the change history guide](docs/guides/CHANGE-HISTORY.md) and [the specification](docs/specs/CHANGE-HISTORY.md).
 
 ### Time zones
 
@@ -236,7 +235,7 @@ All dates are stored in UTC. Each person reads them in their own time zone.
   <sub>Screenshots with sample data.</sub>
 </p>
 
-Details: [the change history specification](docs/specs/CHANGE-HISTORY.md) and [the time zones specification](docs/specs/TIME-ZONES.md).
+Details: [the time zones specification](docs/specs/TIME-ZONES.md).
 
 ## Measured, not claimed: benchmarks
 
@@ -421,13 +420,13 @@ cd apps/web && npm test
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md), [Question usage](docs/specs/QUESTION-USAGE.md)
 - [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
-- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history (planned)](docs/specs/CHANGE-HISTORY.md), [Time zones](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
+- [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history](docs/specs/CHANGE-HISTORY.md), [Time zones](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
 **Guides**
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)

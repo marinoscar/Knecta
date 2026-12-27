@@ -8,7 +8,8 @@
 //   xvfb-run -a node scripts/e2e/long-running.mjs --build    # rebuild the API and the web app first
 //
 // `--suite question-usage` runs tests/e2e/specs/question-usage.spec.ts (#1060)
-// instead, with the questions of question-usage-questions.mjs.
+// instead, with the questions of question-usage-questions.mjs, and
+// `--suite change-history` tests/e2e/specs/change-history.spec.ts (#1178).
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -58,7 +59,9 @@ const ADMIN_EMAIL = 'ana.morales@example.com';
 const SUITE = 'knecta-fixture';
 const rebuild = process.argv.includes('--build');
 const suite = process.argv.includes('--suite') ? process.argv[process.argv.indexOf('--suite') + 1] : null;
-const scripted = suite ? (await import(`./${suite}-questions.mjs`)).answers : undefined;
+// A suite that asks questions has them in `<suite>-questions.mjs` beside this file.
+const questionsFile = suite && join(root, `scripts/e2e/${suite}-questions.mjs`);
+const scripted = questionsFile && existsSync(questionsFile) ? (await import(questionsFile)).answers : undefined;
 const playwrightArgs = process.argv.includes('--') ? process.argv.slice(process.argv.indexOf('--') + 1) : [];
 
 const work = env.E2E_WORK_DIR || join(tmpdir(), `knecta-e2e-long-${process.pid}`);
@@ -291,6 +294,7 @@ async function installSample() {
     E2E_DATABASE: connection.databaseName,
     E2E_SCHEMA: schema,
     E2E_SEMANTIC_MODEL_NAME: model.name,
+    E2E_SEMANTIC_MODEL_ID: semanticModelId,
     E2E_ONTOLOGY_ID: ontologyId,
     E2E_ONTOLOGY_NAME: ontology.name,
   };
@@ -323,7 +327,8 @@ function runSpec(sample) {
         ...env,
         NODE_PATH: testPackagePath(bin) ?? env.NODE_PATH ?? '',
         ...sample,
-        ...(suite ? { E2E_SPEC: `${suite}.spec.ts`, E2E_QUESTIONS: JSON.stringify(Object.fromEntries(scripted.map((a) => [a.key, a.text]))) } : {}),
+        ...(suite ? { E2E_SPEC: `${suite}.spec.ts` } : {}),
+        ...(scripted ? { E2E_QUESTIONS: JSON.stringify(Object.fromEntries(scripted.map((a) => [a.key, a.text]))) } : {}),
         BASE_URL,
         E2E_ADMIN_EMAIL: ADMIN_EMAIL,
         E2E_CONTROL_URL: `http://127.0.0.1:${MODEL_PORT}/control`,

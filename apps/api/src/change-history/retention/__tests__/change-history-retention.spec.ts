@@ -152,12 +152,13 @@ describe('ChangeHistoryRetentionService (#1171)', () => {
     await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({ status: 'completed' });
   });
 
-  it('the daily task runs it once, at 05:40', async () => {
+  it('the daily task runs it once, at 05:40 UTC', async () => {
     const purgeExpired = jest.fn().mockResolvedValue({});
     await new ChangeHistoryRetentionTask({ purgeExpired } as any).handleCron();
     expect(purgeExpired).toHaveBeenCalledTimes(1);
     expect(Reflect.getMetadata(SCHEDULE_CRON_OPTIONS, ChangeHistoryRetentionTask.prototype.handleCron)).toMatchObject({
       cronTime: '40 5 * * *',
+      timeZone: 'UTC',
       name: 'change-history-retention',
     });
   });

@@ -620,6 +620,8 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Ontology Doctor End to End (1/3 to 3/3) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 3 shards |
 | Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
+
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
@@ -1497,7 +1499,7 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
-**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change. Each part builds both apps and takes less time than the whole.
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change, then the change history test. Each part builds both apps and takes less time than the whole.
 
 ### In the browser: question usage (#1060, epic #1051)
 
@@ -1521,6 +1523,20 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite question-usage
 Only a word-for-word re-ask can match a verified query here, because the stand-in's embeddings are alike for identical text only.
 
 **CI:** part 1 of the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
+
+### In the browser: change history (#1178)
+
+`tests/e2e/specs/change-history.spec.ts` (#1178) uses the same stack and its sample semantic model and ontology, with the real routes and no model call:
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite change-history
+```
+
+It edits a metric and reads the new version on the History tab and on its page; restores the metric through the preview, sees the ontology out of date and rebuilds it; imports a document in replace mode and undoes it by restoring the whole model, comparing the document, element rows, context and domains; and checks that a person without `semantic_models:write` reads the history and is offered no restore. The tests of each part change their subject, in order, so they need a fresh stack.
+
+For the business layer it edits a concept and reads who, when and what in the ontology's History tab and the version panel; deletes a mapped concept that other concepts name (through the API, since the web app has no delete: first the other concepts' relationships and their link mappings), restores it from the version that deleted it, and compares definition, mapping and relationships of all three concepts through the API (the other concepts' relationships and their links in the mappings come back with it; a relationship that the sample's import had replaced earlier does not); and checks that a person without `ontologies:write` is offered no restore. Times are compared by the `datetime` attribute, so neither the hour nor the time zone matters.
+
+Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
 
 **PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
