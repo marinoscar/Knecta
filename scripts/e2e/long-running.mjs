@@ -10,6 +10,9 @@
 // `--suite question-usage` runs tests/e2e/specs/question-usage.spec.ts (#1060)
 // instead, with the questions of question-usage-questions.mjs, and
 // `--suite change-history` tests/e2e/specs/change-history.spec.ts (#1178).
+// `--suite business-first` runs tests/e2e/specs/business-first.spec.ts (#1237) on
+// data of its own: a suite with a `<suite>-setup.mjs` gets that in place of the
+// sample suite.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -49,6 +52,8 @@ const pg = {
 };
 const DB = env.E2E_DB_NAME || 'knecta_e2e_long';
 const BENCH_DB = `${DB}_bench`;
+/** The data source of a suite with its own set-up. */
+const DATA_DB = `${DB}_data`;
 const API_PORT = Number(env.E2E_API_PORT || 3183);
 const WEB_PORT = Number(env.E2E_WEB_PORT || 4383);
 const MODEL_PORT = Number(env.E2E_MODEL_PORT || 4384);
@@ -62,6 +67,8 @@ const suite = process.argv.includes('--suite') ? process.argv[process.argv.index
 // A suite that asks questions has them in `<suite>-questions.mjs` beside this file.
 const questionsFile = suite && join(root, `scripts/e2e/${suite}-questions.mjs`);
 const scripted = questionsFile && existsSync(questionsFile) ? (await import(questionsFile)).answers : undefined;
+const setupFile = suite && join(root, `scripts/e2e/${suite}-setup.mjs`);
+const setup = setupFile && existsSync(setupFile) ? await import(setupFile) : null;
 const playwrightArgs = process.argv.includes('--') ? process.argv.slice(process.argv.indexOf('--') + 1) : [];
 
 const work = env.E2E_WORK_DIR || join(tmpdir(), `knecta-e2e-long-${process.pid}`);
@@ -76,9 +83,9 @@ let webServer = null;
 let stubs = null;
 let token = null;
 
-async function withAdminClient(fn) {
+async function withAdminClient(fn, database = 'postgres') {
   const { Client } = require('pg');
-  const client = new Client({ ...pg, database: 'postgres' });
+  const client = new Client({ ...pg, database });
   await client.connect();
   try {
     return await fn(client);
@@ -91,6 +98,7 @@ const dropDatabases = () =>
   withAdminClient(async (client) => {
     await client.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`);
     await client.query(`DROP DATABASE IF EXISTS "${BENCH_DB}" WITH (FORCE)`);
+    await client.query(`DROP DATABASE IF EXISTS "${DATA_DB}" WITH (FORCE)`);
     await client.query(`DROP ROLE IF EXISTS "${BENCH_DB}_ro"`);
   });
 
@@ -252,15 +260,20 @@ async function api(method, path, body) {
   return { headers: res.headers, data: json?.data ?? json };
 }
 
-/** The sample warehouse, its semantic model and its ontology, through the product. */
-async function installSample() {
-  log('installing the sample suite (warehouse, semantic model, ontology)');
-  const signIn = await api('POST', '/auth/test/login', { email: ADMIN_EMAIL, role: 'admin' });
+/** Signs the administrator in (`token`) and stores a provider. */
+async function signInAdministrator() {
+  const signIn = await api('POST', '/auth/test/login', { email: ADMIN_EMAIL, role: 'admin', displayName: 'Ana Morales' });
   // The token is in the fragment of the callback address (sign-in-redirect.ts)
   token = new URLSearchParams(new URL(signIn.headers.get('location'), BASE_URL).hash.slice(1)).get('token');
   if (!token) throw new Error('the test sign-in did not return a token in the fragment of its callback address');
   // The web app offers the AI steps only when a provider is stored
   await api('POST', '/llm/providers', { type: 'openai', name: 'Stand-in model', isDefault: true, config: { apiKey: 'sk-stub', model: 'gpt-4o' } });
+}
+
+/** The sample warehouse, its semantic model and its ontology, through the product. */
+async function installSample() {
+  log('installing the sample suite (warehouse, semantic model, ontology)');
+  await signInAdministrator();
   await api('POST', `/benchmarks/suites/${SUITE}/install`);
   const detail = await until('the sample suite', async () => {
     const { data } = await api('GET', `/benchmarks/suites/${SUITE}`);
@@ -379,7 +392,13 @@ try {
   stubs = await startStubs({ modelPort: MODEL_PORT, s3Port: S3_PORT, proxyPort: PROXY_PORT, postgres: pg, research });
   await startApi();
   await startWeb();
-  const sample = await installSample();
+  let sample;
+  if (setup) {
+    await signInAdministrator();
+    log(`preparing the data of ${suite}`);
+    await withAdminClient((client) => client.query(`CREATE DATABASE "${DATA_DB}"`));
+    sample = await withAdminClient((client) => setup.prepare({ api, client, database: DATA_DB, connection: pg }), DATA_DB);
+  } else sample = await installSample();
   log(`stack ready in ${Math.round((Date.now() - started) / 1000)} s`);
   if (process.argv.includes('--serve')) {
     log(`serving on ${BASE_URL}; ${JSON.stringify(sample)}`);
