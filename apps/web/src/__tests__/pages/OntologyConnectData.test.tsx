@@ -1,0 +1,182 @@
+/** "Connect data" on the page of an ontology (#1237): the model, the build, the way to the matches and the banner. */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
+
+vi.mock('cytoscape', () => import('../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
+vi.mock('cytoscape-dagre', () => import('../helpers/cytoscapeMock').then((m) => m.dagreModule()));
+const { permissions } = vi.hoisted(() => ({ permissions: new Set<string>() }));
+vi.mock('../../hooks/usePermissions', () => ({ usePermissions: () => ({ hasPermission: (p: string) => permissions.has(p), isAdmin: false }) }));
+
+import OntologyDetailPage from '../../pages/OntologyDetailPage';
+import { server } from '../mocks/server';
+import { render } from '../utils/test-utils';
+
+const business = {
+  id: 'o-b', name: 'Supplier management', description: null, semanticModelId: null, semanticModel: null, sourceModelVersion: null, status: 'ready', nodeCount: 0, relationshipCount: 0,
+  errorMessage: null, dataAgentEnabled: false, build: null, deletion: null, createdByUserId: 'u-1', createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z',
+};
+const steps = (states: string[]) => ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'].map((key, i) => ({ key, state: states[i] ?? 'waiting', done: 0, total: 10, errorCode: states[i] === 'failed' ? 'internal' : null }));
+const build = (status: string, states: string[]) => ({ kind: 'rebuild', status, percent: 20, stepIndex: 1, stepCount: 5, startedAt: '2026-12-20T10:00:00Z', finishedAt: status === 'running' ? null : '2026-12-20T10:01:00Z', report: null, steps: steps(states) });
+const connected = { ...business, semanticModelId: 'm-1', semanticModel: { name: 'Procurement', status: 'ready' } };
+const building = { ...connected, status: 'creating', build: build('running', ['running']) };
+const failed = { ...connected, status: 'failed', build: build('failed', ['failed']) };
+const ready = { ...connected, nodeCount: 35, build: build('completed', ['done', 'done', 'done', 'done', 'done']) };
+const model = (id: string, name: string) => ({ id, name, status: 'ready', description: null, tableCount: 4, fieldCount: 31, createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', sources: [] });
+
+let now: Record<string, unknown>;
+let concepts: number;
+let models: object[];
+let sent: string[];
+let refuse: { status: number; code: string } | null;
+
+const data = (body: unknown, status = 200) => HttpResponse.json({ data: body }, { status });
+beforeEach(() => {
+  permissions.clear();
+  for (const p of ['ontologies:read', 'ontologies:write', 'semantic_models:read']) permissions.add(p);
+  now = business;
+  concepts = 6;
+  models = [model('m-1', 'Procurement'), model('m-2', 'Finance')];
+  sent = [];
+  refuse = null;
+  server.use(
+    http.get('*/api/ontologies/o-b', () => data(now)),
+    http.get('*/api/ontologies/o-b/business/summary', () => data({ concepts, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: { mapped: 0, partial: 0, conflicting: 0, none: concepts }, notConnected: 0, calculated: 0 })),
+    http.get('*/api/ontologies/o-b/*', () => HttpResponse.json({ code: 'NOT_FOUND', message: 'No' }, { status: 404 })),
+    http.put('*/api/ontologies/o-b/semantic-model', async ({ request }) => {
+      sent.push(((await request.json()) as { semanticModelId: string }).semanticModelId);
+      if (refuse) return HttpResponse.json({ code: refuse.code, message: 'Refused' }, { status: refuse.status });
+      now = building;
+      return data(building, 202);
+    }),
+    http.post('*/api/ontologies/o-b/build/retry', () => {
+      sent.push('retry');
+      now = building;
+      return data(building, 202);
+    }),
+    http.get('*/api/semantic-models', () => data({ items: models, total: models.length, page: 1, pageSize: 100, totalPages: 1 })),
+    http.get('*/api/semantic-models/:id/elements/summary', ({ params }) => data({ total: 5, needs_review: params.id === 'm-1' ? 0 : 2 })),
+  );
+});
+
+/** What the browser would give back after a reload. */
+const Kept = () => <output data-testid="kept">{JSON.stringify(useLocation().state)}</output>;
+const app = (state?: unknown) =>
+  render(
+    <Routes>
+      <Route path="/" element={<Link to="/ontologies/o-b" state={state}>Go</Link>} />
+      <Route path="/ontologies/:id" element={<><OntologyDetailPage /><Kept /></>} />
+      <Route path="/ontologies/:id/connect" element={<p>The matches</p>} />
+    </Routes>,
+    { wrapperOptions: { route: state === undefined ? '/ontologies/o-b' : '/' } },
+  );
+const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Connect data' }));
+  return screen.findByRole('dialog', { name: 'Connect data' });
+};
+
+describe('Connect data', () => {
+  it('chooses no model beforehand, says what happens and marks only a model that is reviewed whole', async () => {
+    const user = userEvent.setup();
+    app();
+    await screen.findByText('Concepts: 6');
+    const dialog = await openDialog(user);
+    const first = await within(dialog).findByRole('radio', { name: /Procurement.*4 datasets · 31 fields/ });
+    expect(first).not.toBeChecked();
+    expect(within(dialog).getByRole('button', { name: 'Find matches' })).toBeDisabled();
+    expect(await within(dialog).findAllByText('Reviewed')).toHaveLength(1);
+    expect(within(dialog).getByText('Your 6 concepts, their definitions and relationships stay as they are.')).toBeInTheDocument();
+    expect(within(dialog).getByText('The semantic model stays connected for good: it cannot be changed later, or deleted while this ontology exists.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(sent).toEqual([]);
+  });
+
+  it('follows the build and leads to the matches, also after a failure and a retry', async () => {
+    const user = userEvent.setup();
+    app();
+    await screen.findByText('Concepts: 6');
+    const dialog = await openDialog(user);
+    await user.click(await within(dialog).findByRole('radio', { name: /Procurement/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    now = failed;
+    // The model stays connected: only the build is tried again.
+    const again = await screen.findByRole('button', { name: 'Try again' }, { timeout: 8000 });
+    expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+    await user.click(again);
+    await waitFor(() => expect(sent).toEqual(['m-1', 'retry']));
+    now = ready;
+    expect(await screen.findByText('The matches', undefined, { timeout: 8000 })).toBeInTheDocument();
+  }, 25_000);
+
+  it('says that concepts are drafted when there are none, and stays on the page', async () => {
+    concepts = 0;
+    models = [model('m-1', 'Procurement')];
+    const user = userEvent.setup();
+    app();
+    await screen.findByText('Concepts: 0');
+    const dialog = await openDialog(user);
+    // The only model is chosen already.
+    expect(await within(dialog).findByRole('radio', { name: /Procurement/ })).toBeChecked();
+    expect(within(dialog).getByText(/Knecta drafts them from the semantic model/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Connect data' }));
+    await waitFor(() => expect(sent).toEqual(['m-1']));
+    now = ready;
+    expect(await screen.findByText('Model: Procurement', undefined, { timeout: 8000 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Connect data' })).toHaveAttribute('href', '/ontologies/o-b/connect'), { timeout: 8000 });
+    expect(screen.queryByText('The matches')).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('shows the latest state when someone else connected a model', async () => {
+    const user = userEvent.setup();
+    app();
+    const dialog = await openDialog(user);
+    await user.click(await within(dialog).findByRole('radio', { name: /Finance/ }));
+    refuse = { status: 409, code: 'ONTOLOGY_HAS_SEMANTIC_MODEL' };
+    now = ready;
+    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    expect(await screen.findByText('Someone else already connected a semantic model to this ontology.')).toBeInTheDocument();
+    expect(await screen.findByText('Model: Procurement')).toBeInTheDocument();
+  });
+
+  it('keeps the dialog open for another error', async () => {
+    const user = userEvent.setup();
+    app();
+    const dialog = await openDialog(user);
+    await user.click(await within(dialog).findByRole('radio', { name: /Finance/ }));
+    refuse = { status: 409, code: 'SEMANTIC_MODEL_DELETING' };
+    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    expect(await within(dialog).findByText('This semantic model is being deleted. Choose another one.')).toBeInTheDocument();
+  });
+
+  it('leads to the semantic models when none is ready', async () => {
+    models = [];
+    const dialog = await (async () => {
+      app();
+      return openDialog(userEvent.setup());
+    })();
+    expect(await within(dialog).findByText('No semantic model is ready yet')).toBeInTheDocument();
+  });
+
+  it.each(['ontologies:write', 'semantic_models:read'])('is not offered without %s', async (permission) => {
+    permissions.delete(permission);
+    app();
+    await screen.findByText('Business only');
+    expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+  });
+
+  it('says once what was connected, with the version in the history', async () => {
+    now = ready;
+    const user = userEvent.setup();
+    app({ connectedData: { version: 12, concepts: 4, attributes: 12, relationships: 3, attributesWithout: 0, relationshipsWithout: 0, without: ['Invoice', 'Risk assessment'], withoutTotal: 2 } });
+    await user.click(screen.getByRole('link', { name: 'Go' }));
+    const banner = (await screen.findByText('19 items now have data: 4 concepts, 12 attributes and 3 relationships')).closest('[role="status"]') as HTMLElement;
+    expect(banner).toHaveTextContent('Still without data: Invoice and Risk assessment.');
+    expect(within(banner).getByRole('link', { name: 'See the change in the history' }).getAttribute('href')).toMatch(/\/ontologies\/o-b\/.*12/);
+    await user.click(within(banner).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText(/19 items now have data/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('kept')).toHaveTextContent('null');
+  });
+});
