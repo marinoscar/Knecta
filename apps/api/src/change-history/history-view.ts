@@ -4,7 +4,7 @@
  * log or audit it.
  */
 import type { Prisma } from '@prisma/client';
-import type { ChangeAction, ChangeCounts, ChangedField, ChangeItemData, ChangeSummary, ElementSide, HistoryItemKind } from './change-types';
+import type { ChangeAction, ChangeCounts, ChangedField, ChangeItemData, ChangeSummary, ConnectedModel, ElementSide, HistoryItemKind } from './change-types';
 import { isAffectedOnly } from './diff';
 
 const PERSON_SELECT = { select: { id: true, displayName: true, providerDisplayName: true } } as const;
@@ -90,6 +90,7 @@ export interface HistoryVersionView {
   reason: string | null;
   fileName: string | null;
   restoredFromVersion: number | null;
+  semanticModel: ConnectedModel | null;
   current: boolean;
   pin: HistoryPin | null;
   marks: HistoryMark[];
@@ -101,7 +102,7 @@ export const changedIn = (counts: ChangeSummary['counts']): number =>
   Object.values(counts).reduce((sum, c: ChangeCounts) => sum + c.added + c.changed + c.removed, 0);
 
 export function versionViewOf(row: VersionRow, currentVersion: number): HistoryVersionView {
-  const { counts, labels } = row.summary as unknown as ChangeSummary;
+  const { counts, labels, semanticModel } = row.summary as unknown as ChangeSummary;
   const elementCount = changedIn(counts);
   return {
     version: row.version,
@@ -115,6 +116,7 @@ export function versionViewOf(row: VersionRow, currentVersion: number): HistoryV
     reason: row.reason,
     fileName: row.fileName,
     restoredFromVersion: row.restoredFromVersion,
+    semanticModel: semanticModel ?? null,
     current: row.version === currentVersion,
     pin: pinOf(row),
     marks: HISTORY_MARKS.filter((m) => ({ before_import: row.beforeImport, before_restore: row.beforeRestore, ontology_build: row.builtOntology })[m]),

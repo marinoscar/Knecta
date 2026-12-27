@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from '../build/build-error-code';
+import { wasJustConnected } from '../../change-history/business-history';
+import type { ConnectedModel } from '../../change-history/change-types';
 import type { BusinessProblem, LayerDiff } from './business-edit';
 import { BusinessOntologyService, type ConfirmWrite } from './business-ontology.service';
 import { BusinessOntologyReadService, type BusinessLayer } from './business-ontology-read.service';
@@ -159,7 +161,8 @@ function message(error: unknown): string {
  * A rebuild never deletes or changes a concept: `afterRebuild` only reads,
  * reports mappings that no longer match the semantic model and refreshes the
  * projection (which derives the statuses). Only when the ontology has no
- * business layer at all, because its creation failed, does it seed one (#696).
+ * business layer at all, because its creation failed (#696), or its layer had no
+ * concept when its semantic model was connected (#1236), does it seed one.
  *
  * `mapUnmapped` (#508) repairs concepts that were seeded without a mapping:
  * it goes through `seed` too, and changes nothing but the mapping (and
@@ -168,6 +171,9 @@ function message(error: unknown): string {
  * `refreshDescriptions` (#1139) goes through `seed` too: a seeded draft whose
  * description nobody changed takes the current description of its dataset or
  * field. A rebuild only counts those concepts (`descriptionsBehind`).
+ *
+ * `connectSemanticModel` (#1236) is here because this service is the one way
+ * from `OntologiesService` to the writer: it changes no concept.
  */
 @Injectable()
 export class BusinessSeedService {
@@ -244,6 +250,16 @@ export class BusinessSeedService {
       outcome: { mode, added: result.diff.added, datasets: seed.datasets, warnings: result.problems, layerVersion: result.layerVersion },
       touched: touchedNames(result.diff),
     };
+  }
+
+  /**
+   * Records in the layer that a semantic model was connected (BF.9, #1236):
+   * one version without a changed element. `confirm` sets the model and starts
+   * the build in the same transaction. `OntologiesService` starts it, for a
+   * signed-in person only.
+   */
+  async connectSemanticModel(ontologyId: string, model: ConnectedModel, userId: string, confirm: ConfirmWrite): Promise<void> {
+    await this.writer.connectSemanticModel(ontologyId, model, userId, confirm);
   }
 
   /** Project written concepts to the graph. Never throws: a failure is logged and the layer is kept. */
@@ -533,11 +549,21 @@ export class BusinessSeedService {
     if (!this.hasDatasets(layer.ontology.semanticModel)) {
       return { result: { status: 'skipped', conceptCount: 0, reason: 'no_datasets' }, touched: [] };
     }
-    if (layer.model !== null || layer.concepts.length > 0) {
+    if (!(await this.isUnseeded(ontologyId, layer))) {
       return { result: { status: 'skipped', conceptCount: layer.concepts.length, reason: 'exists' }, touched: [] };
     }
-    const { outcome, touched } = await this.writeSeed(ontologyId, 'initial', userId, layer, confirm);
+    const { outcome, touched } = await this.writeSeed(ontologyId, layer.model === null ? 'initial' : 'add_missing', userId, layer, confirm);
     return { result: { status: 'seeded', conceptCount: outcome.added.length }, touched };
+  }
+
+  /**
+   * Whether a build seeds the layer: it has no record and no concept, or it
+   * has no concept and connecting its semantic model was the last thing done to
+   * it (#1236). A layer that a person emptied afterwards stays empty.
+   */
+  private async isUnseeded(ontologyId: string, { model, concepts, ontology }: BusinessLayer): Promise<boolean> {
+    if (concepts.length > 0) return false;
+    return model === null || (this.hasDatasets(ontology.semanticModel) && (await wasJustConnected(this.prisma, ontologyId)));
   }
 
   /**
@@ -588,7 +614,7 @@ export class BusinessSeedService {
   /** The re-validation of `afterRebuild`; null when nothing is stored. The layer is let go when it returns (#712). */
   private async checkLayer(ontologyId: string): Promise<RebuildBusinessReport | null> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
-    if (layer.model === null && layer.concepts.length === 0) return null;
+    if (await this.isUnseeded(ontologyId, layer)) return null;
     return {
       checked: true,
       concepts: layer.concepts.length,

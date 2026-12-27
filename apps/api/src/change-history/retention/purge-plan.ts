@@ -4,9 +4,12 @@
  * "Retention"). Pure.
  */
 
+import type { ChangeAction } from '../change-types';
+
 export interface RecordedVersion {
   id: string;
   version: number;
+  action: string;
   createdAt: Date;
   pinnedAt: Date | null;
   builtOntology: boolean;
@@ -17,8 +20,13 @@ export interface RecordedVersion {
   hasCopy: boolean;
 }
 
-/** A person, an ontology, or a way back needs it: kept whatever its age. */
-const isProtected = (v: RecordedVersion): boolean => v.pinnedAt !== null || v.builtOntology || v.beforeImport || v.beforeRestore;
+/**
+ * A person, an ontology, or a way back needs it: kept whatever its age. So is
+ * the one that says who connected the data (#1236): it happens once, and a
+ * restore to before it says that the connection stays.
+ */
+const isProtected = (v: RecordedVersion): boolean =>
+  v.pinnedAt !== null || v.builtOntology || v.beforeImport || v.beforeRestore || v.action === ('data_connected' satisfies ChangeAction);
 
 /**
  * The versions to delete, oldest first. `versions` are all of the subject, in

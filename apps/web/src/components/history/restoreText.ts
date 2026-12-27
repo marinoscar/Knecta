@@ -257,6 +257,7 @@ const WARNING_CHIP: Record<string, string> = {
   MAPPING_TARGET_MISSING: 'No data',
   LINK_MAPPING_NOT_RESTORED: 'Not linked',
   VERSION_NOT_LISTED: 'Not known',
+  CONNECTION_NOT_CHANGED: 'Stays',
 };
 
 /**
@@ -300,6 +301,8 @@ function warningTouch({ code, message, details = {} }: RestoreWarning, index: nu
         ? row(`The relationship ${link.name}`, `The relationship comes back, but its link to data does not. Add the link in the mapping of ${link.concept} after the restore.`)
         : row('A relationship without its link to data', unknownText(code, message));
     }
+    case 'CONNECTION_NOT_CHANGED':
+      return { ...row('The connected semantic model', 'A restore does not change it: the ontology keeps the semantic model it has now.'), tone: 'info' };
     case 'VERSION_NOT_LISTED':
       return row('Versions that do not list their elements', sentence(message));
     default:

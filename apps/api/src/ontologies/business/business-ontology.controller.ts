@@ -31,7 +31,10 @@ import { BusinessUsageInterceptor } from './business-usage.interceptor';
 import { BusinessSearchService } from './business-search.service';
 import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import { DomainSuggestionService } from './domain-suggestion.service';
+import { MappingSuggestionService } from './mapping-suggestions/mapping-suggestion.service';
 import {
+  ApplyMappingsDto,
+  SuggestMappingsDto,
   SuggestBusinessDomainsDto,
   suggestBusinessDomainsSchema,
   AssignDomainDto,
@@ -48,7 +51,7 @@ import {
 } from './dto/business.dto';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
-import { BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ComposedConceptSchema, ComposeResultSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema } from './business.responses';
+import { ApplyMappingsResultSchema, BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ComposeResultSchema, ComposedConceptSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema, MappingSuggestionPageSchema } from './business.responses';
 import { ElementRestoreSchema, WholeRestoreSchema } from '../../change-history/history.responses';
 import { ParseVersionPipe } from '../../change-history/history-query';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
@@ -693,6 +696,62 @@ export class BusinessOntologyController {
     const input = validate(body ?? {}, suggestBusinessDomainsSchema);
     this.domainSuggestions.checkRateLimit(userId);
     return this.domainSuggestions.suggest(id, input, userId);
+  }
+
+  @Inject(MappingSuggestionService) private readonly mappingSuggestions!: MappingSuggestionService;
+
+  @Post('mapping-suggestions')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Suggest tables and fields for concepts without data, without saving them',
+    description:
+      'For each concept without a mapping: the dataset of the semantic model that fits best, a field for each attribute, the declared relationship for each relationship, and up to 3 other datasets, each with a strength (strong, check, none) and reason codes. Built in code from names, other names, descriptions, value kinds, keys and declared relationships, and from embeddings a build stored: no model call, no statement on a data source, no data value; the same layer gives the same answer. Two concepts never have the same dataset as strong, and a tie is check. choices names the dataset a person picked for a concept, to get the fields of that one. Nothing is saved: send what is confirmed to POST business/mappings/apply. Every concept with data, every value type and every calculated concept is left out. 30 requests per user per minute. Audited as ontology.business_mappings_suggested (counts only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(MappingSuggestionPageSchema, { description: 'One page of concepts, in the order of the layer' })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_NO_SEMANTIC_MODEL: connect one first' })
+  @ApiResponse({ status: 422, description: 'CONCEPTS_NOT_FOUND (details.unknown); CHOICES_NOT_FOUND (details.concepts, details.datasets)' })
+  @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
+  async suggestMappings(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SuggestMappingsDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    this.mappingSuggestions.checkRateLimit(userId);
+    return this.mappingSuggestions.suggest(id, dto, userId);
+  }
+
+  @Post('mappings/apply')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Apply the tables and fields a person confirmed for concepts',
+    description:
+      'Writes the mapping of up to 500 concepts, all or nothing, as one version of the change history (mappings_connected). The server checks every dataset, field and declared relationship again and builds the mapping itself. An attribute or relationship that is not named stays without data. A relationship is connected only through a declared relationship of the semantic model between the two datasets, whose other concept has data or is in the same request; it never becomes a join. A concept that has a mapping is never overwritten: the whole request is refused. A concept without identify_by takes the attributes on the key of its dataset. If-Match (the layer version) is required. Audited as ontology.business_mappings_connected (counts only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version, e.g. "7"', required: true })
+  @ApiData(ApplyMappingsResultSchema, { description: 'The layer version after the write and the new status of each concept' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'ONTOLOGY_NO_SEMANTIC_MODEL; CONCEPT_ALREADY_CONNECTED: some concepts have a mapping, which is not replaced (details.concepts); the layer changed since it was read; ONTOLOGY_DELETING',
+  })
+  @ApiResponse({ status: 422, description: 'MAPPINGS_INVALID (details.problems: [{ code, concept, dataset?, attribute?, field?, relationship?, semanticRelationship?, message }]), or the model has errors' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async applyMappings(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApplyMappingsDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.applyMappings(id, dto.items, parseIfMatch(ifMatch), userId);
   }
 
   // BO.8: injected as a property so the constructor stays as BO.4 left it.

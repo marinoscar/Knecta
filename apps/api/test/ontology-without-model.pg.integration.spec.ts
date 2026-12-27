@@ -66,6 +66,7 @@ const ROUTES: Record<string, RouteCase> = {
   }),
   'POST /ontologies/:id/rebuild': refused(),
   'POST /ontologies/:id/build/retry': refused(),
+  'PUT /ontologies/:id/semantic-model': unknown({ body: { semanticModelId: '7b0c1f9e-3a58-4d0c-9c55-0a6f1f3f1236' } }),
   'GET /ontologies/:id/values': ok({ holds: (d) => expect(d).toMatchObject({ refresh: null, fields: [] }) }),
   'POST /ontologies/:id/values/refresh': refused(),
 
@@ -119,6 +120,8 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies/:id/business/domains/assign': ok({ ifMatch: '"2"', body: { concepts: ['Cliente'], domain: 'Ventas' } }),
   'POST /ontologies/:id/business/domains/rename': unknown({ code: 'DOMAIN_NOT_FOUND', ifMatch: '"2"', body: { from: 'Ventas', to: 'Comercial' } }),
   'POST /ontologies/:id/business/domains/remove': unknown({ code: 'DOMAIN_NOT_FOUND', ifMatch: '"2"', body: { domain: 'Ventas' } }),
+  'POST /ontologies/:id/business/mapping-suggestions': refused({ body: {} }),
+  'POST /ontologies/:id/business/mappings/apply': refused({ ifMatch: '"2"', body: { items: [{ concept: 'Cliente', dataset: 'clientes' }] } }),
   'POST /ontologies/:id/business/domains/suggest': { status: 409, code: 'LLM_NOT_CONFIGURED', body: {} },
   'GET /ontologies/:id/business/summary': ok(),
   'GET /ontologies/:id/business/overview': ok(),

@@ -40,6 +40,7 @@ const edited = {
   reason: null,
   fileName: null,
   restoredFromVersion: null,
+  semanticModel: null,
   current: true,
   pin: null,
   marks: [],
@@ -70,6 +71,8 @@ const rechecked = {
 };
 const baseline = { ...edited, version: 40, action: 'baseline', actor: null, counts: {}, labels: [], elementCount: 0, current: false };
 const restored = { ...edited, version: 46, action: 'restored', restoredFromVersion: 41, current: false };
+
+const connected = { ...baseline, version: 44, action: 'data_connected', actor: edited.actor, semanticModel: { id: '44444444-4444-4444-4444-444444444444', name: 'Procurement' } };
 
 const paged = (items: unknown[], total = items.length) => ({
   items,
@@ -209,6 +212,16 @@ describe('app history', () => {
   });
 
   describe('list', () => {
+    it('names the semantic model that a version connected', async () => {
+      routes[ONTOLOGY_PATH] = () => ({ body: paged([connected]) });
+      routes[`${ONTOLOGY_PATH}/44`] = () => ({ body: { ...detail([]), ...connected } });
+      await run('list', '--ontology', ONTOLOGY);
+      expect(stdout()).toContain('Data connected: Procurement');
+      logs = [];
+      await run('show', '44', '--ontology', ONTOLOGY);
+      expect(stdout()).toContain('Data connected: Procurement');
+    });
+
     it('prints the versions of a semantic model with UTC times', async () => {
       routes[MODEL_PATH] = () => ({ body: paged([edited, imported, restored, rechecked, baseline], 48) });
       await run('list', '--model', MODEL);
