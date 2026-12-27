@@ -18,13 +18,13 @@ describe('conceptTerms', () => {
     ['a sentence that names a role', { roles: [{ concept: 'SupplyContract', name: 'main' }], verbalizes: ['{Vendor} holds as main {SupplyContract:main}'] }, 'Supplier holds as main Contract'],
     ['its name without one', { name: 'is_party_to', verbalizes: undefined }, 'Supplier is party to Contract'],
     ['its display name without one', { verbalizes: undefined, annotations: { 'knecta:display_name': 'Has signed' } }, 'Supplier has signed Contract'],
-  ])('a link: %s', (_what, over, sentence) => {
-    expect(linkOf(over)[0]).toMatchObject({ kind: 'relationship', sentence });
+  ])('a link: %s', (_what, over, displayName) => {
+    expect(linkOf(over)[0]).toMatchObject({ kind: 'relationship', displayName });
   });
 
-  it('an attribute has a title and no sentence', () => {
+  it('an attribute is shown with its concept', () => {
     const [, attribute] = linkOf({});
     expect(attribute).toMatchObject({ kind: 'attribute', title: 'Risk level' });
-    expect(attribute).not.toHaveProperty('sentence');
+    expect(attribute.displayName).toBe(`Supplier · ${attribute.title}`);
   });
 });
