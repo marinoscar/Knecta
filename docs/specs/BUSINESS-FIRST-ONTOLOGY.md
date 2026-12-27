@@ -259,7 +259,7 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 **Partial answer in Standard mode, only in mode `on`.** When the missing item is only an extra (another column, a filter or a classification) and the main thing asked has data, the agent will answer the rest. It will say first what it left out. When the missing item is the measure or the main entity, or when that is not certain, the whole question is refused.
 
 - Code decides, from an `essential` mark in the router's and planner's `requiredConcepts`. Unclear counts as essential. The prompts and schemas gain the mark only in mode `on`.
-- Never a substitute column. With a filter left out, a value in the conditions of the query that does not come from the question or the plan refuses it; [what this does not check](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
+- Never a substitute column or filter. Whatever is left out, a condition, a comparison or a cut in the query that does not come from the question or the plan refuses it. A value that may belong to the left-out attribute ("high" beside "risk") makes it a filter, also when the data has that value for something else. [What is accepted, refused and not checked](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
 - An attribute that code cannot name as one without data is refused, never left out silently.
 - **Leaving out a filter changes which rows come back.** The sentence must say that the list is **not** filtered by it.
 - `metadata.partialGaps` records it, and a caveat is always stored.
