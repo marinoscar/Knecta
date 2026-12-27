@@ -82,6 +82,7 @@ const guards = {
   sourceChanges: { enabled: false, maxAgeHours: 48 },
   datasetsOnly: { enabled: true },
   periodCoverage: { enabled: true },
+  partialAnswer: { mode: 'observe' as const },
 };
 
 const research = {
@@ -453,6 +454,23 @@ describe('metric conformance and evidence settings (DA4.4)', () => {
       enabled: true,
       repair: true,
     });
+  });
+});
+
+describe('dataAgent.guards.partialAnswer (BF.6, #1233)', () => {
+  it('observes by default, also over settings stored before it and over a block that cannot be read', () => {
+    expect(resolveDataAgentSettings(undefined).guards.partialAnswer).toEqual({ mode: 'observe' });
+    expect(resolveDataAgentSettings({ guards: { periodCoverage: { enabled: false } } }).guards.partialAnswer).toEqual({ mode: 'observe' });
+    expect(resolveDataAgentSettings({ guards: { partialAnswer: { mode: 'yes' } } }).guards.partialAnswer).toEqual({ mode: 'observe' });
+  });
+
+  it('takes three modes and nothing else', () => {
+    for (const mode of ['off', 'observe', 'on']) {
+      expect(dataAgentSettingsPatchSchema.parse({ guards: { partialAnswer: { mode } } }).guards).toEqual({ partialAnswer: { mode } });
+    }
+    expect(dataAgentSettingsPatchSchema.safeParse({ guards: { partialAnswer: { mode: true } } }).success).toBe(false);
+    expect(mergeGuardSettings(guards, { partialAnswer: { mode: 'on' } })).toEqual({ ...guards, partialAnswer: { mode: 'on' } });
+    expect(mergeGuardSettings({ ...guards, partialAnswer: { mode: 'on' } }, { requirementsCheck: { enabled: true } }).partialAnswer.mode).toBe('on');
   });
 });
 
