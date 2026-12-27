@@ -6,7 +6,7 @@
  * Runs only when CHANGE_HISTORY_IT_DATABASE names a throwaway database with all
  * migrations applied.
  */
-import { PrismaClient, type Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import {
   getBlobs,
@@ -32,6 +32,7 @@ import {
   modelEntriesOf,
   modelStateOf,
 } from '../src/change-history/model-state';
+import { diffStates } from '../src/change-history/diff';
 import { stateHash } from '../src/change-history/rebuild';
 import { copy, field, itemByKey, rowsFor, salesDocument } from '../src/change-history/__tests__/fixtures';
 import { stableJson } from '../src/semantic-models/elements/element-document';
@@ -355,6 +356,90 @@ describeIfDb('Change history (PostgreSQL integration, #1163)', () => {
     await db.semanticModel.delete({ where: { id } });
     expect(await db.changeSnapshot.count({ where: { versionId: version.id } })).toBe(0);
     expect(await db.changeBlob.count({ where: { semanticModelId: id } })).toBe(0);
+  });
+
+  it('stores the same item rows as Prisma does, whatever the texts hold (#1209)', async () => {
+    const subject = { semanticModelId: await model() };
+    const texts = [
+      '', ' ', `it's "quoted" and \\"escaped\\"`, 'back\\slash \\\\ \\n \\u0000 \\', 'line\nbreak\r\n\ttab \b\f\u0001\u001f\u007f', '{"a":[1,null]}', '[]', 'null',
+      "'; DROP TABLE change_items; --", '$1 ${2} %s :name ::uuid ?', 'Año, señal, Ω, 数据, \u2028\u2029, \u00a0, \ufeff', '👩‍👩‍👧 𝒳', 'x'.repeat(2_000_000), '"\\ñ👩'.repeat(50_000),
+    ];
+    const row = (extra: object = {}) => ({
+      origin: 'user', reviewStatus: 'needs_review', checkStatus: 'not_checked', reasonCode: null, inModel: true, editedByUser: false,
+      proposal: null, evidence: {}, decidedByUserId: null, decidedAt: null, ...extra,
+    });
+    /** Every text as a key and as a value, beside nulls, numbers, empty and nested values; more rows than one statement takes. */
+    const state = (change: number): HistoryState => ({
+      order: {},
+      items: new Map(
+        Array.from({ length: 1200 }, (_, i) => {
+          const text = texts[i % texts.length];
+          const short = [...text].slice(0, 450).join('');
+          const fragment = i % 7 === 0 ? null : {
+            [`k ${short}`]: i < texts.length ? text : short, description: `v${change}`, nothing: null, list: [null, [], {}, '', short], yes: true, no: false,
+            numbers: [0, -1, 1.5, 0.1, 1e-7, 1e21, Number.MAX_SAFE_INTEGER, 5e-324],
+          };
+          return [
+            lineages[i],
+            {
+              kind: 'field', key: `${change} ${short} ${i}`, parentLineageId: i % 2 ? lineages[0] : null, elementId: i % 3 ? lineages[i] : null,
+              side: { fragment, row: i % 5 === 0 && fragment ? null : row({ proposal: i % 4 ? { fragment: { note: short, none: null } } : null, evidence: { change } }) },
+            },
+          ] as const;
+        }).filter((_, i) => i % 100 !== change),
+      ) as HistoryState['items'],
+    });
+    const lineages = Array.from({ length: 1200 }, () => randomUUID());
+    const [before, after] = [state(1), state(2)];
+    const write = (version: number, was: HistoryState | null, now: HistoryState) =>
+      insertVersion(db, subject, { version, before: was, after: now, fullCopyEvery: 25, meta: { action: was ? 'element_edited' : 'baseline', actorUserId: null } });
+    await write(1, null, before);
+    const { id } = await write(2, before, after);
+
+    // As it was done before #1209, and as a client of Prisma would do it
+    const { items } = diffStates(before, after);
+    expect(new Set(items.map((i) => i.change))).toEqual(new Set(['added', 'removed', 'changed']));
+    const { id: reference } = await db.changeVersion.create({ data: { ...subject, version: 3, action: 'element_edited', stateHash: 'none' } });
+    const side = (value: unknown) => (value ? (value as Prisma.InputJsonValue) : Prisma.DbNull);
+    for (let i = 0; i < items.length; i += 100) {
+      await db.changeItem.createMany({ data: items.slice(i, i + 100).map((item) => ({ versionId: reference, ...item, before: side(item.before), after: side(item.after) })) });
+    }
+    // PostgreSQL compares: a null of the column is not a null inside the JSON
+    const differing = (from: string, to: string) => db.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM (
+        SELECT kind, lineage_id, parent_lineage_id, element_id, key, previous_key, change, fields, before, after, before::text AS b, after::text AS a FROM change_items WHERE version_id = ${from}::uuid
+        EXCEPT ALL
+        SELECT kind, lineage_id, parent_lineage_id, element_id, key, previous_key, change, fields, before, after, before::text, after::text FROM change_items WHERE version_id = ${to}::uuid
+      ) t`;
+    expect(await db.changeItem.count({ where: { versionId: id } })).toBe(items.length);
+    expect(await db.changeItem.count({ where: { versionId: reference } })).toBe(items.length);
+    expect(await differing(id, reference)).toEqual([{ n: 0 }]);
+    expect(await differing(reference, id)).toEqual([{ n: 0 }]);
+    const nulls = await db.$queryRaw<{ change: string; no_before: boolean; no_after: boolean }[]>`
+      SELECT DISTINCT change::text, before IS NULL AS no_before, after IS NULL AS no_after FROM change_items WHERE version_id = ${id}::uuid ORDER BY 1`;
+    expect(nulls).toEqual([
+      { change: 'added', no_before: true, no_after: false },
+      { change: 'changed', no_before: false, no_after: false },
+      { change: 'removed', no_before: false, no_after: true },
+    ]);
+    // And what was stored rebuilds to the state, checked against its hash
+    await db.changeVersion.delete({ where: { id: reference } });
+    expect(stableJson([...(await loadState(db, subject, 2)).items].sort())).toBe(stableJson([...after.items].sort()));
+  });
+
+  it('keeps a number exactly, so its version can be rebuilt (#1209)', async () => {
+    // `createMany` rounds a number of 17 digits, which a document written as SQL can hold: the hash then differed
+    const subject = { semanticModelId: await model() };
+    const lineage = randomUUID();
+    const state = (numbers: number[]): HistoryState => ({
+      items: new Map([[lineage, { kind: 'metric', key: 'ratio', parentLineageId: null, elementId: null, side: { fragment: { numbers }, row: null } }]]),
+      order: { metrics: [lineage] },
+    });
+    const exact = [0.30000000000000004, 123456789012345680000, 1.7976931348623157e308];
+    const meta: ChangeMeta = { action: 'element_edited', actorUserId: null };
+    await insertVersion(db, subject, { version: 1, before: null, after: state([1]), fullCopyEvery: 25, meta: { ...meta, action: 'baseline' } });
+    await insertVersion(db, subject, { version: 2, before: state([1]), after: state(exact), fullCopyEvery: 25, meta });
+    expect((await loadState(db, subject, 2)).items.get(lineage)!.side.fragment).toEqual({ numbers: exact });
   });
 
   it('a version belongs to one model or one ontology', async () => {

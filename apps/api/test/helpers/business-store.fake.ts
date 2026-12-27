@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { installConceptReads } from './business-concept-reads.fake';
+import { insertedChangeItems } from './change-history-tables';
 import { prismaRow } from './prisma-row.helper';
 
 /**
@@ -107,10 +108,6 @@ function installHistory(prismaMock: any, store: BusinessStore): void {
     return row;
   });
   prismaMock.changeVersion.updateMany.mockImplementation(async ({ where, data }: any) => ({ count: find(where).map((v) => Object.assign(v, data)).length }));
-  prismaMock.changeItem.createMany.mockImplementation(async ({ data }: any) => {
-    for (const d of data) versionOf(d.versionId).items.push({ ...normalize(d) });
-    return { count: data.length };
-  });
   const findItems = ({ where: { version, ...where } }: any) =>
     find(version).flatMap((v) => v.items.filter((i: any) => Object.entries(where).every(([k, cond]) => fits(i[k], cond))).map((i: any) => ({ ...i, version: { version: v.version, action: v.action } })));
   prismaMock.changeItem.findMany.mockImplementation(async (args: any) => findItems(args));
@@ -178,6 +175,11 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
   // The bulk inserts of BusinessOntologyService (#712): the table, the JSON batch and the
   // values given once per batch. The SQL itself is covered by the *.pg.integration specs.
   prismaMock.$executeRaw.mockImplementation(async (query: Prisma.Sql) => {
+    const items = insertedChangeItems(query);
+    if (items) {
+      for (const item of items) store.versions.find((v) => v.id === item.versionId).items.push(item);
+      return items.length;
+    }
     const insert = /INSERT INTO (ontology_concepts|ontology_concept_relationships|ontology_concept_mappings) \(/.exec(query.sql ?? '');
     if (!insert) return 0;
     const isBatch = (v: unknown) => typeof v === 'string' && v.startsWith('[');

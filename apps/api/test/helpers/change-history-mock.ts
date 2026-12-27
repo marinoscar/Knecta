@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { insertVersion } from '../../src/change-history/change-store';
 import type { ChangeMeta, HistoryState, HistorySubject } from '../../src/change-history/change-types';
+import { insertedChangeItems } from './change-history-tables';
 import { prismaRow } from './prisma-row.helper';
 
 const matchesNumber = (value: number, want: any): boolean =>
@@ -60,8 +61,8 @@ export function historyTables(db: any, subject: HistorySubject) {
   db.changeItem.findFirst.mockImplementation(async (args: any) => findItems(args)[0] ?? null);
   db.changeItem.findMany.mockImplementation(async (args: any) => findItems(args));
   db.changeItem.count.mockImplementation(async (args: any) => findItems(args).length);
-  db.changeItem.createMany.mockImplementation(async ({ data }: any) => {
-    for (const item of data) versions.find((v) => v.id === item.versionId).items.push(prismaRow('ChangeItem', item));
+  db.$executeRaw.mockImplementation(async (query: any) => {
+    for (const item of insertedChangeItems(query) ?? []) versions.find((v) => v.id === item.versionId).items.push(prismaRow('ChangeItem', item));
   });
   db.changeSnapshot.create.mockImplementation(async ({ data }: any) => {
     versions.find((v) => v.id === data.versionId).snapshot = data;

@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+
 /**
  * The change history tables for a mocked Prisma (CH.3, #1164): a model without
  * history whose versions are taken and forgotten. Spread it into the mock, so
@@ -9,8 +11,13 @@
  * (`model-history.pg.integration.spec.ts`).
  */
 export function changeHistoryTables() {
-  // Also used by `test/benchmark/generation-replay/record.ts`, which runs outside Jest
-  const answers = (value: unknown): any => (typeof jest === 'undefined' ? async () => value : jest.fn().mockResolvedValue(value));
+  return { ...historyTables(), $executeRaw: answers(0) };
+}
+
+/** Also used by `test/benchmark/generation-replay/record.ts`, which runs outside Jest. */
+const answers = (value: unknown): any => (typeof jest === 'undefined' ? async () => value : jest.fn().mockResolvedValue(value));
+
+function historyTables() {
   return {
     changeVersion: {
       findFirst: answers(null),
@@ -21,7 +28,6 @@ export function changeHistoryTables() {
     },
     changeItem: {
       findMany: answers([]),
-      createMany: answers({ count: 0 }),
     },
     changeSnapshot: { create: answers({}) },
     changeBlob: {
@@ -31,9 +37,16 @@ export function changeHistoryTables() {
   };
 }
 
+/** The rows of a statement that inserts change items (`insertVersion`), as they would be stored; null for another statement. */
+export function insertedChangeItems(query: Prisma.Sql): any[] | null {
+  if (!query.sql?.includes('INSERT INTO change_items')) return null;
+  const [versionId, items] = query.values as string[];
+  return JSON.parse(items).map((item: object) => ({ versionId, ...item }));
+}
+
 /** The same for the deep mock of the integration specs, whose reads answer undefined. */
 export function mockChangeHistoryTables(prismaMock: any): void {
-  for (const [table, methods] of Object.entries(changeHistoryTables())) {
+  for (const [table, methods] of Object.entries(historyTables())) {
     for (const [method, impl] of Object.entries(methods)) prismaMock[table][method].mockImplementation(impl as any);
   }
   prismaMock.semanticModelContextPart.findMany.mockResolvedValue([]);

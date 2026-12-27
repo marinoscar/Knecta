@@ -340,24 +340,47 @@ describe('Request budget over HTTP (#828)', () => {
   });
 
   describe('a write that has started', () => {
-    const slowly = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), BUDGET_MS * 2));
+    /** The time of the request at which its write started, and at which it ended. */
+    let write: { from: number; to: number };
+
+    /**
+     * The clock of the budget stands still until the write has started, so a slow
+     * machine cannot use up the budget before it. The write then lasts past the end.
+     */
+    beforeEach(() => {
+      discovery.listTables!.mockResolvedValue(tables);
+      RequestBudgetInterceptor.limitMs = BUDGET_MS;
+      jest.useFakeTimers({ doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval'] });
+      const started = Date.now();
+      (context.prismaMock.$transaction as jest.Mock).mockClear().mockImplementation(async (fn: any) => {
+        // In the budget of a request, which has not ended
+        expect(requestBudgetSignal()?.aborted).toBe(false);
+        const from = Date.now() - started;
+        const saved = await fn(store);
+        await jest.advanceTimersByTimeAsync(BUDGET_MS * 2);
+        write = { from, to: Date.now() - started };
+        return saved;
+      });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const expectWrittenPastTheBudget = () => {
+      expect(context.prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(write.from).toBeLessThan(BUDGET_MS);
+      expect(write.to).toBeGreaterThan(BUDGET_MS);
+    };
 
     it('answers normally past the budget (validate storing its result)', async () => {
-      discovery.listTables!.mockResolvedValue(tables);
-      (context.prismaMock.$transaction as jest.Mock).mockImplementation(async (fn: any) => slowly(await fn(store)));
-      RequestBudgetInterceptor.limitMs = BUDGET_MS;
-
-      const started = Date.now();
       const res = await request(server()).post(`${MODEL}/validate`).set(authHeader(user.accessToken)).send({}).expect(200);
 
-      expect(Date.now() - started).toBeGreaterThanOrEqual(BUDGET_MS * 2 - 20);
+      expectWrittenPastTheBudget();
       expect(res.body.data.stored).toBe(true);
     });
 
     it('answers normally past the budget (a slow transaction of an import), with what was saved', async () => {
-      discovery.listTables!.mockResolvedValue(tables);
-      (context.prismaMock.$transaction as jest.Mock).mockImplementation(async (fn: any) => slowly(await fn(store)));
-      RequestBudgetInterceptor.limitMs = BUDGET_MS;
       const doc = storedDocument() as any;
       doc.semantic_model[0].datasets.pop();
 
@@ -368,6 +391,7 @@ describe('Request budget over HTTP (#828)', () => {
         .send({ document: toYaml(doc), mode: 'replace' })
         .expect(200);
 
+      expectWrittenPastTheBudget();
       expect(res.body.data).toMatchObject({ dryRun: false, modelVersion: 5 });
       expect(store.models[0].modelVersion).toBe(5);
     });

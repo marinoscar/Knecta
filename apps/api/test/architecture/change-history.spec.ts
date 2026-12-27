@@ -159,9 +159,18 @@ describe('the change history of semantic models (architecture)', () => {
     expect(using).toContain('change-history/change-store.ts');
   });
 
-  it('no raw SQL writes a model or its history', () => {
-    const raw = /\b(?:insert\s+into|update|delete\s+from)\s+"?(?:semantic_model(?:s|_elements|_context_parts)|change_(?:versions|items|blobs|snapshots))\b/i;
-    expect(files.filter((f) => raw.test(f.text)).map((f) => f.path)).toEqual([]);
+  /**
+   * One exception (#1209): `insertVersion` stores the items of a version as one JSON
+   * parameter, because `createMany` took 1.4 s for 5,000 of them.
+   */
+  it('no raw SQL writes a model or its history, but the insert of the items of a version', () => {
+    const raw = /\b(?:insert\s+into|update|delete\s+from)\s+"?(?:semantic_model(?:s|_elements|_context_parts)|change_(?:versions|items|blobs|snapshots))\b/gi;
+    const found = files.flatMap((f) => matchesOf(f.text, raw).map((m) => `${f.path}: ${m[0]}`));
+    expect(found).toEqual(['change-history/change-store.ts: INSERT INTO change_items']);
+    // Its values are parameters, never a part of the text
+    const store = files.find((f) => f.path === 'change-history/change-store.ts')!.text;
+    expect(store).not.toMatch(/Unsafe|Prisma\.raw\b/);
+    expect(matchesOf(store, /\$(?:executeRaw|queryRaw)\b(?!')/g)).toHaveLength(1);
   });
 
   describe('finds a new writer that skips the history (self-test)', () => {
