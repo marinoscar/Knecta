@@ -281,6 +281,7 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
       tokensUsed: tokens,
       datasetsUsed: [],
       ...(written.cannotAnswer ? { cannotAnswer: written.cannotAnswer } : {}),
+      ...(written.dataGaps ? { dataGaps: written.dataGaps } : {}),
       ...(written.caveats.length ? { caveats: written.caveats } : {}),
       revisionsUsed: 0,
       durationMs: Date.now() - startedAt,

@@ -20,6 +20,7 @@ import { isSourceRefusal } from './utils/source-routing';
 import { neededByStatements, SOURCE_CHANGED, type SourceChangeGuard } from './utils/source-changes';
 import type { CoverageRetry } from './utils/coverage-retry';
 import type { MeasureCatalogReader } from './utils/competing-measures';
+import { withPartialAnswer, type PartialAnswerReader } from './partial-answer/partial-answer.nodes';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
 
 // ─── Event emitter type ───
@@ -103,6 +104,11 @@ export interface DataAgentGraphDeps {
    * `dataAgent.guards.competingMeasures` is off.
    */
   measureCatalog?: MeasureCatalogReader | null;
+  /**
+   * Mode `on` of `dataAgent.guards.partialAnswer` (BF.6), Standard mode only.
+   * Absent in every other mode: the nodes, prompts and schemas are as before.
+   */
+  partialAnswer?: PartialAnswerReader | null;
   /**
    * Research sub-runs only (DA4.12, #345). `sqlOnly`: the Planner offers only
    * the "sql" strategy and turns a python step into a sql step (Python is not
@@ -298,16 +304,21 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
   const coverageRetry = deps.coverageRetry ?? null;
   /** Off whatever the deps hold when its switch is off (#853). */
   const measureCatalog = guards.competingMeasures?.enabled ? deps.measureCatalog ?? null : null;
-  const routerArgs: [(SourceChangeGuard | null)?, (CoverageRetry | null)?, MeasureCatalogReader?] = measureCatalog
-    ? [deps.sourceChanges ?? null, coverageRetry, measureCatalog]
-    : coverageRetry
-      ? [deps.sourceChanges ?? null, coverageRetry]
-      : guardArg;
+  /** BF.6: the one place that knows the mode. The check needs the list of the concept coverage guard. */
+  const partialAnswer = guards.conceptCoverage.enabled && !deps.research ? deps.partialAnswer ?? null : null;
+  const essentialArg: [boolean?] = partialAnswer ? [true] : [];
+  const routerArgs: [(SourceChangeGuard | null)?, (CoverageRetry | null)?, (MeasureCatalogReader | null)?, boolean?] = partialAnswer
+    ? [deps.sourceChanges ?? null, coverageRetry, measureCatalog, true]
+    : measureCatalog
+      ? [deps.sourceChanges ?? null, coverageRetry, measureCatalog]
+      : coverageRetry
+        ? [deps.sourceChanges ?? null, coverageRetry]
+        : guardArg;
   const core = {
     planner: createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research?.sqlOnly ?? false, coverageRetry, {
       ambiguousDate: guards.ambiguousDate.enabled,
       measureCatalog,
-    }),
+    }, ...essentialArg),
     // Source changes guard (OD.17): the grounded plan, then every generated statement before it is sent
     grounding: guarded(groundingNode, deps.sourceChanges, async (guard, state) => (state.joinPlan ? guard.checkPlan(state, state.joinPlan) : null)),
     sql_builder: guarded(sqlBuilder, deps.sourceChanges, async (guard, state) => {
@@ -338,7 +349,8 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
         validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled, deps.sqlErrors ?? null, ...guardArg),
       }
     : null;
-  return { ...core, router: fast?.router ?? null, validate: fast?.validate ?? null };
+  const nodes = { ...core, router: fast?.router ?? null, validate: fast?.validate ?? null };
+  return partialAnswer ? withPartialAnswer(nodes, partialAnswer) : nodes;
 }
 
 // ─── Graph builder ───

@@ -31,6 +31,7 @@ import { AnswersExportController } from './answers/answers-export.controller';
 import { AnswersController } from './answers/answers.controller';
 import { AnswerSuggestionsController } from './usage/answer-suggestions.controller';
 import { AnswerSuggestionsService } from './usage/answer-suggestions.service';
+import { DataGapsService } from './agent/partial-answer/data-gaps.service';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 import { AnswerUsageController } from './usage/answer-usage.controller';
 import { AnswerUsageService } from './usage/answer-usage.service';
@@ -87,6 +88,7 @@ import {
   // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   // LiveAnswersService (#819): signs of life of running answers, and the end of those a stopped process left behind
   // AnswerUsageRecorder (QU.3, #1054): records what an ended answer used; the agent does not know it
+  // DataGapsService (BF.6, #1233): business attributes a question needed that have no data; not exported
   // AnswerUsageService, UsageGroupsReader (QU.5, #1056): the figures and question groups of the Questions tab; not exported
   // AnswerSuggestionsService (QU.6, #1057): suggested verified queries and their dismissals; it never writes a verified query; not exported
   // DataGapsListService (BF.7, #1234): what the questions needed and the data does not have; not exported
@@ -107,6 +109,7 @@ import {
     DiagnosticsExportLimiter,
     AnswersService,
     AnswerUsageRecorder,
+    DataGapsService,
     UsageModelFactsReader,
     UsageEnabledGuard,
     AnswerUsageService,

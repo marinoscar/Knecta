@@ -104,6 +104,14 @@ describe('Live activity settings', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { periodCoverage: { enabled: false } } } }));
   });
 
+  it('saves only dataAgent.guards.partialAnswer from its own section (#1233)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, { guards: { partialAnswer: { mode: 'observe' } } });
+    await user.click(screen.getByRole('radio', { name: 'Off' }));
+    await user.click(screen.getByRole('button', { name: 'Save the setting for attributes without data' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { partialAnswer: { mode: 'off' } } } }));
+  });
+
   it('saves only the activity and llm blocks of the Data Agent settings', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, {

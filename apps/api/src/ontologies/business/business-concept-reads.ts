@@ -376,3 +376,45 @@ export async function readAttributeDisplayNames(
   }
   return out;
 }
+
+/** Entity concepts read for one phrase, at most (#1233). */
+const NAMED_OWNERS = 20;
+
+/**
+ * The entity concepts with an attribute or link whose names hold words of a
+ * phrase (#1233): those with the most of its words first, then those whose own
+ * name is in the question, then layer order. `words` and `question` are
+ * lower case; a word also finds longer forms of itself.
+ */
+export async function readAttributeOwners(
+  db: BusinessDbClient,
+  ontologyId: string,
+  words: readonly string[],
+  question: readonly string[],
+): Promise<string[]> {
+  if (words.length === 0) return [];
+  const rows = await db.$queryRaw<Array<{ name: string }>>`
+    WITH named AS (
+      SELECT c.name, c.position,
+        lower(concat_ws(' ', c.name, c.display_name, array_to_string(c.synonyms, ' '))) AS concept_names,
+        lower(concat_ws(' ', r.name, r.annotations ->> 'knecta:display_name', r.annotations ->> 'knecta:synonyms', v.names)) AS names
+      FROM ontology_concept_relationships r
+      JOIN ontology_concepts c ON c.id = r.concept_id
+      LEFT JOIN LATERAL (
+        SELECT string_agg(concat_ws(' ', t.name, t.display_name, array_to_string(t.synonyms, ' ')), ' ') AS names
+        FROM jsonb_path_query(r.roles, '$[*].concept') AS role(concept)
+        JOIN ontology_concepts t ON t.ontology_id = r.ontology_id AND t.type = 'value' AND t.name = role.concept #>> '{}'
+      ) v ON true
+      WHERE r.ontology_id = ${ontologyId}::uuid AND c.type = 'entity'
+    ), scored AS (
+      SELECT name, position,
+        (SELECT count(*) FROM unnest(${[...words]}::text[]) AS w(word) WHERE strpos(names, word) > 0) AS found,
+        (SELECT count(*) FROM unnest(${[...question]}::text[]) AS w(word) WHERE strpos(concept_names, word) > 0) AS asked
+      FROM named
+    )
+    SELECT name FROM scored WHERE found > 0
+    GROUP BY name, position
+    ORDER BY max(found) DESC, max(asked) DESC, position, name
+    LIMIT ${NAMED_OWNERS}`;
+  return rows.map((r) => r.name);
+}

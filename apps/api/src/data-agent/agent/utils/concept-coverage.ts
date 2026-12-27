@@ -505,9 +505,11 @@ export function buildNoMatchingDataAnswer(
   const concepts = cannotAnswer.concepts ?? [];
   const missing = cannotAnswer.missingConcepts?.length ? cannotAnswer.missingConcepts : [];
   const quoted = missing.map((m) => `"${m}"`);
+  // BF.6, mode `on`: a query ran and its result was not used
+  const ran = cannotAnswer.queriesRan ? 'The result of the query was not used.' : 'No query was run.';
   const lead =
     cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
-      ? `I cannot answer this question yet. ${concepts.map(noDataYetSentence).join(' ')} No query was run.`
+      ? `I cannot answer this question yet. ${concepts.map(noDataYetSentence).join(' ')} ${ran}`
       : quoted.length
         ? `I cannot answer this question: the data available to me has nothing for ${quoted.join(', ')}. No query was run.`
         : 'I cannot answer this question: the data available to me does not hold what it asks about. No query was run.';

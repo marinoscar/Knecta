@@ -17,6 +17,9 @@ import { MESSAGES_OLDEST_FIRST } from './message-order';
 import { AnswerEndedError, ChatDeletedError, whenChatGone } from './chat-deleted';
 import { type AnswerEndStatus, SETUP_FAILURE_MESSAGE, type SetupFailureCode } from './answer-end';
 import { liveAnswer } from './live-answers.service';
+import { DataGapsService } from './agent/partial-answer/data-gaps.service';
+import type { NeededConcepts } from './agent/partial-answer/partial-answer';
+import { sharedGaps } from './agent/partial-answer/shared-gaps';
 import { errorKind } from '../common/utils/error-kind';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
@@ -65,6 +68,7 @@ export class DataAgentService {
     private readonly configService: ConfigService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
     @Optional() private readonly usageRecorder?: AnswerUsageRecorder,
+    @Optional() private readonly dataGaps?: DataGapsService,
   ) {}
 
   /**
@@ -431,12 +435,16 @@ export class DataAgentService {
    * after that, beside the caller (QU.3, #1054). `ChatDeletedError` when the chat
    * was deleted while the answer ran, `AnswerEndedError` when the answer has
    * ended already (#819): nothing is written.
+   *
+   * `needed` (BF.6): what the question needed. What of it has no data is added
+   * to the stored message as `metadata.dataGaps`, also beside the caller.
    */
   async updateAssistantMessage(
     messageId: string,
     content: string,
     metadata: any,
     status: AnswerEndStatus,
+    needed?: NeededConcepts,
   ): Promise<DataChatMessage> {
     const updated = await whenChatGone(
       () =>
@@ -459,7 +467,9 @@ export class DataAgentService {
     await auditAnswerCompleted(this.prisma, { messageId, status, metadata, chatId: message.chatId, chat: chat ?? null });
     if (chat) {
       // The stored metadata: the caller still holds its own object
-      void this.usageRecorder?.record({ messageId, chatId: message.chatId, ...chat, status, metadata: message.metadata, answeredAt: message.createdAt });
+      // Never rejects; the usage record waits for it, and nothing else does
+      const dataGaps = needed && this.dataGaps?.record(chat.ontologyId, messageId, needed);
+      void this.usageRecorder?.record({ messageId, chatId: message.chatId, ...chat, status, metadata: message.metadata, answeredAt: message.createdAt, ...(dataGaps ? { dataGaps } : {}) });
     }
     return message as DataChatMessage;
   }
@@ -1047,6 +1057,8 @@ export class DataAgentService {
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;
     if (raw.cannotAnswer !== undefined) safeMetadata.cannotAnswer = raw.cannotAnswer;
+    // Missing items (BF.6): names, titles and definitions only; `dataGaps` with a refusal only
+    Object.assign(safeMetadata, sharedGaps(raw));
     // Evidence receipt (DA4.4): kept without ids, timings or who verified a query
     const evidence = shareEvidence(raw.evidence);
     if (evidence) safeMetadata.evidence = evidence;
