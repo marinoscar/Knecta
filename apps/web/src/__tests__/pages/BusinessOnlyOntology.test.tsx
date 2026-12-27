@@ -20,7 +20,7 @@ import OntologyDetailPage from '../../pages/OntologyDetailPage';
 const WAITS = 'Starts when data is connected';
 const ontology = {
   id: 'o-b', name: 'Supplier management', description: null, semanticModelId: null, semanticModel: null, sourceModelVersion: null, status: 'ready',
-  nodeCount: 0, relationshipCount: 0, errorMessage: null, dataAgentEnabled: false, build: null, deletion: null, createdByUserId: 'u-1',
+  nodeCount: 0, relationshipCount: 0, errorMessage: null, dataAgentEnabled: true, build: null, deletion: null, createdByUserId: 'u-1',
   createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z',
 };
 
@@ -116,7 +116,7 @@ describe('the list with a business-only ontology', () => {
     const row = (await screen.findByText('Supplier management')).closest('tr') as HTMLElement;
     expect(within(row).getByText('Business only')).toBeInTheDocument();
     expect(within(row).getAllByText('–')).toHaveLength(2);
-    expect(within(row).getByRole('switch')).toBeDisabled();
+    expect(within(row).getByRole('switch')).toBeEnabled();
     const other = screen.getByText('Sites').closest('tr') as HTMLElement;
     expect(within(other).getByText('Sites model')).toBeInTheDocument();
     expect(within(other).getByText('25')).toBeInTheDocument();
