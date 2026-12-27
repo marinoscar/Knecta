@@ -640,8 +640,9 @@ function GraphPanelBody({
       <EmptyState
         Icon={ConceptIcon}
         title="No concepts yet"
-        body={canWrite ? 'Import a business model to start. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
-        action={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
+        body={canWrite ? 'Write the first concept in the words your team uses, or import a business model. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
+        action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
+        secondary={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
       />,
     );
   }

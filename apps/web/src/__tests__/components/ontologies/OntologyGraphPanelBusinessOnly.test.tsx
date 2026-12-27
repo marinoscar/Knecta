@@ -1,6 +1,6 @@
 /** The Graph tab of an ontology without a semantic model (#1229): concepts work, and nothing about data is asked. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
@@ -12,7 +12,10 @@ vi.mock('../../../services/api', async (importOriginal) => ({
 }));
 vi.mock('../../../services/businessOntology', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/businessOntology')>()),
+  composeConcept: vi.fn(),
+  getBusinessDomains: vi.fn(),
   getBusinessModel: vi.fn(),
+  getBusinessOverview: vi.fn(),
   getBusinessSummary: vi.fn(),
   getConcept: vi.fn(),
   getConceptMapping: vi.fn(),
@@ -102,11 +105,43 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
     noDataRequest();
   });
 
+  it('offers "New concept" first and the import second, and saves the first concept on version 0 (#1231)', async () => {
+    mocked.getBusinessModel.mockResolvedValue(record(0));
+    mocked.getBusinessDomains.mockResolvedValue({ layerVersion: 0, domains: [], unassigned: 0 });
+    mocked.composeConcept.mockResolvedValue({
+      name: 'Supplier', displayName: 'Supplier', domain: null, description: null, synonyms: [], attributes: [], relationships: [], notShown: [], layerVersion: 1, createdConcepts: [],
+    });
+    const user = userEvent.setup();
+    show('', { onImport: vi.fn() });
+    const create = await screen.findByRole('button', { name: 'New concept' });
+    const importIt = screen.getByRole('button', { name: 'Import business model' });
+    expect(create).toHaveClass('MuiButton-contained');
+    expect(importIt).toHaveClass('MuiButton-outlined');
+    expect(create.compareDocumentPosition(importIt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(create);
+    const form = await screen.findByRole('dialog', { name: 'New concept' });
+    await user.type(within(form).getByRole('textbox', { name: 'Name' }), 'Supplier');
+    await user.click(within(form).getByRole('button', { name: 'Save concept' }));
+    await waitFor(() => expect(mocked.composeConcept).toHaveBeenCalledWith('o1', expect.objectContaining({ displayName: 'Supplier' }), 0));
+    noDataRequest();
+  });
+
+  it.each(['domains', 'explore&centre=Order', 'browse', 'overview'])('offers "New concept" in %s', async (entry) => {
+    mocked.getBusinessDomains.mockResolvedValue({ layerVersion: 8, domains: [], unassigned: 8 });
+    mocked.getBusinessOverview.mockResolvedValue({ layerVersion: 8, names: ['Order'], domain: [0], degree: [0], status: [0], domains: ['Unassigned'], links: [] });
+    show(`?entry=${entry}`);
+    // The toolbar of the loading state gives way to the one of the view.
+    if (entry === 'overview') await screen.findByText('1 of 1 concepts');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'New concept' }));
+    expect(await screen.findByRole('dialog', { name: 'New concept' })).toBeInTheDocument();
+  });
+
   it('shows a reader the sentence and no action', async () => {
     mocked.getBusinessModel.mockResolvedValue(record(0));
     show('', { canWrite: false });
     expect(await screen.findByText('Nobody has added business concepts to this ontology yet.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Import business model' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New concept' })).not.toBeInTheDocument();
   });
 
   it('shows no notice for an ontology with a semantic model', async () => {
