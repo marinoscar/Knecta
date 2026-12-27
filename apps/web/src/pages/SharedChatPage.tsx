@@ -145,6 +145,10 @@ export default function SharedChatPage() {
                 }
               : undefined,
             cannotAnswer: msg.metadata.cannotAnswer,
+            // What had no data (#1235); the card shows the items without a link here.
+            businessOnly: msg.metadata.businessOnly,
+            dataGaps: msg.metadata.dataGaps,
+            partialGaps: msg.metadata.partialGaps,
             // Limitations and the evidence receipt (DA4.5); the share's evidence has no ids, timings or names.
             caveats: msg.metadata.caveats,
             evidence: msg.metadata.evidence,

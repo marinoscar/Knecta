@@ -31,6 +31,8 @@ export const ACTIONS_OF_TYPE = {
     'domain_renamed',
     'domain_removed',
     'domains_filled',
+    'data_connected',
+    'mappings_connected',
   ],
   review: ['element_reviewed', 'bulk_reviewed', 'rejected_deleted', 'proposal_applied', 'proposal_dismissed'],
   import: ['imported'],

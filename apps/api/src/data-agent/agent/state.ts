@@ -13,8 +13,10 @@ import {
   RouterQuery,
   RoutingInfo,
   ConceptCoverageInfo,
+  RequiredConcept,
   RequirementsReport,
 } from './types';
+import type { PartialAnswer } from './partial-answer/partial-answer';
 import { type TodayKind, utcDay } from './prompts/output-rules.prompt';
 import type { GroundedRequirements } from './utils/question-requirements';
 import type { SemanticContext } from './prompts/metrics.prompt';
@@ -212,6 +214,18 @@ export const DataAgentState = Annotation.Root({
 
   // ─── Requirements check (DA3.3): outcome against the last checked SQL; null until a query is checked ───
   requirementsReport: Annotation<RequirementsReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Partial answers and data gaps (BF.6) ───
+  /** The Router's `requiredConcepts`, as the model wrote them. Kept out of the plan: diagnostics reads the plan's. */
+  routerConcepts: Annotation<RequiredConcept[] | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  /** What the answer leaves out; null outside mode `on` and while the whole question is answered. */
+  partialAnswer: Annotation<PartialAnswer | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),

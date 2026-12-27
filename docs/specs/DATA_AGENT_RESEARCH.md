@@ -138,6 +138,8 @@ interface ResearchScopeResult {
 
 An ontology whose business layer has no concept ends in `cannot_answer` (`no_matching_data`) with no model call.
 
+An ontology without a semantic model never reaches this graph: it is answered as in Standard mode ([DATA_AGENT.md](DATA_AGENT.md#21-business-only-ontologies)).
+
 **Steps.**
 
 1. Count the concepts (`getConceptOverview`) and read the summary slice (domains with counts). The whole layer is never read. The facts of a concept (display name, domain, status, definition, source) are read only for the concepts the run touches, in batches and once each (`concept-facts.ts`): the concept's row and mapping (`getConceptStatuses`), the dataset and field names of the semantic model (`getSemanticModelIndex`, read once) and, for a value type, the entities that use it, 200 at a time.
@@ -991,6 +993,8 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.guards.sourceChanges.enabled`, `.maxAgeHours` | boolean, integer | `false`, 48 | 1 to 720 | A sub-question that needs an element the Ontology Doctor reports as broken ends `not_answerable` with reason `source_changed` ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166)); the diagnosis is read once per run and the outcome is at `metadata.guards.sourceChanges` |
 | `dataAgent.guards.datasetsOnly.enabled` | boolean | `true` | | The SQL of every sub-question and of corroboration reads the datasets of the model only ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)); one outcome per run at `metadata.guards.datasetsOnly` |
 | `dataAgent.guards.periodCoverage.enabled` | boolean | `true` | | The period of every sub-question's queries is compared with the dates the data has ([DATA_AGENT.md](DATA_AGENT.md#period-coverage-855)); one outcome per run at `metadata.periodCoverage`, each filter with its `subQuestionId` |
+
+`dataAgent.guards.partialAnswer.mode` (BF.6, #1233) does not apply to Deep research, in any mode. The default investigation (`tools`) makes no list of the concepts a sub-question needs, so attributes without data are not recorded, and the report says itself what it could not answer.
 
 Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 

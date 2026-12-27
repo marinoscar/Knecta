@@ -26,6 +26,7 @@ import { researchReportOf } from './researchView';
 import { answeringSteps, combinesOf, connectionsRead } from './answerSources';
 import { MessageConnectionNames } from './ConnectionNames';
 import { ConnectionsChip } from './ConnectionsChip';
+import { MissingItemsCard } from './MissingItemsCard';
 import { SourceRefusalNote } from './SourceRefusalNote';
 
 interface ChatMessageProps {
@@ -45,8 +46,10 @@ interface ChatMessageProps {
   showGivenFeedback?: boolean;
   /** A research report's "View queries" (DA4.16): opens the Insights panel at that finding's queries. */
   onViewFindingQueries?: (findingId: string) => void;
-  /** The chat's ontology, given only where the viewer may open ontologies: a research report links to it (#508). */
+  /** The chat's ontology, given only where the viewer may open ontologies: a research report (#508) and the missing items (#1235) link to it. */
   ontologyId?: string;
+  /** Question usage is recorded: an item with no data was added to the data gaps (#1235). */
+  gapsRecorded?: boolean;
   /** The chat's semantic model, given only to someone who may check its relationships (#649). */
   checkModelId?: string;
   /**
@@ -300,6 +303,7 @@ function MessageBody({
   showGivenFeedback = false,
   onViewFindingQueries,
   ontologyId,
+  gapsRecorded,
   checkModelId,
   readOnly = false,
 }: ChatMessageProps) {
@@ -389,6 +393,7 @@ function MessageBody({
               </ReactMarkdown>
             )}
           />
+          <MissingItemsCard metadata={message.metadata} ontologyId={ontologyId} recorded={gapsRecorded} />
           <AnswerLimitations caveats={message.metadata?.caveats} />
           {actions && (
             <Box
@@ -496,6 +501,9 @@ function MessageBody({
 
         {/* Data of several connections that could not be brought together (#649) */}
         {message.status === 'complete' && <SourceRefusalNote metadata={message.metadata} checkModelId={checkModelId} />}
+
+        {/* Business items the answer had no data for (#1235) */}
+        {message.status === 'complete' && <MissingItemsCard metadata={message.metadata} ontologyId={ontologyId} recorded={gapsRecorded} />}
 
         {/* Limitations of the answer, from metadata (DA4.5) */}
         {message.status === 'complete' && (

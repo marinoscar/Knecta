@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { getOntologyDeletionPreview } from '../../../services/api';
 import type { Ontology, OntologyDeletionPreview } from '../../../types';
+import { isBusinessOnly } from '../businessOnly';
 import { formatCount } from '../build/buildText';
 import { UNCOUNTED_LINES, deletionIntro, deletionLines, type DeletionLine } from './deletionText';
 
@@ -13,7 +14,7 @@ const NUMBER_WIDTH = { xs: 48, sm: 64 };
  * counts fill in when the API answers. When they cannot be loaded it names the
  * same things without numbers, and the person can still go on.
  */
-export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id' | 'name' | 'semanticModel'> }) {
+export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id' | 'name' | 'semanticModel'> & Partial<Pick<Ontology, 'semanticModelId'>> }) {
   /** Undefined while it loads, null when it could not be loaded. */
   const [preview, setPreview] = useState<OntologyDeletionPreview | null | undefined>(undefined);
   useEffect(() => {
@@ -30,6 +31,7 @@ export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id'
   const loading = preview === undefined;
   const lines = preview ? deletionLines(preview) : UNCOUNTED_LINES;
   const model = preview?.semanticModel?.name ?? ontology.semanticModel?.name;
+  const businessOnly = isBusinessOnly(ontology);
   /** Without one number there is no column for them. */
   const numbered = lines.some((l) => l.count !== null);
 
@@ -73,8 +75,9 @@ export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id'
 
       <Heading color="success.main">Not touched</Heading>
       <Typography variant="body2">
-        The semantic model{model ? ` “${model}”` : ''}, its connections and the data in your warehouse. You can create a new ontology from the model, but not
-        get this one back.
+        {businessOnly
+          ? 'Your semantic models, connections and data: this ontology used none of them. You cannot get this ontology back.'
+          : `The semantic model${model ? ` “${model}”` : ''}, its connections and the data in your warehouse. You can create a new ontology from the model, but not get this one back.`}
       </Typography>
     </Box>
   );

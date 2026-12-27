@@ -28,7 +28,8 @@ export interface DeletionPreview {
   graph: PreviewGraph | null;
   checkups: number;
   /** Stays when the ontology goes. */
-  semanticModel: { id: string; name: string };
+  /** Null: business concepts only (BF.1). */
+  semanticModel: { id: string; name: string } | null;
   blockedBy: typeof ONTOLOGY_BUILDING | typeof ONTOLOGY_DELETING | null;
 }
 

@@ -39,11 +39,11 @@ import type {
   RelationshipDocument,
 } from '../ontologies/business/business.types';
 import { insertVersion, lineagesFor } from './change-store';
-import { emptyState, HistoryStateError, type ChangeMeta, type ElementSide, type HistoryItem, type HistoryState } from './change-types';
+import { emptyState, HistoryStateError, type ChangeAction, type ChangeMeta, type ElementSide, type HistoryItem, type HistoryState } from './change-types';
 import { fullCopyEvery } from './history-settings';
 
 /** What the caller of a business write says about it; the person is the user of the write. */
-export type BusinessWriteHistory = Pick<ChangeMeta, 'action' | 'fileName' | 'restoredFromVersion' | 'reason'>;
+export type BusinessWriteHistory = Pick<ChangeMeta, 'action' | 'fileName' | 'restoredFromVersion' | 'reason' | 'semanticModel'>;
 
 /** A concept as history holds it. */
 export interface HistoryConcept {
@@ -265,5 +265,25 @@ export async function recordBusinessWrite(
   putRoot(after, (await tx.ontologyBusinessModel.findUniqueOrThrow({ where: { ontologyId } })) as unknown as RootRow);
   after.order[CONCEPTS_ORDER] = [...ids];
 
-  await insertVersion(tx, { ontologyId }, { version, meta, before, after, fullCopyEvery: await fullCopyEvery() });
+  // Connecting data changes no element, also when the layer had no record and its first version is this one
+  const recordOnly = meta.action === 'data_connected' && !layer.model;
+  await insertVersion(tx, { ontologyId }, { version, meta, before: recordOnly ? after : before, after, fullCopyEvery: await fullCopyEvery() });
+}
+
+/**
+ * Whether connecting a semantic model was the last thing done to the layer: a
+ * layer without concepts then never had any, or lost them before it had data.
+ */
+export async function wasJustConnected(db: Pick<PrismaService, 'changeVersion'>, ontologyId: string): Promise<boolean> {
+  const last = await db.changeVersion.findFirst({ where: { ontologyId }, orderBy: { version: 'desc' }, select: { action: true } });
+  return last?.action === ('data_connected' satisfies ChangeAction);
+}
+
+/** Whether a semantic model was connected after a version: a restore to it does not undo that. */
+export async function connectedAfter(db: Pick<PrismaService, 'changeVersion'>, ontologyId: string, version: number): Promise<boolean> {
+  const connected = await db.changeVersion.findFirst({
+    where: { ontologyId, version: { gt: version }, action: 'data_connected' satisfies ChangeAction },
+    select: { id: true },
+  });
+  return connected !== null;
 }

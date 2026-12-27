@@ -48,6 +48,7 @@ import type {
   ValueMatchType,
 } from './value-index.types';
 import { assertNotDeleting, isOntologyDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
+import { assertHasSemanticModel } from '../no-semantic-model';
 import {
   cancelValueRefreshes,
   INDEX_FIELDS,
@@ -225,12 +226,14 @@ export class ValueIndexService {
   /**
    * `POST /api/ontologies/:id/values/refresh`: start a refresh in the
    * background and return the status. 400 when the index is off or the
-   * ontology is not ready, 409 `VALUE_INDEX_REFRESHING` when one already runs.
+   * ontology is not ready, 409 `VALUE_INDEX_REFRESHING` when one already runs,
+   * 409 `ONTOLOGY_NO_SEMANTIC_MODEL` when there is no data to read.
    */
   async refresh(ontologyId: string, userId?: string): Promise<ValueIndexStatus> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
     assertNotDeleting(ontology);
+    assertHasSemanticModel(ontology);
     if (ontology.status !== 'ready') throw new BadRequestException('Ontology must be in ready status');
     const settings = await this.getSettings();
     if (!settings.enabled) throw new BadRequestException('The value index is switched off (dataAgent.valueIndex.enabled)');

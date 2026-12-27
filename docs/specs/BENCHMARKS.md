@@ -591,7 +591,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 
 | Route | Permission | Notes |
 |---|---|---|
-| `GET /api/benchmarks/suites` | read (+ `ontologies:read` for ontology suites) | Built-in suites with state, then ontology suites `ontology:<id>` (§4.5); `?kind=built_in\|ontology` |
+| `GET /api/benchmarks/suites` | read (+ `ontologies:read` for ontology suites) | Built-in suites with state, then ontology suites `ontology:<id>` (§4.5; none for an ontology without a semantic model); `?kind=built_in\|ontology` |
 | `GET /api/benchmarks/suites/:key` | read | Layers, counts, factory or modified |
 | `GET /api/benchmarks/suites/:key/changes` | read | Differences from factory |
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |

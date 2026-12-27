@@ -15,6 +15,7 @@ import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import {
   businessStateOf,
   conceptIds,
+  connectedAfter,
   firstLayerVersion,
   recordBusinessWrite,
   type BusinessWrite,
@@ -23,7 +24,9 @@ import {
 import { readReferenceHistory } from '../../change-history/business-references';
 import { hasElement, versionsAfter } from '../../change-history/change-reads';
 import { loadState } from '../../change-history/change-store';
-import type { ChangeItemData } from '../../change-history/change-types';
+import { deriveStatus, type MappingStatus } from './mapping-status';
+import { buildMappings, type MappingItem } from './mapping-suggestions/mapping-builder';
+import type { ChangeItemData, ConnectedModel } from '../../change-history/change-types';
 import { answered, elementNotFound } from '../../change-history/history-read.service';
 import { versionViewOf, type HistoryVersionView, type RestoreChange } from '../../change-history/history-view';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
@@ -42,6 +45,7 @@ import {
   type RestorePlan,
   type RestoreRefusal,
 } from './business-restore';
+import { composedConcept, composeEdit, ComposeInvalid, composeNew, layerContext, type ComposeBody, type ComposedConcept, type Composition } from './business-compose';
 import type {
   ConceptDocument,
   ConceptMapping,
@@ -67,13 +71,16 @@ import {
 } from './business-edit';
 import {
   BusinessOntologyReadService,
+  composeError,
   describeConcept,
   findConcept,
   mappingDocumentOf,
   type BusinessLayer,
+  type ComposedConceptRead,
   type ConceptDetail,
 } from './business-ontology-read.service';
 import { assertNotDeleting, lockUnlessDeleting, ONTOLOGY_DELETING } from '../deletion/deletion-guard';
+import { assertHasSemanticModel } from '../no-semantic-model';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   MAX_DOMAIN_ASSIGN_CONCEPTS,
@@ -255,6 +262,12 @@ export interface ConceptWriteResult {
   layerVersion: number;
 }
 
+/** `POST /concepts/compose` and `PUT /concepts/:name/compose`. */
+export interface ComposeResult extends ComposedConceptRead {
+  /** Concepts created by name only, to relate this one to. */
+  createdConcepts: string[];
+}
+
 export interface ImportRequest {
   mode: 'replace' | 'merge';
   dryRun?: boolean;
@@ -273,6 +286,15 @@ export interface ValidateRequest {
   originalName?: string;
 }
 
+/** `POST /mappings/apply`. */
+export interface ApplyMappingsResult {
+  layerVersion: number;
+  connected: number;
+  concepts: Array<{ name: string; status: MappingStatus | null }>;
+}
+
+const namesInMessage = (names: string[]) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+
 /** `POST /domains/assign|rename|remove`: the layer version after the write and the domains as they now are. */
 export interface DomainWriteResult {
   layerVersion: number;
@@ -283,6 +305,9 @@ export interface DomainWriteResult {
 
 /** Thrown inside a transaction when another write changed the layer first. */
 class LayerConflict extends Error {}
+
+/** Thrown inside a transaction when the body of an edit says what is stored: nothing is written, and there is no version. */
+class NothingToChange extends Error {}
 
 /** SQLSTATE of a unique violation in a raw statement (Prisma reports P2010 for every one of those). */
 const UNIQUE_VIOLATION = '23505';
@@ -505,6 +530,80 @@ export class BusinessOntologyService {
     return { ...out, ...(newName !== name ? { renamedFrom: name } : {}), rewritten };
   }
 
+  /** `POST /concepts/compose` (#1230): a concept with its attributes and relationships from one form, as one version. */
+  async composeConcept(ontologyId: string, body: ComposeBody, expectedLayerVersion: number | undefined, userId: string): Promise<ComposeResult> {
+    return this.compose(ontologyId, null, body, expectedLayerVersion, userId);
+  }
+
+  /** `PUT /concepts/:name/compose`: changes what the form shows of a concept and nothing else. A body that changes nothing writes nothing. */
+  async recomposeConcept(
+    ontologyId: string,
+    name: string,
+    body: ComposeBody,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<ComposeResult> {
+    return this.compose(ontologyId, name, body, expectedLayerVersion, userId);
+  }
+
+  private async compose(
+    ontologyId: string,
+    name: string | null,
+    body: ComposeBody,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<ComposeResult> {
+    if (expectedLayerVersion === undefined) {
+      throw new HttpException(
+        { message: 'If-Match with the layer version (from GET /business) is required to save a concept' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    let done!: Omit<Composition, 'ontology' | 'mappings' | 'bodyPathOf'>;
+    let view!: ComposedConcept;
+    let bodyPathOf!: Composition['bodyPathOf'];
+    let result: WriteResult | null = null;
+    try {
+      result = await this.write(
+        ontologyId,
+        {
+          userId,
+          history: { action: name === null ? 'concept_added' : 'concept_edited' },
+          origin: 'user',
+          reviewStatus: 'reviewed',
+          expectedLayerVersion,
+          invalid: (problems) =>
+            new ComposeInvalid(problems.filter((p) => p.severity === 'error').map((p) => ({ ...p, path: bodyPathOf(p) }))),
+        },
+        (layer) => {
+          if (name !== null) findConcept(layer, name);
+          const from = { ontology: layer.document, mappings: layer.mappings };
+          const { ontology, mappings, ...rest } = name === null ? composeNew(from, body) : composeEdit(from, name, body);
+          ({ bodyPathOf, ...done } = rest);
+          const concept = ontology.concepts.find((c) => c.name === done.name) as ConceptDocument;
+          view = composedConcept(concept, layerContext(ontology, mappings, concept));
+          if (!done.changed) throw new NothingToChange();
+          return { ontology, mappings, renames: done.renames, focus: done.name };
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof NothingToChange)) throw composeError(error);
+    }
+    if (result) {
+      const renamed = name !== null && done.name !== name;
+      await this.audit(userId, name === null ? 'ontology.concept_created' : 'ontology.concept_updated', ontologyId, {
+        ontologyId,
+        concept: done.name,
+        ...(renamed ? { renamedFrom: name } : {}),
+        attributeCount: view.attributes.length,
+        relationshipCount: view.relationships.length,
+        ...(done.createdConcepts.length > 0 ? { createdConcepts: done.createdConcepts.slice(0, MAX_AUDITED_NAMES) } : {}),
+      });
+      await this.refresh(ontologyId, result.diff, renamed ? [name] : []);
+    }
+    return { ...view, layerVersion: result?.layerVersion ?? expectedLayerVersion, createdConcepts: done.createdConcepts };
+  }
+
   /** `DELETE /concepts/:name`. 409 with the references while another concept names it. */
   async deleteConcept(ontologyId: string, name: string, expectedVersion: number | undefined, userId: string): Promise<void> {
     const result = await this.write(ontologyId, { userId, history: { action: 'concept_deleted' }, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
@@ -703,6 +802,80 @@ export class BusinessOntologyService {
       removed: result.diff.removed.length,
     });
     return result;
+  }
+
+  /**
+   * `PUT /ontologies/:id/semantic-model` (#1236): one version that says which
+   * model was connected, by whom and when. It changes no concept, but raises
+   * the layer version, so an older `If-Match` is stale. Called by
+   * BusinessSeedService only; `confirm` sets the model in the same transaction.
+   */
+  async connectSemanticModel(ontologyId: string, semanticModel: ConnectedModel, userId: string, confirm: ConfirmWrite): Promise<WriteResult> {
+    const result = await this.write(
+      ontologyId,
+      { userId, history: { action: 'data_connected', semanticModel }, origin: 'user', reviewStatus: 'reviewed', confirm },
+      (layer) => ({ ontology: layer.document, mappings: layer.mappings }),
+    );
+    await this.audit(userId, 'ontology.semantic_model_connected', ontologyId, {
+      ontologyId,
+      semanticModelId: semanticModel.id,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * `POST /mappings/apply` (#1236): the mappings of the matches a person
+   * confirmed, all or nothing, as one version. A concept that has a mapping is
+   * never overwritten.
+   */
+  async applyMappings(ontologyId: string, items: MappingItem[], expectedLayerVersion: number | undefined, userId: string): Promise<ApplyMappingsResult> {
+    if (expectedLayerVersion === undefined) {
+      throw new HttpException(
+        { message: 'If-Match with the layer version (from GET /business) is required to connect concepts to data' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    let concepts: ApplyMappingsResult['concepts'] = [];
+    const result = await this.write(
+      ontologyId,
+      { userId, history: { action: 'mappings_connected' }, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion },
+      (layer) => {
+        assertHasSemanticModel(layer.ontology);
+        const { semanticModel } = layer.ontology;
+        const built = buildMappings({ semanticModel, concepts: layer.document.concepts, mappings: layer.mappings, items });
+        if (built.alreadyConnected.length > 0) {
+          throw new ConflictException({
+            code: 'CONCEPT_ALREADY_CONNECTED',
+            message: `These concepts are connected to data already, and their mapping is not replaced: ${namesInMessage(built.alreadyConnected)}`,
+            details: { concepts: built.alreadyConnected },
+          });
+        }
+        if (built.problems.length > 0) {
+          throw new UnprocessableEntityException({
+            code: 'MAPPINGS_INVALID',
+            message: 'Nothing was connected: some matches do not fit the ontology or its semantic model',
+            details: { problems: built.problems },
+          });
+        }
+        const keyed = [...built.identifyBy].map(([name, identify_by]) => ({ name, identify_by }));
+        const m = this.mapUnmappedMutation(layer, keyed, built.mappings);
+        const byName = new Map(m.ontology.concepts.map((c) => [c.name, c]));
+        const mappingOf = new Map(built.mappings.map((cm) => [cm.concept, cm]));
+        concepts = items.map(({ concept }) => ({
+          name: concept,
+          status: deriveStatus(byName.get(concept)!, mappingOf.get(concept), semanticModel, byName).status,
+        }));
+        return m;
+      },
+    );
+    await this.audit(userId, 'ontology.business_mappings_connected', ontologyId, {
+      ontologyId,
+      concepts: concepts.length,
+      layerVersion: result.layerVersion,
+    });
+    await this.refresh(ontologyId, result.diff);
+    return { layerVersion: result.layerVersion, connected: concepts.length, concepts };
   }
 
   /**
@@ -1089,6 +1262,17 @@ export class BusinessOntologyService {
     return { ...preview, undone: undone.rows.map((v) => versionViewOf(v, layerVersion)), undoneTotal: undone.total, counts, impact };
   }
 
+  /** The warning that a restore to a version from before the semantic model was connected keeps the model (#1236). */
+  private async connectionStays(ontologyId: string, fromVersion: number): Promise<RestoreImpact['warnings']> {
+    if (!(await connectedAfter(this.prisma, ontologyId, fromVersion))) return [];
+    return [
+      {
+        code: 'CONNECTION_NOT_CHANGED',
+        message: 'The semantic model was connected after this version. It stays connected: a restore never connects or disconnects one.',
+      },
+    ];
+  }
+
   private limitRestores(limiter: InMemoryRateLimiter, userId: string): void {
     const { allowed, retryAfterSeconds } = limiter.hit(userId);
     if (allowed) return;
@@ -1149,6 +1333,7 @@ export class BusinessOntologyService {
       );
       const done = plan!;
       const impact = impactOf(ontologyId, done, result.problems);
+      impact.warnings.push(...(await this.connectionStays(ontologyId, fromVersion)));
       if (dryRun) {
         const refusals = result.valid ? [] : [invalidRefusal(result.problems)];
         return {
@@ -1174,7 +1359,7 @@ export class BusinessOntologyService {
       if (!dryRun) throw refused(why);
       return {
         plan: null,
-        impact: NO_IMPACT,
+        impact: { ...NO_IMPACT, warnings: await this.connectionStays(ontologyId, fromVersion) },
         layerVersion: current,
         preview: { canRestore: false, refusals: [why], fromVersion, nextVersion: current + 1 },
       };
@@ -1208,6 +1393,8 @@ export class BusinessOntologyService {
           const mappingList = isObject(mappingDocument) && Array.isArray(mappingDocument.concept_mappings)
             ? (mappingDocument.concept_mappings as ConceptMapping[])
             : m.mappings;
+          // Without a semantic model there is no field to map to, and nothing to check a mapping against
+          if (mappingList.length > 0) assertHasSemanticModel(layer.ontology);
           await yieldToEventLoop();
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });

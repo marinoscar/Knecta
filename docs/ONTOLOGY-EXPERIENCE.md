@@ -95,11 +95,18 @@ And three ways in, because a large ontology cannot be shown at once:
 - Each **line** is a relationship, labelled with its verb ("places", "contains", "covers"). Hovering a line shows the full sentences in both directions.
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
-- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
+- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. Someone who can also read semantic models first gets **Choose the data**, which leads to the screen where a person confirms each concept. **Map from the semantic model** maps by name, without asking about each one; it maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
 - When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
+
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Import business model**.
+
+<table>
+<tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
+<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and the import, phone, dark"></td></tr>
+</table>
 
 ### 4.2 Open a concept
 
@@ -110,6 +117,46 @@ The dark theme is shown above; the design mock in light is [02-business-view-lig
 </table>
 
 Selecting a concept lights its neighbours and opens its details: meaning first, data last.
+
+**Write or edit a concept.** **New concept** in the toolbar and **Edit** in the details open a form in plain words: what it is called, what it means, what you need to know about it and how it connects to the rest. Design intent: [02-new-concept-dark.png](ux/mocks/business-first-ontology/02-new-concept-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-desktop-dark.png" width="420" alt="The New concept form, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-phone-dark.png" width="200" alt="The New concept form, phone, dark"></td></tr>
+</table>
+
+A relationship is a sentence. When no concept has the name you type, the form offers to create it.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-desktop-dark.png" width="420" alt="Creating a concept from a relationship, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-phone-dark.png" width="200" alt="Creating a concept from a relationship, phone, dark"></td></tr>
+</table>
+
+Editing says what the form does not show and links to the YAML tab. Saving keeps the data mapping, except the links of an attribute or relationship you remove, which the form says first; and the confirmation links to the new version in the history.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-desktop-dark.png" width="420" alt="Editing a concept, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-phone-dark.png" width="200" alt="Editing a concept, phone, dark"></td></tr>
+</table>
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
+</table>
+
+**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data** asks for the semantic model once and says what happens to the work. How to use it: [the guide](guides/BUSINESS-FIRST-ONTOLOGY.md). Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-desktop-dark.png" width="420" alt="The Connect data dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-phone-dark.png" width="200" alt="The Connect data dialog, phone, dark"></td></tr>
+</table>
+
+Knecta suggests a table and fields for each concept and says why, and how sure it is. A person confirms each concept; what has no match stays without data. On a phone: the list, then one concept per screen.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" width="420" alt="Connecting concepts to data, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-phone-dark.png" width="200" alt="Connecting concepts to data, phone, dark"></td></tr>
+</table>
+
+One button connects all the confirmed concepts, as one version of the history.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connected-desktop-dark.png" width="420" alt="The result on the ontology page, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connected-phone-dark.png" width="200" alt="The result on the ontology page, phone, dark"></td></tr>
+</table>
 
 ### 4.3 Mapping view
 
@@ -229,6 +276,20 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 </table>
 
 The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning (a value type with no domain shows none), a letter index, "Read more" for the full description and other names, and a print layout.
+
+### 4.8b Data gaps
+
+**Built (#1235).** The **Data gaps** tab (`?section=gaps`), after Glossary, lists what the business needs and the data does not have. Everyone who can view the ontology sees it.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-data-gaps-desktop-dark.png" width="420" alt="Data gaps: three totals and the items with the number of questions, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-data-gaps-phone-dark.png" width="200" alt="Data gaps on a phone, a card per item, dark"></td></tr>
+</table>
+
+- The items most asked for come first. "Not asked yet" is said for the rest.
+- A tap on an item opens it in the concept drawer.
+- It shows counts only, never who asked or the text of a question.
+- Without recorded counts, the items stay and a notice says why.
+- A line under the totals says when answers from before data gaps were recorded are not counted. An administrator gets a link to rebuild the usage records.
 
 ### 4.9 Long descriptions and concepts with no relationships
 
@@ -394,6 +455,8 @@ A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the t
 | **Deleting** | A highlighted row: Deleting chip, percentage, bar, "Step 3 of 5 · Delete the business glossary"; Delete is blocked | No tabs: who started it and when, and the progress card with the five steps and their counts. A person can leave |
 | **Deletion stopped** | Deletion stopped chip, percentage, "Stopped at step 2 of 5 · ..." | The card with the reason in plain words, **Continue deleting** (`ontologies:delete`; others are told to ask) and **Back to Ontologies** |
 | **Done** | The row is gone; a message says it was deleted and the semantic model is still there | The page returns to the list, with the same message |
+
+A business-only ontology has no semantic model or data graph, so the dialog and the messages do not name them.
 
 No remaining time is shown. A semantic model that has ontologies is not deleted: the message lists them as links.
 

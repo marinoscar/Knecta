@@ -174,6 +174,9 @@ export const SystemSettingsSchema = component(
         datasetsOnly: z.object({
           enabled: z.boolean(),
         }),
+        partialAnswer: z.object({
+          mode: z.enum(['off', 'observe', 'on']),
+        }),
       }),
       research: z.object({
         maxSubQuestions: z.number(),

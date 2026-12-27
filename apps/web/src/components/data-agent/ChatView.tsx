@@ -60,6 +60,8 @@ interface ChatViewProps {
   diagnosticsEnabled?: boolean;
   /** `features.feedback.enabled` (ANS.9): off, no answer can be rated; a rating already given shows read-only. Default on. */
   feedbackEnabled?: boolean;
+  /** `features.usage.enabled` (#1235): a missing item is counted in the data gaps, except of a benchmark trial chat. */
+  usageRecorded?: boolean;
 }
 
 /** Sub-question texts of a stored research brief, for its rebuilt activity log. */
@@ -99,6 +101,7 @@ export function ChatView({
   onActivityLogOpenChange,
   diagnosticsEnabled = false,
   feedbackEnabled = true,
+  usageRecorded = false,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -107,7 +110,7 @@ export function ChatView({
   // A research report links to the ontology's business view only for a user who can open it (#508)
   const canOpenOntology = hasPermission('ontologies:read');
   // An unconfirmed relationship is checked in the semantic model by someone who may write there (#649)
-  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? chat?.ontology?.semanticModelId : undefined;
+  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? (chat?.ontology?.semanticModelId ?? undefined) : undefined;
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
@@ -310,6 +313,7 @@ export function ChatView({
                       message={message}
                       isStreaming={isStreaming}
                       ontologyId={canOpenOntology ? chat?.ontologyId : undefined}
+                      gapsRecorded={usageRecorded && !isBenchmarkChat}
                       checkModelId={checkModelId}
                       onViewFindingQueries={
                         onViewFindingQueries && message.role === 'assistant'

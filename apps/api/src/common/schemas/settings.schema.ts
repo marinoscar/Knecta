@@ -597,6 +597,11 @@ export const fastPathSettingsSchema = z.object({
  * - `periodCoverage` (#855): say when the data has nothing for the period a
  *   query asks for, or a part of it. On by default: it adds a statement to
  *   the answer and never changes SQL or a result.
+ * - `partialAnswer` (BF.6, #1233): what happens when an attribute a question
+ *   needs is in the business model and has no data. `off`: nothing. `observe`:
+ *   the answer is the same and `metadata.dataGaps` names the attribute. `on`:
+ *   the rest is answered when code decides that the attribute is only an
+ *   extra; not measured, so never a default.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z
@@ -630,9 +635,11 @@ export const guardsSettingsSchema = z.object({
     .default({}),
   datasetsOnly: z.object({ enabled: z.boolean().default(true) }).default({}),
   periodCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
+  partialAnswer: z.object({ mode: z.enum(['off', 'observe', 'on']).default('observe') }).default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
+export type PartialAnswerMode = GuardSettings['partialAnswer']['mode'];
 
 /** Every guard at its default. */
 export const DEFAULT_GUARD_SETTINGS: GuardSettings = guardsSettingsSchema.parse({});
@@ -650,6 +657,7 @@ export const guardsSettingsPatchSchema = z.object({
   sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
   datasetsOnly: guardsSettingsSchema.shape.datasetsOnly.removeDefault().partial().optional(),
   periodCoverage: guardsSettingsSchema.shape.periodCoverage.removeDefault().partial().optional(),
+  partialAnswer: guardsSettingsSchema.shape.partialAnswer.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;

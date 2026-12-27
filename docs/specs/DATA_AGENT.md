@@ -24,6 +24,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 18. [Answers across connections](#18-answers-across-connections)
 19. [Query datasets](#19-query-datasets)
 20. [Datasets only](#20-datasets-only)
+21. [Business-only ontologies](#21-business-only-ontologies)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -96,6 +97,7 @@ Twelve guards act at answer time. All but repair suggestions have a switch under
 | Source changes (OD.17, #585) | `sourceChanges.enabled`, **off**; `maxAgeHours` 48 | Router (simple tier), after Grounding, after the SQL Builder, and when a query fails in Validate or `runValidatedQuery` | 0 | `metadata.guards.sourceChanges` `{ checked, matched, findingCodes, runId, ageHours, reason? }`; `cannotAnswer.changedElements` | Refusal in code, reason `source_changed`: "I cannot answer this now: amount on orders changed in the source (the column was removed). ..."; when the check could not run: "It was not checked whether the data this question needs changed in the source: ..." |
 | Datasets only (#736) | `datasetsOnly.enabled`, on | Every dry run and execution of both graphs, before anything is sent | 0; a refusal uses the one repair of the statement | `metadata.guards.datasetsOnly` `{ checked, statements, refusedStatements, refused, inconclusive }` | "A query was not run because it read something that is not a dataset of this ontology: hr.salaries."; when the names of a query were read one way only, that it was checked by name only |
 | Period coverage (#855) | `periodCoverage.enabled`, on | Executor, on the SQL that ran; Explainer and Deep research report | 0 | `metadata.periodCoverage`, `stepResults[].periodCoverage` | First sentence, in code: "There is no data for 2026-07-01 to 2026-09-30. The data for orders covers 2023-01-02 to 2026-05-31."; "The data covers only 2026-01-01 to 2026-05-31 of the requested period (2026-01-01 to 2026-09-30)."; "Whether the data has the requested period could not be checked."; in Deep research, for a period the question did not name, "A query filtered on ..., a period the question did not name, and the data has nothing for it." |
+| Partial answers (BF.6, #1233) | `partialAnswer.mode`, `observe`; `on` is **not measured** | `observe`: after the answer is stored. `on`: after the Router and the Planner, on the generated SQL, and before the Explainer | 0 | `metadata.dataGaps`; in `on` also `metadata.partialGaps` | Only in `on`: "The risk level is not shown: it has no data yet." or "This list is not filtered by risk level: it has no data yet."; a refusal when code cannot name what is missing ([below](#partial-answers-and-data-gaps)) |
 
 #### Period coverage (#855)
 
@@ -144,6 +146,61 @@ A filter value that matched nothing (`unresolvedFilters`) does not refuse the qu
 Details are in the sections named under "Where it runs": routing in section 2, repair in section 5, the Executor in section 6, the Verifier in section 7, the Explainer in section 8, metadata in section 11 and caveats in section 15. **Datasets only (#736).** Agent SQL reads the datasets of the semantic model and nothing else, even when the warehouse login can read more. This guard is a safety rule, so it is on without a benchmark: it is checked in code, needs no model call and changes no prompt. The rule and its limits are in [section 20](#20-datasets-only). Off, a statement of the agent is sent as before; person-written SQL and models with a query dataset stay checked.
 
 Three of the guards (`requirementsCheck`, `answerNumbers`, `sourceChanges`) stay off until the benchmark has measured their false alarms (section 14).
+
+#### Partial answers and data gaps
+
+A question can need an attribute or a link that the business model defines and that has no data yet, such as the risk level of a supplier (BF.6, #1233). Without this guard the attribute is only counted (`routing.conceptCoverage.unresolvedAttributes`). `dataAgent.guards.partialAnswer.mode` says what happens; the code is in `agent/partial-answer/`.
+
+| Mode | What runs | The answer |
+|---|---|---|
+| `off` | Nothing | As without the guard |
+| `observe` (default) | After the answer is stored, code records what was missing in `metadata.dataGaps` | As without the guard: the same prompts, schemas, model calls, statements, events and text |
+| `on` | The Router and the Planner also mark each item of `requiredConcepts` as `essential` or not. Code decides whether the rest is answered | An extra column or filter without data is left out and said first |
+
+**`on` is not measured.** No benchmark has compared it with today's answers, and it changes the prompts of every question. Before it is proposed as the default: read what `observe` recorded; run `scripts/field-test.mjs` with the same questions (`--file`) in `observe` and in `on` (it spends tokens, needs the owner's go-ahead, and a person grades it); no question that was right may become wrong.
+
+**What is a gap** (`matchAttributes`, pure code). An item of `requiredConcepts` of kind `attribute` or `filter_value` that no dataset, field, metric or word of the context pack covers, and that names a business attribute or link whose mapping status is `none`. A field with a matching name covers it, also when the business attribute has no mapping. The concept named in the question decides between attributes with the same name ("status of each supplier"). When it does not, up to three are recorded, and none when one of them has data. A calculated attribute is no gap, and neither is one whose name a field of the mapped datasets has that the context pack left out. A value alone ("platinum") names no attribute.
+
+A filter names an attribute only when the whole name is in its words: "active" is not "Active since". One generic word may be missing, such as level, status, type, category, rating, score or class, also in Spanish ("nivel de riesgo"), but only beside a word for a level from a fixed list (high, low, medium, critical, severe, minor, top, good, bad; alto, bajo, medio, crítico and the like): "high risk" is "Risk level", while a "credit card" is no "Credit rating" and "cancelled orders" are no "Order type". This counts only when exactly one attribute of the concepts in the question fits, and never for the name of the concept alone. "High risk" counts the same when the model lists it as an attribute. A gap that is missed ("urgent delivery" for a "Delivery type") is better than a false one.
+
+**When it looks** (`wantsData`, the same for `observe` and `on`): only for a question that asks for data, not for a definition or a talk, and not when the agent asks back.
+
+**Where the names come from.** `BusinessOntologyReadService.attributesNamed` reads PostgreSQL. The names and their status are never in the context pack or a prompt. In `on`, the prompts after the decision hold only the words of the question that were left out.
+
+**Recording** (`DataGapsService`) starts when the answer is stored and nothing waits for it: not the stream, not MCP. One process looks up one answer at a time. When a lookup still runs, or no connection is free within 0.3 seconds, the gaps of the next answer are skipped, never queued. All names are read in one short transaction and one statement finds the concepts; the database ends the read, and also the write, after 0.8 seconds, so nothing goes on after the limit. The service waits 2 seconds at most. An error, a limit or a skip records nothing and logs one warning with the message id. The write is one statement that adds one key, only to a message that is still there and `complete`, so it never undoes a stop, a deletion or another write. The usage record of the answer is written after it and gets the gaps. A write that is too slow is undone, so neither holds them; only a connection lost at the last moment could leave them in the message alone, and a [usage rebuild](QUESTION-USAGE.md#rebuild) copies them. The mode is read once, at the start of the answer.
+
+Nothing is recorded with `conceptCoverage` off (there is no list), with an empty business model or a failed business read, for a clarification, a failed or stopped answer or a benchmark chat, and for a [business-only ontology](#21-business-only-ontologies), whose refusals name each item in every mode and store them in `dataGaps` with the answer. Deep research records no attribute gaps ([why](DATA_AGENT_RESEARCH.md#6-settings)).
+
+**Mode `on`.** The graph is wired through `withPartialAnswer`; the nodes do not know the mode.
+
+- **The decision** is `decidePartialAnswer`, after the Router and after the Planner. The rest is answered only when a measure or entity of the question has data, none is missing, and the model marked every gap as not essential. A missing or unclear mark counts as essential. Otherwise the whole question is refused with `no_data_yet` before a query runs. The lists of the Router and the Planner count as one: an item only one of them has is left out and said, and one that either marks as essential refuses. In a follow-up ("and for 2025?") the words of the earlier questions count too.
+- **Nothing is left out without a word.** The models are told to leave out only entries of kind `attribute` without data that are not essential, with the filter on them; never a value alone ("gold clients"), which is handled as in the other modes. When code cannot name such an attribute as one without data, the question is refused: it is not in the business model, it fits several attributes, it has data, or the business model could not be read in time. The reason is `no_matching_data` with `unmatched: true`, and the text says that it could not be matched. So `on` refuses some questions that the other modes answer.
+- **What is said.** One sentence per item, written in code, streamed first and stored as a caveat: "The risk level is not shown: it has no data yet." For a filter: "This list is not filtered by risk level: it has no data yet." When the question also asks to see it, or may ask that ("suppliers in Cartago, with their risk level"), both: "The risk level is not shown, and this list is not filtered by it: it has no data yet." (`notShown: true`). `metadata.partialGaps` has the items.
+- **Never a substitute.** The SQL prompts are told what is left out, and code checks each statement before it is sent, and a repaired one before the answer is written. An output column with the name of the item, or with one like it (`risk`, `risk_score`, `risk_band`, `level` for a "Risk level"; with or without `AS`), a filter on the value the question gave for it, or an assumption that puts something else in its place refuses the question. The check is strict: a value of the question that matches nothing known also refuses. "No data yet" is the status `none` of the business model: no dataset is mapped to the attribute. It does not say that no table has such a column.
+- **A value may say the left-out attribute.** In "clients who are high risk", "high" belongs to the risk level, also when the data has "High" for something else, such as the priority of an order. A value is about something else only when its own words name an attribute that has data ("region North"), or when it is a period and no left-out attribute is a date. Otherwise the attribute counts as a filter ("This list is not filtered by risk level"), and the value is not accepted in a condition. A value with data that is not said right beside the attribute refuses the question: nothing tells what it is about. Words beside the attribute that no list has ("high" when only "risk level" is listed) make it a filter too.
+- **Nothing filters in its place**, for a left-out column as for a left-out filter. Code reads each statement (`left-out-filter.ts`) and accepts only what the lists below say. In doubt it refuses, with `no_data_yet`.
+- **A period that is left out is checked for.** When the models mark "last month" as not essential and find no data for it, the SQL must have a condition on a date, or, for a unit of time alone ("by month"), group by one (`statement-period.ts`). Otherwise the question is refused with `no_matching_data`. This holds also when nothing else is left out. The check has two limits. A column counts as a date by its type or by its name alone, so a condition on a number column such as `days_overdue` passes. A condition is enough for all the periods, so "by month in 2025" passes with a condition on 2025 and no grouping by month.
+- **A check that fails refuses.** An error in it, or a statement that needs too many steps to read, refuses the question; it never fails the answer. The log has the error class only.
+- **What does not change.** Verified queries, metric checks, datasets-only and the join check. A missing measure or entity is refused as in the other modes.
+
+What is accepted in a statement when something is left out:
+
+| In the statement | Accepted when |
+|---|---|
+| A text, number or boolean in a condition (WHERE, HAVING, JOIN, QUALIFY, FILTER, CASE, IF or any other comparison), also through a column of a CTE or subquery | The question says it ("10k", "1.5 million" and "ten" are numbers too), a stored value it matched, or a filter of the plan that uses words of the question |
+| A date | It is in the period the question names. Counted from `CURRENT_DATE`, it must be one of the ends of that period: last or this day, week, month, quarter or year, the last N of them. The month or quarter of a date must be inside "Q2 2025", "the first half of 2025" and the like |
+| `IS NULL`, `IS NOT NULL` | The question names the column, or the statement only adds the column up or groups by it |
+| `LIMIT`, `TOP`, a rank | The question asks for the first rows ("top 10", "the highest"), and for that number when it says one. The order must rest on what it asks for: first a column of its measure, a column it names, or a number of rows that is shown; what only breaks ties must be shown or asked for |
+| A comparison with an average | The question says "above average", "more than the average" |
+| Two columns | They are compared with `=` and are the key of a declared relationship, also in WHERE and through a CTE; or both are the key to the same dataset, or the same column in two CTEs |
+| A calculation (`+`, `-`, `*`, `/`, or several columns in one aggregate), anywhere in the statement | All its columns belong to a measure the question asks for (the columns of its metric or field), or the question names them; or it is the metric as it is stored. `COUNT(*)`, `COUNT(DISTINCT …)` and a count of ids always may be in it. A number that is added or taken away must be 0, 1, 100 or in the question |
+| A condition inside a metric or a calculated field of the semantic model | The question has the whole name of the metric or field, and the expression is the same as the stored one, column for column. A condition of a filter is never excused this way |
+
+**Refused, although some of it would be right:** a comparison with another subquery or aggregate, `IN (SELECT …)`, `EXISTS`, two other columns (`shipped > due`, `ship_country = country`), `GREATEST`, `LEAST`, a remainder, `NULLIF` of two columns, `LIMIT` without an order, `NATURAL JOIN`, a function without a value, a list of values as a table, `DISTINCT ON`, `EXCEPT`, `INTERSECT`, new column names in the brackets of a CTE, a statement that cannot be read for certain, and a plan with a Python step. Also what the question does not say in the same words: a condition that comes only from a note of the semantic model (`status <> 'cancelled'`), a synonym or code that the value index did not match ("USA" and `'US'`, "euros" and `'EUR'`), a calculation with a column that belongs to no measure the models matched (`price * quantity` for a revenue that is no metric), `amount > 0`, `is_deleted = FALSE`. A place, a name or another value that does not say its attribute ("clients in Cartago, with their risk level") refuses too; "Cartago city" does not.
+
+**An attribute the model listed as without data although it has some** is no reason to refuse when the Router's query itself returns the field under its own name and only one dataset has it; what the model says it returns does not count. Before the SQL is written by the SQL Builder this is not known, so the question is refused.
+
+**Not checked:** rows that a declared join itself drops (a join to a table of members); whether an accepted value is on the right column, or whether the condition turns it around (`<>`, `NOT`); a date that stands for something else inside the period asked; whether the date condition is for the period asked, when nothing else is left out; whether the first rows are the highest or the lowest; another column shown under a name that is not like the item, or summed or counted alone as the measure (`SUM(c.vip_amount) AS revenue`, `COUNT(c.vip_since)`); the order inside `FIRST_VALUE` or `MAX_BY`; a `COALESCE` of two aggregates (`COALESCE(SUM(c.vip_amount), SUM(o.amount))`); what a window is divided by (`PARTITION BY`); a factor that is the same for every row; a filter the plan words like the question; and words the models did not list and that do not stand right beside the attribute. The prompts forbid a substitute; that is all there is for these.
 
 ---
 
@@ -771,6 +828,8 @@ A user who does not know what to ask gets questions the ontology can answer: sta
 
 **Names of fields (#856).** Starter and follow-up questions name a field with `questionLabel` (`dimensions.ts`): the display name the business model gives to the attribute the field is mapped to, else the field's label, else its name in words. The dataset's label, in singular, comes first when that name says too little: its first word, without the dataset's own words, is `name`, `type`, `status`, `code`, `category`, `description`, `date` or `id` ("order status"), or the field belongs to another dataset than the ones the metric reads ("Actual cost net share by supplier legal name"). A dataset the name already mentions is not repeated ("product name"), and a specific label of the metric's own dataset stays as it is ("play"). Display names come from `BusinessOntologyReadService.attributeDisplayNames`, which reads only the mappings of the datasets concerned: the relationship's own `knecta:display_name`, else that of its value type when no other relationship uses it. Only an attribute mapped to one bare field counts. If the read fails, the labels are used and a warning is logged.
 
+An ontology without a semantic model has neither. It gets "What is a {term}?" for its first defined entity concepts, `source: "template"` (`definition-questions.ts`), or an empty list.
+
 Duplicates (case, spacing and a final "?" ignored) are dropped. Never a value of a field: only names and labels of the model, and the text of verified queries. The templates are cached in memory per ontology and `source_model_hash` (the stored model's update time when no hash is recorded), version of the business model and deny patterns; the verified questions are read on every call. On the fixture ontology the templates are "Gross revenue by product name", "Net revenue by store name", "Order count by store name", "Units sold by product name", "Average order value by store name", "Gross margin by product name" and "Units on hand by product name".
 
 **Follow-up questions.** After a data answer (one with `metadata.evidence`, not a cannot-answer) the agent service stores `metadata.followUps: [{ text, kind }]`, at most 3, built by `buildFollowUps` (`agent/suggestions/follow-ups.ts`, pure) from the evidence receipt, the context pack's dataset YAML and the rows of the answer's last statement. The measure is the first pack metric in `evidence.metrics` (applied as defined before adapted); without one there are no follow-ups.
@@ -1057,6 +1116,8 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
 | `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rows`: the same 100 rows as JSON-safe cells (DA4.21), `rowCap`, `truncated`), `columns` (DA4.21: `[{ name, label, type }]`, label from the pack's field labels), `pythonResult`, `chartSpec` (with `alternatives`, DA4.21), `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions`, `stepValues` (#558: `stepId`, `column`, `count` of each filled token, no values), `executedAt`, `metricRepair` (DA4.4), `queryId` (DA4.20: the step's `answer` entry in `executedQueries`) | changed |
 | `periodCoverage` | `overlap` (`full`, `partial`, `none`, `inconclusive`), `filters[]` (`dataset`, `field`, `requested` `{ from, to }`, `covered` `{ min, max }`, `overlap`, optional `reason`, `readOn`, `subQuestionId` and `assumed` (#962)), optional `reason` ([period coverage](#period-coverage-855)); the same on each step it was read from. Absent when no query has a period or the guard is off; removed from shared step results | new |
+| `dataGaps` | `[{ kind, name, displayName, definition }]` (`displayName` "Supplier · Risk level" for an attribute, the sentence "Supplier holds Contract" for a link): the business attributes and links the question needed that have no data; written just after the answer is stored, absent when there are none ([partial answers](#partial-answers-and-data-gaps)) | new |
+| `partialGaps` | the same items with `leftOut` (`column`, `filter`) and `notShown: true` for a filter that the question also asked to see: what a partial answer left out; only with `partialAnswer.mode` `on` | new |
 | `executedQueries` | every statement that ran for the answer, in run order (DA4.20; below). Absent on older messages and on answers that ran no query | new |
 | `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
 | `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` | new |
@@ -1069,7 +1130,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `followUps` | at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack (section 8, DA4.22); data answers only, absent when none can be built or `dataAgent.suggestions.enabled` is off | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `sourcesUsed`, `crossSource` | the connections the statements ran on; only for a model with several ([section 18](#18-answers-across-connections)) | new |
-| `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets, `changedElements` (reason `source_changed`); `read_only` for a request to change data | changed |
+| `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets, `changedElements` (reason `source_changed`), `unmatched` (reason `no_matching_data`: the missing concepts could not be matched to the data; only with `partialAnswer.mode` `on`), `queriesRan` (refused after a query; only in that mode); `read_only` for a request to change data | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
 | `today` | `{ day, source }`: the day relative periods were counted from, and `profile` (the asker's saved time zone) or `utc`; never the zone's name ([period coverage](#period-coverage-855), #1160) | new |
 | `discovery` | the `discovery_complete` summary, plus `decisions` ([Grounding decisions](#grounding-decisions-543)), which `discovery_complete` does not carry; absent on older messages | changed |
@@ -1083,7 +1144,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
-From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `purpose`, `runnableOnSource` and `standaloneSql` so a combine statement can still be copied, and `queryDatasets` (names only) so it can say why a statement does not run on its own (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
+From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `dataGaps` of a refusal only, `partialGaps`, `businessOnly` (`agent/partial-answer/shared-gaps.ts`), `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `purpose`, `runnableOnSource` and `standaloneSql` so a combine statement can still be copied, and `queryDatasets` (names only) so it can say why a statement does not run on its own (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
 
 ### Executed queries (DA4.20, #353)
 
@@ -1434,6 +1495,8 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`, `metric-equivalence.ts`), `agent/verification/metric-conformance-check.ts` |
+| Attributes without data, the three modes (#1233) | `agent/partial-answer/` |
+| Answers on an ontology without a semantic model (#1232) | `agent/business-only/` |
 | Suggested questions (DA4.22) | `agent/suggestions/follow-ups.ts`; starter questions in `../ontologies/suggestions/` (`dimensions.ts`, `starter-questions.ts`, `starter-questions.service.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
@@ -2200,3 +2263,54 @@ A refusal is a failed dry run, so the statement's one repair can correct it. The
 - A subquery in `WHERE` is not a join for the join check, but its tables are checked here.
 - A refusal the join check makes first is not counted in `metadata.guards.datasetsOnly`.
 - Refusals on the reference SQL and verified examples of the built-in suites: 0 of 277 (`test/benchmark/__tests__/datasets-only.spec.ts`). The answer benchmark was not run: no model key was provided.
+
+## 21. Business-only ontologies
+
+An ontology can have business concepts and no semantic model ([ONTOLOGY.md](ONTOLOGY.md#ontology-without-a-semantic-model)). Its questions are answered by `agent/business-only/` (#1232), chosen at one point in `agent.service.ts`. Nothing in the sections above runs for it, and nothing in it runs for an ontology with a semantic model.
+
+It shares the life of every answer: availability, daily cap, events, activity, stop, interruption, traces, diagnostics, usage and audit. It imports no graph, node, prompt, grounding service, discovery service, connection driver or SQL code (`apps/api/test/architecture/business-only-agent.spec.ts`).
+
+```mermaid
+flowchart LR
+  Q[Question] --> T[Read terms<br/>code]
+  T --> C[Classify<br/>model call 1]
+  C --> M[Match<br/>code]
+  M -->|data| R[Refusal<br/>code]
+  M -->|definition| D[Explain<br/>model call 2]
+  M -->|write request, conversation| F[Fixed sentence<br/>code]
+  C -->|no usable reply| W[Match the words<br/>code] --> R
+```
+
+| Question | Answer | Model calls |
+|---|---|---|
+| Data | Refused. `no_data_yet` names each item the question needs ("Supplier · Risk level") with its definition. `no_matching_data` when the business model defines none of them. Never guarded by a switch | 1 |
+| Definition | Worded from the matched terms only, with "Source: the business model of this ontology. No data was queried." Only a whole name is a match: name, display name, other name, plural | 2 |
+| Definition of a word that is no name | "The business model does not define …", `no_matching_data`; terms with a similar name are listed by name only. When the first call took the word for a listed term, for example in another language, the answer says there is no term with that name and gives the closest one with its definition, in code and with no refusal | 1 |
+| Definition, no term named | A list of the terms | 1 |
+| Conversational, write request | A fixed sentence | 1 |
+| The first call fails, times out or gives an invalid reply | Code matches the words of the question and refuses, with a caveat. Never an error | 1 |
+| The second call fails | The definitions as stored, with a caveat | 2 |
+
+**When a question names an attribute.** Only when a word its name has beyond the name of its concept is in the question: "contracts" names Contract, never "Contract · Contract number". Every word of a name counts, also "number" or "total".
+
+- A word that counts is no name: number, count, total, sum, average, top, most, least, more, less, fewer, list, and in Spanish número, cantidad, conteo, recuento, total, suma, promedio, media, lista, listado. It counts when it stands directly before a plural thing, with only "of", an article, a number or another such word between: "number of contracts", "total contracts", "top 10 contracts", "número de contratos". So do these words before a singular thing in English without an article ("number of staff").
+- It is a name after the thing ("contract number"), of one thing ("number of each contract", "número de contrato"), before another word ("total contract value"), in the plural ("numbers of the contracts"), or inside a longer name ("phone number of the suppliers").
+- An attribute whose own name counts ("Number of contracts") is matched by the words as they were written.
+- In a definition, a count is no name of a term. When the first call takes a count for such an attribute, its concept is used instead, in a data question and as the closest term.
+
+**What a prompt holds.** Names, definitions, attributes and links of terms, never the whole business model of a large ontology:
+
+- At most 20 concepts: found by the words of the question and of the one before it (the search by words of the business model, no embedding call), then filled from the list.
+- At most 12 attributes and 8 links per concept, each definition cut at 200 characters, and 12,000 characters in all.
+- When the ontology has more concepts, a phrase the first call returned with no match is searched for once more, in code.
+- The second call gets at most 8 matched concepts.
+
+**Text of the business model is shown as plain words.** Images, links, HTML and web addresses in a name or a definition are undone before an answer or a prompt gets it (`plain.ts`).
+
+**Which model.** The first call uses the `router` phase, purpose `business_only_question`; the second the `explainer` phase, purpose `business_only_definition`.
+
+**Metadata.** The usual keys, plus `businessOnly: true`. `routing.route` is `null` when code matched the words. `followUps` holds at most 2 questions about other terms.
+
+**Deep research** takes the same path: the message keeps its mode, and no investigation starts.
+
+**In the chat** (#1235; `components/data-agent/missingItems.ts`, `MissingItemsCard.tsx`), a refusal lists the items of `cannotAnswer.concepts` under its text, and a partial answer those of `partialGaps`. A refusal gets the list only with `businessOnly` or `dataGaps` in its metadata, so chats stored before look the same. `dataGaps` alone shows nothing. All cases: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).

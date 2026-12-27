@@ -149,7 +149,8 @@ export class HomeService {
 
   /**
    * Ready ontologies available in the Data Agent, most recently used by the
-   * caller first, then by name; at most 20. Eight queries at most, whatever
+   * caller first, then those with data before those with business concepts
+   * only, then by name; at most 20. Eight queries at most, whatever
    * the number of ontologies.
    */
   private async computeOntologies(userId: string, span?: Span): Promise<HomeOntology[]> {
@@ -170,13 +171,13 @@ export class HomeService {
       if (u._max.updatedAt) lastUsed.set(u.ontologyId, new Date(u._max.updatedAt).getTime());
     }
     const top = [...offered]
-      .sort((a, b) => (lastUsed.get(b.id) ?? -1) - (lastUsed.get(a.id) ?? -1) || a.name.localeCompare(b.name))
+      .sort((a, b) => (lastUsed.get(b.id) ?? -1) - (lastUsed.get(a.id) ?? -1) || Number(!a.semanticModelId) - Number(!b.semanticModelId) || a.name.localeCompare(b.name))
       .slice(0, HOME_MAX_ONTOLOGIES);
     span?.setAttributes({ 'home.offered_ontologies.count': offered.length, 'home.ontologies.count': top.length });
     if (top.length === 0) return [];
 
     const ids = top.map((o) => o.id);
-    const modelIds = [...new Set(top.map((o) => o.semanticModelId))];
+    const modelIds = linkedModelIds(top);
     const [businessModels, concepts, verified, valueStats, models, valueIndexOn] = await Promise.all([
       this.prisma.ontologyBusinessModel.findMany({ where: { ontologyId: { in: ids } }, select: { ontologyId: true } }),
       this.prisma.ontologyConcept.groupBy({ by: ['ontologyId'], where: { ontologyId: { in: ids } }, _count: { _all: true } }),
@@ -204,7 +205,7 @@ export class HomeService {
     const modelById = new Map(models.map((m) => [m.id, m]));
 
     return top.map((o) => {
-      const model = modelById.get(o.semanticModelId);
+      const model = o.semanticModelId ? modelById.get(o.semanticModelId) : undefined;
       const refreshedAt = valueIndexOn ? refreshed.get(o.id) : null;
       return {
         id: o.id,
@@ -339,12 +340,12 @@ export class HomeService {
       const hashed = ontologies.filter((o) => o.status === 'ready' && !!o.sourceModelHash && !shown.has(o.id));
       if (hashed.length > 0) {
         const models = await this.prisma.semanticModel.findMany({
-          where: { id: { in: [...new Set(hashed.map((o) => o.semanticModelId))] } },
+          where: { id: { in: linkedModelIds(hashed) } },
           select: { id: true, model: true, updatedAt: true },
         });
         const modelById = new Map(models.map((m) => [m.id, m]));
         for (const o of hashed) {
-          const model = modelById.get(o.semanticModelId);
+          const model = o.semanticModelId ? modelById.get(o.semanticModelId) : undefined;
           if (!model || !isOutOfDate(o.sourceModelHash, model.model)) continue;
           items.push({
             kind: 'ontology_out_of_date',
@@ -483,6 +484,11 @@ function valueOf<T>(result: Settled<T>, name: HomeSectionName, errors: HomeSecti
 function errorClass(error: unknown): string {
   if (error instanceof Error) return error.constructor?.name || error.name || 'Error';
   return typeof error;
+}
+
+/** The semantic models of these ontologies; one without a semantic model has none (BF.1). */
+function linkedModelIds(ontologies: { semanticModelId: string | null }[]): string[] {
+  return [...new Set(ontologies.flatMap((o) => o.semanticModelId ?? []))];
 }
 
 function iso(value: Date | string | null | undefined): string | null {

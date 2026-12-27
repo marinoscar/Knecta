@@ -62,7 +62,7 @@ export const DeletionPreviewSchema = component(
     semanticModel: z.object({
       id: z.string(),
       name: z.string(),
-    }).describe('Stays when the ontology goes.'),
+    }).nullable().describe('Stays when the ontology goes. Null when the ontology has none.'),
     blockedBy: z.enum(['ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING']).nullable(),
   }).describe('What deleting an ontology would remove: counts only, never a title, question or person.'),
 );

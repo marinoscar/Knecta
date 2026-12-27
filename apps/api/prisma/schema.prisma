@@ -930,7 +930,8 @@ model Ontology {
   id                String         @id @default(uuid()) @db.Uuid
   name              String
   description       String?
-  semanticModelId   String         @map("semantic_model_id") @db.Uuid
+  // Null = business only (BF.1): concepts without data, no graph and no build
+  semanticModelId   String?        @map("semantic_model_id") @db.Uuid
   createdByUserId   String?        @map("created_by_user_id") @db.Uuid
   status            OntologyStatus @default(creating)
   nodeCount         Int            @default(0) @map("node_count")
@@ -950,8 +951,8 @@ model Ontology {
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  createdByUser User?         @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
+  createdByUser User?          @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  semanticModel SemanticModel? @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
   dataChats            DataChat[]            @relation("OntologyDataChats")
   dataAgentPreferences DataAgentPreference[] @relation("OntologyDataAgentPreferences")
   verifiedQueries      DataAgentVerifiedQuery[] @relation("OntologyVerifiedQueries")
@@ -1684,17 +1685,17 @@ model DataAgentAnswerUsage {
   @@map("data_agent_answer_usage")
 }
 
-/// One element an answer used. ontologyId and answeredAt are copied from the record.
+/// One element an answer used, or missed (role missing: never a use). ontologyId and answeredAt are copied from the record.
 model DataAgentAnswerUsageElement {
   id         String   @id @default(uuid()) @db.Uuid
   usageId    String   @map("usage_id") @db.Uuid
   ontologyId String   @map("ontology_id") @db.Uuid
   answeredAt DateTime @map("answered_at") @db.Timestamptz
-  /// dataset | field | metric | concept | relationship
+  /// dataset | field | metric | concept | relationship; missed: concept | attribute | relationship
   kind       String
-  /// dataset.field for a field
+  /// dataset.field for a field; missed: the concept or Concept.name
   name       String
-  /// field: group_by | filter | time | other; metric: verbatim | adapted; else empty
+  /// field: group_by | filter | time | other; metric: verbatim | adapted; missed: missing; else empty
   role       String   @default("")
 
   usage DataAgentAnswerUsage @relation(fields: [usageId], references: [id], onDelete: Cascade)

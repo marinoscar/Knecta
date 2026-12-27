@@ -24,9 +24,12 @@ export interface ConceptDomainPickerProps {
   /** A visible field label (dialogs); the drawer's fact already has one. */
   fieldLabel?: string;
   helperText?: string;
+  error?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
   fullWidth?: boolean;
+  /** In a form: a name typed and left without Enter is taken, not thrown away. */
+  keepTyped?: boolean;
 }
 
 const filter = createFilterOptions<Option>({ stringify: (o) => o.label });
@@ -42,7 +45,7 @@ function fromText(text: string, domains: readonly string[]): Option | null {
   return domainNameProblem(name) ? null : { value: name, label: name, create: true };
 }
 
-export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabel, helperText, disabled, autoFocus, fullWidth }: ConceptDomainPickerProps) {
+export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabel, helperText, error, disabled, autoFocus, fullWidth, keepTyped }: ConceptDomainPickerProps) {
   const options: Option[] = [{ value: null, label: UNASSIGNED_DOMAIN }, ...domains.map((d) => ({ value: d, label: d }))];
   const current: Option | null = value === undefined ? null : (options.find((o) => o.value === value) ?? { value, label: value ?? UNASSIGNED_DOMAIN });
 
@@ -73,6 +76,11 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
         if (value !== undefined && picked.value === value) return;
         onChange(picked.value);
       }}
+      onBlur={(e) => {
+        if (!keepTyped || !(e.target instanceof HTMLInputElement)) return;
+        const typed = fromText(e.target.value, domains);
+        if (typed && typed.value !== value) onChange(typed.value);
+      }}
       renderOption={(props, o) => (
         <li {...props} key={o.create ? '\u0000new' : (o.value ?? '\u0000unassigned')} style={{ minHeight: 44, overflowWrap: 'anywhere' }}>
           {o.label}
@@ -83,6 +91,7 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
           {...params}
           label={fieldLabel}
           helperText={helperText}
+          error={error}
           autoFocus={autoFocus}
           placeholder={value === undefined ? 'Choose a domain or type a new name' : undefined}
           inputProps={{ ...params.inputProps, 'aria-label': fieldLabel ? undefined : label, maxLength: 80 }}

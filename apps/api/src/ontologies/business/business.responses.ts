@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { NOT_SHOWN_CODES, VALUE_KINDS } from './business-compose';
 import { component, dateTime, pageOf } from '../../openapi/response-schema';
 import { OSIAIContextSchema } from '../../semantic-models/semantic-models.responses';
+import { ATTRIBUTE_REASONS, DATASET_REASONS, RELATIONSHIP_REASONS } from './mapping-suggestions/mapping-matcher';
 
 export const RoleDocumentSchema = component(
   'RoleDocument',
@@ -130,6 +132,43 @@ export const ConceptReplaceResultSchema = component(
     renamedFrom: z.string().optional(),
     rewritten: z.array(z.string()),
   }),
+);
+
+export const ComposedConceptSchema = component(
+  'ComposedConcept',
+  z.object({
+    name: z.string().describe('The technical name. An edit that changes the display name can change it.'),
+    displayName: z.string(),
+    domain: z.string().nullable(),
+    description: z.string().nullable(),
+    synonyms: z.array(z.string()),
+    attributes: z.array(
+      z.object({
+        name: z.string().describe('The technical name; send it back to keep the attribute.'),
+        displayName: z.string(),
+        valueKind: z.enum(VALUE_KINDS),
+        description: z.string().nullable(),
+        identifier: z.boolean().describe('The concept is identified by it.'),
+        mapped: z.boolean().describe('The data mapping of the concept gives it a value.'),
+      }),
+    ),
+    relationships: z.array(
+      z.object({
+        name: z.string().describe('The technical name; send it back to keep the relationship.'),
+        verb: z.string(),
+        concept: z.string().describe('The technical name of the other concept.'),
+        conceptDisplayName: z.string(),
+        description: z.string().nullable(),
+      }),
+    ),
+    notShown: z.array(z.enum(NOT_SHOWN_CODES)).describe('What the concept has that is not in this answer. An edit keeps it.'),
+    layerVersion: z.number().describe('Send it as If-Match on the next edit.'),
+  }).describe('An entity concept as a person writes it.'),
+);
+
+export const ComposeResultSchema = component(
+  'ComposeResult',
+  ComposedConceptSchema.extend({ createdConcepts: z.array(z.string()).describe('Concepts created by name only, to relate this one to.') }),
 );
 
 export const ReferentMappingSchema: z.ZodTypeAny = component(
@@ -613,6 +652,65 @@ export const DomainSuggestionResultSchema = component(
       promptTokens: z.number(),
       completionTokens: z.number(),
     }),
+  }),
+);
+
+const matchStrength = z.enum(['strong', 'check', 'none']).describe('`strong`: every rule says so. `check`: some evidence, or a tie. `none`: no evidence.');
+
+export const DatasetAlternativeSchema = component(
+  'DatasetAlternative',
+  z.object({
+    dataset: z.string(),
+    strength: matchStrength,
+    reasons: z.array(z.enum(DATASET_REASONS)).describe('What speaks for the dataset, then what speaks against it.'),
+  }),
+);
+
+export const MappingSuggestionSchema = component(
+  'MappingSuggestion',
+  z.object({
+    concept: z.string(),
+    displayName: z.string(),
+    status: z.enum(['none', 'partial', 'conflicting', 'mapped']).nullable().describe('The mapping status now: `none`, as only concepts without a mapping are listed.'),
+    suggestion: z
+      .object({
+        dataset: z.string(),
+        strength: matchStrength,
+        reasons: z.array(z.enum(DATASET_REASONS)),
+        attributes: z.array(
+          z.object({
+            attribute: z.string(),
+            displayName: z.string(),
+            field: z.string().nullable(),
+            strength: matchStrength,
+            reasons: z.array(z.enum(ATTRIBUTE_REASONS)),
+          }),
+        ),
+        relationships: z.array(
+          z.object({
+            name: z.string(),
+            verb: z.string(),
+            concept: z.string().describe('The concept the relationship leads to.'),
+            semanticRelationship: z.string().nullable().describe('The declared relationship of the semantic model between the two datasets.'),
+            strength: matchStrength,
+            reasons: z.array(z.enum(RELATIONSHIP_REASONS)),
+          }),
+        ),
+      })
+      .nullable()
+      .describe('Null when no dataset fits. A dataset named in `choices` is always here, with strength `none` when nothing speaks for it.'),
+    alternatives: z.array(DatasetAlternativeSchema).describe('At most 3 other datasets, best first.'),
+  }),
+);
+
+export const MappingSuggestionPageSchema = component('MappingSuggestionPage', z.object(pageOf(MappingSuggestionSchema)));
+
+export const ApplyMappingsResultSchema = component(
+  'ApplyMappingsResult',
+  z.object({
+    layerVersion: z.number(),
+    connected: z.number().describe('Concepts that got a mapping.'),
+    concepts: z.array(z.object({ name: z.string(), status: z.enum(['none', 'partial', 'conflicting', 'mapped']).nullable() })).describe('The connected concepts, in the order of the request, with their mapping status now.'),
   }),
 );
 

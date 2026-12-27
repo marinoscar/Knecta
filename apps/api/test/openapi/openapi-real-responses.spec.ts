@@ -113,7 +113,7 @@ describe('Real responses match the API reference', () => {
       createdByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
       ...values,
     });
-  const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
+  const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModelId: ID, semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
 
   describe('connections', () => {
     it('list', async () => {
@@ -449,6 +449,31 @@ describe('Real responses match the API reference', () => {
         '/api/ontologies/{id}/business/concepts/{name}/history',
         { id: ID, name: 'Client' },
       ]);
+
+      await tables.record(state('Who buys a lot'), state('Who buys a lot'), { action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' } }, { actorUser: person });
+      expect((await matches('get', '/api/ontologies/{id}/business/history/{version}', 200, { params: { id: ID, version: '3' } })).data).toMatchObject({ action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' }, items: [] });
+    });
+
+    it('a concept as a form: created, read and edited', async () => {
+      const store = installBusinessStore(db);
+      store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });
+      const at = '/api/ontologies/{id}/business/concepts';
+      const as = (layer: number) => ({ ...authHeader(admin.accessToken), 'If-Match': `"${layer}"` });
+      const body = {
+        displayName: 'Service contract',
+        domain: 'Sales',
+        description: 'An agreement.',
+        synonyms: ['Agreement'],
+        attributes: [{ displayName: 'Number', valueKind: 'text', identifier: true }],
+        relationships: [{ verb: 'is signed by', concept: 'Client', createIfMissing: true }],
+      };
+      const made = (await matches('post', `${at}/compose`, 201, { params: { id: ID }, body, credential: as(0) })).data;
+      expect([made.name, made.createdConcepts, made.layerVersion]).toEqual(['ServiceContract', ['Client'], 1]);
+      const params = { id: ID, name: made.name };
+      const shown = (await matches('get', `${at}/{name}/compose`, 200, { params })).data;
+      expect([shown.attributes.length, shown.relationships.length]).toEqual([1, 1]);
+      const edited = (await matches('put', `${at}/{name}/compose`, 200, { params, body: { ...body, displayName: 'Contract' }, credential: as(1) })).data;
+      expect([edited.name, edited.layerVersion]).toEqual(['Contract', 2]);
     });
 
     it('restores of a business layer, dry runs and done', async () => {
@@ -481,6 +506,25 @@ describe('Real responses match the API reference', () => {
       expect((await post(whole, '1', 8)).version).toBe(9);
       expect((await post(whole, '1', 9, { dryRun: true })).refusals).toHaveLength(1);
     });
+
+    it('matches for concepts without data, and applying them', async () => {
+      const store = installBusinessStore(db);
+      const datasets = [{ name: 'clients', source: 'shop.public.clients', primary_key: ['client_id'], fields: [{ name: 'client_id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'client_id' }] } }] }];
+      store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModelId: ID, semanticModel: { name: 'ventas', model: { semantic_model: [{ name: 'ventas', datasets }] } } });
+      const at = `/api/ontologies/${ID}/business/concepts`;
+      const send = (body: object) => request(context.app.getHttpServer()).post(at).set(authHeader(admin.accessToken)).send(body).expect(201);
+      await send({ name: 'ClientId', type: 'ValueType', extends: ['Integer'] });
+      await send({ name: 'Client', type: 'EntityType', identify_by: ['client_id'], relationships: [{ name: 'client_id', roles: [{ concept: 'ClientId' }], multiplicity: 'OneToOne', verbalizes: ['{Client} has {ClientId}'] }] });
+
+      const page = (await matches('post', '/api/ontologies/{id}/business/mapping-suggestions', 200, { params: { id: ID }, body: {} })).data;
+      expect(page).toMatchObject({ total: 1, items: [{ concept: 'Client', status: 'none', suggestion: { dataset: 'clients', strength: 'strong' } }] });
+      const items = [{ concept: 'Client', dataset: 'clients', fields: [{ attribute: 'client_id', field: 'client_id' }], relationships: [] }];
+      const apply = '/api/ontologies/{id}/business/mappings/apply';
+      await matches('post', apply, 428, { params: { id: ID }, body: { items } });
+      const credential = { ...authHeader(admin.accessToken), 'If-Match': '"2"' };
+      expect((await matches('post', apply, 200, { params: { id: ID }, body: { items }, credential })).data).toEqual({ layerVersion: 3, connected: 1, concepts: [{ name: 'Client', status: 'mapped' }] });
+      await matches('post', apply, 409, { params: { id: ID }, body: { items }, credential: { ...credential, 'If-Match': '"3"' } });
+    });
   });
 
   describe('ontologies', () => {
@@ -503,6 +547,14 @@ describe('Real responses match the API reference', () => {
       db.ontology.findUnique.mockResolvedValue(ontology());
       db.ontology.findFirst.mockResolvedValue(ontology());
       await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+    });
+
+    it('get and create without a semantic model (BF.1)', async () => {
+      const alone = { ...ontology(), semanticModelId: null, semanticModel: null };
+      db.ontology.findUnique.mockResolvedValue(alone);
+      expect((await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } })).data.semanticModelId).toBeNull();
+      db.ontology.create.mockResolvedValue(alone);
+      expect((await matches('post', '/api/ontologies', 201, { body: { name: 'Ventas' } })).data).toMatchObject({ semanticModelId: null, build: null });
     });
 
     it('get, with a build and with a deletion', async () => {
@@ -1100,6 +1152,37 @@ describe('Real responses match the API reference', () => {
       const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/answers/usage/export`).set(authHeader(admin.accessToken) as any).expect(200);
       expect(file.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'x-usage-truncated': 'false', 'cache-control': 'no-store' });
     });
+  });
+
+  it('data gaps, with and without counts, and the file', async () => {
+    const store = installBusinessStore(db);
+    store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });
+    const at = '/api/ontologies/{id}/data-gaps';
+    const params = { id: ID };
+    const concept = { displayName: 'Supplier', domain: 'Buying', description: 'Who sells to us.', synonyms: [], attributes: [{ displayName: 'Risk level', valueKind: 'text' }], relationships: [] };
+    await request(context.app.getHttpServer())
+      .post(`/api/ontologies/${ID}/business/concepts/compose`)
+      .set({ ...authHeader(admin.accessToken), 'If-Match': '"0"' } as any)
+      .send(concept)
+      .expect(201);
+
+    db.dataAgentAnswerUsage.findFirst.mockResolvedValue(null);
+    const plain = (await matches('get', at, 200, { params })).data;
+    expect(plain).toMatchObject({ total: 2, countsRecorded: false, countsReason: 'nothing_recorded', domains: ['Buying'], summary: { olderAnswersNotCounted: false }, items: [{ questions: null, lastAskedAt: null }, { kind: 'attribute' }] });
+
+    db.dataAgentAnswerUsage.findFirst.mockResolvedValue({ id: ID } as never);
+    db.$queryRaw.mockImplementation(async (sql: any) => {
+      const counts = { questions: 2, people: 1 };
+      return sql.strings.join('?').includes('AS "lastAskedAt"') ? [{ ...counts, name: plain.items[1].name, lastAskedAt: new Date() }] : [counts];
+    });
+    const counted = (await matches('get', at, 200, { params, query: '?sort=people&kind=attribute' })).data;
+    expect(counted).toMatchObject({ total: 1, countsReason: null, items: [{ questions: 2, people: 1 }], summary: { withoutData: 2, allItems: 2, questions: 2, people: 1, olderAnswersNotCounted: true } });
+    await matches('get', at, 400, { params, query: '?kind=dataset' });
+
+    const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/data-gaps/export`).set(authHeader(admin.accessToken) as any).expect(200);
+    expect(file.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'x-data-gaps-count': '2', 'x-data-gaps-total': '2', 'x-data-gaps-truncated': 'false', 'cache-control': 'no-store' });
+    db.ontology.findUnique.mockResolvedValue(null);
+    await matches('get', at, 404, { params });
   });
 
   it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {

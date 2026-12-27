@@ -1,8 +1,9 @@
-import { Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional, UnprocessableEntityException, forwardRef } from '@nestjs/common';
 import type { OntologyBusinessModel, Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
+import { joinSets, shortTransaction } from '../../prisma/short-transaction';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { semanticModelExportFileName } from '../../semantic-models/export-file-name';
 import {
@@ -21,17 +22,22 @@ import {
 } from './business.types';
 import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToConceptMapping } from './business-rows';
 import { classifyRelationship } from './business-validator';
+import { composedConcept, ComposeInvalid, rolesOf, type ComposedConcept } from './business-compose';
 import { conceptReferences } from './business-edit';
+import { attributeWords, conceptTerms, mappedDatasets, type ConceptAttributes } from './business-attribute-terms';
 import { listDomains, type DomainList } from './business-domains';
 import type { SemanticModelIndex } from './business-expressions';
 import {
   LAYER_ORDER,
+  readAttributeOwners,
   readAttributeDisplayNames,
   readConceptsById,
   readConceptsByName,
   readReferrers,
   readRoleTypes,
   readSemanticModelIndex,
+  readSharedValueTypes,
+  readFieldTerms,
   readSubtypes,
   readSupertypes,
   readValueTypeUsers,
@@ -65,6 +71,8 @@ export interface BusinessLayer {
     id: string;
     name: string;
     description: string | null;
+    /** Null: business concepts only (BF.1). */
+    semanticModelId?: string | null;
     semanticModelName: string | null;
     /** The stored semantic model JSON (only when asked for). */
     semanticModel?: unknown;
@@ -142,6 +150,12 @@ export interface ConceptPage {
   total: number;
   /** One page, in layer order. */
   concepts: ConceptSummary[];
+}
+
+/** `GET /concepts/:name/compose`. */
+export interface ComposedConceptRead extends ComposedConcept {
+  /** Send it as If-Match on an edit. */
+  layerVersion: number;
 }
 
 export interface ConceptRelationshipView {
@@ -276,6 +290,7 @@ export class BusinessOntologyReadService {
         id: true,
         name: true,
         description: true,
+        semanticModelId: true,
         semanticModel: { select: { name: true, ...(options.withSemanticModel ? { model: true } : {}) } },
       },
     });
@@ -295,6 +310,11 @@ export class BusinessOntologyReadService {
   /** One stored concept as `loadLayer` returns it, without reading the layer; null when there is none. */
   async loadStoredConcept(ontologyId: string, name: string): Promise<StoredConcept | null> {
     return (await readConceptsByName(this.prisma, ontologyId, [name]))[0] ?? null;
+  }
+
+  /** The named concepts that exist, as `loadLayer` returns them, without reading the layer; in layer order. */
+  async loadStoredConcepts(ontologyId: string, names: readonly string[]): Promise<StoredConcept[]> {
+    return readConceptsByName(this.prisma, ontologyId, names);
   }
 
   /** Every concept of the layer, in position order. */
@@ -355,7 +375,7 @@ export class BusinessOntologyReadService {
   }
 
   private assembleLayer(
-    ontology: { id: string; name: string; description: string | null; semanticModel: unknown },
+    ontology: { id: string; name: string; description: string | null; semanticModelId: string | null; semanticModel: unknown },
     modelRow: OntologyBusinessModel | null,
     concepts: StoredConcept[],
     withSemanticModel: boolean,
@@ -391,6 +411,7 @@ export class BusinessOntologyReadService {
         id: ontology.id,
         name: ontology.name,
         description: ontology.description ?? null,
+        semanticModelId: ontology.semanticModelId,
         semanticModelName: semanticModel?.name ?? null,
         ...(withSemanticModel ? { semanticModel: semanticModel?.model ?? null } : {}),
       },
@@ -515,6 +536,34 @@ export class BusinessOntologyReadService {
     );
   }
 
+  /**
+   * The entity concepts with an attribute or link that one of these phrases may
+   * name, each with all its attributes and links, their names, definition and
+   * mapping status, and the fields of the datasets it is mapped to (#1233). At
+   * most 20 concepts per phrase; never the layer. The caller decides which one
+   * a phrase names.
+   *
+   * It runs beside answers, so the database itself ends it (`SHORT_TRANSACTION`):
+   * `TimeLimitError` past the time, `PoolBusyError` with no free connection.
+   */
+  async attributesNamed(ontologyId: string, phrases: readonly string[], question: string): Promise<ConceptAttributes[]> {
+    return shortTransaction(this.prisma, async (db, limited) => {
+      await joinSets(db);
+      const owners = await limited(() => readAttributeOwners(db, ontologyId, phrases.map(attributeWords), attributeWords(question)));
+      if (owners.length === 0) return [];
+      const known = new Set(owners);
+      const stored = await limited(() => readConceptsByName(db, ontologyId, owners));
+      const roles = new Set(stored.flatMap((c) => [...rolesOf(c.document)]));
+      const played = await limited(() => readConceptsByName(db, ontologyId, [...roles].filter((r) => !known.has(r))));
+      const valueTypes = new Set(played.filter((c) => c.document.type === 'ValueType').map((c) => c.name));
+      const shared = await limited(() => readSharedValueTypes(db, ontologyId, valueTypes, { joined: true }));
+      const documents = new Map([...stored, ...played].map((c) => [c.name, c.document]));
+      const mapped = new Map(stored.map((c) => [c.name, mappedDatasets(c)]));
+      const fields = await limited(() => readFieldTerms(db, ontologyId, new Set([...mapped.values()].flat())));
+      return stored.map((c) => conceptTerms(c, documents, shared, mapped.get(c.name)!.flatMap((d) => fields.get(d) ?? [])));
+    });
+  }
+
   /** The names of every concept of the ontology, in layer order. Reads names only, never the layer. */
   async conceptNames(ontologyId: string): Promise<string[]> {
     const rows = await this.prisma.ontologyConcept.findMany({ where: { ontologyId }, select: { name: true }, orderBy: LAYER_ORDER });
@@ -552,6 +601,28 @@ export class BusinessOntologyReadService {
     ]);
     if (model?.projectionStale) await this.retryProjection(ontologyId, true);
     return conceptDetail(stored, { known, types, semanticModel, subtypes, referencedBy });
+  }
+
+  /**
+   * `GET /concepts/:name/compose` (#1230): one entity concept as a person
+   * writes it. Reads the concept, those its relationships name and who else
+   * uses their value types, never the whole layer.
+   */
+  async getComposedConcept(ontologyId: string, name: string): Promise<ComposedConceptRead> {
+    // The version first: a write in between makes it stale, so an edit that follows is refused
+    const layerVersion = await this.getLayerVersion(ontologyId);
+    const { document, mapping } = await this.readConcept(ontologyId, name);
+    const roles = rolesOf(document);
+    const [played, shared] = await Promise.all([
+      readConceptsByName(this.prisma, ontologyId, [...roles]),
+      readSharedValueTypes(this.prisma, ontologyId, roles),
+    ]);
+    const byName = new Map(played.map((c) => [c.name, c.document]));
+    try {
+      return { ...composedConcept(document, { conceptOf: (n) => byName.get(n), isShared: (n) => shared.has(n), mapping }), layerVersion };
+    } catch (error) {
+      throw composeError(error);
+    }
   }
 
   /**
@@ -670,6 +741,16 @@ export class BusinessOntologyReadService {
 // ---------------------------------------------------------------------------
 // Pure helpers (shared with the write service)
 // ---------------------------------------------------------------------------
+
+/** What a person is told when a form cannot be saved or shown: 422 with the problems; any other error as it is. */
+export function composeError(error: unknown): unknown {
+  if (!(error instanceof ComposeInvalid)) return error;
+  const { length } = error.problems;
+  return new UnprocessableEntityException({
+    message: `The concept is not valid: ${length} error${length === 1 ? '' : 's'}`,
+    details: { problems: error.problems },
+  });
+}
 
 export function findConcept(layer: BusinessLayer, name: string): StoredConcept {
   const stored = layer.concepts.find((c) => c.name === name);

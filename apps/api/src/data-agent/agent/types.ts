@@ -480,6 +480,10 @@ export interface CannotAnswerArtifact {
    * elements and units, never a data value. Standard mode never sets it.
    */
   nearest?: { what: string; basis: string };
+  /** Refused after a query ran, because its SQL stood for something without data (BF.6, mode `on` only). */
+  queriesRan?: boolean;
+  /** `missingConcepts` could not be matched to the data, which is not the same as having none (BF.6, mode `on` only). */
+  unmatched?: boolean;
 }
 
 /** A business concept named in a refusal (BO.13). */
@@ -722,6 +726,10 @@ export interface DataAgentMessageMetadata {
   /** A research clarification (DA4.15) adds `options`: one per reading of the question. */
   clarificationQuestions?: Array<{ question: string; assumption: string; options?: Array<{ label: string; interpretation: string }> }>;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Business attributes and links the question needed that have no data (BF.6); written after the answer ended, absent when none. */
+  dataGaps?: GapItem[];
+  /** What the answer left out (BF.6, mode `on` only); absent when nothing. */
+  partialGaps?: PartialGap[];
   /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
   fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   /** Whether the message replied to a clarification, and the rounds of its chain (#850); never the text. */
@@ -964,7 +972,26 @@ export interface RequiredConcept {
   mappedTo: string | null;
   /** `derived` only: phrases of other concepts of the list, or names of pack objects. */
   derivedFrom?: string[];
+  /** Mode `on` of `guards.partialAnswer` only (BF.6): false when the question can be answered without it. Absent counts as essential. */
+  essential?: boolean;
 }
+
+/** Something of the business model that a question needed and that has no data (BF.6, #1233). Names and a definition, never a value. */
+export interface GapItem {
+  kind: 'concept' | 'attribute' | 'relationship';
+  /** Technical key: "Supplier", "Supplier.risk_level" (attribute or relationship). */
+  name: string;
+  /** "Supplier", "Supplier · Risk level" */
+  displayName: string;
+  definition: string | null;
+}
+
+/** A gap that an answer left out: a column it does not show, or a filter it did not apply. */
+export type PartialGap = GapItem & {
+  leftOut: 'column' | 'filter';
+  /** With `filter`: the question also asked to see it, or may have. */
+  notShown?: true;
+};
 
 /** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
 export interface ConceptCoverageInfo {

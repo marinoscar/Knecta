@@ -117,6 +117,9 @@ function fieldsOf(label: HistoryLabel): string {
 function edited(v: HistoryVersion): SentencePart[] {
   const [first] = v.labels;
   if (!first) return ['Edited an element'];
+  // An edit of a concept can only add or only remove a relationship or an attribute.
+  if (sum(v, (c) => c.removed) === v.elementCount && v.elementCount > 0) return about(v, 'Removed', '');
+  if (sum(v, (c) => c.added) === v.elementCount && v.elementCount > 0) return about(v, 'Added', '');
   // A rename also changes what names the element: the renamed one leads.
   const renamed = v.labels.filter((l) => l.fields.includes('name'));
   if (renamed.length === 1) {
@@ -148,6 +151,14 @@ function mapped(v: HistoryVersion): SentencePart[] {
 function concept(v: HistoryVersion, verb: string): SentencePart[] {
   const label = leading(v, 'concept');
   return label ? [`${verb} the ${kindNoun(label.kind)} `, { name: label.key }] : [`${verb} a concept`];
+}
+
+/** The concepts that got data. One whose key was set in the same step is there twice, as a concept and as a mapping. */
+function connected(v: HistoryVersion): SentencePart[] {
+  const total = v.counts.mapping?.added ?? 0;
+  const names: SentencePart[] = [...new Set(v.labels.map((l) => l.key))].map((name) => ({ name }));
+  if (names.length === 0) return ['Connected concepts to data'];
+  return ['Connected ', ...joined(total > names.length ? [...names, `${num(total - names.length)} more`] : names), ' to data'];
 }
 
 function restored(v: HistoryVersion): SentencePart[] {
@@ -184,6 +195,8 @@ const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) =>
   concept_edited: (v) => (v.labels.length === 0 ? ['Edited a concept'] : edited(v)),
   concept_deleted: (v) => concept(v, 'Deleted'),
   mapping_edited: mapped,
+  data_connected: (v) => (v.semanticModel?.name ? ['Connected the semantic model ', { name: v.semanticModel.name }] : ['Connected a semantic model']),
+  mappings_connected: connected,
   seeded: (v) => withTally(v, 'Filled in from the semantic model'),
   domain_assigned: (v) => about(v, 'Changed the domain of', 'Changed the domain of concepts'),
   domain_renamed: (v) => about(v, 'Renamed the domain of', 'Renamed a domain'),

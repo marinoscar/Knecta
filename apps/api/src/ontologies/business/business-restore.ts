@@ -55,7 +55,7 @@ const refuse = (code: RestoreRefusalCode, message: string, details?: Record<stri
 };
 
 export interface RestoreWarning {
-  code: 'MAPPING_TARGET_MISSING' | 'RELATIONSHIP_NOT_RESTORED' | 'LINK_MAPPING_NOT_RESTORED' | 'VERSION_NOT_LISTED';
+  code: 'MAPPING_TARGET_MISSING' | 'RELATIONSHIP_NOT_RESTORED' | 'LINK_MAPPING_NOT_RESTORED' | 'VERSION_NOT_LISTED' | 'CONNECTION_NOT_CHANGED';
   message: string;
   details?: Record<string, unknown>;
 }

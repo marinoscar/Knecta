@@ -1,4 +1,5 @@
 import type { CanSaveVerified } from './answers';
+import type { DataGapItem, PartialGap } from './dataGaps';
 import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
@@ -363,7 +364,7 @@ export interface DataAgentSystemSettings {
   /** Question usage (QU.3, #1054); absent on an older API. `retentionDays` 0 keeps everything, else 30-3650. */
   usage?: { enabled: boolean; retentionDays: number };
   /** Answer-time guards; only those the web edits are typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; [key: string]: unknown };
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; periodCoverage?: PeriodCoverageGuardSettings; competingMeasures?: CompetingMeasuresGuardSettings; partialAnswer?: PartialAnswerGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -399,6 +400,11 @@ export interface DatasetsOnlyGuardSettings {
 /** `dataAgent.guards.periodCoverage` (#855): compares the period of a question with the dates the data has; default on. */
 export interface PeriodCoverageGuardSettings {
   enabled: boolean;
+}
+
+/** `dataAgent.guards.partialAnswer` (BF.6, #1233): what happens when an attribute a question needs has no data; default observe. */
+export interface PartialAnswerGuardSettings {
+  mode: 'off' | 'observe' | 'on';
 }
 
 /** `dataAgent.guards.sourceChanges` (OD.17): default off; a check-up older than `maxAgeHours` (1 to 720) is not used. */
@@ -921,7 +927,8 @@ export interface OntologyDeletionPreview {
   /** Null when the graph could not be counted; that is not zero. */
   graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
   checkups: number;
-  semanticModel: { id: string; name: string };
+  /** Null for a business-only ontology. */
+  semanticModel: { id: string; name: string } | null;
   /** Why the deletion would be refused now. */
   blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
 }
@@ -935,8 +942,9 @@ export interface Ontology {
   id: string;
   name: string;
   description: string | null;
-  semanticModelId: string;
-  semanticModel?: { name: string; status: string };
+  /** Null for a business-only ontology (#1229): it has concepts and no data. */
+  semanticModelId: string | null;
+  semanticModel?: { name: string; status: string } | null;
   status: OntologyStatus;
   nodeCount: number;
   relationshipCount: number;
@@ -1031,7 +1039,8 @@ export interface OntologiesResponse {
 export interface CreateOntologyPayload {
   name: string;
   description?: string;
-  semanticModelId: string;
+  /** Left out for an ontology that starts from the business. */
+  semanticModelId?: string;
 }
 
 export interface GraphNode {
@@ -1235,7 +1244,7 @@ export interface DataChat {
     name: string;
     status: string;
     datasetCount: number;
-    semanticModelId: string;
+    semanticModelId: string | null;
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };
@@ -1792,6 +1801,12 @@ export interface DataChatMessage {
       /** The retention period, in days, that deleted them. */
       tracesRetentionDays?: number;
     };
+    /** Answered from the business model of an ontology without data (#1232). */
+    businessOnly?: boolean;
+    /** Items with no data the question needed, whatever was answered; absent when none and on older messages. */
+    dataGaps?: DataGapItem[];
+    /** The ones a partial answer left out. */
+    partialGaps?: PartialGap[];
     cannotAnswer?: {
       /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
@@ -1801,6 +1816,8 @@ export interface DataChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Business items the question needs that have no data. */
+      concepts?: Array<Omit<DataGapItem, 'kind'>>;
       /** Datasets the answer lacks; with reason 'dataset_query_refused', the query datasets that cannot be read (#674). */
       missingDatasets?: string[];
       missingJoins?: string[];
@@ -2077,6 +2094,10 @@ export interface SharedChatMessage {
         }>;
       }>;
     };
+    /** The three marks of the missing-items card, as on a message of a chat (#1235). */
+    businessOnly?: boolean;
+    dataGaps?: DataGapItem[];
+    partialGaps?: PartialGap[];
     cannotAnswer?: {
       /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
@@ -2086,6 +2107,8 @@ export interface SharedChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Business items the question needs that have no data. */
+      concepts?: Array<Omit<DataGapItem, 'kind'>>;
       missingDatasets?: string[];
       availableDatasets?: string[];
     };

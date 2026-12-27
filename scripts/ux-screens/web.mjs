@@ -26,8 +26,11 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
+import { confirmThree, connectAll, connectDataFixtures } from './connect-data-fixtures.mjs';
+import { businessFirstFixtures } from './business-first-fixtures.mjs';
+import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
-import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
+import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
@@ -1363,6 +1366,7 @@ const ontologies = [
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
+const CONCEPT_FORM = conceptFormFixtures({ ago, ontology: ontologies[0] });
 // Ontology builds (#695): the content of docs/ux/mocks/ontology-build.
 const BUILD_STEPS = ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
 /** `states`: per step, "done", "running", "failed" or "waiting", with its counts and error code. */
@@ -1382,6 +1386,9 @@ const BUILDS = {
   // Ended well, with no embedding provider: steps 2 and 5 skipped.
   noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
 };
+// #1229: an ontology with concepts and no semantic model, and one with no concept yet.
+const BUSINESS_FIRST = businessFirstFixtures({ ago, modelOntology: ontologies[0] });
+const CONNECT_DATA = connectDataFixtures({ ago, business: BUSINESS_FIRST.respond, build: BUILDS });
 const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
 // The two whose pages show a graph are about sales, as the mocked graph is. A rebuild makes the ontology `creating` (#696).
 const BUILD_ONTOLOGIES = [
@@ -2067,10 +2074,11 @@ const systemSettings = {
     diagnostics: { enabled: true, retentionDays: 90 },
     feedback: { enabled: true },
     usage: { enabled: true, retentionDays: 365 },
-    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the three
-    // on Agent configuration (#736, #853, #855).
+    // Guards as the API defaults them: "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), and the four
+    // on Agent configuration (#736, #853, #855, #1233).
     guards: {
       sourceChanges: { enabled: false, maxAgeHours: 48 }, datasetsOnly: { enabled: true }, competingMeasures: { enabled: false }, periodCoverage: { enabled: true },
+      partialAnswer: { mode: 'observe' },
     },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
@@ -3297,6 +3305,12 @@ const sampleShot = (name, view, shot = {}) => ({
   name: `admin-sample-data-${name}`, path: '/admin/settings/sample-data', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true,
   respond: (method, path) => (method === 'GET' && /\/api\/sample-data$/.test(path) ? view : undefined), ...shot,
 });
+const openNewOntology = async (p) => {
+  await p.getByRole('button', { name: 'New ontology' }).click();
+  await p.getByRole('dialog').waitFor();
+  await p.waitForTimeout(600);
+};
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -3804,6 +3818,43 @@ const SHOTS = [
   { name: 'ontology-values-failed', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.failed) },
   { name: 'ontology-values-done', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.done) },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
+  // #1229: start from the business, and what waits for data.
+  { name: 'ontologies-business-only', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
+  { name: 'ontology-new', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: openNewOntology },
+  { name: 'ontology-new-business', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From the business/ }).click();
+    await p.getByLabel('Name', { exact: false }).first().fill('Supplier management');
+    await p.getByLabel('Description').fill('How we choose, contract and pay the companies we buy from');
+    await p.waitForTimeout(400);
+  } },
+  { name: 'ontology-business-only', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone', settle: 2500 },
+  {
+    name: 'ontology-business-only-graph', phoneScroll: true, path: '/ontologies/o-supply?entry=explore', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond,
+    // Full screen on a desktop: large enough to read the descriptions, the long one too.
+    action: async (p, vp) => {
+      if (vp === 'phone') return;
+      await p.getByRole('button', { name: /^Full screen/ }).click();
+      await p.waitForTimeout(1500);
+    },
+  },
+  { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  { name: 'ontology-business-only-mapping', path: '/ontologies/o-supply?view=mapping', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
+  // #1235: what the business needs and the data does not have, and the same in a chat.
+  { name: 'ontology-data-gaps', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gaps, tall: 'phone' },
+  { name: 'ontology-data-gaps-older-answers', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsOlder, tall: 'phone' },
+  { name: 'ontology-data-gaps-not-recorded', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsNotRecorded, tall: 'phone' },
+  { name: 'ontology-data-gaps-with-data', path: '/ontologies/o-1?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsWithData, tall: 'phone' },
+  { name: 'agent-missing-data', path: '/agent/ch-gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, action: (p, vp) => (vp === 'phone' ? scrollAnswerTo : centreOn)(p, 'missing-items') },
+  { name: 'agent-partial-answer', path: '/agent/ch-partial', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, action: (p) => centreOn(p, 'missing-items') },
+  { name: 'shared-missing-data', path: '/share/ch-gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, signedOut: true, action: async (p, vp) => {
+    // Insights opens over the thread on a phone.
+    if (vp === 'phone') await p.keyboard.press('Escape');
+    await p.waitForTimeout(400);
+    await centreOn(p, 'missing-items');
+  } },
+  { name: 'ontology-business-only-concept', path: '/ontologies/o-supply?entry=explore&concept=Contract&tab=data', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -3888,6 +3939,68 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download', exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  // BF.10 (#1237): connecting data to an ontology that started from the business.
+  { name: 'ontology-connect-data', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('business'), action: async (p, vp) => { await headerAction(p, vp, 'Connect data'); await p.getByRole('radio', { name: /Procurement/ }).check(); await p.waitForTimeout(500); } },
+  { name: 'ontology-connect-building', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('building') },
+  { name: 'ontology-connect-failed', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('failed') },
+  { name: 'ontology-connect-concepts', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('ready'), action: confirmThree },
+  { name: 'ontology-connect-concept', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['phone'], modes: ['dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('ready') },
+  { name: 'ontology-connect-field', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: async (p) => { await p.getByRole('combobox', { name: 'Field for Country' }).click(); await p.waitForTimeout(700); } },
+  {
+    name: 'ontology-connect-changed', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll,
+    mock: (method, p) => (method === 'POST' && /mappings\/apply$/.test(p) ? { status: 409, json: { code: 'CONFLICT', message: 'The business model changed', details: { reason: 'stale' } } } : undefined),
+  },
+  { name: 'ontology-connected', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll },
+  {
+    name: 'ontology-connected-graph', path: '/ontologies/o-supply?entry=explore', viewports: ['desktop'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('connected'),
+    action: async (p) => {
+      await p.getByRole('button', { name: /^Full screen/ }).click();
+      await p.waitForTimeout(1500);
+    },
+  },
+  { name: 'ontology-connected-gaps', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], tall: 'phone', respond: (m, path, body) => BUSINESS_FIRST.gapsConnected(m, path) ?? CONNECT_DATA.respond('connected')(m, path, body) },
+  // Who described the business, who connected the data, and when.
+  { name: 'ontology-connected-history', path: '/ontologies/o-supply?section=history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: businessFirstHistoryFixtures({ ago, rest: CONNECT_DATA.respond('connected') }) },
+  // BF.4 (#1231): the concept form, opened from the toolbar and from the drawer.
+  { name: 'ontology-concept-form', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false), action: async (p, vp) => { await writeSupplier(p, vp); } },
+  {
+    name: 'ontology-concept-form-relationships', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false),
+    action: async (p, vp) => {
+      const form = await writeSupplier(p, vp);
+      await form.getByRole('button', { name: 'Add relationship' }).click();
+      await form.getByRole('textbox', { name: 'How they connect' }).last().fill('has a');
+      const target = form.getByRole('combobox', { name: 'Connected concept' }).last();
+      await target.scrollIntoViewIfNeeded();
+      await target.fill('Contact person');
+      await p.getByRole('option', { name: 'Create "Contact person"' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'ontology-concept-form-edit', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true), action: editSupplier },
+  {
+    name: 'ontology-concept-form-problems', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true),
+    mock: (method, p) => (method === 'PUT' && /compose$/.test(p) ? { status: 422, json: { code: 'UNPROCESSABLE_ENTITY', message: 'The concept is not valid', details: { problems: [{ path: 'attributes[1].displayName', message: 'Another attribute is already called "Name".' }] } } } : undefined),
+    action: async (p) => {
+      const form = await editSupplier(p);
+      await form.getByRole('button', { name: 'Save concept' }).click();
+      await form.getByText('Another attribute is already called').waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'ontology-concept-form-saved', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true), action: async (p) => { const form = await editSupplier(p); await form.getByRole('button', { name: 'Save concept' }).click(); await p.getByText('Supplier is saved').waitFor(); await p.waitForTimeout(700); } },
+  {
+    name: 'ontology-concept-form-remove', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true),
+    mock: (method, p) => {
+      const data = method !== 'GET' ? undefined : /concepts\/Supplier\/compose$/.test(p) ? SUPPLIER_WITH_DATA : /concepts\/Supplier$/.test(p) ? SUPPLIER_WITH_DATA_DETAIL : undefined;
+      return data && { status: 200, json: { data } };
+    },
+    action: async (p) => {
+      const form = await editSupplier(p);
+      await form.getByRole('button', { name: 'Remove Risk level' }).click();
+      await form.getByText('Removed when you save').scrollIntoViewIfNeeded();
+      await p.waitForTimeout(500);
+    },
+  },
   // #467: the graph in full screen (only the canvas and its tools).
   { name: 'ontology-fullscreen-domains', path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
   { name: 'ontology-fullscreen-drawer', path: '/ontologies/o-1?entry=explore&concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
@@ -4137,6 +4250,8 @@ const SHOTS = [
   { name: 'admin-web-search', path: '/admin/settings/web-search', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
+  // BF.6 (#1233): the three modes for attributes without data, as stored, and "Answer the rest" chosen with its warning
+  ...['', '-on'].map((state) => ({ name: `admin-agents-partial-answer${state}`, path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { if (state) await p.getByRole('radio', { name: 'Answer the rest (not measured)' }).check(); await p.getByRole('heading', { name: 'Attributes without data' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } })),
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).

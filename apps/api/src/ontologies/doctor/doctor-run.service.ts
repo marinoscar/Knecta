@@ -40,6 +40,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { orAborted } from '../../semantic-models/catalog/catalog-listing';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { assertNotDeleting } from '../deletion/deletion-guard';
+import { assertHasSemanticModel } from '../no-semantic-model';
 import { ONTOLOGY_DELETION_STARTED_EVENT, type OntologyDeletionStartedEvent } from '../ontology-events';
 import { DoctorAlertService } from './doctor-alert.service';
 import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service';
@@ -239,9 +240,10 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     if (!settings.enabled) {
       throw new ForbiddenException({ code: 'DOCTOR_DISABLED', message: 'The Ontology Doctor is switched off in system settings' });
     }
-    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true, semanticModelId: true } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
     assertNotDeleting(ontology);
+    assertHasSemanticModel(ontology);
     if (ontology.status === 'creating') {
       throw new ConflictException({
         code: 'ONTOLOGY_BUILDING',

@@ -114,4 +114,11 @@ describe('OntologyAvailabilitySwitch', () => {
     expect(screen.getByRole('switch', SWITCH)).not.toBeChecked();
     expect(screen.getByText('Off')).toBeInTheDocument();
   });
+
+  it('works on an ontology without a semantic model (#1232)', async () => {
+    server.use(http.patch('*/api/ontologies/:id', () => HttpResponse.json({ data: { ...ontology(true), semanticModelId: null } })));
+    render(<OntologyAvailabilitySwitch ontology={{ ...ontology(false), semanticModelId: null }} canWrite />);
+    await userEvent.setup().click(screen.getByRole('switch', SWITCH));
+    await waitFor(() => expect(screen.getByText('On')).toBeInTheDocument());
+  });
 });

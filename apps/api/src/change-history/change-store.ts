@@ -271,7 +271,7 @@ export async function insertVersion(tx: HistoryDb, subject: HistorySubject, inpu
       fileName: atMost(meta.fileName, 200),
       reason: atMost(meta.reason, 500),
       restoredFromVersion: meta.restoredFromVersion ?? null,
-      summary: diff.summary as unknown as Prisma.InputJsonValue,
+      summary: { ...diff.summary, ...(meta.semanticModel ? { semanticModel: meta.semanticModel } : {}) } as unknown as Prisma.InputJsonValue,
       itemCount: diff.items.length,
       stateHash: hash,
       listOrder: diff.order && !detailOmitted ? (diff.order as Prisma.InputJsonValue) : Prisma.DbNull,

@@ -18,7 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SEMANTIC_MODEL_CHANGED_EVENT, type SemanticModelChangedEvent } from '../../semantic-models/semantic-model-events';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { ONTOLOGY_REBUILT_EVENT, type OntologyRebuiltEvent } from '../ontology-events';
-import { NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { EXAMINED_AUTOMATICALLY, servesRequests, withStartLock } from './automatic-start';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { LIVE_RUN_STATUSES } from './doctor-run.types';
@@ -136,7 +136,7 @@ export class DoctorTriggerService implements OnModuleDestroy {
   private async wanted(ontologyId: string): Promise<boolean> {
     if (!(await this.systemSettings.getSettings()).ontologyDoctor.enabled) return false;
     const ontology = await this.prisma.ontology.findFirst({
-      where: { id: ontologyId, ...NOT_A_BENCHMARK_ONTOLOGY },
+      where: { id: ontologyId, ...EXAMINED_AUTOMATICALLY },
       select: { doctorSchedule: { select: SWITCH_COLUMNS } },
     });
     return ontology !== null && (ontology.doctorSchedule ?? DEFAULT_DOCTOR_SWITCHES).onChangeEnabled;

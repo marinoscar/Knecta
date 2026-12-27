@@ -8,12 +8,17 @@
  * `mode: "map_unmapped"`; deterministic, a concept that has a mapping never
  * changes) and reports how many were mapped and how many could not be.
  *
+ * Someone who can also read semantic models gets the matching screen first
+ * (BF.10, #1237), where a person confirms each concept. Mapping all at once
+ * stays as the lesser action, and the notice says what it does.
+ *
  * After a run the action is not offered again here: what is left could not be
  * mapped from the semantic model, so asking again would change nothing.
  */
 import { useState } from 'react';
 import { Alert, AlertTitle, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { LinkOutlined as MapIcon } from '@mui/icons-material';
+import { Link as RouterLink } from 'react-router-dom';
 import { mapUnmappedConcepts } from '../../../services/businessOntology';
 import type { MapUnmappedResult } from '../../../services/businessOntology';
 import { ErrorBanner } from '../../../ui';
@@ -22,6 +27,9 @@ const nf = new Intl.NumberFormat('en-US');
 
 export const UNMAPPED_NOTICE_BODY = 'A concept without a mapping cannot be queried, even when its tables hold data.';
 export const MAP_UNMAPPED_ACTION = 'Map from the semantic model';
+export const CHOOSE_DATA_ACTION = 'Choose the data';
+/** What the lesser action does, said beside the choice. */
+export const MAP_UNMAPPED_NOTE = `“${MAP_UNMAPPED_ACTION}” maps by name, all at once, without asking you about each one.`;
 
 /** "1 concept is not mapped to data", "14 concepts are not mapped to data". */
 export function unmappedNoticeTitle(count: number): string {
@@ -56,11 +64,13 @@ export interface UnmappedConceptsNoticeProps {
   ontologyId: string;
   /** Entity concepts with the status `none` (`summary.status.none`). */
   unmapped: number;
+  /** The person may open the matching screen (`ontologies:write` and `semantic_models:read`). */
+  canConnect?: boolean;
   /** After a run that mapped at least one concept: the host reads its slices again. */
   onMapped?: (result: MapUnmappedResult) => void;
 }
 
-export function UnmappedConceptsNotice({ ontologyId, unmapped, onMapped }: UnmappedConceptsNoticeProps) {
+export function UnmappedConceptsNotice({ ontologyId, unmapped, canConnect = false, onMapped }: UnmappedConceptsNoticeProps) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<MapUnmappedResult | null>(null);
   /** A run ended in this view: its report replaces the notice, and the action is not offered again. */
@@ -124,15 +134,21 @@ export function UnmappedConceptsNotice({ ontologyId, unmapped, onMapped }: Unmap
           <AlertTitle sx={{ m: 0, typography: { xs: 'subtitle2', sm: 'subtitle1' }, fontWeight: 600 }}>{unmappedNoticeTitle(unmapped)}</AlertTitle>
           <Typography component="p" sx={{ typography: { xs: 'caption', sm: 'body2' }, m: 0 }}>
             {UNMAPPED_NOTICE_BODY}
+            {canConnect && ` ${MAP_UNMAPPED_NOTE}`}
           </Typography>
         </Box>
+        {canConnect && (
+          <Button component={RouterLink} to={`/ontologies/${ontologyId}/connect`} variant="contained" startIcon={<MapIcon aria-hidden />} sx={{ flex: 'none', minHeight: 44, width: { xs: '100%', sm: 'auto' }, whiteSpace: 'nowrap' }}>
+            {CHOOSE_DATA_ACTION}
+          </Button>
+        )}
         <Button
-          variant="outlined"
+          variant={canConnect ? 'text' : 'outlined'}
           color="inherit"
           onClick={() => void run()}
           disabled={busy}
           aria-busy={busy}
-          startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : <MapIcon aria-hidden />}
+          startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : canConnect ? undefined : <MapIcon aria-hidden />}
           sx={{ flex: 'none', minHeight: 44, width: { xs: '100%', sm: 'auto' }, whiteSpace: 'nowrap' }}
         >
           {busy ? 'Mapping...' : MAP_UNMAPPED_ACTION}

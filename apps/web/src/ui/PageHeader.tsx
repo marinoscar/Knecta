@@ -33,6 +33,11 @@ export interface PageAction {
    * It opens at the button, and on a phone at "More".
    */
   renderMenu?: (menu: PageActionMenu) => ReactNode;
+  /**
+   * Of less use than the others: with two or more of these, a `PageHeader`
+   * puts them in its "More" menu from `sm` up too. One alone stays a button.
+   */
+  lesser?: boolean;
 }
 
 /** What `renderMenu` passes to the menu it renders. */
@@ -58,7 +63,7 @@ export interface PageHeaderProps {
   subtitle?: ReactNode;
   /** A link above the title, to the page this one belongs to. */
   back?: { to: string; label: string };
-  /** Secondary actions: buttons from `sm` up, one "More" menu on a phone. */
+  /** Secondary actions: buttons from `sm` up (the `lesser` ones in "More"), one "More" menu on a phone. */
   actions?: PageAction[];
   /** The page's main action: a contained button, always visible. */
   primary?: PageAction;
@@ -79,20 +84,37 @@ function target(action: Pick<PageAction, 'onClick' | 'to'>): Record<string, unkn
 /**
  * The top of every page: an optional back link, the title, and the page's
  * actions. On a phone (below `sm`) the secondary actions collapse into one
- * "More" menu and the primary stays visible.
+ * "More" menu and the primary stays visible. From `sm` up only the `lesser`
+ * ones do.
  */
 export function PageHeader({ title, subtitle, back, actions, primary, variant = 'h4', children }: PageHeaderProps) {
   const { isPhone } = useBreakpoint();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const menuId = useId();
-  /** On a phone, the action whose own menu is open at "More". */
-  const [phoneMenu, setPhoneMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
+  /** The action of "More" whose own menu is open there. */
+  const [ownMenu, setOwnMenu] = useState<{ key: string; anchor: HTMLElement } | null>(null);
   const secondary = (actions ?? []).filter((a) => !a.hidden);
+  const lesser = secondary.filter((a) => a.lesser);
+  /** The actions in "More". */
+  const inMore = isPhone ? secondary : lesser.length > 1 ? lesser : [];
   const main = primary && !primary.hidden ? primary : null;
   const PrimaryIcon = main?.Icon;
   // On a phone a short primary is an icon button beside the title; a long one (or one without an icon) is a full-width button under it.
   const primaryAsIcon = isPhone && main !== null && PrimaryIcon !== undefined && main.label.length <= PRIMARY_ICON_MAX_LABEL;
   const primaryBelow = isPhone && main !== null && !primaryAsIcon;
+
+  const moreButton = inMore.length > 0 && (
+    <IconButton
+      aria-label="More"
+      aria-haspopup="menu"
+      aria-controls={anchor ? menuId : undefined}
+      aria-expanded={anchor ? 'true' : undefined}
+      sx={{ width: 44, height: 44 }}
+      onClick={(e) => setAnchor(e.currentTarget)}
+    >
+      <MoreVertIcon />
+    </IconButton>
+  );
 
   return (
     <Box component="header" sx={{ mb: { xs: 2, sm: 3 } }}>
@@ -107,7 +129,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
         </Typography>
         {!isPhone && (secondary.length > 0 || main) && (
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', maxWidth: '60%' }}>
-            {secondary.map((a) => {
+            {secondary.filter((a) => !inMore.includes(a)).map((a) => {
               const Icon = a.Icon;
               if (a.menu || a.renderMenu) return <MenuButton key={a.key} action={a} />;
               const button = (
@@ -124,6 +146,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
                 button
               );
             })}
+            {moreButton}
             {main && (
               <Button variant="contained" color={main.color ?? 'primary'} disabled={main.disabled} startIcon={PrimaryIcon ? <PrimaryIcon /> : undefined} {...target(main)}>
                 {main.label}
@@ -138,18 +161,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
                 <PrimaryIcon />
               </IconButton>
             )}
-            {secondary.length > 0 && (
-              <IconButton
-                aria-label="More"
-                aria-haspopup="menu"
-                aria-controls={anchor ? menuId : undefined}
-                aria-expanded={anchor ? 'true' : undefined}
-                sx={{ width: 44, height: 44 }}
-                onClick={(e) => setAnchor(e.currentTarget)}
-              >
-                <MoreVertIcon />
-              </IconButton>
-            )}
+            {moreButton}
           </Stack>
         )}
       </Stack>
@@ -164,8 +176,8 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
           {main.label}
         </Button>
       )}
-      <Menu id={menuId} anchorEl={anchor} open={isPhone && Boolean(anchor)} onClose={() => setAnchor(null)}>
-        {secondary.flatMap(phoneItems).map((a) => {
+      <Menu id={menuId} anchorEl={anchor} open={inMore.length > 0 && Boolean(anchor)} onClose={() => setAnchor(null)}>
+        {inMore.flatMap(menuItems).map((a) => {
           const Icon = a.Icon;
           return (
             <MenuItem
@@ -174,7 +186,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
               sx={{ minHeight: 44, color: a.color === 'error' ? 'error.main' : undefined }}
               {...target(a)}
               onClick={() => {
-                if (a.renderMenu && anchor) setPhoneMenu({ key: a.key, anchor });
+                if (a.renderMenu && anchor) setOwnMenu({ key: a.key, anchor });
                 setAnchor(null);
                 a.onClick?.();
               }}
@@ -189,20 +201,19 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
           );
         })}
       </Menu>
-      {isPhone &&
-        secondary.map((a) =>
-          a.renderMenu ? (
-            <Fragment key={a.key}>
-              {a.renderMenu({ id: `${menuId}-${a.key}`, anchorEl: phoneMenu?.anchor ?? null, open: phoneMenu?.key === a.key, onClose: () => setPhoneMenu(null) })}
-            </Fragment>
-          ) : null,
-        )}
+      {inMore.map((a) =>
+        a.renderMenu ? (
+          <Fragment key={a.key}>
+            {a.renderMenu({ id: `${menuId}-${a.key}`, anchorEl: ownMenu?.anchor ?? null, open: ownMenu?.key === a.key, onClose: () => setOwnMenu(null) })}
+          </Fragment>
+        ) : null,
+      )}
     </Box>
   );
 }
 
-/** On a phone an action with a menu becomes one "More" item per choice. */
-function phoneItems(a: PageAction): PageAction[] {
+/** In "More" an action with a menu becomes one item per choice. */
+function menuItems(a: PageAction): PageAction[] {
   if (!a.menu) return [a];
   return a.menu.map((c) => ({ key: `${a.key}-${c.key}`, label: `${a.label} · ${c.label}`, Icon: a.Icon, onClick: c.onClick, to: c.to, color: a.color, disabled: a.disabled || c.disabled }));
 }

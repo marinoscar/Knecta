@@ -80,13 +80,14 @@ function xlsxText(text: string): string {
 }
 
 /** Text is written as string cells (`t: 's'`), so nothing in the file is a formula. */
-function toXlsx(table: CsvCell[][]): Buffer {
+function toXlsx(table: CsvCell[][], sheet: string): Buffer {
   const cells = table.map((row) => row.map((value) => (typeof value === 'string' ? xlsxText(value) || null : value)));
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(cells), 'Answers');
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(cells), sheet);
   return XLSX.write(book, { type: 'buffer', bookType: 'xlsx', bookSST: true, compression: true });
 }
 
-export function writeAnswersFile(format: AnswersExportFormat, table: CsvCell[][]): Buffer {
-  return format === 'csv' ? toCsv(table) : toXlsx(table);
+/** The data gaps of an ontology (#1234) are written with it too. */
+export function writeAnswersFile(format: AnswersExportFormat, table: CsvCell[][], sheet = 'Answers'): Buffer {
+  return format === 'csv' ? toCsv(table) : toXlsx(table, sheet);
 }

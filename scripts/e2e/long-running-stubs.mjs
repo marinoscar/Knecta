@@ -111,7 +111,7 @@ function researchAnswer(properties, messages, research) {
   const human = [...messages].reverse().find((m) => m.role === 'user');
   const asked = human ? textOf(human).trim() : '';
   // A suite may script the router's answer to a question (#1060): its statement, or the reply itself
-  const known = research.answers?.find((a) => asked === a.text) ?? research.subQuestions.find((sq) => asked.includes(sq.text)) ?? research.subQuestions[0];
+  const known = research.answers?.find((a) => asked === a.text || asked.endsWith(`Question:\n${a.text}`)) ?? research.subQuestions.find((sq) => asked.includes(sq.text)) ?? research.subQuestions[0];
   const query = {
     sql: known.sql,
     description: 'Answer from the reference query',
@@ -126,6 +126,8 @@ function researchAnswer(properties, messages, research) {
     timeWindow: null,
     filters: [],
   };
+  // What a question to a business model without data needs (#1232)
+  if ('needs' in properties) return { kind: known.needs ? 'data' : 'conversational', needs: known.needs ?? [] };
   if (!('route' in properties)) return query;
   return {
     route: 'simple',
@@ -193,7 +195,7 @@ function answerChat(body, research, unexpected) {
     if (name === 'describe_dataset') value = describeAnswer(prompt);
     // Keep every candidate; the null fields are how OpenAI says "nothing" (#946)
     else if (name === 'generate_relationships') value = { selected_candidate_ids: [...new Set(prompt.match(/\bc\d+\b/g) ?? [])], proposed_relationships: null, model_ai_context: null };
-    else if ('subQuestions' in properties || 'decision' in properties || 'route' in properties || ('sql' in properties && 'datasetsUsed' in properties)) {
+    else if ('subQuestions' in properties || 'decision' in properties || 'route' in properties || 'needs' in properties || ('sql' in properties && 'datasetsUsed' in properties)) {
       value = researchAnswer(properties, messages, research);
       gate = 'subQuestions' in properties ? 'llm:brief' : 'decision' in properties ? 'llm:reflect' : 'llm:sql';
     } else value = sample(schema);

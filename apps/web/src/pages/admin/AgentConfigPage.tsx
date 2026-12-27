@@ -5,12 +5,13 @@ import { AgentConfigSettings } from '../../components/admin/AgentConfigSettings'
 import { CompetingMeasuresGuardForm } from '../../components/admin/CompetingMeasuresGuardForm';
 import { DatasetsOnlyGuardForm } from '../../components/admin/DatasetsOnlyGuardForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
+import { PartialAnswerGuardForm } from '../../components/admin/PartialAnswerGuardForm';
 import { PeriodCoverageGuardForm } from '../../components/admin/PeriodCoverageGuardForm';
 import { ANSWERS_SETTINGS_PATH } from '../../components/answers/paths';
 import { usePermissions } from '../../hooks/usePermissions';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity and its competing measures, datasets-only and period coverage guards. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity and its competing measures, datasets-only, period coverage and partial answer guards. */
 export default function AgentConfigPage() {
   const canOpenAnswers = usePermissions().hasPermission('data_agent:diagnostics');
   return (
@@ -50,6 +51,12 @@ export default function AgentConfigPage() {
           <PeriodCoverageGuardForm
             settings={settings.dataAgent?.guards?.periodCoverage}
             onSave={(periodCoverage) => save('dataAgent', { guards: { periodCoverage } })}
+            disabled={disabled}
+          />
+          <Divider sx={{ my: 4 }} />
+          <PartialAnswerGuardForm
+            settings={settings.dataAgent?.guards?.partialAnswer}
+            onSave={(partialAnswer) => save('dataAgent', { guards: { partialAnswer } })}
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />

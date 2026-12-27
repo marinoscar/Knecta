@@ -1097,7 +1097,7 @@ interface PageHeaderProps {
   title: ReactNode;                   // the page's <h1>; wraps, never truncates
   subtitle?: ReactNode;               // secondary text under the title
   back?: { to: string; label: string };  // "← Label" link above the title
-  actions?: PageAction[];             // secondary: outlined buttons; "More" (⋮) menu on a phone
+  actions?: PageAction[];             // secondary: outlined buttons (`lesser` ones in "More"); "More" (⋮) menu on a phone
   primary?: PageAction;               // the one contained button
   variant?: 'h4' | 'h5' | 'h6';       // default 'h4'; smaller for long titles
   children?: ReactNode;               // chips or a meta line under the title
@@ -1109,6 +1109,7 @@ Behaviour:
 - `back` is a real link (router `Link`), min height 44 px on phone. Never `navigate(-1)`.
 - `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
+- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px. The ontology page does so with **Export to RDF** and **Import business model**, beside **Connect data**, **Rebuild** and **Delete**.
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
 - An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
 - An action with `renderMenu` has the same button and opens the menu it renders (**Export** of AI usage, §9.7n). On a phone it is one "More" item, and its menu opens at the More button.
@@ -1282,6 +1283,15 @@ PageContainer wide
 ```
 
 A new thing with a long form, such as a connection, has its own page (`/connections/new`, `PageContainer narrow`, `back` to where the person came from); editing a connection stays in a dialog. Row actions (test, edit, delete) are icon buttons with `aria-label="Delete connection {name}"` (and `Test connection …`, `Edit connection …`) plus a tooltip. Delete goes through `useConfirm`.
+
+When a new thing can start in two ways, the dialog asks first, with two radio cards (icon, name, one sentence; the whole card is the target), and shows only the fields of the chosen way. "New ontology" is the example (`CreateOntologyDialog.tsx`, #1229).
+
+<table>
+<tr>
+<td align="center"><b>New ontology, desktop</b><br><img src="ux/screenshots/web-ontology-new-business-desktop-dark.png" width="420" alt="New ontology dialog with From the business chosen, dark"></td>
+<td align="center"><b>New ontology, phone</b><br><img src="ux/screenshots/web-ontology-new-business-phone-dark.png" width="200" alt="New ontology dialog on a phone, dark"></td>
+</tr>
+</table>
 
 <table>
 <tr>
@@ -1552,6 +1562,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | KPI | A `secondary.main` pill joined by a dashed accent line to the concept it is measured on (metric → dataset → the concept mapped to it). |
 | Not connected | A side panel "Not connected to anything · N" (below the canvas on a phone) lists the first few; a tap draws that concept alone. "Show all" opens Browse filtered to the unconnected concepts. |
 | No business model | `EmptyState` "No business model yet" with **Create from the semantic model** for `ontologies:write`, and a "Show the Physical view" button for everyone. |
+| Business only (no semantic model, #1229) | Chips "Business only" and "No data connected", the banner "No data is connected yet". What needs data is an `EmptyState` "Starts when data is connected" with one sentence and no button (`WaitsForData`). No concepts: `EmptyState` "No concepts yet" with **New concept** and, second, **Import business model**. |
 
 - **Card text is HTML over the canvas** (`business/CardLabelLayer.tsx`): a canvas label has one font and colour, a card needs three. The layer draws only the cards in view, scaled with the zoom, and follows every render and viewport change; it takes no pointer events. Card size is computed in code from the same fonts, so the layout knows it. Below zoom 0.5 the layer hides and the canvas draws each card's title alone.
 - **Mapping view.** Same layout and elements; cards are tinted by status (fill `alpha(status, 0.1–0.16)`, border the status colour), the description is replaced by the mapped sources in monospace (two at most, then `+N`), and every line's label adds its status ("contains · Partly mapped").
@@ -1576,14 +1587,40 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Explore.** Search field (meaning, not keywords), results grouped Concepts, Relationships, KPIs, Rules in rank order with a "matched by" hint and a relevance bar; choosing one draws that concept's neighbourhood ("12 of 2,900 concepts", never more than 150 cards, "Show more" widens in steps of 60). A lexical answer says so. Filters (domain, hops) live in the URL.
 - **Browse.** "Kinds of things" (a tree of "is a kind of"; a concept with two parents appears under both) beside a `ResponsiveList` of concepts (50 per page) filtered by domain, Calculated, Not connected and Needs attention, with a name search. On a phone the tree collapses behind a "Kinds of things" button.
 - **Glossary.** A tab beside Graph and Verified queries: every concept A to Z with its domain and meaning, a letter index, "Read more", and a print layout.
+- **Data gaps** (#1235; `data-gaps/DataGapsPanel.tsx`). A tab after Glossary: three `Tile` totals, selects for period, domain, kind and order (in the address), "Download list", then a `ResponsiveList` whose rows open the concept drawer. The bar in `secondary.main` compares the listed rows and its number is always written. No counts: the columns go and an info `Alert` says why. Answers from before gaps were recorded: a quiet line under the totals, with a link to Rebuild usage for `data_agent:diagnostics`. `EmptyState` "Every item has data" or "No concepts yet". Screens: `ontology-data-gaps`, `ontology-data-gaps-older-answers`, `ontology-data-gaps-not-recorded`, `ontology-data-gaps-with-data`.
 - **Partial layer** (#699; `business/LayerNotice.tsx`). Above the API's safety limit, an info `Alert` "Part of this business model is not shown" gives the true totals above the graph panel views and the Glossary; links left out of a graph view are told as "Showing X of Y links". Hidden in full screen. Screens: `ontology-over-limit`, `ontology-over-limit-glossary`.
 
 **Concept drawer** (BO.10 #212, BO.11 #213; `business/ConceptDrawer.tsx`, one `Concept*Tab.tsx` per tab).
 
-- **Shape.** A right `Drawer` (`variant="persistent"`, so the graph stays usable beside it; selecting another card swaps the concept): 640 px from `sm`, full width below it, under the app bar and above the bottom bar. Header: the concept's display name (`h5`), a "Concept" or "Value type" chip, the mapping status, Download, Edit YAML (`ontologies:write`, not on a phone) and Close (44 px). `Esc` closes it and focus returns to where it was. State is in the URL (`?concept=Order&tab=data`; the Overview tab is left out).
+- **Shape.** A right `Drawer` (`variant="persistent"`, so the graph stays usable beside it; selecting another card swaps the concept): 640 px from `sm`, full width below it, under the app bar and above the bottom bar. Header: the concept's display name (`h5`), a "Concept" or "Value type" chip, the mapping status, **Edit** (the concept form; `ontologies:write`, concepts only, on a phone too), Edit YAML (`ontologies:write`, not on a phone), Download and Close (44 px). `Esc` closes it and focus returns to where it was. State is in the URL (`?concept=Order&tab=data`; the Overview tab is left out).
 - **Tabs** (`variant="scrollable" allowScrollButtonsMobile`, with counts where they mean something): Overview (meaning first: the description clamped and expandable, the facts grid, a few attributes and rules, KPIs), Attributes (the kind of value and a sentence), Relationships (own and inherited, each a sentence; a row recentres the graph), Rules, Data (the only tab that names tables: business item, source expression, status with the reason in words, the mapping as YAML) and YAML. Meaning first, data last.
 - **Unconnected concept.** The Relationships tab opens with a notice: the concept can be found and read, but the Data Agent cannot combine it with others until a relationship is declared.
-- **Phone.** The tabs scroll sideways, the YAML and the mapping are read-only with Copy and Download, and the editing entry points say "Edit on a larger screen" instead of opening the editor. Touch targets are at least 44 px and the page never scrolls sideways (`scripts/ux-screens/web.mjs` fails a phone shot whose page is wider than the window).
+- **Phone.** The tabs scroll sideways, the YAML and the mapping are read-only with Copy and Download, and their editing entry points say "Edit on a larger screen" instead of opening the editor. Touch targets are at least 44 px and the page never scrolls sideways (`scripts/ux-screens/web.mjs` fails a phone shot whose page is wider than the window).
+
+**Concept form** (BF.4 #1231; `business/conceptForm/`). A concept written in the words of the business, with no YAML and no table name.
+
+- **Openers.** "New concept" in the graph toolbar (in the "More graph tools" menu on a phone) and "Edit" in the concept drawer, both with `ontologies:write`. Anything inside `OntologyGraphPanel`, such as an empty state, opens it with `useConceptForm().openNew()`.
+- **Shape.** A modal right `Drawer`, 680 px from `sm`, the whole screen below it, with its buttons always in view at the bottom. Fields: Name, Domain (`ConceptDomainPicker`), What does it mean?, Also called, then rows for Attributes (name, kind of value, Identifier) and Relationships, read as a sentence: *Supplier* **holds** *Contract*. On a phone each row stacks. Every target is 44 px high.
+- **Concept search.** The other end of a relationship is searched on the server as you type. `Create "Contact person"` is offered only when no concept has that name; the concept is created by name only, in the same save.
+- **Keyboard.** Focus starts at Name, goes to a new row when one is added and to the first field with a problem after a refused save. Enter in a text field does not save.
+- **Problems.** Each problem of the API is under its field; one that belongs to no field is in an `Alert` above. Nothing typed is lost: when the model changed meanwhile the form offers **Load the new state** or **Keep my text**, and without an answer from the server it says that nobody can tell whether the concept was saved. Leaving with unsaved changes asks through `useConfirm`.
+- **Not shown.** Rules, what it is a kind of and the like are named in an info `Alert` with a link to the YAML tab; saving keeps them. Other names of attributes alone are only a remark under the attributes, because nearly every generated concept has them.
+- **Removing.** The data mapping stays as it is, except that a removed attribute or relationship takes its link to data with it. The form names what the save removes and has **Put back**; when the data is found by it, the API refuses and the reason is shown there.
+- **Saved.** A confirmation links to the new version in the history, or says that nothing changed. "Save and add another" keeps the form open for the next concept, in the same domain. Screens: `ontology-concept-form`, `-relationships`, `-edit`, `-remove`, `-problems`, `-saved`.
+
+**Connect data** (BF.10 #1237; `connect/`, `ConnectDataPage`). How business concepts get their data: choose a semantic model once, then confirm one concept after the other.
+
+- **Opener.** "Connect data" is the first action of the ontology page, with `ontologies:write` and `semantic_models:read`, while the ontology is ready. Without a semantic model it opens the dialog; with one it leads to the matching screen, for the concepts that still have no data. The notice "N concepts are not mapped to data" leads there too: **Choose the data** is its main action, and **Map from the semantic model** the lesser one, with a sentence that it maps by name without asking about each concept. Without `semantic_models:read` the notice has only the second.
+- **Dialog.** Radio cards of the ready models with their datasets, fields and age. **Reviewed** is shown only when no element of the model is left to review. A box with green ticks says what happens to the work. Under it a warning says that the choice is for good: the model cannot be changed, or deleted while the ontology exists. A model is chosen beforehand only when there is just one.
+- **Progress.** The usual build card on the ontology page. A failed build offers **Try again**, never a second connection. When it ends, the person who started it is taken to the matches. A build that lost a part keeps them on the page, where the card names the step and offers another try.
+- **Matching screen** (`/ontologies/:id/connect?concept=Supplier`). The concepts without data at the left, each with a state in words and an icon: confirmed, look again, to check, no table found. At the right, the chosen one: its table with the strength and the reasons, a field for each attribute, a join for each relationship. Everything can be changed, or left as "no data yet". The strength chips are "Strong match", "Check this one", "No match" and "Your choice"; the table's own chip comes first, because a field can be sure while the table is not.
+- **Reasons** are sentences in `connectText.ts`. A code that is not in it shows nothing: it must not look like an explained match. A join whose key is in the other table says that questions can then also bring in the other concept.
+- **Nothing is confirmed beforehand.** Each concept has its own **Confirm**; one button connects all the confirmed ones in one write. A relationship is sent only when the other concept has data or is confirmed too, and the row says so. Before the last button the screen counts the attributes and relationships that are left out, and says that they are added later in the Data tab: a connected concept does not come back here.
+- **Kept.** Choices stay in this browser, for this person and ontology, until they are applied: names only, never a value. Two tabs share them, concept by concept. A field or a join is kept with its table. A confirmed concept whose suggestion or relationships changed since asks to be looked at again.
+- **Someone else.** A 409 loads the latest state, keeps the choices that still hold and says that nothing was connected. The problems of a 422 are shown at their concept.
+- **Phone.** First the list, then one concept per screen, with the fields stacked. Back leads to the list.
+- **Focus.** A button that disappears hands the focus on. The matching screen opens at its title; **Confirm** leads to **Next**, or to "is confirmed" when nothing is left; **Take back** to **Confirm**; **Not this table** to the choice of a table; a refused write to its notice; the last button to the green `Alert`. What takes the focus is no live region as well: it would be read twice.
+- **Afterwards.** The ontology page shows a green `Alert`: how many items now have data, which concepts still have none, and a link to the version in the history. It stays over a reload until it is closed. Screens: `ontology-connect-*`, `ontology-connected`.
 
 **YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).
 
@@ -1695,6 +1732,15 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 <tr>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
+</tr>
+</table>
+
+**Missing items** (#1235; `MissingItemsCard.tsx`): under a refusal "What this question needs", under a partial answer "What this answer leaves out". One bordered row per item: its name as a link to the concept, and "No data yet" with the hollow dot of the Business view. A refusal adds only the kind, beside the name (below it on a phone), because its text already defines the items. A partial answer adds the definition and what was left out ("This answer is not filtered by it.", or "This answer does not show it, and is not filtered by it."). Below, "Added to data gaps" with a link, only while usage is recorded. A shared chat has no links. No item, no card. When it shows: `docs/specs/BUSINESS-FIRST-ONTOLOGY.md`, "Data gaps and missing items in a chat".
+
+<table>
+<tr>
+<td align="center"><b>Partial answer, desktop, dark</b><br><img src="ux/screenshots/web-agent-partial-answer-desktop-dark.png" width="420" alt="An answer card with a table and the item it leaves out, dark"></td>
+<td align="center"><b>Refusal, phone, dark</b><br><img src="ux/screenshots/web-agent-missing-data-phone-dark.png" width="200" alt="The items a question needs, on a phone, dark"></td>
 </tr>
 </table>
 
@@ -2630,6 +2676,27 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-build-failed` | `/ontologies/o-b5` (a failed build) | desktop, phone | light, dark |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
+| `ontologies-business-only` | `/ontologies` (with a business-only ontology) | desktop, phone | dark |
+| `ontology-new` | `/ontologies` (opens "New ontology") | desktop, phone | dark |
+| `ontology-new-business` | `/ontologies` ("From the business" chosen) | desktop, phone | dark |
+| `ontology-business-only` | `/ontologies/o-supply` (no data connected) | desktop, phone | dark |
+| `ontology-business-only-graph` | `/ontologies/o-supply?entry=explore` (full screen on a desktop) | desktop, phone | dark |
+| `ontology-business-only-empty` | `/ontologies/o-new` (no concepts yet) | desktop, phone | dark |
+| `ontology-business-only-mapping` | `/ontologies/o-supply?view=mapping` (waits for data) | desktop, phone | dark |
+| `ontology-business-only-verified` | `/ontologies/o-supply?section=verified` (waits for data) | desktop, phone | dark |
+| `ontology-data-gaps` | `/ontologies/o-supply?section=gaps` | desktop, phone | dark |
+| `ontology-data-gaps-older-answers` | `/ontologies/o-supply?section=gaps` (some answers are from before gaps were recorded) | desktop, phone | dark |
+| `ontology-data-gaps-not-recorded` | `/ontologies/o-supply?section=gaps` (usage is not recorded) | desktop, phone | dark |
+| `ontology-data-gaps-with-data` | `/ontologies/o-1?section=gaps` (an ontology with data) | desktop, phone | dark |
+| `ontology-business-only-concept` | `/ontologies/o-supply?entry=explore&concept=Contract&tab=data` (the Data tab of a concept) | desktop, phone | dark |
+| `ontology-connect-data` | `/ontologies/o-supply` ("Connect data" opened) | desktop, phone | dark |
+| `ontology-connect-building` | `/ontologies/o-supply` (the graph is built after connecting) | desktop, phone | dark |
+| `ontology-connect-failed` | `/ontologies/o-supply` (that build failed) | desktop, phone | dark |
+| `ontology-connect-concepts` | `/ontologies/o-supply/connect` (three concepts confirmed; a phone shows the list) | desktop, phone | dark |
+| `ontology-connect-concept` | `/ontologies/o-supply/connect?concept=Supplier` | phone | dark |
+| `ontology-connect-field` | `/ontologies/o-supply/connect?concept=Supplier` (choosing a field) | desktop, phone | dark |
+| `ontology-connect-changed` | `/ontologies/o-supply/connect` (someone else changed the ontology) | desktop, phone | dark |
+| `ontology-connected` | `/ontologies/o-supply/connect` (the ontology page after connecting four concepts) | desktop, phone | dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
 | `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |
@@ -2733,6 +2800,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-query-dataset` | `/agent/ch-677` (an answer over a query dataset) | desktop, phone | light, dark |
 | `agent-query-dataset-queries` | `/agent/ch-677` (its SQL) | desktop, phone | light, dark |
 | `agent-query-dataset-refusal` | `/agent/ch-677-no` (cannot answer: a query dataset cannot be read) | desktop, phone | light, dark |
+| `agent-missing-data` | `/agent/ch-gaps` (a refusal with its missing items) | desktop, phone | dark |
+| `agent-partial-answer` | `/agent/ch-partial` (an answer that leaves an item out) | desktop, phone | dark |
+| `shared-missing-data` | `/share/ch-gaps` (the refusal in a shared chat, no links) | desktop, phone | dark |
 | `data-imports` | `/data-imports` | desktop, phone | light, dark |
 | `data-import-running` | `/data-imports/i-2` (a run is live) | desktop, phone | light, dark |
 | `data-import-running-again` | `/data-imports/i-2` (it runs again) | desktop, phone | light, dark |

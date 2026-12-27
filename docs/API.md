@@ -3195,7 +3195,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
         "actor": { "id": "8d0c...", "displayName": "Javier Castillo" },
         "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 0 } },
         "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression"] }],
-        "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null,
+        "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null,
         "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
       }
     ],
@@ -3205,7 +3205,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
+`actor` is `null` when no person did it. `semanticModel` is `{ id, name }` in a version `data_connected`, which connected that semantic model to the ontology and lists no elements; else `null`. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3512,7 +3512,7 @@ Datasets, metrics and fields whose name or label contains `q`, ignoring case. Da
 `dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
 #### POST /ontologies
-Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
+Create an ontology, from a semantic model or [without one](#an-ontology-without-a-semantic-model). With a semantic model, the API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
 
 **Permission:** `ontologies:write`
 
@@ -3557,6 +3557,24 @@ Poll as described under [`build`](#the-build-object-ob4). The response has no `b
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Semantic model not found
+
+##### An ontology without a semantic model
+
+Leave `semanticModelId` out to start from the business concepts (`null` is a 400):
+
+```json
+{ "name": "Sales Analytics Ontology", "description": "Optional" }
+```
+
+The answer (201) has `status: "ready"`, `semanticModelId`, `semanticModel` and `build` `null`, counts 0 and `dataAgentEnabled: true`. Nothing is built or seeded, and no model is called. `ontology.created` is audited with `semanticModelId: null`.
+
+- **Works:** the business layer (concepts, domains, import, export, search, change history with pins and restores) and deletion.
+- **409 `ONTOLOGY_NO_SEMANTIC_MODEL`:** rebuild, build retry, `values/refresh`, verified query create, update and validate, `doctor/runs`, `business/seed` in every mode, a concept mapping (`PUT .../mapping` with one, or an import that has mappings) and `PUT .../answer-reviews/:messageId`.
+- **Empty:** the graph, its slices and the RDF export, the values and the verified queries. `semanticModel` of the deletion preview is `null`.
+- **The Data Agent** answers from the definitions only, in both modes and in MCP `ask_question`. A question about a term gets its definition. A question about data is refused in `metadata.cannotAnswer` with `no_data_yet` and the missing items, or `no_matching_data` when the business model defines none of what it asks. The message has `metadata.businessOnly: true`, and no query is run ([DATA_AGENT.md](specs/DATA_AGENT.md#21-business-only-ontologies)). `PATCH` switches it off and on as for any ontology.
+- **Skipped** by scheduled and triggered check-ups and by the list of benchmark suites.
+
+To give it data later, connect a model with [`PUT /ontologies/:id/semantic-model`](#put-ontologiesidsemantic-model).
 
 #### DELETE /ontologies/:id
 Delete an ontology in the background: its graph, its business concepts, **every user's chats on it**, its verified queries and everything else that hangs from it. The semantic model, its connections and the warehouse data stay. It cannot be stopped or undone. Audited as `ontology.deletion_started`, and `ontology.deleted` when it ends.
@@ -3608,6 +3626,7 @@ What deleting the ontology would remove, as counts only: never a chat title, a q
 - `chats` leaves benchmark chats out (they are deleted too). `people` counts their owners, `yours` the caller's own chats, `activeShares` links that are neither revoked nor expired.
 - `concepts.byPeople`: concepts with an `origin` other than `seeded`, or `reviewed`. An edit of a seeded draft changes neither.
 - `graph` is `null`, never zeros, when Neo4j does not answer within 3 seconds or the ontology has no graph.
+- `semanticModel` is `null` for [an ontology without a semantic model](#an-ontology-without-a-semantic-model).
 - `blockedBy`: `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `null`.
 
 **Errors:** 403; 404 unknown ontology.
@@ -3709,7 +3728,34 @@ A rebuild never deletes or changes a concept. Only when the ontology has no busi
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running. Or `ONTOLOGY_NO_SEMANTIC_MODEL`
+
+#### PUT /ontologies/:id/semantic-model
+Connect a semantic model to [an ontology without one](#an-ontology-without-a-semantic-model) and build its graph, in the background. It can be done once: the model cannot be changed or taken away afterwards.
+
+**Permission:** `ontologies:write` and `semantic_models:read`
+
+**Request Body:**
+```json
+{ "semanticModelId": "uuid" }
+```
+
+**Response (202):** the ontology as [`POST /ontologies/:id/rebuild`](#post-ontologiesidrebuild) returns it: `status` `creating`, `semanticModelId`, `semanticModel` and `build` (`kind` `rebuild`). Poll `GET /ontologies/:id` until the status is `ready` or `failed`.
+
+- **Concepts:** no concept, relationship or mapping changes, and nothing is seeded. An ontology that has no concept at all gets the drafts a creation makes. Next, ask for matches with [`POST .../business/mapping-suggestions`](#connecting-concepts-to-data-bf9).
+- **Data Agent:** `dataAgentEnabled` stays as it was. While the status is `creating` or `failed` the ontology answers no question, as with any build.
+- **History:** one version `data_connected` in the [change history](#change-history-ch5) of the business layer, with the id and name of the model in `semanticModel` and no elements. It is written in the transaction that sets the model, raises the layer version by one (so an older `If-Match` is 409), and stays when the build fails.
+- **A failed build** leaves the model connected. Continue with [`POST .../build/retry`](#post-ontologiesidbuildretry).
+- **Audit:** `ontology.semantic_model_connected` (ids only), then the build as `ontology.rebuilt`.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
+- 403 Forbidden - A permission is missing
+- 404 Not Found - Ontology or semantic model not found
+- 409 Conflict - `ONTOLOGY_HAS_SEMANTIC_MODEL`: it has one already. Of two requests at the same moment, one connects and the other gets this answer
+- 409 Conflict - `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `SEMANTIC_MODEL_DELETING`
+- 409 Conflict - `CONFLICT` with `details.reason: "concurrent_write"`: the business model was changed at the same moment. Nothing is stored and no build starts; try again
+- 429 Too Many Requests - `TOKEN_BUDGET_EXCEEDED`: the build embeds the graph
 
 #### POST /ontologies/:id/build/retry
 Continue the last build from its first failed step, in the background. Audited as `ontology.build_retried` when it ends (meta: `step`, `outcome`).
@@ -3731,6 +3777,7 @@ In the second case `build.percent` starts from the steps that are done (for exam
 - 400, 403, 404 - As for a rebuild
 - 409 Conflict - Code `ONTOLOGY_BUILDING`: a build of the ontology is running. Of several requests at the same moment, one starts and the others get this answer
 - 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
+- 409 Conflict - Code `ONTOLOGY_NO_SEMANTIC_MODEL`: there is nothing to build
 
 #### GET /ontologies/:id/values
 The ontology's value index (DA2.14): whether it is on, the last refresh with its progress and outcome, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field it says whether the dates it covers are stored. **Never returns the stored values or dates.**
@@ -3810,7 +3857,7 @@ Start a background refresh of the value index: distinct values of low-cardinalit
 - 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `VALUE_INDEX_REFRESHING`: a refresh of this ontology is already running, in any API process. Or `ONTOLOGY_DELETING`
+- 409 Conflict - Code `VALUE_INDEX_REFRESHING`: a refresh of this ontology is already running, in any API process. Or `ONTOLOGY_DELETING` or `ONTOLOGY_NO_SEMANTIC_MODEL`
 
 #### Verified queries (DA2.15)
 
@@ -3857,7 +3904,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
 - 404 Not Found - Ontology or verified query not found
-- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes)
+- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes). `ONTOLOGY_NO_SEMANTIC_MODEL` (create, update, validate)
 - 409 Conflict - `ANSWER_ALREADY_VERIFIED`: an active verified query of this ontology was already saved from the answer of `sourceMessageId` (create, whatever its `status`), or from the answer of the query being enabled (`PATCH` with `status: "active"`). `details: { verifiedQueryId }` is the existing one. Nothing is created or changed. A disabled one does not count: after it is disabled or deleted, the answer can be saved again. A save without `sourceMessageId` is never refused this way
 - 422 - The three codes above
 - 502 Bad Gateway - The question could not be embedded
@@ -3998,13 +4045,16 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name` | `ontologies:read` | `{ name, type, version, origin, reviewStatus, displayName, domain, synonyms, calculated, document, attributes, links, flags, rules, kindOf, subtypes, inherited, referencedBy, hasMapping, status, statusReason, statusReasons, sources, updatedAt }`; every entry of `attributes`, `links`, `flags` and `inherited` also has `status` and `statusReason`. `ETag` = version |
 | PUT | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | Replace; `If-Match: "<version>"` required (428 without, 409 when stale). A body `name` different from the path renames and rewrites references. 200 `{ concept, warnings, layerVersion, renamedFrom?, rewritten }` |
 | DELETE | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | 204; 409 `details: { reason: "referenced", concepts, references }` while referenced; `If-Match` optional |
+| POST | `/ontologies/:id/business/concepts/compose` | `ontologies:write` | A concept from a form, with its attributes and relationships, in one write. `If-Match` = the **layer** version. 201; [A concept as a form](#a-concept-as-a-form-bf3) |
+| GET | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:read` | The concept as that form, with `notShown` and `layerVersion`; `ETag` = layer version |
+| PUT | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:write` | Change the concept from that form; what the form does not show stays. `If-Match` = the layer version |
 | GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
-| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version |
+| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version. A mapping on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) is 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing. A given `ontology` document needs `version: "0.3.0.dev0"` (`shape` problem) |
 | GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... The mapping's references have `name` and a relative `iri` (see **Import** below) |
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
-| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
-| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
+| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional; 409 `ONTOLOGY_NO_SEMANTIC_MODEL` in every mode without a semantic model) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional. Mappings on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) are 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, dry run included |
 | GET | `/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20), `conceptKind` `entity` or `value` (default both); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
@@ -4084,6 +4134,82 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`; a domain write without the layer version
 
+#### A concept as a form (BF.3)
+
+Three routes read and write a concept the way a person describes it, without the Ossie shape: `POST /ontologies/:id/business/concepts/compose`, and `GET` and `PUT /ontologies/:id/business/concepts/:name/compose`. One request is one write and one version of the [change history](#business-layer-change-history).
+
+```json
+{
+  "displayName": "Service contract",
+  "domain": "Sales",
+  "description": "An agreement with a client.",
+  "synonyms": ["Agreement"],
+  "attributes": [
+    { "displayName": "Contract number", "valueKind": "text", "identifier": true },
+    { "displayName": "Start date", "valueKind": "date" }
+  ],
+  "relationships": [{ "verb": "is signed by", "concept": "Client", "createIfMissing": true }]
+}
+```
+
+- `valueKind` is `text`, `integer`, `decimal`, `boolean`, `date` or `datetime`.
+- `name` of an attribute or a relationship is the technical name the `GET` gave. With it, the entry is that attribute or relationship; without it, a new one. A stored one that is left out is removed, with its link to data.
+- `concept` is the technical name of the other concept. With `createIfMissing` it can be a name for people: the concept with that name is used, or created by name only and listed in `createdConcepts`.
+- There is no `dryRun`: a field the body does not have is 400.
+
+The three routes answer the same data. `createdConcepts` is only in the answer to `POST` and `PUT`:
+
+```json
+{
+  "data": {
+    "name": "ServiceContract",
+    "displayName": "Service contract",
+    "domain": "Sales",
+    "description": "An agreement with a client.",
+    "synonyms": ["Agreement"],
+    "attributes": [
+      { "name": "contract_number", "displayName": "Contract number", "valueKind": "text", "description": null, "identifier": true, "mapped": false },
+      { "name": "start_date", "displayName": "Start date", "valueKind": "date", "description": null, "identifier": false, "mapped": false }
+    ],
+    "relationships": [
+      { "name": "is_signed_by_client", "verb": "is signed by", "concept": "Client", "conceptDisplayName": "Client", "description": null }
+    ],
+    "notShown": [],
+    "layerVersion": 8,
+    "createdConcepts": ["Client"]
+  }
+}
+```
+
+`mapped` says that the data mapping of the concept gives the attribute a value. `notShown` has a code for each thing the concept has that the form does not show. An edit keeps all of it:
+
+| Code | What the concept has |
+|---|---|
+| `rules` | Rules, of the concept, an attribute or a relationship |
+| `hierarchy` | It is a kind of another concept |
+| `derived_concept`, `derived_attributes`, `derived_relationships` | Something calculated |
+| `multi_role_relationships` | A relationship of more than two concepts |
+| `flags` | A relationship of the concept alone (yes or no) |
+| `custom_value_types` | An attribute of a built-in or shared value type, or of one that is none of the six kinds |
+| `identifiers` | An identifier that is not an attribute of the form |
+| `multiplicity` | A relationship that is not "many to one", or a sole identifier that is not "one to one" |
+| `wording` | Other sentences than the one the form writes, or a second description |
+| `attribute_synonyms` | Other names of an attribute. Seeded concepts often have them |
+| `annotations` | Annotations Knecta does not use here, or an `iri` |
+
+A new `displayName` can give the concept a new technical name; every reference follows it, and the answer has the new name. A `PUT` that changes nothing writes nothing and answers the same `layerVersion`.
+
+| Status | When |
+|---|---|
+| 404 | Unknown ontology, or unknown concept in the path |
+| 409 | The layer changed since it was read (`details: { reason: "stale", currentVersion }`), or `ONTOLOGY_DELETING` |
+| 422 | The concept cannot be saved, and nothing was written: `details.problems`, each with `code`, `message`, a `path` into the body such as `attributes[2].displayName` (`""` when it cannot be told) and sometimes a `suggestion`. A name another concept has is `duplicate_name` at `displayName`. A value type in the path is 422 too, also for the `GET` |
+| 428 | No `If-Match` on `POST` or `PUT`. Before the first concept, the layer version is `"0"` |
+
+An attribute that the data mapping uses to find the objects of the concept cannot be removed here (`unknown_mapping_target`): change the mapping first. A rule that names a removed attribute is not checked, as in `PUT /concepts/:name`.
+
+Audited as `ontology.concept_created` or `ontology.concept_updated`: names and counts, never a description.
+
 #### Business layer change history
 
 `GET /ontologies/:id/business/history` and the routes under it: see [Change history](#change-history-ch5).
@@ -4107,7 +4233,7 @@ The answers have the shape of a [restore of a model element](#restoring-one-elem
 
 **Restored (200):** `{ version, element: { lineageId, kind, key }, impact }` or `{ version, counts, impact }`. Audited as `ontology.business_restored` (ids, version numbers, concept names, counts).
 
-`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back: `[{ code, message, details? }]`.
+`impact.check` is null, and `verifiedQueries` and `ontologiesOutOfDate` are empty. `impact.dependents` lists the concepts whose references are rewritten (`reference_rewritten`) and the relationships that come back (`restored`), `impact.concepts` those whose mapping names data that the semantic model does not have (`not_connected`), and `impact.warnings` what did not come back or does not change: `[{ code, message, details? }]`.
 
 | Warning | When | `details` |
 |---|---|---|
@@ -4115,6 +4241,7 @@ The answers have the shape of a [restore of a model element](#restoring-one-elem
 | `LINK_MAPPING_NOT_RESTORED` | It came back, but its link to data did not | `{ relationship: "Order.placed_by" }` |
 | `VERSION_NOT_LISTED` | Versions before the deletion list no elements, so something may be missing | `{ versions }`, when they are known |
 | `MAPPING_TARGET_MISSING` | A mapping that is written names data that the semantic model does not have | `{ concept }` |
+| `CONNECTION_NOT_CHANGED` | The semantic model was connected after the chosen version. It stays connected | |
 
 **Errors:**
 - 404 Not Found - Unknown ontology, `HISTORY_VERSION_NOT_FOUND`, `HISTORY_ELEMENT_NOT_FOUND`
@@ -4122,6 +4249,122 @@ The answers have the shape of a [restore of a model element](#restoring-one-elem
 - 422 Unprocessable Entity - `RESTORE_INVALID` (`details.problems`; in `refusals` of a dry run)
 - 428 Precondition Required - No `If-Match`
 - 429 Too Many Requests - `details.retryAfterSeconds`
+
+#### Connecting concepts to data (BF.9)
+
+After a semantic model is [connected](#put-ontologiesidsemantic-model), or got new datasets, these two routes give concepts their data. The first suggests and saves nothing; the second writes what a person confirmed. How a match is judged: [`ONTOLOGY.md`, Connecting data](specs/ONTOLOGY.md#connecting-data-bf9). Both need `ontologies:write`.
+
+**`POST /ontologies/:id/business/mapping-suggestions`** (200) takes a JSON object, `{}` for everything:
+
+| Field | Meaning |
+|---|---|
+| `concepts` | Concept names, at most 100. Left out: every concept that can have data and has none |
+| `choices` | `[{ concept, dataset }]`, at most 100, one per concept: the dataset a person picked. The suggestion is then for that dataset, with its fields. A choice for a concept that is not on the page only counts as wanting the dataset |
+| `page`, `pageSize` | 1 and 50; at most 100 per page |
+
+A concept that has a mapping, a value type and a calculated concept are left out of the answer, also when they are named.
+
+```json
+{ "concepts": ["Supplier", "RiskAssessment"] }
+```
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "concept": "Supplier",
+        "displayName": "Supplier",
+        "status": "none",
+        "suggestion": {
+          "dataset": "vendor_master",
+          "strength": "strong",
+          "reasons": ["other_name", "fields_fit"],
+          "attributes": [
+            { "attribute": "supplier_number", "displayName": "Supplier number", "field": "vendor_no", "strength": "strong", "reasons": ["key", "same_name"] },
+            { "attribute": "name", "displayName": "Name", "field": "vendor_name", "strength": "strong", "reasons": ["same_name"] },
+            { "attribute": "country", "displayName": "Country", "field": "ctry_cd", "strength": "check", "reasons": ["description", "similar_name"] },
+            { "attribute": "risk_level", "displayName": "Risk level", "field": null, "strength": "none", "reasons": ["no_field"] }
+          ],
+          "relationships": [
+            { "name": "holds", "verb": "holds", "concept": "Contract", "semanticRelationship": "contracts_to_vendor_master", "strength": "strong", "reasons": ["declared"] },
+            { "name": "is_rated_by", "verb": "is rated by", "concept": "RiskAssessment", "semanticRelationship": null, "strength": "none", "reasons": ["target_has_no_table"] }
+          ]
+        },
+        "alternatives": []
+      },
+      { "concept": "RiskAssessment", "displayName": "Risk assessment", "status": "none", "suggestion": null, "alternatives": [] }
+    ],
+    "total": 2,
+    "page": 1,
+    "pageSize": 50,
+    "totalPages": 1
+  }
+}
+```
+
+A person who picks another table asks again:
+
+```json
+{ "concepts": ["Supplier"], "choices": [{ "concept": "Supplier", "dataset": "sites" }] }
+```
+
+`suggestion.dataset` is then `sites`, with strength `none` and reason `no_evidence` when nothing speaks for it, and its best fields. `suggestion` is `null` only when no dataset fits and none was picked. `alternatives` has at most 3 other datasets, `[{ dataset, strength, reasons }]`, best first. `strength` is `strong`, `check` or `none`. The reason codes:
+
+| Of | Codes for | Codes against |
+|---|---|---|
+| Dataset | `same_name`, `other_name` (a synonym or label), `similar_name` (shares words), `meaning` (stored embeddings), `fields_fit` | `few_fields`, `no_key`, `identifier_not_found` (the concept has no identifying attribute, or they are not the key), `value_kind_differs`, `similar_table` (another table is as close), `wanted_by_another` (another concept fits it too), `already_connected` (a concept has it), `no_evidence` |
+| Attribute | `same_name`, `other_name`, `key`, `similar_name`, `description`, `meaning` | `value_kind_differs`, `similar_field` (another field is as close, or is the key), `no_field` |
+| Relationship | `declared` | `several_declared`, `shared_declared` (another relationship of the concept gets the same one), `to_itself` (the concept is its own target, so the direction cannot be known), `table_not_sure`, `not_declared`, `target_has_no_table`, `not_between_two_concepts` |
+
+No model call, no statement on a data source and no data value. Audited `ontology.business_mappings_suggested` (counts only). Errors: 400 for an invalid body; 404; 409 `ONTOLOGY_NO_SEMANTIC_MODEL`; 422 `CONCEPTS_NOT_FOUND` (`details.unknown`) and `CHOICES_NOT_FOUND` (`details.concepts`, `details.datasets`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`) above 30 per user per minute; 504 `REQUEST_TIMED_OUT` after 50 seconds (ask for fewer concepts per page).
+
+**`POST /ontologies/:id/business/mappings/apply`** (200) writes the mapping of 1 to 500 concepts, all or nothing, as one version `mappings_connected`. `If-Match` is the layer version (`layerVersion` of `GET /business`).
+
+```http
+POST /api/ontologies/9b1f.../business/mappings/apply
+If-Match: "7"
+Content-Type: application/json
+```
+
+```json
+{
+  "items": [
+    {
+      "concept": "Supplier",
+      "dataset": "vendor_master",
+      "fields": [
+        { "attribute": "supplier_number", "field": "vendor_no" },
+        { "attribute": "name", "field": "vendor_name" }
+      ],
+      "relationships": [{ "name": "holds", "semanticRelationship": "contracts_to_vendor_master" }]
+    },
+    { "concept": "Contract", "dataset": "contracts", "fields": [{ "attribute": "contract_number", "field": "contract_no" }] }
+  ]
+}
+```
+
+```json
+{
+  "data": {
+    "layerVersion": 8,
+    "connected": 2,
+    "concepts": [{ "name": "Supplier", "status": "partial" }, { "name": "Contract", "status": "partial" }]
+  }
+}
+```
+
+An attribute or relationship that is not named stays without data. When the foreign key of a relationship is in the table of the other concept, the concept is connected to that table too ([why](specs/ONTOLOGY.md#connecting-data-bf9)). The server checks everything again and builds the mapping itself. A concept without `identify_by` takes the attributes on the key of its dataset. `status` is the mapping status derived after the write. Audited `ontology.business_mappings_connected` (counts only).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `BAD_REQUEST` | Not 1 to 500 items, a concept, attribute or relationship named twice, or an unknown key |
+| 404 | `NOT_FOUND` | Ontology not found |
+| 409 | `CONCEPT_ALREADY_CONNECTED` | Some concepts have a mapping, which is never replaced (`details.concepts`). Change one with `PUT .../concepts/:name/mapping` |
+| 409 | `CONFLICT` | `details.reason: "stale"` with `currentVersion`: the layer changed since it was read |
+| 409 | `ONTOLOGY_NO_SEMANTIC_MODEL`, `ONTOLOGY_DELETING` | |
+| 422 | `MAPPINGS_INVALID` | `details.problems: [{ code, concept, dataset?, attribute?, field?, relationship?, semanticRelationship?, message }]`. Codes: `CONCEPT_NOT_FOUND`, `CONCEPT_HAS_NO_DATA_OF_ITS_OWN` (a value type or a calculated concept), `DATASET_NOT_FOUND`, `ATTRIBUTE_NOT_FOUND`, `FIELD_NOT_FOUND`, `RELATIONSHIP_NOT_FOUND`, `RELATIONSHIP_NOT_DECLARED` (not one between the two datasets), `TARGET_NOT_CONNECTED` (the other concept has no data and is not in the request), `NOTHING_IDENTIFIES` |
+| 428 | `PRECONDITION_REQUIRED` | No `If-Match` |
 
 #### Business layer domains (SMQ.20)
 
@@ -4243,6 +4486,65 @@ Remove:
 Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set up), 429 `RATE_LIMITED` with `details.retryAfterSeconds`, 400 for a body that does not fit, 404 for an unknown ontology.
 
 **Audit** (`targetType: ontology`): `ontology.business_domain_assigned` (`domain`, `requested`, `changed`, `layerVersion`), `ontology.business_domain_renamed` (`from`, `to`, `merged`, `changed`), `ontology.business_domain_removed` (`domain`, `changed`), `ontology.business_domains_filled` (`requested`, `changed`; by the `fill_domains` seed mode) and `ontology.business_domains_suggested` (counts and token numbers only). Never a concept name list, a reason or a prompt.
+
+#### Data gaps (BF.7)
+
+What the business model has and the data does not (tag **Data gaps**; design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md#data-gaps)). Both routes need `ontologies:read`; a web session or a personal access token works. Also for an ontology without a semantic model. No MCP tool reaches them.
+
+| Route | Per user per minute | Audit |
+|---|---|---|
+| `GET /ontologies/:id/data-gaps?from=&to=&domain=&kind=&sort=&page=&pageSize=` | 30 | not audited |
+| `GET /ontologies/:id/data-gaps/export?format=&from=&to=&domain=&kind=&sort=` | 10 | `ontology.data_gaps_exported` |
+
+401, 403, 400 (a value is not valid), 429 `TOO_MANY_REQUESTS` with `Retry-After`, 404 (unknown ontology).
+
+| Parameter | Value |
+|---|---|
+| `from`, `to` | The period of the counts, ISO 8601 with a time zone; `from` inclusive, `to` exclusive. Default: the last 30 days |
+| `domain` | One of `domains`; `Unassigned` for items of a concept without a domain |
+| `kind` | `concept`, `attribute` or `relationship` |
+| `sort` | `questions` (default), `people`, `lastAsked`, each descending, or `name`. Items nobody asked for come last, except by name |
+| `page`, `pageSize` | 25 per page, at most 100 |
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "kind": "attribute",
+        "name": "Supplier.risk_level",
+        "concept": "Supplier",
+        "displayName": "Supplier · Risk level",
+        "conceptDisplayName": "Supplier",
+        "domain": "Buying",
+        "questions": 7,
+        "people": 3,
+        "lastAskedAt": "2026-12-20T16:40:00.000Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 25,
+    "totalPages": 1,
+    "summary": { "withoutData": 1, "allItems": 24, "questions": 7, "people": 3, "olderAnswersNotCounted": false },
+    "domains": ["Buying"],
+    "countsRecorded": true,
+    "countsReason": null,
+    "from": "2026-11-27T00:00:00.000Z",
+    "to": "2026-12-27T00:00:00.000Z"
+  }
+}
+```
+
+- An item is listed while its mapping status is `none`. It leaves the list as soon as data is mapped to it.
+- `summary` and `domains` are of the whole ontology and period, not cut by `domain` or `kind`. `questions` and `people` there count each question and person once, over the items that still have no data.
+- `questions`, `people` and `lastAskedAt` are null when `countsRecorded` is false. `countsReason` is then `usage_off` (`dataAgent.usage.enabled` is off) or `nothing_recorded`. When counts are recorded, an item nobody asked for has 0, 0 and null.
+- `summary.olderAnswersNotCounted` is true while the period has answers that were recorded before gaps were. What they missed is in no count until the [usage records are rebuilt](specs/QUESTION-USAGE.md#rebuild).
+- Benchmark trial chats are never counted. No question, SQL, value or person is returned.
+
+**Export.** `format` is `csv` (default; UTF-8 with a byte order mark) or `xlsx`; text is never read as a formula. An attachment with `Cache-Control: no-store` and the columns `item`, `kind`, `concept`, `domain`, `questions`, `people`, `last_asked_at` and `name`; a count that is not recorded is an empty cell. At most 10,000 rows. Headers: `X-Data-Gaps-Count`, `X-Data-Gaps-Total`, `X-Data-Gaps-Truncated`.
+
+**Audit.** `ontology.data_gaps_exported`: `ontologyId`, `format`, `filters` (`from`, `to`, `domain`, `kind`; null when not used; `domain` is `unknown` when the business model has no such domain), `sort`, `count`, `truncated`. A failed audit write does not fail the request.
 
 #### Business layer slices (BO.7)
 
@@ -4397,7 +4699,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 **Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
 
-**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
+**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING` or `ONTOLOGY_NO_SEMANTIC_MODEL`.
 
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
@@ -5132,7 +5434,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 }
 ```
 
-At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. [An ontology without a semantic model](#an-ontology-without-a-semantic-model) gets questions about its definitions instead ("What is a Supplier?", `source: "template"`), or `[]` when it defines nothing yet. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
 **Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
@@ -5197,6 +5499,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.competingMeasures.enabled` | **false** | boolean | Asks which dataset to use when several hold the measure of the question (#853); outcome in `metadata.routing.competingMeasures`. No model call |
 | `dataAgent.guards.datasetsOnly.enabled` | true | boolean | Refuses agent SQL that reads anything but the datasets of the semantic model (#736); outcome in `metadata.guards.datasetsOnly`. No model call. Person-written SQL and models with a query dataset are checked whatever it says |
 | `dataAgent.guards.periodCoverage.enabled` | true | boolean | Compares the period of a question with the dates the data has (#855): the answer says so when the data has nothing, or only a part, for it; outcome in `metadata.periodCoverage`. No model call, no change to the SQL |
+| `dataAgent.guards.partialAnswer.mode` | `observe` | `off`, `observe`, `on` | What happens when an attribute the question needs is in the business model and has no data (BF.6). `observe`: the answer is the same, and `metadata.dataGaps` names it. `on`: an extra is left out and the rest is answered, or the question is refused when code cannot name what is missing or the query has a condition the question does not give; **not measured** by a benchmark. Changing it adds `partialAnswerMode: { from, to }` to the audit row of the settings change |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `dataAgent.diagnostics.enabled` | true | boolean | Answers for administrators and the diagnostics downloads. Off, those routes answer 404; a reviewer with `ontologies:write` can still open one answer with feedback or a review |
@@ -5237,6 +5540,13 @@ Run the agent for a pending assistant message and stream its progress as Server-
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
 
 **Period coverage (#855).** When a query filters by time, `metadata.periodCoverage` is `{ overlap (full, partial, none, inconclusive), filters: [{ dataset, field, requested: { from, to }, covered: { min, max }, overlap, reason?, readOn?, subQuestionId?, assumed? }], reason? }`: ISO days, both ends included, null for an open or unknown end. With `none` the answer starts with "There is no data for ...", and the message has no `cannotAnswer`: the query ran. In Deep research, `assumed: true` marks a filter of a period the question did not name (#962): with no data for it there is a caveat, not that first sentence. A period the question states is counted from today and never moved. `metadata.research.scope.periodDropped` is true when code removed a period from the brief. Details: `docs/specs/DATA_AGENT.md`, "Period coverage".
+
+**Attributes without data (BF.6, #1233).** Two optional fields of a Standard answer, absent when empty. An item is `{ kind: "concept" | "attribute" | "relationship", name: "Supplier.risk_level", displayName: "Supplier · Risk level", definition }` (a relationship is a sentence, `"Supplier holds Contract"`); `definition` is `null` or at most 600 characters.
+
+- `metadata.dataGaps`: the business attributes and links the question needed that have no data. It is written just after the answer, so it is not in `message_complete`; read `GET /data-agent/chats/:id`. It never changes the answer. A refusal on an ontology without a semantic model has it from the start, in every mode, with the items of `cannotAnswer.concepts`.
+- `metadata.partialGaps`: the same items with `leftOut` (`column` or `filter`), only with `dataAgent.guards.partialAnswer.mode` `on`, when the rest was answered without them. The answer and `caveats` start with one sentence for each: "The risk level is not shown: it has no data yet." or "This list is not filtered by risk level: it has no data yet." An item with `leftOut: "filter"` that the question also asked to see, or may have, has `notShown: true`: "The risk level is not shown, and this list is not filtered by it: it has no data yet."
+
+With the mode `on`, `cannotAnswer.concepts` (reason `no_data_yet`) can also name attributes and links. More: [DATA_AGENT.md](specs/DATA_AGENT.md#partial-answers-and-data-gaps).
 
 **Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read. Usually no query was sent; when the dataset's query fails on the database, a statement was sent. For a model with query datasets, database errors in events and metadata are reduced to a kind, a code and a place. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. When a query over several connections reads a table over the row cap, the reason is `input_truncated`, with `missingDatasets`, and no partial result is given. Details: `docs/specs/DATA_AGENT.md`, section 19.
 
@@ -5379,7 +5689,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Traces:** each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view.
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `businessOnly`, `partialGaps`, `dataGaps` (only of a refusal: an ordinary answer is shared as before), `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
 **Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
 
@@ -5980,10 +6290,10 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | Field | Meaning |
 |-------|---------|
 | `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
-| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
-| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then by name |
+| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`, so one without a semantic model only when there is no other or the caller used it; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
+| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
 | `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
-| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` if the model is gone) |
+| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` without one) |
 | `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
 | `ontologies[].valuesRefreshedAt` | Newest `refreshed_at` of its value-index stats; `null` when it has none or the value index is off (`dataAgent.valueIndex.enabled`) |
 | `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |
@@ -6135,7 +6445,7 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 
 - `POST /semantic-models/runs`, `POST /semantic-models/:id/runs`, `POST /semantic-models/:id/suggestions/synonyms`
 - `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
-- `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `POST /ontologies/:id/business/domains/suggest`
+- `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `PUT /ontologies/:id/semantic-model`, `POST /ontologies/:id/business/domains/suggest`
 - `POST /sample-data/install`, when it has something to embed
 - `POST /llm/providers/:id/test`
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
@@ -6600,6 +6910,11 @@ The common codes; routes with their own codes list them in their sections.
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
+| `ONTOLOGY_NO_SEMANTIC_MODEL` | 409 | The ontology has business concepts only, and the request needs a semantic model (see [an ontology without a semantic model](#an-ontology-without-a-semantic-model)) |
+| `ONTOLOGY_HAS_SEMANTIC_MODEL` | 409 | `PUT /ontologies/:id/semantic-model` on an ontology that has one |
+| `CONCEPT_ALREADY_CONNECTED` | 409 | `mappings/apply` names concepts that have a mapping; `details.concepts` |
+| `MAPPINGS_INVALID` | 422 | `mappings/apply` names something that does not exist or does not fit; `details.problems` |
+| `CHOICES_NOT_FOUND` | 422 | `mapping-suggestions` has a choice for an unknown concept or dataset; `details` |
 | `DELETION_RUNNING` | 409 | `deletion/continue` (ontology or semantic model) while the deletion runs |
 | `SEMANTIC_MODEL_DELETING` | 409 | The semantic model is being deleted: a second delete, or a write, run or AI step on it, or an ontology created from it |
 | `RUN_IN_PROGRESS` | 409 | A run of the semantic model is pending or running (delete, regeneration, removal of a benchmark suite, its generated variant or a pack); `details.runId` |

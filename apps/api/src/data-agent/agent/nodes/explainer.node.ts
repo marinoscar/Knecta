@@ -31,6 +31,8 @@ import {
 } from '../utils/information';
 import { READ_ONLY, READ_ONLY_ANSWER } from '../utils/write-request';
 import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numbers';
+import { leftOutSentences } from '../partial-answer/partial-answer';
+import { buildLeftOutAnswerSection } from '../partial-answer/partial-answer.prompt';
 import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
 
 const logger = new Logger('DataAgentExplainer');
@@ -386,6 +388,10 @@ export function createExplainerNode(
       const noDataText = noDataStatement(coverage);
       const noData = noDataText ? noDataSentences(coverage) : [];
 
+      // Left out of the answer (BF.6, mode `on` only): said in code, before everything else
+      const leftOut = leftOutSentences(state.partialAnswer);
+      const saidFirst = [...leftOut, ...(noDataText ? [noDataText] : [])].join('\n\n');
+
       // What was changed or not checked (repair, verification status, truncation)
       const resultCaveats = [
         ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
@@ -416,14 +422,14 @@ export function createExplainerNode(
         resultCaveats,
         definitionsUsed,
         noDataText ?? undefined,
-      );
+      ) + buildLeftOutAnswerSection(state.partialAnswer);
 
       // Get narrative from LLM
       const messages = [
         new SystemMessage(prompt),
         new HumanMessage('Provide the answer.'),
       ];
-      if (noDataText) emit({ type: 'message_chunk', content: `${noDataText}\n\n` });
+      if (saidFirst) emit({ type: 'message_chunk', content: `${saidFirst}\n\n` });
       const streamed = await writeNarrative('narrative', messages);
       let narrative = streamed.narrative;
       let nodeTokens = streamed.tokens;
@@ -463,7 +469,7 @@ export function createExplainerNode(
       });
 
       // Build caveats
-      const caveats: string[] = [...noData, ...resultCaveats, ...buildAnswerCheckCaveats(answerCheck), ...cutCaveats];
+      const caveats: string[] = [...leftOut, ...noData, ...resultCaveats, ...buildAnswerCheckCaveats(answerCheck), ...cutCaveats];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }
@@ -527,9 +533,9 @@ export function createExplainerNode(
 
       // Failed twice: the answer is the rows themselves, followed by the caveats
       if (answerCheck?.outcome === 'fallback') {
-        narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats.filter((c) => !noData.includes(c)));
+        narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats.filter((c) => !noData.includes(c) && !leftOut.includes(c)));
       }
-      if (noDataText) narrative = `${noDataText}\n\n${narrative}`;
+      if (saidFirst) narrative = `${saidFirst}\n\n${narrative}`;
 
       const explainerOutput: ExplainerOutput = {
         narrative,
