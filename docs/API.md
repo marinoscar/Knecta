@@ -6077,10 +6077,10 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | Field | Meaning |
 |-------|---------|
 | `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
-| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
-| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then by name |
+| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`, so one without a semantic model only when there is no other or the caller used it; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
+| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
 | `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
-| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` if the model is gone) |
+| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` without one) |
 | `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
 | `ontologies[].valuesRefreshedAt` | Newest `refreshed_at` of its value-index stats; `null` when it has none or the value index is off (`dataAgent.valueIndex.enabled`) |
 | `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |
