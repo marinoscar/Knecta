@@ -1,6 +1,6 @@
 # Business-first ontology design mocks
 
-Design mocks for the proposal [`docs/specs/BUSINESS-FIRST-ONTOLOGY.md`](../../../specs/BUSINESS-FIRST-ONTOLOGY.md): an ontology that starts from the business, before there is a data model. The feature is **not built** and there is no issue yet. These are design mocks, not product screenshots. The names, connections and figures are invented sample data.
+Design mocks for the proposal [`docs/specs/BUSINESS-FIRST-ONTOLOGY.md`](../../../specs/BUSINESS-FIRST-ONTOLOGY.md): an ontology that starts from the business, before there is a data model. The feature is **not built** and is planned in epic [#1226](https://github.com/marinoscar/knecta/issues/1226). These are design mocks, not product screenshots. The names, connections and figures are invented sample data.
 
 | Mock | Shows |
 |---|---|
