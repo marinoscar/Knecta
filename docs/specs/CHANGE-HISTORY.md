@@ -758,6 +758,16 @@ Route `/semantic-models/{id}/history/elements/{lineageId}`, also opened from the
 
 *The same history for the business layer: a deleted concept and "Restore this concept".*
 
+**Built** (#1176, `BusinessHistoryPanel`, `VersionPanel`; pattern and screenshots in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "History tab of an ontology"):
+
+- Address: `version` opens the panel of a version, `lineage` the concept in it. The filters use the names of the model's list. All of them go when another tab is opened.
+- The panel groups what a version changed by concept: Definition, Mapping, Relationships. A version that changed several concepts lists them first.
+- A deleted concept has the chip "Deleted" and "Restore this concept from version N", N being the version before the deletion.
+- The preview of a deleted concept has the switch "Bring back the relationships of other concepts that named it" (`includeReferences`, on). Turning it makes the preview again, and the restore sends the same choice.
+- After a restore nothing is offered for the graph or the verified queries, because the business layer changes neither.
+- One version, two versions compared and one concept through time are the pages of a semantic model, under `/ontologies/{id}/history/`. The concept drawer links to `/ontologies/{id}/concepts/{name}/history`, which goes on to the page of its lineage.
+- An import of a business document records no file name, so the list says "Imported a document".
+
 ### 8. Administration → Change history
 
 `/admin/settings/change-history`, `system_settings:read`.
@@ -778,6 +788,7 @@ Below `sm`: the version list is cards (`ResponsiveList`); filters open in a shee
 - "A business concept maps to this metric" means a concept mapping over a field the metric reads.
 - Mock 05 says that verified queries are still valid after a restore. The product does not: they are "Not validated" until somebody validates them.
 - Mock 02 names no version on "Restore the whole model to an earlier version". The product names it.
+- In mock 07 the panel stands beside the list. The product opens it over the list, from the right.
 - In mock 07, "Customer holds one Loyalty tier" belongs to Customer. A concept cannot be deleted while another names it, so a person removed it in an earlier version; `includeReferences` brings it back.
 
 ## Command line

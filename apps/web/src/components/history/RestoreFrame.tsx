@@ -93,6 +93,8 @@ export interface RestoreFrameProps<P> {
   flow: RestoreFlow<P>;
   /** Of a loaded preview. */
   children: (preview: P) => ReactNode;
+  /** What the person can choose, above the preview: it stays while another one is made. */
+  options?: ReactNode;
   reason: string;
   onReason: (reason: string) => void;
   onClose: () => void;
@@ -111,6 +113,7 @@ export function RestoreFrame<P extends { canRestore: boolean; refusals: RestoreR
   from,
   flow,
   children,
+  options,
   reason,
   onReason,
   onClose,
@@ -153,6 +156,7 @@ export function RestoreFrame<P extends { canRestore: boolean; refusals: RestoreR
           </Box>
         )}
         <Refusals refusals={refusals} of={of} />
+        {options}
         {preview && children(preview)}
         {allowed && (
           <TextField

@@ -84,6 +84,17 @@ describe('ConceptDrawer header', () => {
     expect(within(drawer).queryByRole('button', { name: 'Edit YAML' })).not.toBeInTheDocument();
   });
 
+  it('links to the history of the concept, for a Viewer too (#1176)', async () => {
+    const { drawer } = await renderDrawer({ canWrite: false });
+    expect(within(drawer).getByRole('link', { name: 'History of this concept' })).toHaveAttribute('href', '/ontologies/onto-1/concepts/Well/history');
+  });
+
+  it('keeps the person on the page while YAML is edited', async () => {
+    const { user, drawer } = await renderDrawer();
+    await user.click(within(drawer).getAllByRole('button', { name: 'Edit YAML' })[0]);
+    expect(within(drawer).getByRole('link', { name: 'History of this concept' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('a Viewer sees no Edit button', async () => {
     const { drawer } = await renderDrawer({ canWrite: false });
     expect(within(drawer).queryByRole('button', { name: 'Edit YAML' })).not.toBeInTheDocument();

@@ -1,6 +1,6 @@
-// Fixtures of the change history (epic #1146: #1173 to #1175) for web.mjs.
+// Fixtures of the change history (epic #1146: #1173 to #1176) for web.mjs.
 //
-// The versions of mock 01 (docs/ux/mocks/change-history/) on the model m-1.
+// The versions of mock 01 (docs/ux/mocks/change-history/) on the model m-1, and of mock 07 on the business ontology of o-1.
 // Shapes follow apps/web/src/services/changeHistory.ts, as the API returns. The people and names are invented.
 const PEOPLE = [
   { id: 'u-andres', displayName: 'Andrés Morales' },
@@ -14,15 +14,18 @@ const DAY = 60 * 24;
 const of = (c) => ({ added: 0, changed: 0, removed: 0, affected: 0, ...c });
 const label = (kind, key, ...fields) => ({ kind, key, fields });
 
-export function historyFixtures({ ago, me, model }) {
-  const version = (number, minutes, actor, action, v) => {
-    const counts = Object.fromEntries(Object.entries(v.counts ?? {}).map(([kind, c]) => [kind, of(c)]));
-    return {
-      version: number, action, createdAt: ago(minutes), actor, labels: [], reason: null, fileName: null, restoredFromVersion: null,
-      current: false, pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
-      ...v, counts, elementCount: Object.values(counts).reduce((n, c) => n + c.added + c.changed + c.removed, 0),
-    };
+const versionOf = (ago) => (number, minutes, actor, action, v) => {
+  const counts = Object.fromEntries(Object.entries(v.counts ?? {}).map(([kind, c]) => [kind, of(c)]));
+  return {
+    version: number, action, createdAt: ago(minutes), actor, labels: [], reason: null, fileName: null, restoredFromVersion: null,
+    current: false, pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
+    ...v, counts, elementCount: Object.values(counts).reduce((n, c) => n + c.added + c.changed + c.removed, 0),
   };
+};
+const list = (items) => ({ items, total: items.length, page: 1, pageSize: 50, totalPages: 1 });
+
+export function historyFixtures({ ago, me, model }) {
+  const version = versionOf(ago);
 
   const versions = [
     version(48, 180, JAVIER, 'element_edited', { current: true, labels: [label('metric', 'net_revenue', 'expression', 'description')], counts: { metric: { changed: 1, affected: 1 } } }),
@@ -70,7 +73,6 @@ export function historyFixtures({ ago, me, model }) {
     lineageId: `l-${id}`, parentLineageId: null, elementId: `e-${id}`, kind, key, previousKey: null, change: before === null ? 'added' : after === null ? 'removed' : 'changed',
     fields, affectedOnly: false, before, after, usedBy: { verifiedQueries: 0, concepts: 0, metrics: 0, ...usedBy }, ...over,
   });
-  const list = (items) => ({ items, total: items.length, page: 1, pageSize: 50, totalPages: 1 });
   const NET_USES = { verifiedQueries: 2, concepts: 1, metrics: 1 };
   const elementsOf = {
     48: [
@@ -168,4 +170,87 @@ export function historyFixtures({ ago, me, model }) {
   };
 
   return { respond, restoring };
+}
+
+/** #1176: the business layer of o-1 at version 112, whose last change deleted the concept Loyalty tier. */
+export function businessHistoryFixtures({ ago, me }) {
+  const version = versionOf(ago);
+  const labels = (...names) => names.map((name) => label('concept', name));
+  const versions = [
+    version(112, 95, ANDRES, 'concept_deleted', { current: true, labels: labels('LoyaltyTier'), counts: { concept: { removed: 1 }, mapping: { removed: 1 }, concept_relationship: { removed: 2 } } }),
+    version(111, DAY + 60, JAVIER, 'mapping_edited', { labels: [label('mapping', 'Order', 'content')], counts: { mapping: { changed: 1 } } }),
+    version(110, DAY * 2, MARIA, 'domain_assigned', { labels: labels('Order', 'Invoice', 'Return'), counts: { concept: { changed: 12 } } }),
+    version(109, DAY * 5, LUCIA, 'concept_edited', { labels: [label('concept', 'Customer', 'description')], counts: { concept: { changed: 1 } } }),
+    version(108, DAY * 9, LUCIA, 'imported', { labels: labels('Campaign', 'Coupon'), counts: { concept: { added: 2 }, concept_relationship: { added: 5 }, mapping: { added: 1 } } }),
+    version(107, DAY * 9 + 5, MARIA, 'concept_added', { marks: ['before_import'], labels: labels('LoyaltyTier'), counts: { concept: { added: 1 }, concept_relationship: { added: 2 } } }),
+  ];
+  const NONE = { verifiedQueries: null, concepts: 0, metrics: null };
+  const reviewed = { origin: 'user', reviewStatus: 'reviewed' };
+  const element = (id, kind, key, before, after, over = {}) => ({
+    lineageId: `l-${id}`, parentLineageId: kind === 'concept' ? null : 'l-tier', elementId: `c-${id}`, kind, key, previousKey: null,
+    change: before === null ? 'added' : after === null ? 'removed' : 'changed', fields: [], affectedOnly: false, before, after, usedBy: NONE, ...over,
+  });
+  const tier = {
+    fragment: {
+      name: 'LoyaltyTier', type: 'EntityType', identify_by: ['tier_code'],
+      description: 'The level a customer reached in the loyalty programme, from what they bought in the last twelve months. It decides the discount and the free deliveries.',
+      annotations: { 'knecta:display_name': 'Loyalty tier', 'knecta:domain': 'Customers', 'knecta:synonyms': ['membership level'] },
+      ...reviewed,
+    },
+    row: null,
+  };
+  const mapping = { fragment: { concept: 'LoyaltyTier', object_mappings: [{ referent_mappings: [{ relationship: 'tier_code', expression: 'customers.loyalty_tier' }] }] }, row: null };
+  const said = (name, concept, sentence, over = {}) => ({ fragment: { name, roles: [{ concept }], multiplicity: 'ManyToOne', verbalizes: [sentence], ...over }, row: null });
+  const customer = (description) => ({ fragment: { name: 'Customer', type: 'EntityType', identify_by: ['account_number'], description, annotations: { 'knecta:domain': 'Customers' }, ...reviewed }, row: null });
+  const deleted = [
+    element('tier', 'concept', 'LoyaltyTier', tier, null),
+    element('tier-code', 'concept_relationship', 'LoyaltyTier.tier_code', said('tier_code', 'TierCode', '{LoyaltyTier} is identified by {TierCode}', { multiplicity: 'OneToOne' }), null),
+    element('tier-discount', 'concept_relationship', 'LoyaltyTier.gives', said('gives', 'Discount', '{LoyaltyTier} gives {Discount}'), null),
+    element('tier-map', 'mapping', 'LoyaltyTier', mapping, null),
+  ];
+  const edited = [
+    element('customer', 'concept', 'Customer', customer('Anyone with an account.'), customer('A person or company that bought from us at least once. Prospects and test accounts are not customers.'), { fields: ['description'], usedBy: { ...NONE, concepts: 6 } }),
+  ];
+  const elementsOf = { 112: deleted, 109: edited };
+  const one = (number) => {
+    const v = versions.find((x) => x.version === number);
+    return v && elementsOf[number] ? { ...v, previousVersion: number - 1, restorableWhole: !v.current, ...list(elementsOf[number]) } : undefined;
+  };
+  const entry = (v, change, after) => ({ version: v.version, action: v.action, createdAt: v.createdAt, actor: v.actor, key: 'LoyaltyTier', previousKey: null, change, fields: [], after });
+  const timeline = { lineageId: 'l-tier', kind: 'concept', key: 'LoyaltyTier', currentVersion: 112, exists: false, omittedVersions: [], ...list([entry(versions[0], 'removed', null), entry(versions[5], 'added', tier)]) };
+
+  const impact = (references) => ({
+    check: null, dependents: references ? [{ kind: 'concept_relationship', key: 'Customer.has_tier', effect: 'restored' }] : [],
+    verifiedQueries: [], concepts: [], ontologiesOutOfDate: [], warnings: [],
+  });
+  const preview = (references) => ({
+    canRestore: true, refusals: [], fromVersion: 111, nextVersion: 113, impact: impact(references), changesTotal: deleted.length,
+    changes: deleted.map(({ kind, lineageId, parentLineageId, key, before }) => ({ kind, lineageId, parentLineageId, key, previousKey: null, change: 'added', fields: [], before: null, after: before })),
+  });
+
+  /** A new page starts at version 112 again; the restore writes version 113. */
+  let restored = false;
+  return (method, path, body) => {
+    const [route] = path.split('?');
+    if (/\/auth\/me$/.test(route)) {
+      restored = false;
+      return { ...me, timeZone: 'America/Mexico_City' };
+    }
+    if (method === 'POST' && /\/business\/history\/111\/elements\/l-tier\/restore$/.test(route)) {
+      const { dryRun, includeReferences } = JSON.parse(body ?? '{}');
+      if (dryRun) return preview(includeReferences !== false);
+      restored = true;
+      return { version: 113, element: { lineageId: 'l-tier', kind: 'concept', key: 'LoyaltyTier' }, impact: impact(includeReferences !== false) };
+    }
+    if (method !== 'GET') return undefined;
+    if (/\/business\/history\/authors$/.test(route)) return { items: PEOPLE };
+    if (/\/business\/history\/elements\/l-tier$/.test(route)) return timeline;
+    if (/\/business\/history\/\d+$/.test(route)) return one(Number(route.split('/').pop()));
+    if (/\/business\/history$/.test(route)) {
+      const back = version(113, 0, ANDRES, 'restored', { current: true, restoredFromVersion: 111, labels: labels('LoyaltyTier'), counts: { concept: { added: 1 }, mapping: { added: 1 }, concept_relationship: { added: 3 } } });
+      const items = restored ? [back, ...versions.map((v) => ({ ...v, current: false }))] : versions;
+      return { ...list(items), pageSize: 25, currentVersion: items[0].version, historyStartsAt: ago(DAY * 54), retentionDays: 365 };
+    }
+    return undefined;
+  };
 }

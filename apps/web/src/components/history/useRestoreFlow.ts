@@ -60,6 +60,7 @@ export function useRestoreFlow<P extends { nextVersion: number }, R>(options: Op
     };
   }, [look]);
 
+  const again = useCallback(() => void look(), [look]);
   const { preview, saving } = state;
   const confirm = async () => {
     if (!preview || saving) return;
@@ -77,5 +78,5 @@ export function useRestoreFlow<P extends { nextVersion: number }, R>(options: Op
     }
   };
 
-  return { ...state, look: () => void look(), confirm: () => void confirm() };
+  return { ...state, look: again, confirm: () => void confirm() };
 }

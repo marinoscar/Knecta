@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { compareHistoryVersions, getElementTimeline, getHistoryVersion, getTimelineOfElement, listHistory, listHistoryAuthors, pinHistoryVersion, unpinHistoryVersion } from '../../services/changeHistory';
+import { compareHistoryVersions, getElementTimeline, getHistoryVersion, getTimelineOfConcept, getTimelineOfElement, listHistory, listHistoryAuthors, pinHistoryVersion, unpinHistoryVersion } from '../../services/changeHistory';
 import { server } from '../mocks/server';
 
 const model = { layer: 'model', id: 'm-1' } as const;
@@ -63,5 +63,10 @@ describe('changeHistory', () => {
   it('finds the history of an element by its row', async () => {
     await getTimelineOfElement('m-1', 'e-1', { pageSize: 1 });
     expect(asked).toEqual(['/api/semantic-models/m-1/elements/e-1/history?pageSize=1']);
+  });
+
+  it('finds the history of a concept by its name', async () => {
+    await getTimelineOfConcept('o-1', 'Loyalty tier/gold', { pageSize: 1 });
+    expect(asked).toEqual(['/api/ontologies/o-1/business/concepts/Loyalty%20tier%2Fgold/history?pageSize=1']);
   });
 });
