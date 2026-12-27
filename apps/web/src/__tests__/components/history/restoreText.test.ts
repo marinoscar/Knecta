@@ -186,6 +186,12 @@ describe('what else it touches', () => {
     expect(unlinkedReminder(warning)).toBe('A link was not restored.');
   });
 
+  it('says that the connected semantic model stays', () => {
+    expect(text({ check: null, warnings: [{ code: 'CONNECTION_NOT_CHANGED', message: 'From the API' }] })).toEqual([
+      'Stays | The connected semantic model | A restore does not change it: the ontology keeps the semantic model it has now.',
+    ]);
+  });
+
   it('keeps a warning it does not know', () => {
     expect(text({ check: null, warnings: [{ code: 'NEW_ONE', message: 'Something to know' }] })).toEqual(['Note | Good to know | Something to know.']);
     expect(text({ check: null, warnings: [{ code: 'NEW_ONE', message: '' }] })).toEqual(['Note | Good to know | Knecta says no more about it than its code, NEW_ONE.']);

@@ -4,6 +4,7 @@ import {
   Post,
   Delete,
   Patch,
+  Put,
   Param,
   Query,
   Body,
@@ -23,7 +24,9 @@ import { OntologiesService } from './ontologies.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { RequestBudget } from '../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
+import { ConnectSemanticModelDto } from './dto/connect-semantic-model.dto';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
@@ -158,6 +161,33 @@ export class OntologiesController {
     @CurrentUser('id') userId: string,
   ) {
     return this.service.continueDeletion(id, userId);
+  }
+
+  @Put(':id/semantic-model')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE, PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Set the semantic model of an ontology that has none',
+    description:
+      'For an ontology with business concepts only. Sets its semantic model, starts the build of its graph in the background and answers at once with the ontology in `creating` and its `build`, as a rebuild does; poll GET /api/ontologies/:id. No concept, relationship or mapping is changed; an ontology without any concept gets the drafts a creation makes. A build that fails leaves the ontology `failed` with the model connected: continue with POST /api/ontologies/:id/build/retry. The model must be ready and have a document. It cannot be changed or removed afterwards. `dataAgentEnabled` stays as it was. Recorded in the change history of the business layer as `data_connected`, which raises the layer version by one, and audited as ontology.semantic_model_connected. Then ask for matches with POST /api/ontologies/:id/business/mapping-suggestions.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(OntologySchema, { status: 202, description: 'Model connected and build started; status is creating' })
+  @ApiResponse({ status: 400, description: 'The semantic model is not ready or empty' })
+  @ApiResponse({ status: 404, description: 'Ontology or semantic model not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'ONTOLOGY_HAS_SEMANTIC_MODEL: it has one already. ONTOLOGY_BUILDING: a build of it is running. ONTOLOGY_DELETING: it is being deleted. SEMANTIC_MODEL_DELETING: the semantic model is being deleted',
+  })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
+  async connectSemanticModel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConnectSemanticModelDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.connectSemanticModel(id, dto.semanticModelId, userId);
   }
 
   @Post(':id/rebuild')

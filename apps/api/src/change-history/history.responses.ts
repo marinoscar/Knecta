@@ -26,6 +26,10 @@ const version = {
   reason: z.string().nullable(),
   fileName: z.string().nullable(),
   restoredFromVersion: z.number().nullable(),
+  semanticModel: z
+    .object({ id: z.string(), name: z.string() })
+    .nullable()
+    .describe('Of `data_connected`: the semantic model that was connected, with the name it had then. Else null.'),
   current: z.boolean(),
   pin: PinSchema.nullable(),
   marks: z.array(z.enum(HISTORY_MARKS)),
@@ -180,6 +184,7 @@ const RestoreWarningSchema = component(
         'RELATIONSHIP_NOT_RESTORED',
         'LINK_MAPPING_NOT_RESTORED',
         'VERSION_NOT_LISTED',
+        'CONNECTION_NOT_CHANGED',
       ])
       .describe('The first five are of a semantic model (`plain_aggregate` and `rows_without_match` come from the check), the others of a business layer; `MAPPING_TARGET_MISSING` is also of a whole model. `RELATIONSHIP_NOT_RESTORED`: a relationship of another concept did not come back; `LINK_MAPPING_NOT_RESTORED`: it came back without its link in the mapping of its concept (`details.relationship`, as `Concept.relationship`, for both).'),
     message: z.string(),
