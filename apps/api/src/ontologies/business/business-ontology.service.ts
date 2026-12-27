@@ -42,6 +42,7 @@ import {
   type RestorePlan,
   type RestoreRefusal,
 } from './business-restore';
+import { composedConcept, composeEdit, ComposeInvalid, composeNew, layerContext, type ComposeBody, type ComposedConcept, type Composition } from './business-compose';
 import type {
   ConceptDocument,
   ConceptMapping,
@@ -67,10 +68,12 @@ import {
 } from './business-edit';
 import {
   BusinessOntologyReadService,
+  composeError,
   describeConcept,
   findConcept,
   mappingDocumentOf,
   type BusinessLayer,
+  type ComposedConceptRead,
   type ConceptDetail,
 } from './business-ontology-read.service';
 import { assertNotDeleting, lockUnlessDeleting, ONTOLOGY_DELETING } from '../deletion/deletion-guard';
@@ -255,6 +258,12 @@ export interface ConceptWriteResult {
   layerVersion: number;
 }
 
+/** `POST /concepts/compose` and `PUT /concepts/:name/compose`. */
+export interface ComposeResult extends ComposedConceptRead {
+  /** Concepts created by name only, to relate this one to. */
+  createdConcepts: string[];
+}
+
 export interface ImportRequest {
   mode: 'replace' | 'merge';
   dryRun?: boolean;
@@ -283,6 +292,9 @@ export interface DomainWriteResult {
 
 /** Thrown inside a transaction when another write changed the layer first. */
 class LayerConflict extends Error {}
+
+/** Thrown inside a transaction when the body of an edit says what is stored: nothing is written, and there is no version. */
+class NothingToChange extends Error {}
 
 /** SQLSTATE of a unique violation in a raw statement (Prisma reports P2010 for every one of those). */
 const UNIQUE_VIOLATION = '23505';
@@ -503,6 +515,80 @@ export class BusinessOntologyService {
       newName !== name ? [name] : [],
     );
     return { ...out, ...(newName !== name ? { renamedFrom: name } : {}), rewritten };
+  }
+
+  /** `POST /concepts/compose` (#1230): a concept with its attributes and relationships from one form, as one version. */
+  async composeConcept(ontologyId: string, body: ComposeBody, expectedLayerVersion: number | undefined, userId: string): Promise<ComposeResult> {
+    return this.compose(ontologyId, null, body, expectedLayerVersion, userId);
+  }
+
+  /** `PUT /concepts/:name/compose`: changes what the form shows of a concept and nothing else. A body that changes nothing writes nothing. */
+  async recomposeConcept(
+    ontologyId: string,
+    name: string,
+    body: ComposeBody,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<ComposeResult> {
+    return this.compose(ontologyId, name, body, expectedLayerVersion, userId);
+  }
+
+  private async compose(
+    ontologyId: string,
+    name: string | null,
+    body: ComposeBody,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<ComposeResult> {
+    if (expectedLayerVersion === undefined) {
+      throw new HttpException(
+        { message: 'If-Match with the layer version (from GET /business) is required to save a concept' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    let done!: Omit<Composition, 'ontology' | 'mappings' | 'bodyPathOf'>;
+    let view!: ComposedConcept;
+    let bodyPathOf!: Composition['bodyPathOf'];
+    let result: WriteResult | null = null;
+    try {
+      result = await this.write(
+        ontologyId,
+        {
+          userId,
+          history: { action: name === null ? 'concept_added' : 'concept_edited' },
+          origin: 'user',
+          reviewStatus: 'reviewed',
+          expectedLayerVersion,
+          invalid: (problems) =>
+            new ComposeInvalid(problems.filter((p) => p.severity === 'error').map((p) => ({ ...p, path: bodyPathOf(p) }))),
+        },
+        (layer) => {
+          if (name !== null) findConcept(layer, name);
+          const from = { ontology: layer.document, mappings: layer.mappings };
+          const { ontology, mappings, ...rest } = name === null ? composeNew(from, body) : composeEdit(from, name, body);
+          ({ bodyPathOf, ...done } = rest);
+          const concept = ontology.concepts.find((c) => c.name === done.name) as ConceptDocument;
+          view = composedConcept(concept, layerContext(ontology, mappings, concept));
+          if (!done.changed) throw new NothingToChange();
+          return { ontology, mappings, renames: done.renames, focus: done.name };
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof NothingToChange)) throw composeError(error);
+    }
+    if (result) {
+      const renamed = name !== null && done.name !== name;
+      await this.audit(userId, name === null ? 'ontology.concept_created' : 'ontology.concept_updated', ontologyId, {
+        ontologyId,
+        concept: done.name,
+        ...(renamed ? { renamedFrom: name } : {}),
+        attributeCount: view.attributes.length,
+        relationshipCount: view.relationships.length,
+        ...(done.createdConcepts.length > 0 ? { createdConcepts: done.createdConcepts.slice(0, MAX_AUDITED_NAMES) } : {}),
+      });
+      await this.refresh(ontologyId, result.diff, renamed ? [name] : []);
+    }
+    return { ...view, layerVersion: result?.layerVersion ?? expectedLayerVersion, createdConcepts: done.createdConcepts };
   }
 
   /** `DELETE /concepts/:name`. 409 with the references while another concept names it. */

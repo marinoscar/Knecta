@@ -8,6 +8,7 @@
  * whole-layer path uses, so both give the same answer.
  */
 import type { Prisma } from '@prisma/client';
+import { sharedValueTypes } from './business-compose';
 import { conceptReferences } from './business-edit';
 import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
 import type { BusinessDbClient, StoredConcept } from './business-ontology-read.service';
@@ -148,6 +149,21 @@ export async function readValueTypeOwners(db: BusinessDbClient, ontologyId: stri
     ORDER BY c.position, c.name, r.position, r.name`;
   for (const r of rows) if (!owners.has(r.valueType)) owners.set(r.valueType, r.owner);
   return owners;
+}
+
+/** Which of these value types more than one relationship uses, or a concept extends (#1230). */
+export async function readSharedValueTypes(db: BusinessDbClient, ontologyId: string, names: ReadonlySet<string>): Promise<Set<string>> {
+  if (names.size === 0) return new Set();
+  const wanted = [...names];
+  const [relationships, extending] = await Promise.all([
+    db.$queryRaw<Array<Pick<RelationshipDocument, 'roles'>>>`
+      SELECT r.roles
+      FROM ontology_concept_relationships r
+      WHERE r.ontology_id = ${ontologyId}::uuid
+        AND EXISTS (SELECT 1 FROM jsonb_path_query(r.roles, '$[*].concept') AS role(concept) WHERE role.concept #>> '{}' = ANY(${wanted}::text[]))`,
+    db.ontologyConcept.findMany({ where: { ontologyId, extends: { hasSome: wanted } }, select: { extends: true } }),
+  ]);
+  return sharedValueTypes([{ relationships: relationships as RelationshipDocument[] }, ...extending], names);
 }
 
 /** An entity concept that uses a value type. */

@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { VALUE_KINDS } from '../business-compose';
 
 /**
  * Request wrappers of the business API (BO.4). The Ossie documents inside
@@ -29,6 +30,46 @@ export const validateBusinessSchema = z
   .refine((v) => [v.ontology, v.mapping, v.concept, v.conceptMapping].some((x) => x !== undefined), {
     message: 'Give ontology, mapping, concept or conceptMapping',
   });
+
+const composeText = z.string().max(500);
+const composeDescription = z.string().max(20_000).nullable().optional();
+
+/**
+ * One concept as a person writes it (#1230). Empty names, names given twice and
+ * unknown concepts are answered with 422 and their place in this body.
+ */
+export const composeConceptSchema = z
+  .object({
+    displayName: composeText.describe('The name people read. The technical name is made from it.'),
+    domain: composeText.nullable().optional().describe('Left out or null: no domain.'),
+    description: composeDescription.describe('Left out or null: no description.'),
+    synonyms: z.array(composeText).max(1000).describe('Other names of the concept.'),
+    attributes: z
+      .array(
+        z.object({
+          name: composeText.optional().describe('The technical name of an attribute the concept has. Left out: a new one.'),
+          displayName: composeText,
+          valueKind: z.enum(VALUE_KINDS),
+          description: composeDescription,
+          identifier: z.boolean().optional().describe('The concept is identified by it. Left out: it is not.'),
+        }),
+      )
+      .max(5000)
+      .describe('All attributes the form shows. One that is left out is removed.'),
+    relationships: z
+      .array(
+        z.object({
+          name: composeText.optional().describe('The technical name of a relationship the concept has. Left out: a new one.'),
+          verb: composeText.describe('How the concept relates to the other one, for example "belongs to".'),
+          concept: composeText.describe('The technical name of the other concept; with createIfMissing also its display name.'),
+          createIfMissing: z.boolean().optional().describe('Create the other concept, by name only, when there is none.'),
+          description: composeDescription,
+        }),
+      )
+      .max(5000)
+      .describe('All relationships the form shows. One that is left out is removed.'),
+  })
+  .strict();
 
 export const exportBusinessQuerySchema = z.object({
   part: z.enum(['ontology', 'mapping']).default('ontology'),
@@ -119,6 +160,7 @@ export class RemoveDomainDto extends createZodDto(removeDomainSchema) {}
 export class SuggestBusinessDomainsDto extends createZodDto(suggestBusinessDomainsSchema) {}
 
 export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
+export class ComposeConceptDto extends createZodDto(composeConceptSchema) {}
 export class ImportBusinessDto extends createZodDto(importBusinessSchema) {}
 export class ValidateBusinessDto extends createZodDto(validateBusinessSchema) {}
 export class ExportBusinessQueryDto extends createZodDto(exportBusinessQuerySchema) {}
