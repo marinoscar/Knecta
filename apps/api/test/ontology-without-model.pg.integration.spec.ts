@@ -136,6 +136,14 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies/:id/business/history/:version/elements/:lineageId/restore': { status: 409, code: 'RESTORE_NOTHING_TO_CHANGE', params: (f) => ({ lineageId: f.lineage }), ifMatch: '"2"', body: {} },
   'POST /ontologies/:id/business/history/:version/restore': ok({ ifMatch: '"2"', body: {} }),
 
+  'GET /ontologies/:id/data-gaps': ok({
+    holds: (d) => {
+      expect(d).toMatchObject({ total: 3, summary: { withoutData: 3, allItems: 3, questions: null, people: null }, countsRecorded: false, countsReason: 'nothing_recorded' });
+      expect(d.items.map((i: any) => [i.kind, i.name, i.questions])).toEqual([['concept', 'Cliente', null], ['concept', 'Pedido', null], ['relationship', 'Pedido.hecho_por', null]]);
+    },
+  }),
+  'GET /ontologies/:id/data-gaps/export': ok(),
+
   'GET /data-agent/ontologies/:id/starter-questions': ok({ holds: (d) => expect(d.questions).toEqual([{ text: 'What is a Cliente?', source: 'template' }]) }),
   'GET /ontologies/:id/answers': ok({ holds: isEmptyPage }),
   'GET /ontologies/:id/answers/summary': ok(),

@@ -1132,6 +1132,37 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('data gaps, with and without counts, and the file', async () => {
+    const store = installBusinessStore(db);
+    store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });
+    const at = '/api/ontologies/{id}/data-gaps';
+    const params = { id: ID };
+    const concept = { displayName: 'Supplier', domain: 'Buying', description: 'Who sells to us.', synonyms: [], attributes: [{ displayName: 'Risk level', valueKind: 'text' }], relationships: [] };
+    await request(context.app.getHttpServer())
+      .post(`/api/ontologies/${ID}/business/concepts/compose`)
+      .set({ ...authHeader(admin.accessToken), 'If-Match': '"0"' } as any)
+      .send(concept)
+      .expect(201);
+
+    db.dataAgentAnswerUsage.findFirst.mockResolvedValue(null);
+    const plain = (await matches('get', at, 200, { params })).data;
+    expect(plain).toMatchObject({ total: 2, countsRecorded: false, countsReason: 'nothing_recorded', domains: ['Buying'], items: [{ questions: null, lastAskedAt: null }, { kind: 'attribute' }] });
+
+    db.dataAgentAnswerUsage.findFirst.mockResolvedValue({ id: ID } as never);
+    db.$queryRaw.mockImplementation(async (sql: any) => {
+      const counts = { questions: 2, people: 1 };
+      return sql.strings.join('?').includes('AS "lastAskedAt"') ? [{ ...counts, name: plain.items[1].name, lastAskedAt: new Date() }] : [counts];
+    });
+    const counted = (await matches('get', at, 200, { params, query: '?sort=people&kind=attribute' })).data;
+    expect(counted).toMatchObject({ total: 1, countsReason: null, items: [{ questions: 2, people: 1 }], summary: { withoutData: 2, allItems: 2, questions: 2, people: 1 } });
+    await matches('get', at, 400, { params, query: '?kind=dataset' });
+
+    const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/data-gaps/export`).set(authHeader(admin.accessToken) as any).expect(200);
+    expect(file.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'x-data-gaps-count': '2', 'x-data-gaps-total': '2', 'x-data-gaps-truncated': 'false', 'cache-control': 'no-store' });
+    db.ontology.findUnique.mockResolvedValue(null);
+    await matches('get', at, 404, { params });
+  });
+
   it('review queue of answer feedback, with a query that can be saved and one that cannot', async () => {
     const item = (metadata: unknown) => ({
       ...prismaRow('DataAgentAnswerFeedback', { id: ID, chatId: ID, messageId: ID, ontologyId: ID, rating: 'down', reason: 'other', reviewStatus: 'open' }),
