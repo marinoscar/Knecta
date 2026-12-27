@@ -306,11 +306,22 @@ The code is `change-history/business-history.ts`:
 | `suite_reinstalled` | Benchmark suite install or restore of an existing model | the starter |
 | `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes | caller |
 | `mapping_edited` | `PUT concepts/:name/mapping` | caller |
+| `data_connected` | `PUT /ontologies/:id/semantic-model` ([below](#a-connected-semantic-model)) | caller |
+| `mappings_connected` | `POST business/mappings/apply`: every mapping of the request in one version | caller |
 | `seeded` | The business seed (creation, build, `POST seed`) | the starter |
 | `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
 | `restored` | Restore routes, both layers | caller |
 
 A write of only the model's `name` or `description` is not a version.
+
+### A connected semantic model
+
+`data_connected` (BF.9, #1236) says that a person connected a semantic model to an ontology that had none. It is written in the transaction that sets the model and raises the layer version by one, so it stays when the build that follows fails. It changes no element: it has no items, and its state and `state_hash` are those of the version before. The summary holds the id and name the model had then, which the API gives as `semanticModel`.
+
+- A layer without history gets its `baseline` first. A layer without a root record gets an empty one, and `data_connected` is its first version.
+- It is shown in the list, but not in the history of an element. A comparison across it shows only what the other versions changed.
+- Retention never deletes it: it happens once, and a restore looks for it.
+- A restore never connects or disconnects a semantic model. One to a version before it has the warning `CONNECTION_NOT_CHANGED`, in the dry run too. A restore to before `mappings_connected` takes those mappings away, so the concepts are without data again.
 
 ## How a version is rebuilt
 
@@ -351,16 +362,16 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
   "actor": { "id": "…", "displayName": "Javier Castillo" },
   "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 1 } },
   "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"] }],
-  "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null,
+  "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null,
   "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
 }
 ```
 
-`marks`: `before_import`, `before_restore`, `ontology_build`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
+`marks`: `before_import`, `before_restore`, `ontology_build`. `semanticModel` is `{ id, name }` for `data_connected`, else `null`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
 
 A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline; one that takes too long is 503 `BULK_TIMEOUT` and stores nothing.
 
-`type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
+`type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `data_connected`, `mappings_connected`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
 
 ### `GET H/authors`
 
@@ -421,7 +432,7 @@ Both layers answer this shape; the schemas are in `apps/api/src/change-history/h
 | `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
 | `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
 | `impact.concepts[].effect` | `mapping_affected`; `not_connected` for a whole model | `not_connected` |
-| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `LINK_MAPPING_NOT_RESTORED`, `VERSION_NOT_LISTED` |
+| `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `LINK_MAPPING_NOT_RESTORED`, `VERSION_NOT_LISTED`, `CONNECTION_NOT_CHANGED` |
 | `changes` | The element and its own parts. What else changes is in `impact.dependents` only | Every element that changes |
 | `element` of a done restore | The element row with its `fragment`, and `lineageId`, `kind`, `key`; `null` for the model, the domains and the context | `lineageId`, `kind`, `key` |
 
@@ -591,6 +602,7 @@ A daily job (05:40 UTC; `apps/api/src/change-history/retention/`) deletes the ve
 
 - the current version, and every version from the first that is not old enough: what is left ends in a run without a gap;
 - pinned versions, and versions with `builtOntology`, `beforeImport` or `beforeRestore`;
+- the version `data_connected` of an ontology;
 - the version just before a kept one with `detailOmitted`, since only the two states together tell what that one changed.
 
 For each subject, under the lock of its writers:
@@ -816,6 +828,8 @@ Read-only, after `app auth login`:
 app history list --model <id>                # or --ontology <id>; --limit 25, --json
 app history show <version> --model <id>      # changed and affected elements; --json
 ```
+
+A version `data_connected` is printed as "Data connected: <name of the semantic model>".
 
 Times are printed in the time zone of the profile with the zone named, or in UTC with `--utc`; `--json` has them as the API gives them ([`TIME-ZONES.md`](TIME-ZONES.md), "Command line"). Restore and pin from the command line are out of scope.
 
