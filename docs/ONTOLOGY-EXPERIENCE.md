@@ -95,7 +95,7 @@ And three ways in, because a large ontology cannot be shown at once:
 - Each **line** is a relationship, labelled with its verb ("places", "contains", "covers"). Hovering a line shows the full sentences in both directions.
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
-- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
+- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. Someone who can also read semantic models first gets **Choose the data**, which leads to the screen where a person confirms each concept. **Map from the semantic model** maps by name, without asking about each one; it maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
 - When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 

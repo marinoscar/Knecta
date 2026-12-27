@@ -1097,7 +1097,7 @@ interface PageHeaderProps {
   title: ReactNode;                   // the page's <h1>; wraps, never truncates
   subtitle?: ReactNode;               // secondary text under the title
   back?: { to: string; label: string };  // "← Label" link above the title
-  actions?: PageAction[];             // secondary: outlined buttons; "More" (⋮) menu on a phone
+  actions?: PageAction[];             // secondary: outlined buttons (`lesser` ones in "More"); "More" (⋮) menu on a phone
   primary?: PageAction;               // the one contained button
   variant?: 'h4' | 'h5' | 'h6';       // default 'h4'; smaller for long titles
   children?: ReactNode;               // chips or a meta line under the title
@@ -1109,6 +1109,7 @@ Behaviour:
 - `back` is a real link (router `Link`), min height 44 px on phone. Never `navigate(-1)`.
 - `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
+- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px. The ontology page does so with **Export to RDF** and **Import business model**, beside **Connect data**, **Rebuild** and **Delete**.
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
 - An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
 - An action with `renderMenu` has the same button and opens the menu it renders (**Export** of AI usage, §9.7n). On a phone it is one "More" item, and its menu opens at the More button.
@@ -1608,8 +1609,8 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 **Connect data** (BF.10 #1237; `connect/`, `ConnectDataPage`). How business concepts get their data: choose a semantic model once, then confirm one concept after the other.
 
-- **Opener.** "Connect data" is the first action of the ontology page, with `ontologies:write` and `semantic_models:read`, while the ontology is ready. Without a semantic model it opens the dialog; with one it leads to the matching screen, for the concepts that still have no data.
-- **Dialog.** Radio cards of the ready models with their datasets, fields and age. **Reviewed** is shown only when no element of the model is left to review. A box says what happens to the work, and that the model stays for good: it cannot be changed, or deleted while the ontology exists. A model is chosen beforehand only when there is just one.
+- **Opener.** "Connect data" is the first action of the ontology page, with `ontologies:write` and `semantic_models:read`, while the ontology is ready. Without a semantic model it opens the dialog; with one it leads to the matching screen, for the concepts that still have no data. The notice "N concepts are not mapped to data" leads there too: **Choose the data** is its main action, and **Map from the semantic model** the lesser one, with a sentence that it maps by name without asking about each concept. Without `semantic_models:read` the notice has only the second.
+- **Dialog.** Radio cards of the ready models with their datasets, fields and age. **Reviewed** is shown only when no element of the model is left to review. A box with green ticks says what happens to the work. Under it a warning says that the choice is for good: the model cannot be changed, or deleted while the ontology exists. A model is chosen beforehand only when there is just one.
 - **Progress.** The usual build card on the ontology page. A failed build offers **Try again**, never a second connection. When it ends, the person who started it is taken to the matches.
 - **Matching screen** (`/ontologies/:id/connect?concept=Supplier`). The concepts without data at the left, each with a state in words and an icon: confirmed, look again, to check, no table found. At the right, the chosen one: its table with the strength and the reasons, a field for each attribute, a join for each relationship. Everything can be changed, or left as "no data yet". The strength chips are "Strong match", "Check this one", "No match" and "Your choice"; the table's own chip comes first, because a field can be sure while the table is not.
 - **Reasons** are sentences in `connectText.ts`. A code that is not in it shows nothing: it must not look like an explained match. A join whose key is in the other table says that questions can then also bring in the other concept.

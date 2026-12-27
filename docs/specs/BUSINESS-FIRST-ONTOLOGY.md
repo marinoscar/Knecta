@@ -185,7 +185,7 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 - **New ontology** offers both starts. From a semantic model stays the default while a ready model exists.
 - **The ontology page** has the chips "Business only" and "No data connected" and a banner. What needs data says "Starts when data is connected", with no button that would be refused.
 - **An ontology with no concepts** offers **New concept** and, second, the import.
-- **The Data Agent switch** is off and disabled until BF.5.
+- **The Data Agent switch** is on from the start and can be switched (BF.5).
 
 <img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected, the banner and the graph" width="900">
 

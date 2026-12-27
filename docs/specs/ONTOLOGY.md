@@ -956,7 +956,7 @@ A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
-- "Export to RDF" button on ontology detail page
+- "Export to RDF" on the ontology detail page, in the "More" menu when there are other lesser actions
 - Visible when ontology status is `ready`
 - Downloads `.ttl` file with ontology name
 
@@ -1651,7 +1651,7 @@ For every `ready` ontology that has a business model: `node scripts/backfill-bus
 "No data yet" means that no dataset is mapped to the concept. It says nothing about whether the tables hold rows. A Deep research question on such concepts ends with `no_data_yet` and runs no query.
 
 - **Cause.** The semantic model declares no primary keys, and the ontology was seeded before the key fallback, so its concepts have no mapping.
-- **Repair.** On the ontology's business view choose **Map from the semantic model**, or call `mode: "map_unmapped"`, or run the backfill with `--map-unmapped`.
+- **Repair.** On the ontology's business view choose **Choose the data** and confirm each concept, or **Map from the semantic model** to map all of them by name, or call `mode: "map_unmapped"`, or run the backfill with `--map-unmapped`.
 - **`add_missing` does not repair this.** It reports such a dataset as `unmapped_concept` and leaves its concept as it is. A renamed concept is not recognised, so its dataset gets a second concept.
 - A concept that is still skipped can be mapped by hand (`PUT /business/concepts/:name/mapping`, or the Data tab of the concept).
 
