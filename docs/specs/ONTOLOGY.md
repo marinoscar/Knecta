@@ -778,7 +778,7 @@ GET /api/ontologies/:id/deletion/preview
 
 **Progress in responses.** `deletion` also has `updatedAt` (last progress or sign of life), `canCancel` (always `false`) and `canRetry` (`true` when `stopped`): [API.md](../API.md#the-deletion-object-744). The deletion is a `resume` job of the [job module](../ARCHITECTURE.md#57-background-jobs); its percentage counts items, not step weights.
 
-**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
+**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds or when the ontology has no semantic model, and so no data graph.
 
 **Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
 
