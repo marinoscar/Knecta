@@ -10,7 +10,7 @@
  * replies (business-first-questions.mjs). No real model answers: what is checked
  * is what Knecta does with them.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -59,9 +59,11 @@ const graph = async (page: Page): Promise<Record<string, string>> => {
 };
 const gaps = async (page: Page): Promise<Map<string, any>> =>
   new Map((await read(page, `/ontologies/${ontology}/data-gaps?pageSize=100`)).items.map((g: any) => [g.displayName, g]));
-/** Usage is recorded after the answer is stored. */
-const gapCounted = (page: Page, item: string, questions: number) =>
-  expect.poll(async () => (await gaps(page)).get(item)?.questions, { message: `questions counted for ${item}`, timeout: 30_000 }).toBe(questions);
+/** The items that a question asked for, and no other, each with its questions. Usage is recorded after the answer is stored. */
+const askedFor = (page: Page, items: Record<string, number>) =>
+  expect
+    .poll(async () => Object.fromEntries([...(await gaps(page))].filter(([, g]) => g.questions > 0).map(([name, g]) => [name, g.questions])), { message: 'questions counted per item', timeout: 30_000 })
+    .toEqual(items);
 
 /** A new chat from home; the answer as stored. */
 async function ask(page: Page, question: string): Promise<any> {
@@ -75,11 +77,12 @@ async function ask(page: Page, question: string): Promise<any> {
 }
 
 const missingItems = (page: Page) => page.getByTestId('missing-items');
-/** The card names the item, with a link to it, as something without data. */
-async function expectMissing(page: Page, item: string): Promise<void> {
-  const row = missingItems(page).getByRole('listitem').filter({ has: page.getByRole('link', { name: item, exact: true }) });
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText('No data yet');
+/** The card names these items and no other, each with a link to it, as something without data; so does the stored answer. */
+async function expectMissing(page: Page, answer: any, items: string[]): Promise<void> {
+  const rows = missingItems(page).getByRole('listitem');
+  await expect(rows.getByRole('link')).toHaveText(items);
+  await expect(rows).toHaveText(items.map(() => /No data yet$/));
+  expect(answer.metadata.cannotAnswer.concepts.map((c: any) => c.displayName)).toEqual(items);
 }
 const gapsTable = (page: Page) => page.getByRole('table', { name: 'Data gaps' });
 
@@ -87,6 +90,23 @@ async function openGaps(page: Page): Promise<void> {
   await page.goto(`/ontologies/${ontology}`);
   await page.getByRole('tab', { name: 'Data gaps' }).click();
   await expect(gapsTable(page)).toBeVisible();
+}
+/** The same in the table: every other row says "Not asked yet". */
+async function expectAskedInTable(page: Page, items: Record<string, number>): Promise<void> {
+  const asked = gapsTable(page).locator('tbody tr').filter({ hasNotText: 'Not asked yet' });
+  await expect(asked).toHaveCount(Object.keys(items).length);
+  const rows = await asked.evaluateAll((all) => all.map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent?.trim())));
+  expect(Object.fromEntries(rows.map((cells) => [cells[0], Number(cells[3])]))).toEqual(items);
+}
+
+/** Tab until the control has the focus, as a person without a mouse does. */
+async function tabTo(page: Page, control: Locator, key = 'Tab'): Promise<void> {
+  await expect(control).toBeVisible();
+  for (let i = 0; i < 60; i += 1) {
+    if (await control.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press(key);
+  }
+  await expect(control, `reached with ${key}`).toBeFocused();
 }
 
 // A step that cannot find its button fails there, not at the end of the test
@@ -157,7 +177,8 @@ test('from a described business to answers with data', async ({ page }) => {
   await test.step('a question in English names each missing item and builds no SQL', async () => {
     await signIn(page, OWNER);
     const answer = await ask(page, QUESTIONS.english);
-    for (const item of ['Contract', 'Supplier', RISK]) await expectMissing(page, item);
+    // Not "Contract number" or "Supplier number": "how many" asks for no number of theirs
+    await expectMissing(page, answer, ['Contract', 'Supplier', RISK]);
     expect(answer.metadata.businessOnly).toBeTruthy();
     expect(answer.metadata.cannotAnswer.reason ?? answer.metadata.cannotAnswer).toBe('no_data_yet');
     // Nothing that ran, and nothing written for a warehouse
@@ -167,53 +188,86 @@ test('from a described business to answers with data', async ({ page }) => {
 
   await test.step('and one in Spanish is answered in the same way', async () => {
     const answer = await ask(page, QUESTIONS.spanish);
-    for (const item of ['Contract', 'Supplier']) await expectMissing(page, item);
+    await expectMissing(page, answer, ['Contract', 'Supplier']);
     expect(JSON.stringify(answer.metadata)).not.toMatch(/\bSELECT\b/i);
   });
 
   await test.step('the Data gaps tab counts what was asked for', async () => {
-    await gapCounted(page, 'Supplier', 2);
-    await gapCounted(page, 'Contract', 2);
-    await gapCounted(page, RISK, 1);
+    const asked = { Supplier: 2, Contract: 2, [RISK]: 1 };
+    await askedFor(page, asked);
+    // Every other item is listed too, as not asked for
+    expect((await gaps(page)).get('Contract · Contract number')).toMatchObject({ questions: 0 });
     await openGaps(page);
-    for (const [item, asked] of [['Supplier', '2'], [RISK, '1']]) {
-      const row = gapsTable(page).getByRole('row').filter({ has: page.getByText(item, { exact: true }) });
-      await expect(row.getByRole('cell', { name: asked, exact: true }).first()).toBeVisible();
-    }
+    await expectAskedInTable(page, asked);
   });
 
   const described = { Supplier: (await concept(page, 'Supplier')).document, Contract: (await concept(page, 'Contract')).document };
 
-  await test.step('the data steward connects the semantic model from the data gaps', async () => {
+  // From here to the last button of "Connect data" nothing is clicked: the keyboard alone, and the focus is never lost
+  await test.step('the data steward connects the semantic model from the data gaps, with the keyboard', async () => {
     await signIn(page, STEWARD);
     await openGaps(page);
-    await page.getByRole('region', { name: 'What your business needs and the data does not have' }).getByRole('button', { name: 'Connect data' }).click();
+    const opener = page.getByRole('region', { name: 'What your business needs and the data does not have' }).getByRole('button', { name: 'Connect data' });
     const dialog = page.getByRole('dialog', { name: 'Connect data' });
-    await dialog.getByRole('radio', { name: new RegExp(env('E2E_SEMANTIC_MODEL_NAME')) }).check();
-    await dialog.getByRole('button', { name: 'Find matches' }).click();
+    await tabTo(page, opener);
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('radio').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    const model = dialog.getByRole('radio', { name: new RegExp(env('E2E_SEMANTIC_MODEL_NAME')) });
+    await tabTo(page, model);
+    await page.keyboard.press('Space');
+    await expect(model).toBeChecked();
+    await tabTo(page, dialog.getByRole('button', { name: 'Find matches' }));
+    await page.keyboard.press('Enter');
     await page.waitForURL(/\/connect$/, { timeout: 120_000 });
+    await expect(page.getByRole('heading', { name: 'Connect concepts to data' }).locator('span')).toBeFocused();
     expect(await read(page, `/ontologies/${ontology}`)).toMatchObject({ status: 'ready', semanticModelId: env('E2E_SEMANTIC_MODEL_ID') });
     // The build added, removed and connected no concept
     expect(await concepts(page)).toEqual({ Contract: 'none', Supplier: 'none' });
   });
 
   const before = (await read(page, business())).version;
-  const confirm = async (name: string) => {
-    await page.getByRole('navigation', { name: 'Concepts without data' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
-    await page.getByRole('button', { name: `Confirm ${name}`, exact: true }).click();
-    await expect(page.getByText(`${name} is confirmed`)).toBeVisible();
-  };
 
   await test.step('confirms the matches; nothing is written before the last button', async () => {
-    await confirm('Supplier');
-    // The data has no column for it, so it stays without data
-    await expect(page.getByRole('combobox', { name: 'Field for Risk level' })).not.toContainText(/vendor|cntry|created/);
-    await confirm('Contract');
+    const list = page.getByRole('navigation', { name: 'Concepts without data' });
+    await tabTo(page, list.getByRole('button', { name: /^Supplier/ }));
+    await page.keyboard.press('Enter');
+    const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+    await expect(heading('Supplier')).toBeFocused();
+
+    // The data has no column for it, so it stays without data; looking for a field and leaving changes nothing
+    const risk = page.getByRole('combobox', { name: 'Field for Risk level' });
+    await tabTo(page, risk);
+    const chosen = await risk.inputValue();
+    expect(chosen).not.toMatch(/vendor|cntry|created/);
+    await page.keyboard.type('cntry');
+    await expect(page.getByRole('option')).toHaveText(['cntry_cd']);
+    await expect(risk).toHaveValue('cntry');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await expect(risk).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(risk).toHaveValue(chosen);
+
+    await tabTo(page, page.getByRole('button', { name: 'Confirm Supplier', exact: true }));
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Supplier is confirmed')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next: Contract' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(heading('Contract')).toBeFocused();
+    await tabTo(page, page.getByRole('button', { name: 'Confirm Contract', exact: true }));
+    await page.keyboard.press('Space');
+    await expect(page.getByText('Contract is confirmed')).toBeFocused();
     expect((await read(page, business())).version).toBe(before);
     for (const name of ['Supplier', 'Contract']) expect(await mapping(page, name), name).toBeNull();
 
-    await page.getByRole('button', { name: 'Connect 2 concepts' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'now have data' })).toBeVisible();
+    await tabTo(page, page.getByRole('button', { name: 'Connect 2 concepts' }), 'Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status').filter({ hasText: 'now have data' })).toBeFocused();
   });
 
   await test.step('only what was confirmed is stored, and the concepts are the same', async () => {
@@ -248,13 +302,12 @@ test('from a described business to answers with data', async ({ page }) => {
   });
 
   await test.step('what is connected left the gaps, and the risk level was counted again', async () => {
-    await gapCounted(page, RISK, 2);
+    await askedFor(page, { [RISK]: 2 });
     const left = await gaps(page);
     expect(left.has('Supplier')).toBe(false);
     expect(left.has('Contract')).toBe(false);
     await openGaps(page);
-    await expect(gapsTable(page).getByText(RISK, { exact: true })).toBeVisible();
-    await expect(gapsTable(page).getByText('Supplier', { exact: true })).toHaveCount(0);
+    await expectAskedInTable(page, { [RISK]: 2 });
   });
 
   await test.step('with partial answers on, an answer says first what it leaves out', async () => {
@@ -268,9 +321,9 @@ test('from a described business to answers with data', async ({ page }) => {
     expect(answer.content.startsWith('This list is not filtered by risk level: it has no data yet.')).toBe(true);
     expect(answer.metadata.partialGaps).toEqual([expect.objectContaining({ displayName: RISK, leftOut: 'filter' })]);
     await expect(missingItems(page)).toContainText('What this answer leaves out');
-    await expect(missingItems(page)).toContainText(RISK);
+    await expect(missingItems(page).getByRole('listitem').getByRole('link')).toHaveText([RISK]);
     await expect(page.getByRole('row').filter({ hasText: 'Aceros del Valle' }).first()).toContainText('3');
-    await gapCounted(page, RISK, 3);
+    await askedFor(page, { [RISK]: 3 });
   });
 
   await test.step('the history shows every step with who made it', async () => {

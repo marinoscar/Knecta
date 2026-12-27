@@ -1552,11 +1552,11 @@ A suite with a file `scripts/e2e/<suite>-setup.mjs` prepares its own data in pla
 |---|---|
 | María Quispe starts from the business and describes Contract and Supplier with the form | One version per concept, by her; no semantic model |
 | Joaquín Ramírez explores | The drawer and the graph say "No data yet" |
-| He asks in English, then in Spanish | Refused with `no_data_yet`, the missing items as a card, no SQL and no step result in the message |
-| Data gaps | Each item with its number of questions, in the API and in the table |
-| He connects the semantic model and confirms two matches | Concepts and mappings are unchanged until the last button; then one version, with only what he confirmed; same concepts, none lost or doubled |
+| He asks in English, then in Spanish | Refused with `no_data_yet`, exactly the items asked for in the card and in the stored answer (Contract, Supplier and Risk level; no "Contract number"), no SQL and no step result in the message |
+| Data gaps | Exactly those items have questions, with their number, in the API and in the table; every other one says "Not asked yet" |
+| He connects the semantic model and confirms two matches, with the keyboard alone | The focus is never lost: from the button to the dialog and back with Escape, to the matches after the build, to the next concept after a confirmation, to the result at the end. Concepts and mappings are unchanged until the last button; then one version, with only what he confirmed; same concepts, none lost or doubled |
 | He asks the first question again | The rows of the database |
-| Data gaps | Supplier and Contract are gone, Risk level is there with one more question |
+| Data gaps | Supplier and Contract are gone; Risk level is the only item with questions, one more than before |
 | An administrator switches partial answers on, and he asks about risk level | The answer says first that it is not filtered by risk level, and the card names it |
 | History | Concepts, `data_connected` and `mappings_connected`, each with its person; an edited concept is restored as a new version |
 
