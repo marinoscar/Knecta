@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { scheduleSlot, utcClock, type ClockSchedule } from '../time/schedule-slot';
+import { type ClockSchedule } from '../time/schedule-slot';
 import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
@@ -900,11 +900,10 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
  *   `docs/specs/TIME-ZONES.md`, "Schedules"): the quick one daily at
  *   `quickTime` in `quickTimeZone`, the full one on `fullWeekday` (0 = Sunday,
  *   a weekday in `fullTimeZone`) at `fullTime`. `*ChangedByUserId` and
- *   `*ChangedAt` are written by the server only. `quickTimeUtc` and
- *   `fullTimeUtc` are deprecated (kept for one release): the UTC clock of the
- *   next slot, computed on read and stored on save for a rollback. The old code
- *   reads `fullWeekday` as a UTC weekday, so after a rollback a full
- *   examination whose zone puts it on another UTC day runs one day off.
+ *   `*ChangedAt` are written by the server only. A block stored with only the
+ *   former keys `quickTimeUtc` and `fullTimeUtc` is still read, as that time in
+ *   UTC (#1203); they are never written or returned, and a request that sends
+ *   them has them ignored like any unknown key.
  * - `quick.maxQueryDatasets`: most query datasets a check-up runs with zero
  *   rows (#675); the rest is reported as not checked.
  * - `quick` / `full`: time limit of a run; a full run also caps the
@@ -919,7 +918,7 @@ const scheduleWeekdaySchema = z.number().int().min(0).max(6);
 const DOCTOR_SCHEDULE_TIERS = ['quick', 'full'] as const;
 type DoctorScheduleTier = (typeof DOCTOR_SCHEDULE_TIERS)[number];
 
-/** A block stored before the schedules had a zone: `quickTimeUtc` is `quickTime` in UTC. */
+/** Read-only: a block stored before the schedules had a zone, where `quickTimeUtc` is `quickTime` in UTC. */
 function readLegacyScheduleTimes(raw: unknown): unknown {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
   const schedule = { ...(raw as Record<string, unknown>) };
@@ -944,16 +943,12 @@ const doctorScheduleSchema = z.object({
   quickChangedAt: z.string().optional(),
   fullChangedByUserId: z.string().optional(),
   fullChangedAt: z.string().optional(),
-  /** Deprecated. */
-  quickTimeUtc: scheduleTimeSchema.optional(),
-  /** Deprecated. */
-  fullTimeUtc: scheduleTimeSchema.optional(),
 });
 
 /**
  * What a client may send as `ontologyDoctor.schedule`: no defaults, so that a
- * write of a deprecated key can be told apart, and without the server-written
- * keys (they are stripped).
+ * patch changes only what it names, and without the server-written keys (they
+ * are stripped).
  */
 export const doctorScheduleInputSchema = z.object({
   enabled: z.boolean().optional(),
@@ -962,10 +957,6 @@ export const doctorScheduleInputSchema = z.object({
   fullWeekday: scheduleWeekdaySchema.optional(),
   fullTime: scheduleTimeSchema.optional(),
   fullTimeZone: timeZoneSchema.optional(),
-  /** Deprecated: ignored when `quickTime` or `quickTimeZone` is sent. */
-  quickTimeUtc: scheduleTimeSchema.optional(),
-  /** Deprecated: ignored when `fullTime` or `fullTimeZone` is sent. */
-  fullTimeUtc: scheduleTimeSchema.optional(),
 });
 
 export type DoctorScheduleSettings = z.infer<typeof doctorScheduleSchema>;
@@ -1033,12 +1024,6 @@ export function doctorClockSchedule(schedule: DoctorScheduleSettings, tier: Doct
     : { time: schedule.fullTime, timeZone: schedule.fullTimeZone, weekday: schedule.fullWeekday };
 }
 
-/** The schedule with the deprecated `quickTimeUtc` and `fullTimeUtc`: the UTC clock of the next slots. */
-export function withDoctorUtcTimes(schedule: DoctorScheduleSettings, now: Date): DoctorScheduleSettings & { quickTimeUtc: string; fullTimeUtc: string } {
-  const utc = (tier: DoctorScheduleTier) => utcClock(scheduleSlot(doctorClockSchedule(schedule, tier), now).next);
-  return { ...schedule, quickTimeUtc: utc('quick'), fullTimeUtc: utc('full') };
-}
-
 /** Whether nobody has set this schedule: no recorded change and the default time, weekday and zone. */
 export function isDefaultDoctorSchedule(schedule: DoctorScheduleSettings, tier: DoctorScheduleTier): boolean {
   const current = doctorClockSchedule(schedule, tier);
@@ -1078,13 +1063,8 @@ export function writeDoctorSchedule(
     fullWeekday: input.fullWeekday ?? base.fullWeekday,
   };
   for (const tier of DOCTOR_SCHEDULE_TIERS) {
-    let time = input[`${tier}Time`];
-    let zone = input[`${tier}TimeZone`];
-    const legacy = input[`${tier}TimeUtc`];
-    if (time === undefined && zone === undefined && legacy !== undefined) {
-      time = legacy;
-      zone = 'UTC';
-    }
+    const time = input[`${tier}Time`];
+    const zone = input[`${tier}TimeZone`];
     next[`${tier}Time`] = time ?? base[`${tier}Time`];
     const timeChanged =
       next[`${tier}Time`] !== current[`${tier}Time`] || (tier === 'full' && next.fullWeekday !== current.fullWeekday);
@@ -1096,7 +1076,7 @@ export function writeDoctorSchedule(
       else delete next[`${tier}ChangedByUserId`];
     }
   }
-  return withDoctorUtcTimes(next, writer.now);
+  return next;
 }
 
 /** Merge an `ontologyDoctor` patch over the current block, one sub-block at a time. */

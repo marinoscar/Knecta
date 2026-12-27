@@ -119,7 +119,7 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
     });
   });
 
-  describe.each(['quickTimeUtc', 'fullTimeUtc'])('schedule.%s (HH:mm)', (key) => {
+  describe.each(['quickTime', 'fullTime'])('schedule.%s (HH:mm)', (key) => {
     it.each(['00:00', '09:05', '19:59', '20:00', '23:59'])('accepts %p', (value) => {
       for (const schema of parsers) {
         expect(schema.safeParse(only('schedule', key, value)).success).toBe(true);
@@ -178,7 +178,7 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
     /** Every setting moved away from its default, so a reset would be visible. */
     const current = ontologyDoctorSettingsSchema.parse({
       enabled: false,
-      schedule: { enabled: false, quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' },
+      schedule: { enabled: false, quickTime: '07:15', fullWeekday: 3, fullTime: '03:30' },
       quick: { timeoutSeconds: 60, maxQueryDatasets: 25 },
       full: {
         timeoutSeconds: 1200,
@@ -201,16 +201,16 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
       });
     /** What a change of a schedule key writes beside the key itself. */
     const alsoWritten: Record<string, object> = {
-      quickTimeUtc: { quickTime: '08:00', quickChangedAt: now.toISOString() },
+      quickTime: { quickChangedAt: now.toISOString() },
       fullWeekday: { fullChangedAt: now.toISOString() },
-      fullTimeUtc: { fullTime: '04:00', fullChangedAt: now.toISOString() },
+      fullTime: { fullChangedAt: now.toISOString() },
     };
 
     const LEAVES: Array<[string, string, unknown]> = [
       ['schedule', 'enabled', true],
-      ['schedule', 'quickTimeUtc', '08:00'],
+      ['schedule', 'quickTime', '08:00'],
       ['schedule', 'fullWeekday', 6],
-      ['schedule', 'fullTimeUtc', '04:00'],
+      ['schedule', 'fullTime', '04:00'],
       ['quick', 'timeoutSeconds', 90],
       ['quick', 'maxQueryDatasets', 100],
       ['full', 'timeoutSeconds', 600],
@@ -266,8 +266,14 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
         patchSystemSettingsSchema.parse({ ontologyDoctor: { schedule: { fullWeekday: 2 } } }).ontologyDoctor,
       ).toEqual({ schedule: { fullWeekday: 2 } });
       expect(
-        patchSystemSettingsSchema.safeParse({ ontologyDoctor: { schedule: { fullTimeUtc: '2am' } } }).success,
+        patchSystemSettingsSchema.safeParse({ ontologyDoctor: { schedule: { fullTime: '2am' } } }).success,
       ).toBe(false);
+    });
+
+    it('PUT and PATCH strip the former UTC keys', () => {
+      const ontologyDoctor = { schedule: { quickTimeUtc: '08:00', fullTimeUtc: '2am' } };
+      expect(patchSystemSettingsSchema.parse({ ontologyDoctor }).ontologyDoctor).toEqual({ schedule: {} });
+      expect(updateSystemSettingsSchema.parse({ ...BASE, ontologyDoctor }).ontologyDoctor?.schedule).toEqual({});
     });
   });
 });

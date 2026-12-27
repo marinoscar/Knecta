@@ -16,6 +16,9 @@ const SET = {
   fullTimeZone: 'Asia/Tokyo',
 };
 
+const OLD = { quickTimeUtc: '08:00', fullTimeUtc: '04:00' };
+const noOldKeys = (...schedules: object[]) => expect(JSON.stringify(schedules)).not.toMatch(/quickTimeUtc|fullTimeUtc/);
+
 describe('SystemSettingsService: Ontology Doctor schedule', () => {
   let prisma: MockPrismaService;
   let service: SystemSettingsService;
@@ -63,11 +66,11 @@ describe('SystemSettingsService: Ontology Doctor schedule', () => {
         quickTimeZone: 'America/Bogota',
         quickChangedByUserId: USER,
         quickChangedAt: expect.any(String),
-        quickTimeUtc: '13:00',
         fullTimeZone: 'UTC',
       });
       expect(stored().fullChangedAt).toBeUndefined();
-      expect(result.ontologyDoctor.schedule).toMatchObject({ quickTimeZone: 'America/Bogota', quickTimeUtc: '13:00' });
+      expect(result.ontologyDoctor.schedule).toMatchObject({ quickTime: '08:00', quickTimeZone: 'America/Bogota' });
+      noOldKeys(stored(), result.ontologyDoctor.schedule);
     });
 
     it.each([undefined, 'CST'])('gives UTC when the profile zone is %s', async (profile) => {
@@ -89,17 +92,42 @@ describe('SystemSettingsService: Ontology Doctor schedule', () => {
       expect(stored()).toMatchObject({ ...SET, ...STAMPS });
     });
 
-    it('takes a legacy write as UTC', async () => {
+    it('treats the former UTC keys as not sent, and neither stores nor returns them', async () => {
       store({ ...SET, ...STAMPS });
-      await write({ fullWeekday: 2, quickTimeUtc: '08:00', fullTimeUtc: '04:00' });
-      expect(stored()).toMatchObject({ quickTime: '08:00', quickTimeZone: 'UTC', fullTime: '04:00', fullTimeZone: 'UTC' });
+      await write({ fullWeekday: 2 });
+      const without = stored();
+
+      store({ ...SET, ...STAMPS });
+      const result = await write({ fullWeekday: 2, ...OLD });
+      // PUT restamps the times it resets, so the dates are those of each write
+      expect(stored()).toEqual({
+        ...without,
+        ...(without.quickChangedAt === THEN ? {} : { quickChangedAt: expect.any(String) }),
+        ...(without.fullChangedAt === THEN ? {} : { fullChangedAt: expect.any(String) }),
+      });
+      noOldKeys(stored(), result.ontologyDoctor.schedule);
     });
   });
 
-  it('PATCH of a get response sent back whole changes nothing (old and new keys)', async () => {
+  it('PATCH with only the former UTC keys changes nothing', async () => {
+    store({ ...SET, ...STAMPS });
+    await patch(OLD);
+    expect(stored()).toMatchObject({ ...SET, ...STAMPS });
+    noOldKeys(stored());
+  });
+
+  it('PUT with only the former UTC keys resets the times to the defaults, as an empty schedule does', async () => {
+    store({ ...SET, ...STAMPS });
+    await put(OLD);
+    expect(stored()).toMatchObject({ quickTime: '06:00', quickTimeZone: 'Asia/Kolkata', fullTime: '02:00', fullTimeZone: 'Asia/Tokyo' });
+    noOldKeys(stored());
+  });
+
+  it('PATCH of a get response sent back whole changes nothing, also with the former keys beside it', async () => {
     store({ ...SET, ...STAMPS });
     const read = (await service.getSettings()).ontologyDoctor.schedule;
-    await patch(read);
+    noOldKeys(read);
+    await patch({ ...read, ...OLD });
     expect(stored()).toMatchObject({ ...SET, ...STAMPS });
   });
 
@@ -109,17 +137,25 @@ describe('SystemSettingsService: Ontology Doctor schedule', () => {
     expect(stored()).toMatchObject({ ...SET, ...STAMPS });
   });
 
-  it('a save over an old row stores the new keys beside the old ones', async () => {
+  it('a get of an old row returns its times as UTC, without the former keys, and writes nothing', async () => {
+    store({ quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' });
+    const read = (await service.getSettings()).ontologyDoctor.schedule;
+    expect(read).toMatchObject({ quickTime: '07:15', quickTimeZone: 'UTC', fullTime: '03:30', fullTimeZone: 'UTC' });
+    noOldKeys(read);
+    expect(prisma.systemSettings.update).not.toHaveBeenCalled();
+    expect(prisma.systemSettings.upsert).not.toHaveBeenCalled();
+  });
+
+  it('a save over an old row stores the new keys and drops the old ones', async () => {
     store({ quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' });
     await service.patchSettings({ ui: { allowUserThemeOverride: false } } as any, USER);
     expect(stored()).toMatchObject({
       quickTime: '07:15',
       quickTimeZone: 'UTC',
-      quickTimeUtc: '07:15',
       fullTime: '03:30',
       fullTimeZone: 'UTC',
-      fullTimeUtc: '03:30',
     });
+    noOldKeys(stored());
     expect(stored().quickChangedAt).toBeUndefined();
   });
 });

@@ -7,7 +7,6 @@ import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import {
   doctorClockSchedule,
   isDefaultDoctorSchedule,
-  withDoctorUtcTimes,
   type DoctorScheduleSettings,
   type OntologyDoctorSettings,
 } from '../../common/schemas/settings.schema';
@@ -40,10 +39,6 @@ export interface DoctorScheduleView extends DoctorScheduleSwitches {
   fullWeekday: number;
   fullTime: string;
   fullTimeZone: string;
-  /** Deprecated: the UTC clock of the next slot. */
-  quickTimeUtc: string;
-  /** Deprecated. */
-  fullTimeUtc: string;
   /** Null when no quick check-up is scheduled. */
   nextQuickAt: string | null;
   /** Null when no full examination is scheduled. */
@@ -88,10 +83,7 @@ export class DoctorScheduleService {
   async getSchedule(ontologyId: string): Promise<DoctorScheduleView> {
     const switches = await this.switchesOf(ontologyId);
     const settings = (await this.systemSettings.getSettings()).ontologyDoctor;
-    const { quickTime, quickTimeZone, fullWeekday, fullTime, fullTimeZone, quickTimeUtc, fullTimeUtc } = withDoctorUtcTimes(
-      settings.schedule,
-      this.clock(),
-    );
+    const { quickTime, quickTimeZone, fullWeekday, fullTime, fullTimeZone } = settings.schedule;
     return {
       ...switches,
       emailAvailable: this.alerts.emailAvailable(),
@@ -100,8 +92,6 @@ export class DoctorScheduleService {
       fullWeekday,
       fullTime,
       fullTimeZone,
-      quickTimeUtc,
-      fullTimeUtc,
       ...(await this.nextRuns(ontologyId, switches, settings)),
     };
   }

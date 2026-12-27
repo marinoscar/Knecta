@@ -26,7 +26,6 @@ import {
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
   writeDoctorSchedule,
-  withDoctorUtcTimes,
   doctorScheduleInputSchema,
   type AiUsageSettings,
   type ChangeHistorySettings,
@@ -63,12 +62,6 @@ function refusePasswordSwitchChange(requested: boolean | undefined, stored: bool
         '(PUT /api/admin/auth/password-sign-in), by the first administrator only.',
     });
   }
-}
-
-/** The resolved `ontologyDoctor` block as responses carry it, with the deprecated UTC times. */
-function presentOntologyDoctor(raw: unknown) {
-  const settings = resolveOntologyDoctorSettings(raw);
-  return { ...settings, schedule: withDoctorUtcTimes(settings.schedule, new Date()) };
 }
 
 @Injectable()
@@ -133,7 +126,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
@@ -246,7 +239,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
@@ -468,7 +461,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
-      ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),

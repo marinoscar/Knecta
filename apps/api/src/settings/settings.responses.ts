@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { component, dateTime, deprecated } from '../openapi/response-schema';
+import { component, dateTime } from '../openapi/response-schema';
 
 export const UserSettingsSchema = component(
   'UserSettings',
@@ -301,8 +301,6 @@ export const SystemSettingsSchema = component(
         quickChangedAt: z.string().optional(),
         fullChangedByUserId: z.string().optional(),
         fullChangedAt: z.string().optional(),
-        quickTimeUtc: deprecated(z.string(), 'Use quickTime and quickTimeZone.'),
-        fullTimeUtc: deprecated(z.string(), 'Use fullTime and fullTimeZone.'),
       }),
       quick: z.object({
         timeoutSeconds: z.number(),

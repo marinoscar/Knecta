@@ -1,10 +1,8 @@
 /** TZ.8 (#1158): what a write of `ontologyDoctor.schedule` leads to. */
 import {
-  DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
   doctorScheduleInputSchema,
   isDefaultDoctorSchedule,
   resolveOntologyDoctorSettings,
-  withDoctorUtcTimes,
   writeDoctorSchedule,
   type DoctorScheduleInput,
   type DoctorScheduleSettings,
@@ -15,6 +13,7 @@ const NOW = new Date('2026-12-26T12:00:00.000Z');
 const THEN = '2026-11-01T00:00:00.000Z';
 const writer: DoctorScheduleWriter = { userId: 'writer', timeZone: 'America/Bogota', now: NOW };
 const stored = (raw: Record<string, unknown> = {}) => resolveOntologyDoctorSettings({ schedule: raw }).schedule;
+const OLD_KEYS = /quickTimeUtc|fullTimeUtc/;
 const write = (
   current: DoctorScheduleSettings,
   input: DoctorScheduleInput,
@@ -32,6 +31,10 @@ describe('reading an old block', () => {
     });
   });
 
+  it('returns no old key', () => {
+    expect(JSON.stringify(stored({ quickTimeUtc: '07:15', fullTimeUtc: '03:30' }))).not.toMatch(OLD_KEYS);
+  });
+
   it('prefers the new key over the old one stored beside it', () => {
     expect(stored({ quickTime: '09:00', quickTimeZone: 'Europe/Madrid', quickTimeUtc: '08:00' })).toMatchObject({
       quickTime: '09:00',
@@ -40,7 +43,23 @@ describe('reading an old block', () => {
   });
 });
 
-describe('a legacy write', () => {
+describe('a write over an old block', () => {
+  it.each(['patch', 'replace'] as const)('returns no old key (%s)', (mode) => {
+    const next = write(stored({ quickTimeUtc: '07:15', fullTimeUtc: '03:30' }), {}, mode);
+    expect(JSON.stringify(next)).not.toMatch(OLD_KEYS);
+  });
+
+  it('keeps the times read from the old keys on a patch', () => {
+    expect(write(stored({ quickTimeUtc: '07:15', fullTimeUtc: '03:30' }), {})).toMatchObject({
+      quickTime: '07:15',
+      quickTimeZone: 'UTC',
+      fullTime: '03:30',
+      fullTimeZone: 'UTC',
+    });
+  });
+});
+
+describe('the old keys in a request', () => {
   const madrid = stored({
     quickTime: '07:00',
     quickTimeZone: 'Europe/Madrid',
@@ -49,37 +68,35 @@ describe('a legacy write', () => {
     quickChangedAt: THEN,
     fullChangedAt: THEN,
   });
+  const sent = (body: Record<string, unknown>) => doctorScheduleInputSchema.parse(body);
 
-  it('of the old keys sets the time and zone UTC', () => {
-    const next = write(madrid, { quickTimeUtc: '08:00', fullTimeUtc: '04:00' });
-    expect(next).toMatchObject({
-      quickTime: '08:00',
-      quickTimeZone: 'UTC',
-      fullTime: '04:00',
-      fullTimeZone: 'UTC',
-      quickTimeUtc: '08:00',
-      fullTimeUtc: '04:00',
-      quickChangedByUserId: 'writer',
-      quickChangedAt: NOW.toISOString(),
-    });
+  it.each([
+    { quickTimeUtc: '08:00', fullTimeUtc: '04:00' },
+    { quickTimeUtc: '25:00', fullTimeUtc: 7 },
+  ])('are stripped, whatever their value: %p', (body) => {
+    expect(sent(body)).toEqual({});
+    expect(write(madrid, sent(body))).toEqual(madrid);
   });
 
   it.each([
     ['quickTime', { quickTime: '10:00' }, '10:00', 'Europe/Madrid'],
     ['quickTimeZone', { quickTimeZone: 'Asia/Kolkata' }, '07:00', 'Asia/Kolkata'],
-  ] as const)('ignores the old key when %s is in the body', (_name, input, time, zone) => {
-    const next = write(madrid, { ...input, quickTimeUtc: '23:00' });
+  ] as const)('leave a write of %s as sent', (_name, input, time, zone) => {
+    const next = write(madrid, sent({ ...input, quickTimeUtc: '23:00' }));
     expect([next.quickTime, next.quickTimeZone]).toEqual([time, zone]);
+  });
+
+  it('leave a default schedule default', () => {
+    const next = write(stored(), sent({ quickTimeUtc: '08:00' }));
+    expect(next).toEqual(stored());
+    expect(isDefaultDoctorSchedule(next, 'quick')).toBe(true);
   });
 });
 
 describe('a new write', () => {
-  it.each([
-    ['time', { quickTime: '08:00' }],
-    ['time through the old key is UTC, not the writer zone', { quickTimeUtc: '08:00' }],
-  ])('of the %s of a default schedule', (name, input) => {
-    const next = write(stored(), input);
-    expect(next.quickTimeZone).toBe(name === 'time' ? 'America/Bogota' : 'UTC');
+  it('of the time of a default schedule', () => {
+    const next = write(stored(), { quickTime: '08:00' });
+    expect(next.quickTimeZone).toBe('America/Bogota');
     expect(next.quickChangedAt).toBe(NOW.toISOString());
     // The other schedule is untouched
     expect(next.fullTimeZone).toBe('UTC');
@@ -184,23 +201,5 @@ describe('server-written keys and checks', () => {
     { fullWeekday: 7 },
   ])('refuses %p', (input) => {
     expect(doctorScheduleInputSchema.safeParse(input).success).toBe(false);
-  });
-});
-
-describe('the deprecated UTC times', () => {
-  it('are the UTC clock of the next slot, so they follow the clock change', () => {
-    const madrid = stored({ quickTime: '07:00', quickTimeZone: 'Europe/Madrid', fullTime: '03:00', fullTimeZone: 'Asia/Tokyo' });
-    expect(withDoctorUtcTimes(madrid, new Date('2026-12-26T12:00:00.000Z'))).toMatchObject({
-      quickTimeUtc: '06:00',
-      fullTimeUtc: '18:00',
-    });
-    expect(withDoctorUtcTimes(madrid, new Date('2027-07-01T12:00:00.000Z')).quickTimeUtc).toBe('05:00');
-  });
-
-  it('are the defaults for the default block', () => {
-    expect(withDoctorUtcTimes(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.schedule, NOW)).toMatchObject({
-      quickTimeUtc: '06:00',
-      fullTimeUtc: '02:00',
-    });
   });
 });

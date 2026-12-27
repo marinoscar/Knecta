@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JobProgressSchema, JobStartedBySchema, JobStepSchema } from '../../common/jobs/job-progress.responses';
-import { component, pageOf, deprecated } from '../../openapi/response-schema';
+import { component, pageOf } from '../../openapi/response-schema';
 
 export const DoctorCountsSchema = component(
   'DoctorCounts',
@@ -125,8 +125,6 @@ export const DoctorScheduleSchema = component(
     fullWeekday: z.number().describe('0 is Sunday; a weekday in fullTimeZone.'),
     fullTime: z.string().describe('HH:mm in fullTimeZone.'),
     fullTimeZone: z.string(),
-    quickTimeUtc: deprecated(z.string().describe('The UTC clock of the next slot.'), 'Use quickTime and quickTimeZone.'),
-    fullTimeUtc: deprecated(z.string().describe('The UTC clock of the next slot.'), 'Use fullTime and fullTimeZone.'),
     nextQuickAt: z.string().nullable().describe('Null when no quick check-up is scheduled.'),
     nextFullAt: z.string().nullable().describe('Null when no full examination is scheduled.'),
     quickEnabled: z.boolean(),
