@@ -199,12 +199,13 @@ describeIfDb('Usage rebuild on PostgreSQL (integration, #1055)', () => {
     expect(await db.auditEvent.count({ where: { action: 'data_agent.usage_rebuild_started', targetId: ontologyId } })).toBe(2);
   });
 
+  // Of version 2 only what was missed is added: test/data-gaps.pg.integration.spec.ts
   it('records again one of an older version, and one made while the model could not be read', async () => {
     await answersOfEveryKind();
     await rebuild();
     const before = await records();
     const [old, blind] = before.filter((r) => r.patternStatus === 'complete').map((r) => r.messageId);
-    await db.dataAgentAnswerUsage.update({ where: { messageId: old }, data: { deriveVersion: USAGE_DERIVE_VERSION - 1, outcome: 'error' } });
+    await db.dataAgentAnswerUsage.update({ where: { messageId: old }, data: { deriveVersion: USAGE_DERIVE_VERSION - 2, outcome: 'error' } });
     await db.dataAgentAnswerUsage.update({ where: { messageId: blind }, data: { patternStatus: 'partial', patternGaps: ['sql_not_parsed', 'time_fields_unknown'] } });
     expect((await rebuild()).counts).toEqual({ answersRead: 8, recordsWritten: 2, skipped: 6 });
     expect(await records()).toEqual(before);

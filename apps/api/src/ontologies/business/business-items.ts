@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { conceptOfReference } from './business-concept-reads';
 import { BusinessOntologyReadService, type StoredConcept } from './business-ontology-read.service';
-import type { RelationshipDocument } from './business.types';
+import { businessItemTitle } from './business-item-title';
 import { knectaAnnotations } from './business-validator';
 import { deriveStatus } from './mapping-status';
 
@@ -120,9 +120,8 @@ export class BusinessItemsReader {
  * attributes are.
  */
 export async function businessItems(concepts: readonly StoredConcept[]): Promise<BusinessItems> {
-  const byConcept = new Map(concepts.map((c) => [c.name, c]));
+  const documents = new Map(concepts.map((c) => [c.name, c.document]));
   const types = new Map(concepts.map((c) => [c.name, c.document.type]));
-  const titles = new Map(concepts.map((c) => [c.name, knectaAnnotations(c.document).displayName ?? c.name]));
   const byName = new Map<string, BusinessItem>();
   const withoutData: BusinessItem[] = [];
   /** Null once a second attribute uses the value type. */
@@ -140,59 +139,21 @@ export async function businessItems(concepts: readonly StoredConcept[]): Promise
       if (itemStatus === 'none') withoutData.push(item);
       return item;
     };
-    const conceptDisplayName = titles.get(document.name) as string;
+    const conceptDisplayName = businessItemTitle(document, null, documents);
     const shared = { concept: document.name, conceptDisplayName, domain: knectaAnnotations(document).domain ?? null };
     add({ kind: 'concept', name: document.name, displayName: conceptDisplayName, ...shared }, status.status);
 
     const relationships = document.relationships ?? [];
-    const uses = new Map<string, number>();
-    relationships.forEach((rel, n) => {
-      const value = status.relationships[n].kind === 'link' ? undefined : rel.roles?.[0]?.concept;
-      if (value) uses.set(value, (uses.get(value) ?? 0) + 1);
-    });
     relationships.forEach((rel, n) => {
       const { kind, status: relationshipStatus } = status.relationships[n];
-      const name = `${document.name}.${rel.name}`;
-      if (kind === 'link') {
-        add({ kind: 'relationship', name, displayName: sentenceOf(document.name, rel, titles), ...shared }, relationshipStatus);
-        return;
-      }
-      const valueName = rel.roles?.[0]?.concept;
-      const value = valueName ? byConcept.get(valueName) : undefined;
-      const title = attributeTitle(rel, value, valueName !== undefined && (uses.get(valueName) ?? 0) > 1);
-      const item = add({ kind: 'attribute', name, displayName: `${conceptDisplayName} · ${title}`, ...shared }, relationshipStatus);
-      if (value) byValueType.set(value.name, byValueType.has(value.name) ? null : item);
+      const names = { name: `${document.name}.${rel.name}`, displayName: businessItemTitle(document, rel, documents) };
+      const item = add({ kind: kind === 'link' ? 'relationship' : 'attribute', ...names, ...shared }, relationshipStatus);
+      const value = rel.roles?.[0]?.concept;
+      if (kind !== 'link' && value && documents.has(value)) byValueType.set(value, byValueType.has(value) ? null : item);
     });
   }
   for (const [name, item] of byValueType) if (item) byName.set(name, item);
   const { compare } = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
   withoutData.sort((a, b) => compare(a.displayName, b.displayName) || (a.name < b.name ? -1 : 1));
   return { byName, withoutData, total };
-}
-
-/** As an answer names it (`data-agent/agent/business-only/terms.ts`): a value type two attributes of the concept use names neither. */
-function attributeTitle(rel: RelationshipDocument, value: StoredConcept | undefined, shared: boolean): string {
-  const ofType = value && !shared ? knectaAnnotations(value.document).displayName : undefined;
-  return knectaAnnotations(rel).displayName ?? ofType ?? humanize(rel.name);
-}
-
-/** "has_risk_level" as "Risk level" */
-function humanize(name: string): string {
-  const words = name
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-    .replace(/^has (?=\S)/, '');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** "Supplier is rated by Risk assessment" */
-function sentenceOf(concept: string, rel: RelationshipDocument, titles: ReadonlyMap<string, string>): string {
-  const titleOf = (name: string) => titles.get(name) ?? name;
-  const written = rel.verbalizes?.[0]?.replace(/\{([^}:]+)(?::[^}]+)?\}/g, (_all, name: string) => titleOf(name)).replace(/\s+/g, ' ').trim();
-  if (written) return written;
-  const verb = (knectaAnnotations(rel).displayName ?? humanize(rel.name)).toLowerCase();
-  return [titleOf(concept), verb, ...(rel.roles ?? []).map((r) => titleOf(r.concept))].join(' ');
 }

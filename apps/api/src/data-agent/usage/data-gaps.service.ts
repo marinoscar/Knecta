@@ -29,7 +29,7 @@ export interface DataGap extends BusinessItem {
 }
 
 export interface DataGapsPage extends Page<DataGap> {
-  summary: { withoutData: number; allItems: number; questions: number | null; people: number | null };
+  summary: { withoutData: number; allItems: number; questions: number | null; people: number | null; olderAnswersNotCounted: boolean };
   domains: string[];
   countsRecorded: boolean;
   countsReason: CountsReason | null;
@@ -52,6 +52,8 @@ export interface DataGapsFile {
 interface Gaps extends Omit<DataGapsPage, keyof Page<DataGap>> {
   /** Every item that matches, in order. */
   matching: DataGap[];
+  /** The domain asked for when the business model has it, else a code: what a person typed is not audited. */
+  auditedDomain: string | null;
 }
 
 /**
@@ -74,7 +76,7 @@ export class DataGapsListService {
 
   async list(ontologyId: string, query: DataGapsQuery): Promise<DataGapsPage> {
     const started = Date.now();
-    const { matching, ...rest } = await this.gaps(ontologyId, query);
+    const { matching, auditedDomain: _audited, ...rest } = await this.gaps(ontologyId, query);
     const { page, pageSize } = query;
     const total = matching.length;
     const items = matching.slice((page - 1) * pageSize, page * pageSize);
@@ -84,8 +86,8 @@ export class DataGapsListService {
 
   /** Every item that matches, as a file. Audited. */
   async export(ontologyId: string, userId: string, query: DataGapsExportQuery): Promise<DataGapsFile> {
-    const { matching } = await this.gaps(ontologyId, query);
-    const { format, domain, kind, sort } = query;
+    const { matching, auditedDomain } = await this.gaps(ontologyId, query);
+    const { format, kind, sort } = query;
     const total = matching.length;
     const rows = matching.slice(0, DATA_GAPS_EXPORT_MAX);
     const truncated = rows.length < total;
@@ -93,7 +95,7 @@ export class DataGapsListService {
     const meta = {
       ontologyId,
       format,
-      filters: { ...auditedPeriod(query), domain: domain ?? null, kind: kind ?? null },
+      filters: { ...auditedPeriod(query), domain: auditedDomain, kind: kind ?? null },
       sort,
       count: rows.length,
       truncated,
@@ -109,7 +111,14 @@ export class DataGapsListService {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
     const scope: UsageScope = { ontologyId, ...periodOrLastDays(query, USAGE_DEFAULT_DAYS) };
-    const [{ withoutData, total: allItems }, countsReason] = await Promise.all([this.businessItems.itemsOf(ontologyId), this.whyNoCounts(ontologyId)]);
+    const [{ byName, withoutData, total: allItems }, countsReason, older] = await Promise.all([
+      this.businessItems.itemsOf(ontologyId),
+      this.whyNoCounts(ontologyId),
+      this.prisma.dataAgentAnswerUsage.findFirst({
+        where: { ontologyId, answeredAt: { gte: scope.from, lt: scope.to }, deriveVersion: { lt: USAGE_GAPS_DERIVE_VERSION } },
+        select: { id: true },
+      }),
+    ]);
 
     const asked = new Map<string, AskedItemRow>();
     let totals: GapCounts | null = null;
@@ -122,7 +131,9 @@ export class DataGapsListService {
 
     const { domain, kind, sort } = query;
     const matching = withoutData.filter((i) => (!kind || i.kind === kind) && (!domain || (i.domain ?? UNASSIGNED_DOMAIN) === domain));
+    const isDomain = domain === UNASSIGNED_DOMAIN || [...byName.values()].some((i) => i.domain === domain);
     return {
+      auditedDomain: domain === undefined ? null : isDomain ? domain : 'unknown',
       matching: inOrder(matching, asked, sort).map((item) => {
         const row = asked.get(item.name);
         return {
@@ -132,7 +143,7 @@ export class DataGapsListService {
           lastAskedAt: row?.lastAskedAt.toISOString() ?? null,
         };
       }),
-      summary: { withoutData: withoutData.length, allItems, questions: totals?.questions ?? null, people: totals?.people ?? null },
+      summary: { withoutData: withoutData.length, allItems, questions: totals?.questions ?? null, people: totals?.people ?? null, olderAnswersNotCounted: older !== null },
       domains: domainsOf(withoutData),
       countsRecorded: countsReason === null,
       countsReason,

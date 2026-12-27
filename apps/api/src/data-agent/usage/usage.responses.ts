@@ -121,6 +121,7 @@ export const DataGapPageSchema = component(
       allItems: z.number().describe('Every concept, attribute and relationship that can have data; calculated ones cannot.'),
       questions: z.number().nullable().describe('Questions that needed at least one item without data, each once.'),
       people: z.number().nullable(),
+      olderAnswersNotCounted: z.boolean().describe('True while the period has an answer whose record is from before gaps were recorded: what it missed is in no count until the usage records are rebuilt.'),
     }).describe('Of the whole ontology and period, whatever `domain` and `kind`.'),
     domains: z.array(z.string()).describe('Values for `domain`: those that have an item without data, `Unassigned` last.'),
     countsRecorded: z.boolean(),

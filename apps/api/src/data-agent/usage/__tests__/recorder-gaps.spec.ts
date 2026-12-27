@@ -36,6 +36,12 @@ describe('AnswerUsageRecorder and data gaps', () => {
     expect(JSON.stringify(save.mock.calls)).not.toContain(SECRET);
   });
 
+  it('leaves the use an older record holds as it is only in a rebuild', async () => {
+    await recorder.record(ended(gaps));
+    await recorder.recordStored(ended(gaps), null, MODEL);
+    expect(save.mock.calls.map((call) => call[3])).toEqual([undefined, { keepUse: true }]);
+  });
+
   it('does not read the business model for another answer', async () => {
     await recorder.record(ended());
     expect(save).toHaveBeenCalledTimes(1);

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'fs';
-import { join, relative } from 'path';
+import { join, posix, relative } from 'path';
 
 /**
  * BF.7 (#1234): an element an answer missed is stored beside those it used, in
@@ -19,7 +19,13 @@ const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 const textOf = (path: string) => code(files.find((f) => f.path === path)!.text);
 
 const TABLE = /\bdataAgentAnswerUsageElement\b|data_agent_answer_usage_elements/;
-const GAPS = /\b(DataGapsListService|DataGapsController|BusinessItemsReader|askedItemsSql|gapTotalsSql|missingElements)\b|\/(data-gaps|business-items|missing-elements)(\.\w+)?['"]/;
+const NAMES = /\b(DataGapsListService|DataGapsController|BusinessItemsReader|askedItemsSql|gapTotalsSql|missingElements)\b/;
+const MODULES = /^(data-agent\/usage\/(dto\/)?(data-gaps|missing-elements)|ontologies\/business\/business-items)(\.[\w-]+)*$/;
+/** Every relative path the file names, in an import, an export, a `require` or an `import()`, from `src/`. */
+const pathsIn = (f: { path: string; text: string }): string[] =>
+  [...f.text.matchAll(/['"`](\.{1,2}\/[^'"`\s]+)['"`]/g)].map((m) => posix.join(posix.dirname(f.path), m[1]));
+/** By resolved path: the agent has files of its own called `data-gaps` (#1233). */
+const reachesGaps = (f: { path: string; text: string }): boolean => NAMES.test(f.text) || pathsIn(f).some((p) => MODULES.test(p));
 
 describe('data gaps (architecture)', () => {
   it('the table of elements is touched by these files only', () => {
@@ -46,9 +52,21 @@ describe('data gaps (architecture)', () => {
   it('no MCP, OAuth or agent code reaches the data gaps', () => {
     const outside = files.filter((f) => /^(mcp|oauth|data-agent\/agent)\//.test(f.path));
     expect(outside.length).toBeGreaterThan(50);
-    expect(outside.filter((f) => GAPS.test(f.text)).map((f) => f.path)).toEqual([]);
+    expect(outside.filter(reachesGaps).map((f) => f.path)).toEqual([]);
     expect(outside.filter((f) => /\b\w*data_gaps?\b/.test(code(f.text))).map((f) => f.path)).toEqual([]);
-    expect(GAPS.test("import { x } from '../usage/data-gaps.sql';")).toBe(true);
+
+    // The rule finds each of our modules from any folder, and nothing else of the same name
+    const agent = (text: string, path = 'data-agent/agent/partial-answer/x.ts') => reachesGaps({ path, text });
+    for (const path of ['data-gaps.service', 'data-gaps.sql', 'data-gaps.controller', 'dto/data-gaps.dto', 'missing-elements', 'missing-elements.js']) {
+      expect(agent(`import { x } from '../../usage/${path}';`)).toBe(true);
+    }
+    expect(agent("const x = require('../usage/data-gaps.sql');", 'data-agent/agent/graph.ts')).toBe(true);
+    expect(agent('await import("../../../ontologies/business/business-items")')).toBe(true);
+    expect(agent("export * from '../data-agent/usage/missing-elements';", 'mcp/tools.ts')).toBe(true);
+    expect(agent('constructor(private readonly gaps: DataGapsListService) {}')).toBe(true);
+    expect(agent("import { DataGapsService } from './data-gaps.service';")).toBe(false);
+    expect(agent("import { DataGapsService } from './partial-answer/data-gaps.service';", 'data-agent/agent/graph.ts')).toBe(false);
+    expect(agent("import { businessItemTitle } from '../../../ontologies/business/business-item-title';")).toBe(false);
   });
 
   it('the status comes from the one rule, and reading writes nothing but the audit of a download', () => {

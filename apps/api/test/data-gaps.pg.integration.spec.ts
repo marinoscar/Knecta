@@ -16,6 +16,7 @@ import { randomUUID } from 'crypto';
 import { resolve } from 'path';
 import { Logger } from '@nestjs/common';
 import request from 'supertest';
+import { answerMetadata, baseSql } from '../src/data-agent/usage/__tests__/usage.fixture';
 import { deleteAnswerUsageBefore, saveAnswerUsage } from '../src/data-agent/usage/answer-usage.store';
 import type { AnswerUsage, MissingElement } from '../src/data-agent/usage/usage.types';
 import { deleteRestRows } from '../src/ontologies/deletion/deletion-rows';
@@ -74,10 +75,10 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     await http().patch('/api/system-settings').set('Authorization', `Bearer ${tokens.admin}`).send({ dataAgent }).expect(200);
   };
 
-  async function newOntology(name: string, concepts: unknown[] = CONCEPTS): Promise<string> {
+  async function newOntology(name: string, concepts: unknown[] = CONCEPTS, modelId = semanticModelId): Promise<string> {
     const id = randomUUID();
     ontologies.push(id);
-    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId, status: 'ready' } });
+    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId: modelId, status: 'ready' } });
     if (concepts.length > 0) {
       const res = await http()
         .post(`/api/ontologies/${id}/business/import`)
@@ -287,7 +288,7 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     const after = await gaps(id);
     expect(after.items.map((i: any) => i.name)).toEqual(['Contract', 'Supplier.risk_level', 'Supplier.signs']);
     // The question about what has data now is not counted any more
-    expect(after.summary).toEqual({ withoutData: 3, allItems: 5, questions: 1, people: 1 });
+    expect(after.summary).toEqual({ withoutData: 3, allItems: 5, questions: 1, people: 1, olderAnswersNotCounted: false });
     expect(await recorded()).toEqual(before);
   });
 
@@ -299,7 +300,15 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     // A record from before gaps were recorded does not say that nobody asked
     await prisma.dataAgentAnswerUsage.update({ where: { messageId }, data: { deriveVersion: 2 } });
     expect(await gaps(id)).toMatchObject(without('nothing_recorded'));
+    // It says so, for the period of the record only, and also beside counts
+    const older = async (query = {}) => (await gaps(id, query)).summary.olderAnswersNotCounted;
+    expect(await older()).toBe(true);
+    expect(await older({ from: new Date(Date.now() - DAY / 2).toISOString() })).toBe(false);
+    const counted = await answered(id, refusal('Contract'));
+    expect(await gaps(id)).toMatchObject({ countsRecorded: true, summary: { olderAnswersNotCounted: true } });
+    await prisma.dataAgentAnswerUsage.delete({ where: { messageId: counted.messageId } });
     await prisma.dataAgentAnswerUsage.update({ where: { messageId }, data: { deriveVersion: 3 } });
+    expect(await older()).toBe(false);
     try {
       await settings({ usage: { enabled: false } });
       const off = await gaps(id);
@@ -325,6 +334,85 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     expect((await gaps(id)).items[0]).toMatchObject({ name: 'Supplier', questions: 1 });
   });
 
+  it('a rebuild adds only what was missed to a record of version 2: its key stays, and a dismissed suggestion stays dismissed', async () => {
+    const modelId = randomUUID();
+    const dialects = (expression: string) => ({ expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+    const dataset = (name: string, columns: string[], dates: string[] = [], flag = true) => ({
+      name, source: `shop.public.${name}`, primary_key: ['id'],
+      fields: [...columns.map((c) => ({ name: c, ...dialects(c) })), ...dates.map((c) => ({ name: c, ...dialects(c), ...(flag ? { dimension: { is_time: true } } : {}) }))],
+    });
+    const join = (name: string, from: string, column: string, to: string) => ({ name, from, to, from_columns: [column], to_columns: ['id'] });
+    const shop = (flag: boolean) => ({
+      semantic_model: [{
+        name: 'shop',
+        datasets: [
+          dataset('order_items', ['id', 'order_id', 'amount']),
+          dataset('orders', ['id', 'customer_id', 'status'], ['order_date'], flag),
+          dataset('customers', ['id', 'region']),
+        ],
+        relationships: [join('items_order', 'order_items', 'order_id', 'orders'), join('order_customer', 'orders', 'customer_id', 'customers')],
+        metrics: [{ name: 'revenue', ...dialects('SUM(order_items.amount)') }],
+      }],
+    });
+    await prisma.semanticModel.create({
+      data: {
+        id: modelId, name: `bf7-shop-${run}`, connectionId, databaseName: 'shop', status: 'ready', model: shop(true),
+        sources: { create: { key: 'main', connectionId, databaseName: 'shop', position: 0 } },
+      },
+    });
+    try {
+      const id = await newOntology('version2', CONCEPTS, modelId);
+      const metadata = answerMetadata(baseSql(), {
+        // An answer that can be saved, so its question is suggested
+        extra: { toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: baseSql() }, result: '' }], dataGaps: [gap('attribute', 'Supplier.risk_level')] },
+      });
+      const stored = [];
+      for (const owner of ['lucia', 'valentina', 'lucia']) stored.push(await answered(id, metadata, { owner }));
+      const suggested = async (path = '') => (await data(`${id}/answers/suggestions${path}`, {}, 'admin')).items.map((i: any) => i.patternKey);
+      const records = async () => prisma.dataAgentAnswerUsage.findMany({ where: { ontologyId: id }, include: { elements: { select: { kind: true, name: true, role: true }, orderBy: [{ kind: 'asc' }, { name: 'asc' }, { role: 'asc' }] } }, orderBy: { messageId: 'asc' } });
+      const rebuild = async () => {
+        const auth = { Authorization: `Bearer ${tokens.admin}` };
+        const { jobId } = (await http().post(`/api/ontologies/${id}/answers/usage/rebuild`).set(auth).expect(202)).body.data;
+        for (let i = 0; i < 100; i++) {
+          const { progress } = (await http().get(`/api/ontologies/${id}/answers/usage/rebuild/${jobId}`).set(auth).expect(200)).body.data;
+          if (progress.status !== 'running') return progress;
+          await new Promise((done) => setTimeout(done, 100));
+        }
+        throw new Error('the rebuild did not end');
+      };
+
+      const before = await records();
+      const [key] = await suggested();
+      expect(before.map((r: any) => [r.patternKey, r.patternStatus, r.deriveVersion])).toEqual(Array(3).fill([key, 'complete', 3]));
+      expect(before[0].elements).toContainEqual({ kind: 'attribute', name: 'Supplier.risk_level', role: 'missing' });
+      expect(before[0].elements).toContainEqual({ kind: 'field', name: 'orders.order_date', role: 'time' });
+      await http().put(`/api/ontologies/${id}/answers/suggestions/${key}/dismissal`).set('Authorization', `Bearer ${tokens.admin}`).expect(204);
+
+      // As version 2 left them; since then the time flag was removed from the semantic model
+      await prisma.dataAgentAnswerUsageElement.deleteMany({ where: { ontologyId: id, role: 'missing' } });
+      await prisma.dataAgentAnswerUsage.updateMany({ where: { ontologyId: id }, data: { deriveVersion: 2 } });
+      await prisma.semanticModel.update({ where: { id: modelId }, data: { model: shop(false), modelVersion: { increment: 1 } } });
+      expect(await rebuild()).toMatchObject({ status: 'completed', counts: { answersRead: 3, recordsWritten: 3, skipped: 0 } });
+      expect(await records()).toEqual(before);
+      expect(await suggested()).toEqual([]);
+      expect(await suggested('/dismissed')).toEqual([key]);
+      expect(await rebuild()).toMatchObject({ counts: { recordsWritten: 0, skipped: 3 } });
+
+      // Older ones, and one made while the model could not be read, are derived in full: with this model the key is another
+      const [first, second] = stored.map((a) => a.messageId);
+      await prisma.dataAgentAnswerUsage.update({ where: { messageId: first }, data: { deriveVersion: 1 } });
+      await prisma.dataAgentAnswerUsage.update({ where: { messageId: second }, data: { deriveVersion: 2, patternStatus: 'partial', patternGaps: ['time_fields_unknown'] } });
+      expect(await rebuild()).toMatchObject({ counts: { recordsWritten: 2, skipped: 1 } });
+      const keyOf = new Map((await records()).map((r: any) => [r.messageId, r.patternKey]));
+      expect(keyOf.get(first)).not.toBe(key);
+      expect(keyOf.get(second)).toBe(keyOf.get(first));
+      expect(keyOf.get(stored[2].messageId)).toBe(key);
+    } finally {
+      await prisma.ontology.deleteMany({ where: { semanticModelId: modelId } });
+      await prisma.semanticModel.deleteMany({ where: { id: modelId } });
+    }
+  });
+
   it('a Viewer can read it; no question, SQL, value, definition or person is in the answer, the file, the audit or the log', async () => {
     const id = await newOntology('private');
     await answered(id, answer({ dataGaps: [gap('attribute', 'Supplier.risk_level')] }));
@@ -345,9 +433,13 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     const sheet = require('xlsx').read(xlsx.body).Sheets['Data gaps'];
     expect(JSON.stringify(sheet)).toContain('Supplier · Risk level');
 
+    // Text that is no domain of the business model is not audited
+    await get(`${id}/data-gaps/export`, { domain: 'Zz typed', kind: 'concept' });
+
     const audits = await prisma.auditEvent.findMany({ where: { targetId: id, action: 'ontology.data_gaps_exported' } });
-    expect(audits.map((a: any) => a.meta).sort((a: any, b: any) => a.format.localeCompare(b.format))).toEqual([
+    expect(audits.map((a: any) => a.meta).sort((a: any, b: any) => a.format.localeCompare(b.format) || b.count - a.count)).toEqual([
       { ontologyId: id, format: 'csv', filters: { from: null, to: null, domain: 'Buying', kind: null }, sort: 'questions', count: 4, truncated: false },
+      { ontologyId: id, format: 'csv', filters: { from: null, to: null, domain: 'unknown', kind: 'concept' }, sort: 'questions', count: 0, truncated: false },
       { ontologyId: id, format: 'xlsx', filters: { from: null, to: null, domain: null, kind: null }, sort: 'questions', count: 5, truncated: false },
     ]);
     const rows = await prisma.dataAgentAnswerUsage.findMany({ where: { ontologyId: id }, include: { elements: true } });

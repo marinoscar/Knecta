@@ -3,6 +3,7 @@ import { PURCHASING } from '../../agent/business-only/__tests__/purchasing.fixtu
 import { itemTitle } from '../../agent/business-only/match';
 import { readTerms } from '../../agent/business-only/terms';
 import type { ConceptDocument, ConceptMapping } from '../../../ontologies/business/business.types';
+import { businessItemTitle } from '../../../ontologies/business/business-item-title';
 import { BUSINESS_ITEMS_MAX_ONTOLOGIES, businessItems, BusinessItemsReader } from '../../../ontologies/business/business-items';
 
 const stored = (document: ConceptDocument, mapping: ConceptMapping | null = null) => ({ name: document.name, document, mapping }) as never;
@@ -20,6 +21,21 @@ describe('businessItems', () => {
     for (const [key, title] of shown) expect(items.byName.get(key)).toMatchObject({ name: key, displayName: title });
     expect(items.byName.get('Supplier.risk_level')).toMatchObject({ kind: 'attribute', displayName: 'Supplier · Risk level', concept: 'Supplier', conceptDisplayName: 'Supplier', domain: null });
     expect(items.byName.get('Supplier.signs')).toMatchObject({ kind: 'relationship', displayName: 'Supplier signs Contract' });
+  });
+
+  it('has one function for the name a person reads', async () => {
+    const documents = new Map(PURCHASING.map((d) => [d.name, d]));
+    const items = await businessItems(PURCHASING.map((d) => stored(d)));
+    for (const d of PURCHASING.filter((c) => c.type === 'EntityType')) {
+      expect(businessItemTitle(d, null, documents)).toBe(items.byName.get(d.name)?.displayName);
+      for (const rel of d.relationships ?? []) expect(businessItemTitle(d, rel, documents)).toBe(items.byName.get(`${d.name}.${rel.name}`)?.displayName);
+    }
+    const holds = { name: 'holds', roles: [{ concept: 'Contract' }] };
+    const supplier = concept('Supplier', { relationships: [holds] as never });
+    // Of a link without a sentence: the concept, the verb and the other concepts, by their display names
+    const others = new Map([['Contract', concept('Contract', { annotations: { 'knecta:display_name': 'Frame contract' } })]]);
+    expect(businessItemTitle(supplier, holds as never, others)).toBe('Supplier holds Frame contract');
+    expect(businessItemTitle(supplier, { ...holds, verbalizes: ['{Supplier} holds {Contract:c}'] } as never, others)).toBe('Supplier holds Frame contract');
   });
 
   it('counts what can have data, and lists what has none by the mapping status', async () => {

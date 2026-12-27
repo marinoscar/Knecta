@@ -1146,7 +1146,7 @@ describe('Real responses match the API reference', () => {
 
     db.dataAgentAnswerUsage.findFirst.mockResolvedValue(null);
     const plain = (await matches('get', at, 200, { params })).data;
-    expect(plain).toMatchObject({ total: 2, countsRecorded: false, countsReason: 'nothing_recorded', domains: ['Buying'], items: [{ questions: null, lastAskedAt: null }, { kind: 'attribute' }] });
+    expect(plain).toMatchObject({ total: 2, countsRecorded: false, countsReason: 'nothing_recorded', domains: ['Buying'], summary: { olderAnswersNotCounted: false }, items: [{ questions: null, lastAskedAt: null }, { kind: 'attribute' }] });
 
     db.dataAgentAnswerUsage.findFirst.mockResolvedValue({ id: ID } as never);
     db.$queryRaw.mockImplementation(async (sql: any) => {
@@ -1154,7 +1154,7 @@ describe('Real responses match the API reference', () => {
       return sql.strings.join('?').includes('AS "lastAskedAt"') ? [{ ...counts, name: plain.items[1].name, lastAskedAt: new Date() }] : [counts];
     });
     const counted = (await matches('get', at, 200, { params, query: '?sort=people&kind=attribute' })).data;
-    expect(counted).toMatchObject({ total: 1, countsReason: null, items: [{ questions: 2, people: 1 }], summary: { withoutData: 2, allItems: 2, questions: 2, people: 1 } });
+    expect(counted).toMatchObject({ total: 1, countsReason: null, items: [{ questions: 2, people: 1 }], summary: { withoutData: 2, allItems: 2, questions: 2, people: 1, olderAnswersNotCounted: true } });
     await matches('get', at, 400, { params, query: '?kind=dataset' });
 
     const file = await request(context.app.getHttpServer()).get(`/api/ontologies/${ID}/data-gaps/export`).set(authHeader(admin.accessToken) as any).expect(200);

@@ -70,6 +70,7 @@ export class DataGapsController {
     description:
       LIST_NOTE +
       '`summary` and `domains` are of the whole ontology and period, whatever `domain` and `kind`. ' +
+      '`summary.olderAnswersNotCounted` is true while the period has answers recorded before gaps were: a rebuild of the usage records counts what they missed. ' +
       `${DATA_GAPS_PAGE_SIZE} per page, at most ${DATA_GAPS_MAX_PAGE_SIZE}. ${USAGE_READ_RATE_LIMIT} per user per minute. Not audited.`,
   })
   @ApiGapsFilters()

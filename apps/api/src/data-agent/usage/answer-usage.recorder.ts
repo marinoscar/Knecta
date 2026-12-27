@@ -66,14 +66,15 @@ export class AnswerUsageRecorder {
   }
 
   /**
-   * Derives and stores the record of one stored answer, over an earlier one.
+   * Derives and stores the record of one stored answer, over an earlier one;
+   * of a record that lacks only what was missed the rest stays as it is.
    * False when the ontology is being deleted. Throws when the write fails, or
    * when the business model it needs cannot be read. The
    * caller reads the question and the model, checks the switch and leaves
    * benchmark chats out.
    */
   async recordStored(answer: EndedAnswer, question: string | null, model: UsageModelFacts | null): Promise<boolean> {
-    return this.save(answer, question, model, await this.itemsFor(answer));
+    return this.save(answer, question, model, await this.itemsFor(answer), { keepUse: true });
   }
 
   /** `dataAgent.usage`. Throws when the settings cannot be read. */
@@ -103,10 +104,16 @@ export class AnswerUsageRecorder {
   }
 
   /** `businessItems` undefined: they could not be read. The record then keeps an older version, so that a rebuild adds what was missed. */
-  private save(answer: EndedAnswer, question: string | null, model: UsageModelFacts | null, businessItems: DeriveInput['businessItems']): Promise<boolean> {
+  private save(
+    answer: EndedAnswer,
+    question: string | null,
+    model: UsageModelFacts | null,
+    businessItems: DeriveInput['businessItems'],
+    options?: { keepUse: boolean },
+  ): Promise<boolean> {
     const { messageId, chatId, ontologyId, ownerId, status, metadata, answeredAt } = answer;
     const usage = deriveAnswerUsage({ metadata, status, question, model, businessItems });
     if (businessItems === undefined) usage.deriveVersion = USAGE_GAPS_DERIVE_VERSION - 1;
-    return saveAnswerUsage(this.prisma, { messageId, chatId, ontologyId, userId: ownerId, answeredAt }, usage);
+    return saveAnswerUsage(this.prisma, { messageId, chatId, ontologyId, userId: ownerId, answeredAt }, usage, ...(options ? [options] : []));
   }
 }
