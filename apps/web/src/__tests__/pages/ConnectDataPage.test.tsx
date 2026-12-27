@@ -1,6 +1,6 @@
 /** "Connect concepts to data" (#1237) against a small API with a layer version of its own. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
@@ -19,6 +19,10 @@ interface Api {
   connected: string[];
   version: number;
   ontology: Record<string, unknown>;
+  /** Answers a request for suggestions in its place; undefined lets it through. */
+  suggest: ((query: Api['asked'][number]) => Response | undefined) | null;
+  /** The write waits for it. */
+  hold: Promise<void> | null;
   /** Bodies of the writes, and the versions they were for. */
   applied: Array<{ body: { items: Array<Record<string, unknown>> }; version: string | null }>;
   asked: Array<{ concepts?: string[]; choices?: Array<{ concept: string; dataset: string }>; page?: number }>;
@@ -30,7 +34,7 @@ const error = (status: number, code: string, details: object = {}) => HttpRespon
 const data = (body: unknown) => HttpResponse.json({ data: body });
 
 function serve() {
-  api = { items: suggestions, connected: [], version: 7, ontology: {}, applied: [], asked: [], refuse: null, pageSize: 50 };
+  api = { items: suggestions, connected: [], version: 7, ontology: {}, applied: [], asked: [], refuse: null, suggest: null, hold: null, pageSize: 50 };
   server.use(
     http.get('*/api/ontologies/o-1', () => data({ id: 'o-1', name: 'Supplier management', status: 'ready', semanticModelId: 'm-1', semanticModel: { name: 'Procurement', status: 'ready' }, ...api.ontology })),
     http.get('*/api/ontologies/o-1/business', () => data({ ontologyId: 'o-1', version: api.version })),
@@ -43,6 +47,8 @@ function serve() {
     http.post('*/api/ontologies/o-1/business/mapping-suggestions', async ({ request }) => {
       const query = (await request.json()) as Api['asked'][number];
       api.asked.push(query);
+      const instead = api.suggest?.(query);
+      if (instead) return instead;
       const known = new Set([...api.items.map((i) => i.concept), ...api.connected]);
       const unknown = (query.concepts ?? []).filter((c) => !known.has(c));
       if (unknown.length) return error(422, 'CONCEPTS_NOT_FOUND', { unknown });
@@ -56,6 +62,7 @@ function serve() {
     }),
     http.post('*/api/ontologies/o-1/business/mappings/apply', async ({ request }) => {
       api.applied.push({ body: (await request.json()) as Api['applied'][number]['body'], version: request.headers.get('If-Match') });
+      await api.hold;
       if (api.refuse) return api.refuse();
       return data({ layerVersion: api.version + 1, connected: 1, concepts: [] });
     }),
@@ -204,7 +211,10 @@ describe('Connect concepts to data', () => {
     expect(await screen.findByText('Nothing was connected. Look again at Supplier.')).toBeInTheDocument();
     expect(screen.getByText(/Country:.*The table has no field cntry_cd/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
-    expect(screen.getByText('Nothing was connected. Look again at Supplier.').closest('[role="alert"]')).toHaveFocus();
+    // It takes the focus, which reads it: a live region would say it twice
+    const notice = screen.getByRole('group', { name: 'Nothing was connected. Look again at Supplier.' });
+    expect(notice).toHaveFocus();
+    expect(notice.closest('[role="alert"]')).toBeNull();
   });
 
   it('takes the focus when it is opened from the ontology', async () => {
@@ -257,6 +267,144 @@ describe('Connect concepts to data', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Not this table' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveFocus();
+  });
+
+  describe('in two tabs', () => {
+    const KEY = 'knecta:connect-data:test-user-id:o-1';
+    const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? '{}');
+    /** A tab of its own; `see` is what the browser tells it when the other one wrote. */
+    const tab = (concept: string) => within(open(`/ontologies/o-1/connect?concept=${concept}`).container);
+    const see = () => act(() => { window.dispatchEvent(new StorageEvent('storage', { key: KEY })); });
+
+    it('keeps what the other one confirmed, and does not bring back what it took back', async () => {
+      const user = userEvent.setup();
+      const one = tab('Contract');
+      const two = tab('Supplier');
+      const confirmSupplier = await two.findByRole('button', { name: 'Confirm Supplier' });
+      await user.click(await one.findByRole('button', { name: 'Confirm Contract' }));
+      // The other tab was not told yet
+      await user.click(confirmSupplier);
+      expect(Object.keys(stored()).sort()).toEqual(['Contract', 'Supplier']);
+      expect(two.getByRole('button', { name: 'Connect 2 concepts' })).toBeEnabled();
+
+      await user.click(one.getByRole('button', { name: 'Take back' }));
+      await user.click(two.getByRole('button', { name: 'Take back' }));
+      expect(stored()).toMatchObject({ Contract: { confirmed: false }, Supplier: { confirmed: false } });
+    });
+
+    it('does not bring back what the other one connected', async () => {
+      const user = userEvent.setup();
+      const one = tab('Contract');
+      const two = tab('Supplier');
+      const other = await two.findByRole('button', { name: 'Confirm Supplier' });
+      await user.click(await one.findByRole('button', { name: 'Confirm Contract' }));
+      see();
+      expect(two.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+      await user.click(one.getByRole('button', { name: 'Connect 1 concept' }));
+      await one.findByTestId('after');
+      await user.click(other);
+      expect(Object.keys(stored())).toEqual(['Supplier']);
+    });
+
+    it('shows a change of the other one at once, with a table of its own', async () => {
+      const user = userEvent.setup();
+      const one = tab('Supplier');
+      const two = tab('Contract');
+      await two.findByRole('button', { name: 'Confirm Contract' });
+      await user.click(await one.findByRole('combobox', { name: 'Table for Supplier' }));
+      await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+      await user.click(await one.findByRole('button', { name: 'Confirm Supplier' }));
+      see();
+      await waitFor(() => expect(two.getByRole('button', { name: /^Supplier/ })).toHaveTextContent(/Confirmed/));
+      expect(two.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+    });
+  });
+
+  it('stays at the concept that was open first when it loses its table', async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Not this table' }));
+    expect(screen.getByRole('heading', { name: 'Contract' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Supplier' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Table for Contract' })).toHaveFocus();
+  });
+
+  it('says why a concept opened by its address could not be read, and tries again', async () => {
+    api.pageSize = 1;
+    api.suggest = (query) => (query.concepts?.includes('Supplier') ? (error(500, 'INTERNAL_ERROR') as unknown as Response) : undefined);
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Supplier');
+    expect(await screen.findByText('A sentence of the API')).toBeInTheDocument();
+    expect(screen.queryByText(/has data already/)).not.toBeInTheDocument();
+    api.suggest = null;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Supplier' })).toBeInTheDocument();
+    expect(screen.queryByText('A sentence of the API')).not.toBeInTheDocument();
+  });
+
+  it('keeps a chosen field with its table when another table is suggested later', async () => {
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Supplier');
+    await user.click(await screen.findByRole('combobox', { name: 'Field for Country' }));
+    await user.click(await screen.findByRole('option', { name: 'tax_cd' }));
+    cleanup();
+
+    const other = { ...supplier, suggestion: { ...vendorTable, dataset: 'supplier_old', attributes: vendorTable.attributes.map((a) => ({ ...a, field: a.field && `old_${a.field}` })) } };
+    api.items = [contract, riskAssessment, other];
+    api.suggest = (query) =>
+      query.choices?.some((c) => c.dataset === 'vendor_master') ? (data({ items: [supplier], total: 1, page: 1, pageSize: 50, totalPages: 1 }) as unknown as Response) : undefined;
+    open('/ontologies/o-1/connect?concept=Supplier');
+    expect(await screen.findByRole('combobox', { name: 'Field for Country' })).toHaveValue('tax_cd');
+    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveValue('vendor_master');
+    // The other table has fields of its own
+    await user.click(screen.getByRole('button', { name: 'Not this table' }));
+    await user.click(screen.getByRole('combobox', { name: 'Table for Supplier' }));
+    await user.click(await screen.findByRole('option', { name: /^supplier_old/ }));
+    expect(await screen.findByRole('combobox', { name: 'Field for Country' })).toHaveValue('old_cntry_cd');
+  });
+
+  it('asks once for the suggestion of a chosen table', async () => {
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Supplier');
+    await user.click(await screen.findByRole('combobox', { name: 'Table for Supplier' }));
+    api.asked = [];
+    await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+    expect(await screen.findByText(/Few of its fields fit/)).toBeInTheDocument();
+    expect(api.asked).toHaveLength(1);
+  });
+
+  it('does not take a person who left the page to the ontology when the write ends', async () => {
+    let go = () => undefined as void;
+    api.hold = new Promise((resolve) => { go = resolve; });
+    const user = userEvent.setup();
+    render(
+      <Routes>
+        <Route path="/ontologies/:id" element={<OntologyPage />} />
+        <Route path="/ontologies/:id/connect" element={<><ConnectDataPage /><Link to="/elsewhere">Leave</Link></>} />
+        <Route path="/elsewhere" element={<p>Elsewhere</p>} />
+      </Routes>,
+      { wrapperOptions: { route: '/ontologies/o-1/connect?concept=Contract' } },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Confirm Contract' }));
+    await user.click(screen.getByRole('button', { name: 'Connect 1 concept' }));
+    await waitFor(() => expect(api.applied).toHaveLength(1));
+    await user.click(screen.getByRole('link', { name: 'Leave' }));
+    go();
+    // The write went through: its choice is not offered again
+    await waitFor(() => expect(window.localStorage.getItem('knecta:connect-data:test-user-id:o-1')).toBeNull());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText('Elsewhere')).toBeInTheDocument();
+    expect(screen.queryByTestId('after')).not.toBeInTheDocument();
+  });
+
+  it('says before the last button where what is left out is connected later', async () => {
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Contract');
+    await user.click(await screen.findByRole('button', { name: 'Confirm Contract' }));
+    expect(screen.queryByText(/Data tab/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next: Supplier' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm Supplier' }));
+    expect(screen.getByText('Left out: 1 attribute and 1 relationship. A connected concept does not come back here, so add them later in its Data tab.')).toBeInTheDocument();
   });
 
   it('reads more concepts on request', async () => {

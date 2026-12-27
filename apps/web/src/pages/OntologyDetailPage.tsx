@@ -129,10 +129,10 @@ export default function OntologyDetailPage() {
   const matchNext = useRef<string | null>(null);
   /** What "Connect concepts to data" just wrote. Taken once: a tab of the page changes the address. */
   const location = useLocation();
-  const [connectedData, setConnectedData] = useState(() => connectedResultOf(location.state));
+  const [connectedData, setConnectedData] = useState(() => ({ id, result: connectedResultOf(location.state) }));
   // The browser keeps the state of a visit over a reload: a closed banner must not come back.
   const closeConnected = () => {
-    setConnectedData(null);
+    setConnectedData({ id, result: null });
     navigate({ search: location.search }, { replace: true, state: null });
   };
   /** Bumped after an import, a restore and when a build ends: the graph panel and the history load everything again. */
@@ -277,7 +277,8 @@ export default function OntologyDetailPage() {
     }
     const followed = followedBuild.current === ontology.id;
     followedBuild.current = null;
-    const toMatches = matchNext.current === ontology.id && ontology.status === 'ready';
+    // A build that lost a part keeps the person here, where its card names the step and offers another try.
+    const toMatches = matchNext.current === ontology.id && ontology.status === 'ready' && ontology.build?.status !== 'partial';
     if (toMatches) {
       matchNext.current = null;
       navigate(`/ontologies/${ontology.id}/connect`);
@@ -650,7 +651,7 @@ export default function OntologyDetailPage() {
         </Box>
       )}
 
-      {connectedData && <ConnectedBanner ontologyId={ontology.id} result={connectedData} onClose={closeConnected} />}
+      {connectedData.result && connectedData.id === ontology.id && <ConnectedBanner ontologyId={ontology.id} result={connectedData.result} onClose={closeConnected} />}
 
       {showReport && <BuildReportAlert build={build} onClose={() => setClosedReport(build.finishedAt)} />}
 

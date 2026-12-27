@@ -129,6 +129,16 @@ const PROBLEM: Record<string, (p: MappingProblem) => string> = {
 
 export const problemText = (p: MappingProblem): string => (Object.prototype.hasOwnProperty.call(PROBLEM, p.code) ? PROBLEM[p.code](p) : p.message);
 
+/** Before the write: what the confirmed concepts go without, and where it is added later. Empty when that is nothing. */
+export function leftOutText(views: ConceptView[]): string {
+  const sure = views.filter((v) => v.state === 'confirmed' && v.dataset !== null);
+  const attributes = sure.flatMap((v) => v.attributes).filter((a) => a.field === null).length;
+  const relationships = sure.flatMap((v) => v.relationships).filter((r) => r.value === null || r.waits).length;
+  if (attributes + relationships === 0) return '';
+  const what = [...(attributes > 0 ? [countOf(attributes, 'attribute')] : []), ...(relationships > 0 ? [countOf(relationships, 'relationship')] : [])];
+  return `Left out: ${listOf(what)}. A connected concept does not come back here, so add ${attributes + relationships === 1 ? 'it' : 'them'} later in its Data tab.`;
+}
+
 /** The banner on the ontology page. */
 export function connectedText(r: ConnectedResult): { title: string; body: string } {
   const items = r.concepts + r.attributes + r.relationships;
@@ -142,6 +152,6 @@ export function connectedText(r: ConnectedResult): { title: string; body: string
   ];
   return {
     title: `${countOf(items, 'item')} now ${items === 1 ? 'has' : 'have'} data: ${listOf(parts)}`,
-    body: body.length > 0 ? body.join(' ') : 'Nothing is left without data.',
+    body: body.length > 0 ? body.join(' ') : 'Nothing was left out of what you connected.',
   };
 }

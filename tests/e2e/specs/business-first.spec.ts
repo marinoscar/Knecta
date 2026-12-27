@@ -267,7 +267,7 @@ test('from a described business to answers with data', async ({ page }) => {
 
     await tabTo(page, page.getByRole('button', { name: 'Connect 2 concepts' }), 'Shift+Tab');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('status').filter({ hasText: 'now have data' })).toBeFocused();
+    await expect(page.getByRole('region', { name: /now have data/ })).toBeFocused();
   });
 
   await test.step('only what was confirmed is stored, and the concepts are the same', async () => {

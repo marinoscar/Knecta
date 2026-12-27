@@ -11,7 +11,7 @@
 import type { ConfirmedMapping, DatasetSuggestion, MappingSuggestion, MatchStrength } from '../../../services/connectData';
 
 export interface Choice {
-  /** Undefined: the suggested table. Null: no data yet. */
+  /** Null: no data yet. Undefined only before the person chose anything: the fields and joins below are of this table. */
   dataset?: string | null;
   /** Attribute → field; null: no data yet. */
   fields: Record<string, string | null>;
@@ -262,7 +262,7 @@ export function resultOf(version: number, sent: ConfirmedMapping[], views: Conce
 // ─── Kept in the browser until they are applied ────────────────────────────────
 
 /** Per person and ontology. It holds names of concepts, tables and fields: never a value or a description. */
-const storageKey = (userId: string, ontologyId: string) => `knecta:connect-data:${userId}:${ontologyId}`;
+export const storageKey = (userId: string, ontologyId: string) => `knecta:connect-data:${userId}:${ontologyId}`;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const names = (v: unknown): Record<string, string | null> =>
@@ -275,8 +275,9 @@ export function readChoices(userId: string, ontologyId: string): Choices {
     return Object.fromEntries(
       Object.entries(stored).flatMap(([concept, c]): Array<[string, Choice]> => {
         if (!isRecord(c)) return [];
-        const choice: Choice = { fields: names(c.fields), relationships: names(c.relationships), confirmed: c.confirmed === true };
-        if (typeof c.dataset === 'string' || c.dataset === null) choice.dataset = c.dataset;
+        // From before the table was always kept: which table its fields are of is not known.
+        if (typeof c.dataset !== 'string' && c.dataset !== null) return [];
+        const choice: Choice = { dataset: c.dataset, fields: names(c.fields), relationships: names(c.relationships), confirmed: c.confirmed === true };
         if (typeof c.seen === 'string') choice.seen = c.seen;
         if (typeof c.label === 'string') choice.label = c.label;
         return [[concept, choice]];
@@ -287,11 +288,13 @@ export function readChoices(userId: string, ontologyId: string): Choices {
   }
 }
 
-export function writeChoices(userId: string, ontologyId: string, choices: Choices): void {
+/** False when the browser refused (private mode, quota): the choices still hold for this visit. */
+export function writeChoices(userId: string, ontologyId: string, choices: Choices): boolean {
   try {
     if (Object.keys(choices).length === 0) window.localStorage.removeItem(storageKey(userId, ontologyId));
     else window.localStorage.setItem(storageKey(userId, ontologyId), JSON.stringify(choices));
+    return true;
   } catch {
-    // Storage refused (private mode, quota): the choices still hold for this visit.
+    return false;
   }
 }

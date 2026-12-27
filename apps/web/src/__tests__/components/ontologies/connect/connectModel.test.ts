@@ -137,8 +137,13 @@ describe('the choices in the browser', () => {
   it('are empty when what is stored cannot be read', () => {
     window.localStorage.setItem('knecta:connect-data:u-1:o-1', '{broken');
     expect(readChoices('u-1', 'o-1')).toEqual({});
-    window.localStorage.setItem('knecta:connect-data:u-1:o-1', JSON.stringify({ A: 3, B: { dataset: 4, fields: { x: 1, y: 'z' }, confirmed: 'yes' } }));
-    expect(readChoices('u-1', 'o-1')).toEqual({ B: { fields: { y: 'z' }, relationships: {}, confirmed: false } });
+    window.localStorage.setItem('knecta:connect-data:u-1:o-1', JSON.stringify({ A: 3, B: { dataset: 'vendor_master', fields: { x: 1, y: 'z' }, confirmed: 'yes' } }));
+    expect(readChoices('u-1', 'o-1')).toEqual({ B: { dataset: 'vendor_master', fields: { y: 'z' }, relationships: {}, confirmed: false } });
+  });
+
+  it('leave out one from before the table was kept with it: which table its fields are of is not known', () => {
+    window.localStorage.setItem('knecta:connect-data:u-1:o-1', JSON.stringify({ Supplier: { fields: { country: 'tax_cd' }, relationships: { holds: null }, confirmed: false, label: 'Supplier' }, B: { dataset: 4, fields: {} } }));
+    expect(readChoices('u-1', 'o-1')).toEqual({});
   });
 });
 
@@ -170,7 +175,7 @@ describe('the words', () => {
     const text = connectedText(resultOf(9, toItems(views), views, 3));
     expect(text.title).toBe('6 items now have data: 2 concepts, 3 attributes and 1 relationship');
     expect(text.body).toBe('Still without data: Risk assessment. In the concepts you connected, 1 attribute and 1 relationship have no data yet.');
-    expect(connectedText({ version: 1, concepts: 1, attributes: 0, relationships: 0, attributesWithout: 0, relationshipsWithout: 0, without: [], withoutTotal: 0 })).toEqual({ title: '1 item now has data: 1 concept', body: 'Nothing is left without data.' });
+    expect(connectedText({ version: 1, concepts: 1, attributes: 0, relationships: 0, attributesWithout: 0, relationshipsWithout: 0, without: [], withoutTotal: 0 })).toEqual({ title: '1 item now has data: 1 concept', body: 'Nothing was left out of what you connected.' });
     expect(connectedText({ version: 1, concepts: 1, attributes: 0, relationships: 0, attributesWithout: 0, relationshipsWithout: 0, without: ['A', 'B', 'C'], withoutTotal: 5 }).body).toBe('Still without data: A, B, C and 2 more concepts.');
   });
 

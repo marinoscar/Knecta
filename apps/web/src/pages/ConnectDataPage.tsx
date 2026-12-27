@@ -6,14 +6,14 @@
  * The open concept is `?concept=`: beside the list from `md` up, a screen of
  * its own below, so that Back leads to the list.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { LinkOutlined as ConnectIcon, TaskAltOutlined as DoneIcon } from '@mui/icons-material';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 
 import { ConceptList } from '../components/ontologies/connect/ConceptList';
 import { ConceptMatch } from '../components/ontologies/connect/ConceptMatch';
-import { countOf } from '../components/ontologies/connect/connectText';
+import { countOf, leftOutText } from '../components/ontologies/connect/connectText';
 import { isBusinessOnly } from '../components/ontologies/businessOnly';
 import { useAuth } from '../contexts/AuthContext';
 import { useConnectData } from '../hooks/useConnectData';
@@ -68,8 +68,9 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const connect = useConnectData(id, userId, canWrite && !!ontology && !stop);
   const { data, views, ready, openNamed } = connect;
 
-  // Opened by its address, and not among the concepts read so far.
-  const [missing, setMissing] = useState<string | null>(null);
+  // Opened by its address, and not among the concepts read so far. `error` null: it is not one of them.
+  const [missing, setMissing] = useState<{ concept: string; error: string | null } | null>(null);
+  const [askedAgain, setAskedAgain] = useState(0);
   const known = asked !== null && views.some((v) => v.concept === asked);
   const loaded = data !== null;
   useEffect(() => {
@@ -77,18 +78,19 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     let current = true;
     setMissing(null);
     openNamed(asked).then(
-      (found) => current && !found && setMissing(asked),
-      () => current && setMissing(asked),
+      (found) => current && !found && setMissing({ concept: asked, error: null }),
+      (err: Error) => current && setMissing({ concept: asked, error: err.message }),
     );
     return () => {
       current = false;
     };
-  }, [loaded, asked, known, openNamed]);
+  }, [loaded, asked, known, openNamed, askedAgain]);
 
   const open = (concept: string) => setParams({ concept }, { replace: isDesktop });
-  // The first one with something to check, and it stays when it is confirmed.
-  const first = (views.find((v) => v.dataset !== null) ?? views[0])?.concept ?? null;
-  const selected = known ? asked : isDesktop && asked === null ? first : null;
+  // The first one with something to check. It stays the one that is open, also when it is left without a table.
+  const [start, setStart] = useState<string | null>(null);
+  if (views.length > 0 && !views.some((v) => v.concept === start)) setStart((views.find((v) => v.dataset !== null) ?? views[0]).concept);
+  const selected = known ? asked : isDesktop && asked === null ? start : null;
   const view = views.find((v) => v.concept === selected) ?? null;
 
   // Another concept: its heading takes the focus, at the top of the screen.
@@ -109,15 +111,21 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     if (opened.current) titleRef.current?.focus();
   }, []);
 
-  // Nothing was connected: the button was disabled meanwhile, and the notice says why.
+  // Nothing was connected: the button was disabled meanwhile, and the notice says why. It is read as it takes the focus.
   const noticeRef = useRef<HTMLDivElement>(null);
-  const refused = useRef(false);
-  const { applying } = connect;
+  const noticeId = useId();
+  const { notice } = connect;
   useEffect(() => {
-    if (applying || !refused.current) return;
-    refused.current = false;
-    noticeRef.current?.focus();
-  }, [applying]);
+    if (notice?.refused) noticeRef.current?.focus();
+  }, [notice]);
+
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const nextOf = (concept: string) => {
     const at = views.findIndex((v) => v.concept === concept);
@@ -127,9 +135,9 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   };
 
   const handleApply = async () => {
-    refused.current = true;
     const result = await connect.apply();
-    if (result) navigate(`/ontologies/${id}`, { state: { connectedData: result } });
+    // Someone who left meanwhile stays where they went.
+    if (result && here.current) navigate(`/ontologies/${id}`, { state: { connectedData: result } });
   };
 
   const back = { to: `/ontologies/${id}`, label: ontology?.name ?? 'Ontology' };
@@ -137,6 +145,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const nothingLeft = data !== null && views.length === 0;
   const sending = Math.min(ready, APPLY_MAX);
   const left = data ? data.total - ready : 0;
+  const leftOut = leftOutText(views);
 
   const body = !canWrite ? (
     <Alert severity="info">You need permission to edit ontologies to connect concepts to data.</Alert>
@@ -150,9 +159,17 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     <CardSkeleton rows={4} />
   ) : (
     <>
-      {connect.notice && (
-        <Alert ref={noticeRef} tabIndex={-1} severity={connect.notice.severity} role="alert" onClose={connect.clearNotice} sx={{ mb: 2, outline: 'none', overflowWrap: 'anywhere' }}>
-          {connect.notice.text}
+      {notice && (
+        <Alert
+          ref={noticeRef}
+          tabIndex={-1}
+          severity={notice.severity}
+          role={notice.refused ? 'group' : 'alert'}
+          aria-labelledby={notice.refused ? noticeId : undefined}
+          onClose={connect.clearNotice}
+          sx={{ mb: 2, outline: 'none', overflowWrap: 'anywhere' }}
+        >
+          <span id={noticeId}>{notice.text}</span>
         </Alert>
       )}
       {nothingLeft ? (
@@ -174,7 +191,9 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
             <Box ref={matchRef} sx={{ minWidth: 0 }}>
               {view ? (
                 <ConceptMatch key={view.concept} view={view} connect={connect} next={nextOf(view.concept)} />
-              ) : missing !== null && missing === asked ? (
+              ) : missing?.concept === asked && missing?.error ? (
+                <ErrorBanner error={missing.error} onRetry={() => setAskedAgain((n) => n + 1)} />
+              ) : missing !== null && missing.concept === asked ? (
                 <Alert severity="info">
                   This concept has data already, or is no longer in the ontology.{' '}
                   {!isDesktop && <Button size="small" onClick={() => setParams({})}>See the concepts</Button>}
@@ -220,10 +239,11 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
         }}
       >
         {data && !nothingLeft && (
-          <Typography variant="body2" color="text.secondary" role="status">
+          <Typography variant="body2" color="text.secondary" component="div" role="status">
             {ready === 0
               ? 'Nothing is confirmed yet. Confirm each concept that is right.'
               : `${countOf(ready, 'concept')} confirmed, kept in this browser until you connect.${left > 0 ? ` ${countOf(left, 'concept')} would stay without data.` : ''}`}
+            {leftOut && <Box sx={{ mt: 0.5 }}>{leftOut}</Box>}
           </Typography>
         )}
       </PageHeader>

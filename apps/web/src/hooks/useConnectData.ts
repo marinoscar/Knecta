@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { EMPTY_CHOICE, confirmed, datasetOf, labelOf, readChoices, resultOf, suggestionFor, suggestionKey, toItems, viewOf, writeChoices } from '../components/ontologies/connect/connectModel';
+import { EMPTY_CHOICE, confirmed, datasetOf, labelOf, readChoices, resultOf, storageKey, suggestionFor, suggestionKey, toItems, viewOf, writeChoices } from '../components/ontologies/connect/connectModel';
 import type { Choice, Choices, ConceptView, ConnectedResult, Join, MatchData } from '../components/ontologies/connect/connectModel';
 import { countOf, listOf } from '../components/ontologies/connect/connectText';
 import { getOntologyGraphDataset, getOntologyGraphOverview } from '../services/api';
@@ -35,7 +35,8 @@ export interface FieldsState {
   error: string | null;
 }
 
-export type ConnectNotice = { severity: 'warning' | 'error' | 'info'; text: string } | null;
+/** `refused`: the answer to a write, whose button had the focus. */
+export type ConnectNotice = { severity: 'warning' | 'error' | 'info'; text: string; refused?: boolean } | null;
 
 const chunks = <T,>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
@@ -86,20 +87,100 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
   const [fields, setFields] = useState<Record<string, FieldsState>>({});
 
   const choicesRef = useRef(choices);
-  const keep = useCallback(
-    (next: Choices) => {
-      choicesRef.current = next;
-      setChoices(next);
-      writeChoices(userId, ontologyId, next);
-    },
-    [userId, ontologyId],
-  );
   const dataRef = useRef<Loaded | null>(null);
   const patch = useCallback((change: (prev: Loaded) => Partial<Loaded>) => {
     if (!dataRef.current) return;
     dataRef.current = { ...dataRef.current, ...change(dataRef.current) };
     setData(dataRef.current);
   }, []);
+  const reading = useRef(new Set<string>());
+  /** The suggestion for the table a concept has now, when it is not here yet. Asked once at a time. */
+  const readTable = useCallback(
+    async (concept: string) => {
+      const now = dataRef.current;
+      if (!now || suggestionFor(concept, now, choicesRef.current) !== undefined) return;
+      const dataset = datasetOf(concept, now, choicesRef.current) as string;
+      const key = suggestionKey(concept, dataset);
+      if (reading.current.has(key)) return;
+      reading.current.add(key);
+      setTableErrors(({ [concept]: _gone, ...rest }) => rest);
+      const others = Object.keys(choicesRef.current).flatMap((c) => {
+        const table = c === concept || !now.items[c] ? null : choicesRef.current[c].dataset;
+        return table ? [{ concept: c, dataset: table }] : [];
+      });
+      try {
+        const page = await suggestMappings(ontologyId, { concepts: [concept], choices: [{ concept, dataset }, ...others].slice(0, SUGGESTIONS_MAX) });
+        const found = page.items[0]?.suggestion;
+        if (!found) throw new Error('This concept has data already, or is no longer in the ontology. Reload the page.');
+        patch((prev) => ({ byDataset: { ...prev.byDataset, [key]: found } }));
+      } catch (err) {
+        setTableErrors((prev) => ({ ...prev, [concept]: failure(err, 'The table could not be read') }));
+      } finally {
+        reading.current.delete(key);
+      }
+    },
+    [ontologyId, patch],
+  );
+
+  /** A concept opened by its address that is not in the list yet. True when it can be connected; rejects with a sentence when it could not be read. */
+  const openNamed = useCallback(
+    async (concept: string): Promise<boolean> => {
+      let item: MappingSuggestion | undefined;
+      try {
+        [item] = await suggestNamed(ontologyId, [concept]);
+      } catch (err) {
+        throw new Error(failure(err, 'The concept could not be read'));
+      }
+      if (!item) return false;
+      patch((prev) => ({ items: { ...prev.items, [concept]: item }, order: [...new Set([...prev.order, concept])] }));
+      return true;
+    },
+    [ontologyId, patch],
+  );
+
+  /** What another tab chose and this one has not read: a concept further down the list, or a table. */
+  const catchUp = useCallback(
+    (concepts: string[]) => {
+      for (const concept of concepts) {
+        if (!dataRef.current) return;
+        if (dataRef.current.items[concept]) void readTable(concept);
+        else openNamed(concept).catch(() => undefined);
+      }
+    },
+    [openNamed, readTable],
+  );
+  /** False once the browser refused to store: the choices of this visit are then all there is. */
+  const stores = useRef(true);
+  const adopt = useCallback(
+    (next: Choices, own: string[] = []) => {
+      const before = choicesRef.current;
+      choicesRef.current = next;
+      setChoices(next);
+      catchUp(Object.keys(next).filter((c) => !own.includes(c) && JSON.stringify(next[c]) !== JSON.stringify(before[c])));
+    },
+    [catchUp],
+  );
+  /** Changes these concepts only (null: no choice any more), in what the browser holds now: another tab may have written. */
+  const keep = useCallback(
+    (changes: Record<string, Choice | null>) => {
+      const next = { ...(stores.current ? readChoices(userId, ontologyId) : choicesRef.current) };
+      for (const [concept, choice] of Object.entries(changes)) {
+        if (choice) next[concept] = choice;
+        else delete next[concept];
+      }
+      stores.current = writeChoices(userId, ontologyId, next);
+      adopt(next, Object.keys(changes));
+    },
+    [userId, ontologyId, adopt],
+  );
+  // The browser tells the other tabs of a change, never the one that made it.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (stores.current && (e.key === null || e.key === storageKey(userId, ontologyId))) adopt(readChoices(userId, ontologyId));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userId, ontologyId, adopt]);
   /** Raised by every load, so a late answer never replaces a newer one. */
   const round = useRef(0);
 
@@ -149,20 +230,21 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
 
       const connected = new Set(business.names.filter((_, i) => (overviewStatus(business.status[i]) ?? 'none') !== 'none'));
       const chosen = kept.flatMap((concept) => {
-        const dataset = choicesRef.current[concept].dataset;
+        const dataset = choicesRef.current[concept]?.dataset;
         return items[concept] && dataset && dataset !== items[concept].suggestion?.dataset ? [{ concept, dataset }] : [];
       });
       const { found, gone } = await readChosen(chosen);
       if (mine !== round.current) return false;
 
-      const next = { ...choicesRef.current };
+      const drop: Record<string, null> = {};
       const lost: Record<'data' | 'gone' | 'table', string[]> = { data: [], gone: [], table: [] };
       for (const concept of kept) {
-        const choice = next[concept];
+        const choice = choicesRef.current[concept];
+        if (!choice) continue;
         const label = items[concept] ? labelOf(items[concept], concept) : (choice.label ?? concept);
         const why = !items[concept] ? (connected.has(concept) ? 'data' : 'gone') : gone.has(concept) ? 'table' : null;
         if (!why) continue;
-        delete next[concept];
+        drop[concept] = null;
         lost[why].push(label);
       }
       const joins: Join[] = graph.relationships.flatMap((r) => {
@@ -186,17 +268,19 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       setData(loaded);
       setLoadError(null);
       setTableErrors({});
-      keep(next);
+      keep(drop);
+      // Chosen in another tab while this was read.
+      catchUp(Object.keys(choicesRef.current).filter((c) => !kept.includes(c)));
       const dropped = [
         ...(lost.data.length > 0 ? [`${listOf(lost.data)} ${lost.data.length === 1 ? 'has' : 'have'} data already.`] : []),
         ...(lost.gone.length > 0 ? [`${listOf(lost.gone)} ${lost.gone.length === 1 ? 'is' : 'are'} no longer in the ontology.`] : []),
         ...(lost.table.length > 0 ? [`The table chosen for ${listOf(lost.table)} is no longer in the semantic model.`] : []),
       ];
       const text = [after, ...dropped, ...(dropped.length > 0 ? ['Your other choices are kept.'] : [])].filter(Boolean).join(' ');
-      setNotice(text ? { severity: 'warning', text } : null);
+      setNotice(text ? { severity: 'warning', text, refused: after !== undefined } : null);
       return true;
     },
-    [ontologyId, keep, readChosen],
+    [ontologyId, keep, catchUp, readChosen],
   );
 
   const reload = useCallback(async () => {
@@ -239,50 +323,21 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
     }
   };
 
-  /** A concept opened by its address that is not in the list yet. True when it can be connected. */
-  const openNamed = useCallback(
-    async (concept: string): Promise<boolean> => {
-      const [item] = await suggestNamed(ontologyId, [concept]);
-      if (!item) return false;
-      patch((prev) => ({ items: { ...prev.items, [concept]: item }, order: [...new Set([...prev.order, concept])] }));
-      return true;
-    },
-    [ontologyId, patch],
-  );
-
   const change = (concept: string, next: (choice: Choice) => Choice) => {
-    keep({ ...choicesRef.current, [concept]: { ...next(choicesRef.current[concept] ?? EMPTY_CHOICE), label: labelOf(dataRef.current?.items[concept], concept) } });
+    keep({ [concept]: { ...next(choicesRef.current[concept] ?? EMPTY_CHOICE), label: labelOf(dataRef.current?.items[concept], concept) } });
     setProblems(({ [concept]: _gone, ...rest }) => rest);
-  };
-
-  /** The suggestion for the table a concept has now, when it is not here yet. */
-  const readTable = async (concept: string) => {
-    const now = dataRef.current;
-    if (!now || suggestionFor(concept, now, choicesRef.current) !== undefined) return;
-    const dataset = datasetOf(concept, now, choicesRef.current) as string;
-    setTableErrors(({ [concept]: _gone, ...rest }) => rest);
-    const others = Object.keys(choicesRef.current).flatMap((c) => {
-      const table = c === concept || !now.items[c] ? null : choicesRef.current[c].dataset;
-      return table ? [{ concept: c, dataset: table }] : [];
-    });
-    try {
-      const page = await suggestMappings(ontologyId, { concepts: [concept], choices: [{ concept, dataset }, ...others].slice(0, SUGGESTIONS_MAX) });
-      const found = page.items[0]?.suggestion;
-      if (!found) throw new Error('This concept has data already, or is no longer in the ontology. Reload the page.');
-      patch((prev) => ({ byDataset: { ...prev.byDataset, [suggestionKey(concept, dataset)]: found } }));
-    } catch (err) {
-      setTableErrors((prev) => ({ ...prev, [concept]: failure(err, 'The table could not be read') }));
-    }
   };
 
   const setDataset = (concept: string, dataset: string | null) => {
     change(concept, () => ({ dataset, fields: {}, relationships: {}, confirmed: false }));
     void readTable(concept);
   };
+  /** A field or a join is one of a table, so the table is kept with it, also when another one is suggested later. */
+  const table = (concept: string) => (dataRef.current ? datasetOf(concept, dataRef.current, choicesRef.current) : null);
   const setField = (concept: string, attribute: string, field: string | null) =>
-    change(concept, (c) => ({ ...c, fields: { ...c.fields, [attribute]: field }, confirmed: false }));
+    change(concept, (c) => ({ ...c, dataset: table(concept), fields: { ...c.fields, [attribute]: field }, confirmed: false }));
   const setRelationship = (concept: string, name: string, value: string | null) =>
-    change(concept, (c) => ({ ...c, relationships: { ...c.relationships, [name]: value }, confirmed: false }));
+    change(concept, (c) => ({ ...c, dataset: table(concept), relationships: { ...c.relationships, [name]: value }, confirmed: false }));
   const confirm = (concept: string) => {
     const now = dataRef.current;
     const view = now && viewOf(concept, now, choicesRef.current);
@@ -332,7 +387,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
     try {
       const done = await applyMappings(ontologyId, sent, now.layerVersion);
       const result = resultOf(done.layerVersion, sent, views, now.total);
-      keep(Object.fromEntries(Object.entries(choicesRef.current).filter(([c]) => !sending.has(c))));
+      keep(Object.fromEntries([...sending].map((c) => [c, null])));
       return result;
     } catch (err) {
       const list = (err as { details?: { problems?: unknown } } | null)?.details?.problems;
@@ -341,12 +396,12 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
         for (const p of list as MappingProblem[]) (byConcept[p.concept] ??= []).push(p);
         const names = Object.keys(byConcept).map((c) => labelOf(now.items[c], c));
         setProblems(byConcept);
-        setNotice({ severity: 'error', text: `Nothing was connected. Look again at ${listOf(names.length > 4 ? [...names.slice(0, 3), countOf(names.length - 3, 'more concept')] : names)}.` });
+        setNotice({ severity: 'error', text: `Nothing was connected. Look again at ${listOf(names.length > 4 ? [...names.slice(0, 3), countOf(names.length - 3, 'more concept')] : names)}.`, refused: true });
         return null;
       }
       const stale = isStaleLayer(err) || hasErrorCode(err, 'CONCEPT_ALREADY_CONNECTED');
       if (!stale && !gotNoAnswer(err)) {
-        setNotice({ severity: 'error', text: failure(err, 'The concepts could not be connected') });
+        setNotice({ severity: 'error', text: failure(err, 'The concepts could not be connected'), refused: true });
         return null;
       }
       const said = stale
@@ -355,7 +410,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       try {
         await load(said);
       } catch {
-        setNotice({ severity: 'error', text: stale ? 'Someone else changed this ontology, so nothing was connected. Reload the page: your choices are kept.' : 'Knecta did not answer. Your choices are kept: check your connection, then try again.' });
+        setNotice({ severity: 'error', text: stale ? 'Someone else changed this ontology, so nothing was connected. Reload the page: your choices are kept.' : 'Knecta did not answer. Your choices are kept: check your connection, then try again.', refused: true });
       }
       return null;
     } finally {

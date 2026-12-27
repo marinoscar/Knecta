@@ -116,6 +116,40 @@ describe('Connect data', () => {
     expect(await screen.findByText('The matches', undefined, { timeout: 8000 })).toBeInTheDocument();
   }, 25_000);
 
+  it('stays on the page after a build that lost a part, and leads to the matches when that is done', async () => {
+    const user = userEvent.setup();
+    app();
+    await screen.findByText('Concepts: 6');
+    const dialog = await openDialog(user);
+    await user.click(await within(dialog).findByRole('radio', { name: /Procurement/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await waitFor(() => expect(sent).toEqual(['m-1']));
+    now = { ...ready, build: build('partial', ['done', 'failed', 'done', 'done', 'done']) };
+    const again = await screen.findByRole('button', { name: 'Retry from step 2' }, { timeout: 8000 });
+    expect(screen.getByText(/^Ready, but/)).toBeInTheDocument();
+    expect(screen.queryByText('The matches')).not.toBeInTheDocument();
+    await user.click(again);
+    await waitFor(() => expect(sent).toEqual(['m-1', 'retry']));
+    now = ready;
+    expect(await screen.findByText('The matches', undefined, { timeout: 8000 })).toBeInTheDocument();
+  }, 25_000);
+
+  it('lists every semantic model, also with more than one page of them', async () => {
+    models = Array.from({ length: 130 }, (_, i) => model(`m-${i + 1}`, `Model ${i + 1}`));
+    server.use(
+      http.get('*/api/semantic-models', ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page') ?? 1);
+        return data({ items: models.slice((page - 1) * 100, page * 100), total: 130, page, pageSize: 100, totalPages: 2 });
+      }),
+    );
+    const user = userEvent.setup();
+    app();
+    await screen.findByText('Concepts: 6');
+    const dialog = await openDialog(user);
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Find a semantic model' }), 'Model 130');
+    expect(within(dialog).getByRole('radio', { name: /Model 130/ })).toBeInTheDocument();
+  }, 20_000);
+
   it('says that concepts are drafted when there are none, and stays on the page', async () => {
     concepts = 0;
     models = [model('m-1', 'Procurement')];
@@ -207,7 +241,10 @@ describe('Connect data', () => {
     const user = userEvent.setup();
     app({ connectedData: { version: 12, concepts: 4, attributes: 12, relationships: 3, attributesWithout: 0, relationshipsWithout: 0, without: ['Invoice', 'Risk assessment'], withoutTotal: 2 } });
     await user.click(screen.getByRole('link', { name: 'Go' }));
-    const banner = (await screen.findByText('19 items now have data: 4 concepts, 12 attributes and 3 relationships')).closest('[role="status"]') as HTMLElement;
+    const banner = (await screen.findByText('19 items now have data: 4 concepts, 12 attributes and 3 relationships')).closest('[role="region"]') as HTMLElement;
+    // It takes the focus, which reads it: a live region would say it twice
+    expect(banner).toHaveAccessibleName('19 items now have data: 4 concepts, 12 attributes and 3 relationships');
+    expect(banner.closest('[role="status"]')).toBeNull();
     expect(banner).toHaveTextContent('Still without data: Invoice and Risk assessment.');
     // The button that connected them is on another page
     expect(banner).toHaveFocus();
@@ -215,6 +252,24 @@ describe('Connect data', () => {
     await user.click(within(banner).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(/19 items now have data/)).not.toBeInTheDocument();
     expect(screen.getByTestId('kept')).toHaveTextContent('null');
+  });
+
+  it('does not say it on the page of another ontology', async () => {
+    now = ready;
+    server.use(http.get('*/api/ontologies/o-c', () => data({ ...ready, id: 'o-c', name: 'Vehicle fleet' })));
+    const user = userEvent.setup();
+    render(
+      <Routes>
+        <Route path="/" element={<Link to="/ontologies/o-b" state={{ connectedData: { version: 12, concepts: 1, attributes: 0, relationships: 0, attributesWithout: 0, relationshipsWithout: 0, without: [], withoutTotal: 0 } }}>Go</Link>} />
+        <Route path="/ontologies/:id" element={<><Link to="/ontologies/o-c">Another</Link><OntologyDetailPage /></>} />
+      </Routes>,
+      { wrapperOptions: { route: '/' } },
+    );
+    await user.click(screen.getByRole('link', { name: 'Go' }));
+    expect(await screen.findByText(/1 item now has data/)).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Another' }));
+    expect(await screen.findByRole('heading', { name: /Vehicle fleet/ })).toBeInTheDocument();
+    expect(screen.queryByText(/1 item now has data/)).not.toBeInTheDocument();
   });
 
   describe('beside the data gaps (#1237)', () => {

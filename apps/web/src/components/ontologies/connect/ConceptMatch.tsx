@@ -245,7 +245,7 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
         )}
         {state === 'confirmed' ? (
           <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1.5 }}>
-            <Typography role="status" tabIndex={-1} data-focus={next ? undefined : 'confirmed'} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, outline: 'none' }}>
+            <Typography role={next ? 'status' : undefined} tabIndex={-1} data-focus={next ? undefined : 'confirmed'} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, outline: 'none' }}>
               <CheckIcon color="success" fontSize="small" aria-hidden />
               {view.label} is confirmed
             </Typography>

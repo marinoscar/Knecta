@@ -46,7 +46,9 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
     setLoadError(null);
     setModels(null);
     try {
-      const { items } = await getSemanticModels({ status: 'ready', pageSize: 100 });
+      const first = await getSemanticModels({ status: 'ready', pageSize: 100 });
+      const items = [...first.items];
+      for (let page = 2; page <= first.totalPages; page += 1) items.push(...(await getSemanticModels({ status: 'ready', pageSize: 100, page })).items);
       setModels(items);
       if (items.length === 1) setChosen(items[0].id);
     } catch (err) {
