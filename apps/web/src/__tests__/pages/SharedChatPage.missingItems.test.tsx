@@ -35,7 +35,7 @@ describe('SharedChatPage: missing items', () => {
     render(<SharedChatPage />);
     const card = await screen.findByTestId('missing-items');
     expect(card).toHaveTextContent('Supplier · Risk level');
-    expect(card).toHaveTextContent('How exposed we are if this supplier fails');
+    expect(card).toHaveTextContent('No data yet');
     expect(within(card).queryByRole('link')).not.toBeInTheDocument();
     expect(card).not.toHaveTextContent(/added to data gaps/i);
   });

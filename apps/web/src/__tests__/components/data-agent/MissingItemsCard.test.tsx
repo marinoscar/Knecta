@@ -35,11 +35,12 @@ describe('a refusal', () => {
   it.each([
     ['of an ontology without data', { businessOnly: true, cannotAnswer }],
     ['looked at for gaps', { cannotAnswer, dataGaps }],
-  ])('%s lists every item with its definition', (_name, metadata) => {
+  ])('%s lists every item, without the definition its text already has', (_name, metadata) => {
     show(metadata, { ontologyId: 'o-1', gapsRecorded: true });
     const region = screen.getByRole('region', { name: 'What this question needs' });
     expect(within(region).getAllByRole('listitem')).toHaveLength(2);
-    expect(region).toHaveTextContent('A company approved to sell to us');
+    expect(region).not.toHaveTextContent('A company approved to sell to us');
+    expect(within(region).getByText('Concept')).toBeInTheDocument();
     expect(within(region).getAllByText('No data yet')).toHaveLength(2);
     expect(within(region).getByText(/Added to data gaps/)).toBeInTheDocument();
     expect(within(region).getByRole('link', { name: 'Supplier' })).toHaveAttribute('href', '/ontologies/o-1?concept=Supplier');
@@ -54,6 +55,14 @@ describe('a refusal', () => {
     expect(screen.getByRole('link', { name: 'Supplier · Risk level' })).toHaveAttribute('href', '/ontologies/o-1?concept=Supplier');
   });
 
+  it('names the kind of an attribute only when it is known', () => {
+    const first = show({ cannotAnswer, dataGaps });
+    expect(within(card()!).getByText('Attribute')).toBeInTheDocument();
+    first.unmount();
+    show({ businessOnly: true, cannotAnswer });
+    expect(within(card()!).getAllByText(/^(Concept|Attribute|Relationship)$/)).toHaveLength(1);
+  });
+
   it('is the same under a Deep research report', () => {
     show({ mode: 'deep_research', research: {}, businessOnly: true, cannotAnswer });
     expect(card()).toBeInTheDocument();
@@ -65,9 +74,10 @@ describe('a partial answer', () => {
     ['column', 'This answer does not show it.'],
     ['filter', 'This answer is not filtered by it.'],
   ])('says what it leaves out (%s)', (leftOut, words) => {
-    show({ partialGaps: [{ ...riskLevel, leftOut }], dataGaps: [riskLevel] }, { gapsRecorded: true });
+    show({ partialGaps: [{ ...riskLevel, definition: 'How exposed we are if this supplier fails', leftOut }], dataGaps: [riskLevel] }, { gapsRecorded: true });
     const region = screen.getByRole('region', { name: 'What this answer leaves out' });
     expect(region).toHaveTextContent('Supplier · Risk level');
+    expect(region).toHaveTextContent('How exposed we are if this supplier fails');
     expect(region).toHaveTextContent(words);
     expect(region).toHaveTextContent('Added to data gaps');
   });
