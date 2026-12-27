@@ -9,10 +9,10 @@ export const gapRow = (over: Partial<DataGapRow> = {}): DataGapRow => ({
 export const GAP_ROWS: DataGapRow[] = [
   gapRow(),
   gapRow({ kind: 'attribute', name: 'Supplier.risk_level', displayName: 'Supplier · Risk level', questions: 8, people: 1 }),
-  gapRow({ kind: 'relationship', name: 'Contract.covers', concept: 'Contract', displayName: 'Contract · Covers', conceptDisplayName: 'Contract', domain: null, questions: 0, people: 0, lastAskedAt: null }),
+  gapRow({ kind: 'relationship', name: 'Contract.covers', concept: 'Contract', displayName: 'Contract covers Site', conceptDisplayName: 'Contract', domain: null, questions: 0, people: 0, lastAskedAt: null }),
 ];
 
 export const gapsPage = (over: Partial<DataGapsPage> = {}): DataGapsPage => ({
-  items: GAP_ROWS, total: 32, page: 1, pageSize: 25, totalPages: 2, summary: { withoutData: 32, allItems: 34, questions: 18, people: 7 },
+  items: GAP_ROWS, total: 32, page: 1, pageSize: 25, totalPages: 2, summary: { withoutData: 32, allItems: 34, questions: 18, people: 7, olderAnswersNotCounted: false },
   domains: ['Finance', 'Procurement'], countsRecorded: true, countsReason: null, from: '2026-11-28T06:00:00.000Z', to: '2026-12-27T15:00:00.000Z', ...over,
 });

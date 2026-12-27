@@ -11,7 +11,7 @@ import { saveBlob } from '../../../utils/saveBlob';
 import { gapsPage, GAP_ROWS } from '../../helpers/dataGaps';
 import { mockViewportWidth } from '../../utils/viewport';
 import { server } from '../../mocks/server';
-import { render } from '../../utils/test-utils';
+import { mockUser, render } from '../../utils/test-utils';
 
 vi.mock('../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
 
@@ -32,13 +32,13 @@ function serve(answer: DataGapsPage | ((q: URLSearchParams) => Response | DataGa
 
 const Address = () => <output data-testid="address">{useLocation().search}</output>;
 const onOpen = vi.fn();
-const show = (route = '/ontologies/o-1?section=gaps') =>
+const show = (route = '/ontologies/o-1?section=gaps', permissions = ['ontologies:read']) =>
   render(
     <>
       <DataGapsPanel ontologyId="o-1" onOpen={onOpen} />
       <Address />
     </>,
-    { wrapperOptions: { route } },
+    { wrapperOptions: { route, user: { ...mockUser, permissions } } },
   );
 const last = () => Object.fromEntries(asked[asked.length - 1]);
 
@@ -69,7 +69,7 @@ describe('DataGapsPanel', () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent(/SupplierConceptProcurement146/);
     expect(rows[1]).toHaveTextContent(/Supplier · Risk levelAttributeProcurement81/);
-    expect(rows[2]).toHaveTextContent('Contract · CoversRelationship–Not asked yet––');
+    expect(rows[2]).toHaveTextContent('Contract covers SiteRelationship–Not asked yet––');
     expect(screen.getByText(/This page shows counts only, never who asked or the text of a question\./)).toBeInTheDocument();
     expect(screen.queryByText(/connect data/i)).not.toBeInTheDocument();
   });
@@ -116,7 +116,7 @@ describe('DataGapsPanel', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(card).toHaveTextContent('Concept · Procurement');
     expect(screen.getByRole('button', { name: /Risk level 1 person/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Contract · Covers.*Not asked yet/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Contract covers Site.*Not asked yet/ })).toBeInTheDocument();
     await user.click(card);
     expect(onOpen).toHaveBeenCalledWith(GAP_ROWS[0]);
   });
@@ -126,7 +126,7 @@ describe('DataGapsPanel', () => {
     ['nothing_recorded', /No question has been recorded for this ontology yet/],
   ] as const)('keeps the items and says why there are no counts (%s)', async (countsReason, reason) => {
     const items = GAP_ROWS.map((g) => ({ ...g, questions: null, people: null, lastAskedAt: null }));
-    serve(gapsPage({ items, countsRecorded: false, countsReason, summary: { withoutData: 32, allItems: 34, questions: null, people: null } }));
+    serve(gapsPage({ items, countsRecorded: false, countsReason, summary: { withoutData: 32, allItems: 34, questions: null, people: null, olderAnswersNotCounted: false } }));
     show();
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(screen.getByText('Supplier · Risk level')).toBeInTheDocument();
@@ -136,15 +136,55 @@ describe('DataGapsPanel', () => {
     expect(screen.queryByText(/Most asked for first/)).not.toBeInTheDocument();
   });
 
+  describe('answers from before gaps were recorded', () => {
+    const LINE = 'Answers from before data gaps were recorded are not counted.';
+    const older = { ...gapsPage().summary, olderAnswersNotCounted: true };
+    const rebuild = () => screen.queryByRole('link', { name: 'Rebuild usage to add the concepts they needed' });
+
+    it('are not mentioned when there are none', async () => {
+      show();
+      await screen.findByRole('table');
+      expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    });
+
+    it('are named by the counts, without a way to add them for someone who may not', async () => {
+      serve(gapsPage({ summary: older }));
+      show();
+      expect(await screen.findByText(LINE)).toBeInTheDocument();
+      expect(rebuild()).not.toBeInTheDocument();
+    });
+
+    it('have a link to the rebuild of this ontology for someone who may start it', async () => {
+      serve(gapsPage({ summary: older }));
+      show(undefined, ['ontologies:read', 'data_agent:diagnostics']);
+      await screen.findByText(LINE);
+      expect(rebuild()).toHaveAttribute('href', '/admin/settings/answers?tab=settings&ontology=o-1');
+    });
+
+    it('are the reason when they are all there is', async () => {
+      serve(gapsPage({ countsRecorded: false, countsReason: 'nothing_recorded', summary: { ...older, questions: null, people: null } }));
+      show();
+      expect(await screen.findByText(LINE)).toBeInTheDocument();
+      expect(screen.queryByText(/No question has been recorded/)).not.toBeInTheDocument();
+    });
+
+    it('are left out while recording is switched off', async () => {
+      serve(gapsPage({ countsRecorded: false, countsReason: 'usage_off', summary: { ...older, questions: null, people: null } }));
+      show();
+      expect(await screen.findByText(/Recording of question usage is switched off/)).toBeInTheDocument();
+      expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    });
+  });
+
   it('says that every item has data', async () => {
-    serve(gapsPage({ items: [], total: 0, totalPages: 0, summary: { withoutData: 0, allItems: 34, questions: 0, people: 0 } }));
+    serve(gapsPage({ items: [], total: 0, totalPages: 0, summary: { withoutData: 0, allItems: 34, questions: 0, people: 0, olderAnswersNotCounted: false } }));
     show();
     expect(await screen.findByText('Every item has data')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download list' })).not.toBeInTheDocument();
   });
 
   it('says that there is no concept yet', async () => {
-    serve(gapsPage({ items: [], total: 0, totalPages: 0, domains: [], summary: { withoutData: 0, allItems: 0, questions: 0, people: 0 } }));
+    serve(gapsPage({ items: [], total: 0, totalPages: 0, domains: [], summary: { withoutData: 0, allItems: 0, questions: 0, people: 0, olderAnswersNotCounted: false } }));
     show();
     expect(await screen.findByText('No concepts yet')).toBeInTheDocument();
     expect(screen.queryByText('Every item has data')).not.toBeInTheDocument();

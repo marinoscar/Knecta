@@ -10,6 +10,7 @@ import { useId, type MouseEvent } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
 import type { DataChatMessage } from '../../types';
+import type { DataGapKind } from '../../types/dataGaps';
 import { dataGapsPath, gapDrawerParams } from '../ontologies/data-gaps/dataGapPaths';
 import { KIND_LABELS } from '../ontologies/data-gaps/useDataGapsAddress';
 import { missingItemsOf, type MissingItem } from './missingItems';
@@ -30,8 +31,12 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 /** Under a refusal: the name on a line of its own on a phone, beside the kind on a wide screen. */
 const nameLine = { flex: { xs: '1 1 100%', md: '0 1 auto' }, minWidth: 0, overflowWrap: 'anywhere' } as const;
 
-/** A name without a dot is a concept; of another one the kind may not be known. */
-const kindOf = (item: MissingItem) => item.kind ?? (item.name.includes('.') ? undefined : 'concept');
+/** Metadata may leave the kind out. A name with a dot is an attribute, "Supplier · Risk level", or a relationship, a sentence. */
+function kindOf({ kind, name, displayName }: MissingItem): DataGapKind {
+  if (kind) return kind;
+  if (!name.includes('.')) return 'concept';
+  return displayName.includes(' · ') ? 'attribute' : 'relationship';
+}
 
 function itemPath(ontologyId: string, item: MissingItem): string {
   const params = gapDrawerParams(item.name.split('.')[0], kindOf(item));
@@ -50,7 +55,6 @@ export function MissingItemsCard({ metadata, ontologyId, recorded = false }: Mis
       </Typography>
       <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, mt: 1, display: 'grid', gap: 1 }}>
         {missing.items.map((item) => {
-          const kind = kindOf(item);
           return (
             <Box
               component="li"
@@ -67,9 +71,9 @@ export function MissingItemsCard({ metadata, ontologyId, recorded = false }: Mis
                     {item.displayName}
                   </Typography>
                 )}
-                {refused && kind && (
+                {refused && (
                   <Typography variant="body2" component="span" color="text.secondary">
-                    {KIND_LABELS[kind]}
+                    {KIND_LABELS[kindOf(item)]}
                   </Typography>
                 )}
                 {!refused && item.definition && (

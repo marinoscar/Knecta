@@ -8,7 +8,7 @@ export interface DataGapItem {
   kind: DataGapKind;
   /** The key in the business model: `Supplier`, or `Supplier.risk_level` for an attribute or relationship. */
   name: string;
-  /** "Supplier", "Supplier · Risk level". */
+  /** "Supplier", "Supplier · Risk level"; a relationship is a sentence, "Supplier holds Contract". */
   displayName: string;
   definition: string | null;
 }
@@ -57,7 +57,14 @@ export interface DataGapsPage {
   pageSize: number;
   totalPages: number;
   /** Of the whole ontology and period, whatever the domain and kind asked for. */
-  summary: { withoutData: number; allItems: number; questions: number | null; people: number | null };
+  summary: {
+    withoutData: number;
+    allItems: number;
+    questions: number | null;
+    people: number | null;
+    /** The period has answers recorded before gaps were: what they missed is in no count. */
+    olderAnswersNotCounted: boolean;
+  };
   domains: string[];
   countsRecorded: boolean;
   countsReason: null | 'usage_off' | 'nothing_recorded';

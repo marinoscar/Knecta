@@ -16,6 +16,7 @@ const concepts = [
 ];
 const cannotAnswer = { reason: 'no_data_yet', detail: 'No data is mapped to Supplier.', missingConcepts: ['Supplier'], concepts };
 const riskLevel = { kind: 'attribute', ...concepts[1] } as const;
+const holds = { kind: 'relationship', name: 'Supplier.holds', displayName: 'Supplier holds Contract', definition: null } as const;
 const dataGaps = [{ kind: 'concept', ...concepts[0] } as const, riskLevel];
 
 const message = (metadata: object, over: Partial<DataChatMessage> = {}): DataChatMessage => ({
@@ -47,20 +48,18 @@ describe('a refusal', () => {
     expect(within(region).getByRole('link', { name: 'See data gaps' })).toHaveAttribute('href', '/ontologies/o-1?section=gaps');
   });
 
-  it('opens an attribute at the attributes of its concept, and the concept alone when the kind is not known', () => {
-    const first = show({ cannotAnswer, dataGaps }, { ontologyId: 'o-1' });
-    expect(screen.getByRole('link', { name: 'Supplier · Risk level' })).toHaveAttribute('href', '/ontologies/o-1?concept=Supplier&tab=attributes');
-    first.unmount();
-    show({ businessOnly: true, cannotAnswer }, { ontologyId: 'o-1' });
-    expect(screen.getByRole('link', { name: 'Supplier · Risk level' })).toHaveAttribute('href', '/ontologies/o-1?concept=Supplier');
-  });
-
-  it('names the kind of an attribute only when it is known', () => {
-    const first = show({ cannotAnswer, dataGaps });
-    expect(within(card()!).getByText('Attribute')).toBeInTheDocument();
-    first.unmount();
-    show({ businessOnly: true, cannotAnswer });
-    expect(within(card()!).getAllByText(/^(Concept|Attribute|Relationship)$/)).toHaveLength(1);
+  it.each([
+    ['attribute', riskLevel, 'Attribute', '/ontologies/o-1?concept=Supplier&tab=attributes'],
+    ['relationship', holds, 'Relationship', '/ontologies/o-1?concept=Supplier&tab=relationships'],
+  ])('names the %s and opens its concept there, also when the metadata has no kind', (_kind, gap, label, href) => {
+    const { kind: _left, ...item } = gap;
+    const refusal = { ...cannotAnswer, concepts: [item] };
+    for (const metadata of [{ cannotAnswer: refusal, dataGaps: [gap] }, { businessOnly: true, cannotAnswer: refusal }]) {
+      const { unmount } = show(metadata, { ontologyId: 'o-1' });
+      expect(within(card()!).getByText(label)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: gap.displayName })).toHaveAttribute('href', href);
+      unmount();
+    }
   });
 
   it('is the same under a Deep research report', () => {

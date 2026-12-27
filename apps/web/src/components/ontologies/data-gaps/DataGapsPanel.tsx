@@ -10,14 +10,17 @@ import BusinessIcon from '@mui/icons-material/BusinessCenterOutlined';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOffOutlined';
-import { Alert, Box, Button, CardActionArea, Menu, MenuItem, Paper, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, CardActionArea, Link, Menu, MenuItem, Paper, TextField, Typography } from '@mui/material';
 import { useEffect, useState, type ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 
+import { usePermissions } from '../../../hooks/usePermissions';
 import { downloadDataGaps, getDataGaps } from '../../../services/dataGaps';
 import type { DataGapRow, DataGapsExportFormat, DataGapsPage, DataGapSort } from '../../../types/dataGaps';
 import { EmptyState, ErrorBanner, ListSkeleton, RelativeTime, ResponsiveList, type Column } from '../../../ui';
 import { saveBlob } from '../../../utils/saveBlob';
 import { Pager } from '../../answers/Pager';
+import { rebuildUsagePath } from '../../answers/paths';
 import { Tile } from '../../answers/Tile';
 import { useSaveFeedback } from '../../settings/useSaveFeedback';
 import { KIND_LABELS, PERIODS, useDataGapsAddress } from './useDataGapsAddress';
@@ -112,6 +115,23 @@ function GapCard({ gap, most, counts, onOpen }: { gap: DataGapRow; most: number;
   );
 }
 
+/** Under the totals. The rebuild is the administrator's, and finds only the concepts of answers that still exist. */
+function OlderAnswers({ ontologyId }: { ontologyId: string }) {
+  const { hasPermission } = usePermissions();
+  return (
+    <Box sx={{ mt: 1.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
+      <Typography variant="body2" color="text.secondary">
+        Answers from before data gaps were recorded are not counted.
+      </Typography>
+      {hasPermission('data_agent:diagnostics') && (
+        <Link component={RouterLink} to={rebuildUsagePath(ontologyId)} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, md: 24 } }}>
+          Rebuild usage to add the concepts they needed
+        </Link>
+      )}
+    </Box>
+  );
+}
+
 function columnsOf(most: number, counts: boolean): Column<DataGapRow>[] {
   return [
     { key: 'item', header: 'Business item', render: (g) => <Box sx={{ fontWeight: 500, py: 0.75 }}>{g.displayName}</Box> },
@@ -194,6 +214,8 @@ export default function DataGapsPanel({ ontologyId, onOpen, reloadKey = 0, conne
   const noGaps = !noItems && summary?.withoutData === 0;
   const hasGaps = summary !== undefined && !noItems && !noGaps;
   const counts = list?.countsRecorded ?? false;
+  // While recording is off there are no counts to add to, and no rebuild.
+  const older = (summary?.olderAnswersNotCounted ?? false) && list?.countsReason !== 'usage_off';
   const inPeriod = `in the last ${period} days`;
   const domains = list ? (domain && !list.domains.includes(domain) ? [...list.domains, domain] : list.domains) : [];
   const most = Math.max(1, ...(list?.items ?? []).map((g) => g.questions ?? 0));
@@ -253,7 +275,8 @@ export default function DataGapsPanel({ ontologyId, onOpen, reloadKey = 0, conne
               <Tile label="People who asked" value={list.summary.people === null ? NONE : number(list.summary.people)} caption={list.summary.people === null ? 'not recorded' : inPeriod} />
             </Box>
 
-            {!counts && (
+            {older && <OlderAnswers ontologyId={ontologyId} />}
+            {!counts && !older && (
               <Alert severity="info" sx={{ mt: 2 }}>
                 {NOT_RECORDED[list.countsReason ?? 'nothing_recorded']}
               </Alert>
