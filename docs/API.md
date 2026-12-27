@@ -4380,7 +4380,7 @@ What the business model has and the data does not (tag **Data gaps**; design: [`
     "page": 1,
     "pageSize": 25,
     "totalPages": 1,
-    "summary": { "withoutData": 1, "allItems": 24, "questions": 7, "people": 3 },
+    "summary": { "withoutData": 1, "allItems": 24, "questions": 7, "people": 3, "olderAnswersNotCounted": false },
     "domains": ["Buying"],
     "countsRecorded": true,
     "countsReason": null,
@@ -4393,11 +4393,12 @@ What the business model has and the data does not (tag **Data gaps**; design: [`
 - An item is listed while its mapping status is `none`. It leaves the list as soon as data is mapped to it.
 - `summary` and `domains` are of the whole ontology and period, not cut by `domain` or `kind`. `questions` and `people` there count each question and person once, over the items that still have no data.
 - `questions`, `people` and `lastAskedAt` are null when `countsRecorded` is false. `countsReason` is then `usage_off` (`dataAgent.usage.enabled` is off) or `nothing_recorded`. When counts are recorded, an item nobody asked for has 0, 0 and null.
+- `summary.olderAnswersNotCounted` is true while the period has answers that were recorded before gaps were. What they missed is in no count until the [usage records are rebuilt](specs/QUESTION-USAGE.md#rebuild).
 - Benchmark trial chats are never counted. No question, SQL, value or person is returned.
 
 **Export.** `format` is `csv` (default; UTF-8 with a byte order mark) or `xlsx`; text is never read as a formula. An attachment with `Cache-Control: no-store` and the columns `item`, `kind`, `concept`, `domain`, `questions`, `people`, `last_asked_at` and `name`; a count that is not recorded is an empty cell. At most 10,000 rows. Headers: `X-Data-Gaps-Count`, `X-Data-Gaps-Total`, `X-Data-Gaps-Truncated`.
 
-**Audit.** `ontology.data_gaps_exported`: `ontologyId`, `format`, `filters` (`from`, `to`, `domain`, `kind`; null when not used), `sort`, `count`, `truncated`. A failed audit write does not fail the request.
+**Audit.** `ontology.data_gaps_exported`: `ontologyId`, `format`, `filters` (`from`, `to`, `domain`, `kind`; null when not used; `domain` is `unknown` when the business model has no such domain), `sort`, `count`, `truncated`. A failed audit write does not fail the request.
 
 #### Business layer slices (BO.7)
 
