@@ -459,7 +459,7 @@ Registered with `server.registerTool`. Every tool sets `title`, a zod input sche
 ### `list_ontologies`
 
 Input: `{ includeAll?: boolean }` (default false: only ready ontologies). An ontology switched off for the Data Agent (`ontologies.data_agent_enabled = false`, see "Ontologies switched off for the Data Agent" below) is never listed, also with `includeAll`.
-Output: `{ ontologies: [{ id, name, description, status, datasetCount, relationshipCount }], truncated? }`.
+Output: `{ ontologies: [{ id, name, description, status, datasetCount, relationshipCount }], truncated? }`. Both counts are `0` for an [ontology without a semantic model](ONTOLOGY.md#ontology-without-a-semantic-model).
 
 ### `get_ontology`
 
@@ -468,7 +468,7 @@ Output: `{ id, name, description, status, datasets: [{ name, description, column
 
 ### Ontologies switched off for the Data Agent
 
-An owner with `ontologies:write` can switch an ontology off for the Data Agent (`PATCH /api/ontologies/:id` with `{ "dataAgentEnabled": false }`; `docs/specs/ONTOLOGY.md`, "Availability in the Data Agent"). MCP then treats it as if it did not exist: `list_ontologies` and the `knecta://ontologies` resource leave it out; `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` and `ask_question` answer `not_found` with the same text as for an unknown id (audit outcome `not_found`); the `knecta://ontologies/{id}` and dataset resources fail with the same error as for an unknown id. No tool or scope was added. The check is `isOntologyAvailableForAgent` (`apps/api/src/data-agent/ontology-availability.ts`), the same rule the web Data Agent applies. An ontology that is being deleted (status `deleting`, #744) is treated the same way, whatever the switch says. An ontology without a semantic model is switched off and cannot be switched on (409 `ONTOLOGY_NO_SEMANTIC_MODEL`).
+An owner with `ontologies:write` can switch an ontology off for the Data Agent (`PATCH /api/ontologies/:id` with `{ "dataAgentEnabled": false }`; `docs/specs/ONTOLOGY.md`, "Availability in the Data Agent"). MCP then treats it as if it did not exist: `list_ontologies` and the `knecta://ontologies` resource leave it out; `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` and `ask_question` answer `not_found` with the same text as for an unknown id (audit outcome `not_found`); the `knecta://ontologies/{id}` and dataset resources fail with the same error as for an unknown id. No tool or scope was added. The check is `isOntologyAvailableForAgent` (`apps/api/src/data-agent/ontology-availability.ts`), the same rule the web Data Agent applies. An ontology that is being deleted (status `deleting`, #744) is treated the same way, whatever the switch says. An ontology without a semantic model is available like any other (BF.5): it is listed, `get_ontology` answers it with no datasets or relationships, and `ask_question` explains its definitions and answers a data question with `cannot_answer`.
 
 ### `get_dataset_schema`
 

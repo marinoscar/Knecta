@@ -3989,7 +3989,7 @@ const SHOTS = [
   },
   { name: 'ontology-concept-form-saved', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true), action: async (p) => { const form = await editSupplier(p); await form.getByRole('button', { name: 'Save concept' }).click(); await p.getByText('Supplier is saved').waitFor(); await p.waitForTimeout(700); } },
   {
-    name: 'ontology-concept-form-remove', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true),
+    name: 'ontology-concept-form-remove', path: '/ontologies/o-supply?concept=Supplier&centre=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(true, true),
     mock: (method, p) => {
       const data = method !== 'GET' ? undefined : /concepts\/Supplier\/compose$/.test(p) ? SUPPLIER_WITH_DATA : /concepts\/Supplier$/.test(p) ? SUPPLIER_WITH_DATA_DETAIL : undefined;
       return data && { status: 200, json: { data } };

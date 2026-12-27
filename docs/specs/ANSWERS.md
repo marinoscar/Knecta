@@ -145,7 +145,7 @@ The next steps, in this order. A line whose number is zero is left out:
 | Verify N helpful answers | `toVerify` is above 0 | The list, filtered to `outcome=answer`, `rating=up`, `verified=no` and `savable=yes` |
 | Review N open requests | `openReviews` is above 0 | The ontology's **Review** section (`/ontologies/:id?section=review`), since the list has no filter for open requests |
 | Add verified queries for a dataset | There is a weakest dataset | The ontology's **Verified queries** section (`?section=verified`) |
-| Add data for a topic | A missing concept was recorded. Reason codes name no data to add, so they never give this line; the concept with the most questions is taken | The semantic model's datasets (`/semantic-models/:id/datasets`), or the ontology's glossary (`?section=glossary`) when the model is not known |
+| Add data for a topic | A missing concept was recorded. Reason codes name no data to add, so they never give this line; the concept with the most questions is taken | The semantic model's datasets (`/semantic-models/:id/datasets`), or the ontology's glossary (`?section=glossary`) when the model is not known or the ontology has none |
 
 States: a skeleton while loading; an error with retry; "No answers in this period" with **Show all time**; "No answers yet" for All time; a notice when the figures are cut (the newest answers only). On a phone the tiles are in two columns, the blocks in one, and the tables are cards.
 

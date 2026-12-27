@@ -1,6 +1,6 @@
 # Ontology Doctor
 
-For the owner of an ontology. When the source database changes, the Ontology Doctor tells you what broke, what it affects and how to fix it. You find it on the **Doctor** tab of the ontology page. The technical details are in the [specification](../specs/ONTOLOGY-DOCTOR.md).
+For the owner of an ontology. When the source database changes, the Ontology Doctor tells you what broke, what it affects and how to fix it. You find it on the **Doctor** tab of the ontology page. The technical details are in the [specification](../specs/ONTOLOGY-DOCTOR.md). An ontology without a semantic model has nothing to examine yet: the Doctor starts when data is [connected](BUSINESS-FIRST-ONTOLOGY.md#connect-the-data).
 
 <p align="center">
   <img src="../ux/screenshots/web-ontology-doctor-desktop-dark.png" alt="Doctor tab with the verdict, the four layers examined and the findings by business concept" width="80%">

@@ -40,7 +40,7 @@ The Enterprise Application Foundation is a production-grade web application temp
 - **Enterprise Observability**: OpenTelemetry instrumentation with traces, metrics, and structured logs
 - **Agent-Friendly Development**: Modular architecture designed for AI coding agent collaboration
 
-On this foundation Knecta connects to warehouses and data lakes, generates semantic models, builds ontologies from them and answers questions with the Data Agent (sections 5.5 to 5.7).
+On this foundation Knecta connects to warehouses and data lakes, generates semantic models, builds ontologies from them (or from a description of the business, before any data exists) and answers questions with the Data Agent (sections 5.5 to 5.7).
 
 ### Key Characteristics
 
@@ -477,7 +477,7 @@ Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Age
 
 *An answer in the chat, with the Insights panel showing the SQL that ran.*
 
-The Data Agent answers questions over a warehouse using an ontology: an OSI semantic model projected into Neo4j as a graph. Ontology navigation is **deterministic code**; the LLM maps the question to the objects the code returns and writes SQL around them. The full behaviour is in `docs/specs/DATA_AGENT.md`; the graph model is in `docs/specs/ONTOLOGY.md`. Why it looks like this: `docs/research/data-agent-v2.md`.
+The Data Agent answers questions over a warehouse using an ontology: an OSI semantic model projected into Neo4j as a graph, plus a business layer of concepts. An ontology may also have the business layer alone (see **Ontology lifecycle** below). Ontology navigation is **deterministic code**; the LLM maps the question to the objects the code returns and writes SQL around them. The full behaviour is in `docs/specs/DATA_AGENT.md`; the graph model is in `docs/specs/ONTOLOGY.md`. Why it looks like this: `docs/research/data-agent-v2.md`.
 
 ```mermaid
 flowchart LR
@@ -504,6 +504,7 @@ flowchart LR
 | Grounding service | `apps/api/src/ontologies/grounding/` | Builds the context pack for a question: retrieval, join resolution, value matches, verified examples |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` | Pure algorithm over a cached topology, plus the service that loads and caches it per ontology |
 | Ontology graph | `apps/api/src/ontologies/neo-ontology.service.ts`, `apps/api/src/neo-graph/` | Writes and reads the Neo4j graph; scoped exact vector search |
+| Business-only answers | `apps/api/src/data-agent/agent/business-only/` | Answers an ontology without a semantic model from its business concepts: no graph, grounding, connection or SQL ([DATA_AGENT](specs/DATA_AGENT.md#21-business-only-ontologies)) |
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
@@ -513,12 +514,12 @@ flowchart LR
 **Data flow for a question**
 
 1. The web UI creates a message pair (`POST /api/data-agent/chats/:id/messages`) and opens the SSE stream for the pending assistant message.
-2. `AgentService.executeAgent` builds the conversation context from earlier turns, loads the user's preferences and calls `GroundingService.buildContextPack`. The question is embedded once; fields, metrics and datasets of the ontology are retrieved by exact cosine similarity fused with a lexical match; the join tree between the candidates (with bridge tables) comes from the resolver. No LLM call is made.
+2. For an ontology without a semantic model, `AgentService.executeAgent` hands the question to the business-only module and steps 3 and 4 do not happen. Otherwise it builds the conversation context from earlier turns, loads the user's preferences and calls `GroundingService.buildContextPack`. The question is embedded once; fields, metrics and datasets of the ontology are retrieved by exact cosine similarity fused with a lexical match; the join tree between the candidates (with bridge tables) comes from the resolver. No LLM call is made.
 3. The LangGraph runs. With the fast path on (`dataAgent.fastPath.enabled`) it starts at the Router, which writes the query for a simple question; Validate checks it in code and the Planner path is used for analytical questions or when the checks fail twice. Each node emits SSE events (`phase_start`, `llm_call_start`, `step_result`, `message_chunk`, and so on). Each LLM call goes through `DataAgentTracer`, which records provider, model, reasoning effort, tokens and timing into `llm_traces`.
 4. The executor sends SQL to the warehouse through `DiscoveryService` (dry run, then run with the row cap at the warehouse).
 5. The final message, its metadata (plan, join plan, results, verification report, caveats, lineage, turn summary) and the traces are stored in PostgreSQL.
 
-**Ontology lifecycle.** An ontology is created from a semantic model (`POST /api/ontologies`), which writes the graph and embeddings and schedules a value index build. Both run in the background in recorded steps, as does deletion. The physical graph changes only when `POST /api/ontologies/:id/rebuild` reloads it from the semantic model, which also clears the join topology and grounding caches and re-validates the ontology's verified queries.
+**Ontology lifecycle.** An ontology is created from a semantic model (`POST /api/ontologies`), which writes the graph and embeddings and schedules a value index build. Without a semantic model it is `ready` at once, holds business concepts only and runs no build; a semantic model can be connected to it later, once (`PUT /api/ontologies/:id/semantic-model`, which builds the graph; [ONTOLOGY](specs/ONTOLOGY.md#ontology-without-a-semantic-model)). Both run in the background in recorded steps, as does deletion. The physical graph changes only when `POST /api/ontologies/:id/rebuild` reloads it from the semantic model, which also clears the join topology and grounding caches and re-validates the ontology's verified queries.
 
 **Related parts.** A `deep_research` message runs a separate research graph ([DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md)). A question over several connections runs one read-only query per connection and joins the results in DuckDB. The business layer (concepts, relationships, mappings) lives in PostgreSQL and is projected into Neo4j ([ONTOLOGY](specs/ONTOLOGY.md)). The semantic model agent builds models from connections ([SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md)), and hosted AI clients reach the agent through MCP with OAuth ([MCP](specs/MCP.md)).
 
@@ -1845,7 +1846,7 @@ Feature specs in `docs/specs/`:
 | Area | Specs |
 |---|---|
 | Data sources | [DATABASE-CONNECTIONS](specs/DATABASE-CONNECTIONS.md), [CLOUD-STORAGE-CONNECTIONS](specs/CLOUD-STORAGE-CONNECTIONS.md), [DATA_IMPORT](specs/DATA_IMPORT.md), [SAMPLE-DATA](specs/SAMPLE-DATA.md) |
-| Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
+| Semantics | [SEMANTIC-MODELS](specs/SEMANTIC-MODELS.md), [ONTOLOGY](specs/ONTOLOGY.md), [BUSINESS-FIRST-ONTOLOGY](specs/BUSINESS-FIRST-ONTOLOGY.md), [ONTOLOGY-DOCTOR](specs/ONTOLOGY-DOCTOR.md) |
 | Data Agent | [DATA_AGENT](specs/DATA_AGENT.md), [DATA_AGENT_CHARTS](specs/DATA_AGENT_CHARTS.md), [DATA_AGENT_RESEARCH](specs/DATA_AGENT_RESEARCH.md), [BENCHMARKS](specs/BENCHMARKS.md) |
 | Platform | [LLM-PROVIDERS](specs/LLM-PROVIDERS.md), [AI-USAGE](specs/AI-USAGE.md), [MCP](specs/MCP.md), [SETTINGS](specs/SETTINGS.md), [NOTIFICATIONS](specs/NOTIFICATIONS.md), [AZURE-AD-AUTH](specs/AZURE-AD-AUTH.md) |
 

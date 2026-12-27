@@ -11,6 +11,8 @@
 
 **Knecta** (pronounced *"connect-a"*) is an open platform that connects your databases and turns them into an askable knowledge layer. Ask questions in plain English, get trusted answers backed by traceable SQL and full data lineage.
 
+No data for a process yet? Describe the business first and connect the data when it arrives.
+
 <p align="center">
   <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-dark.png" alt="Home page asking what you want to know, with a question box, starter questions, recent chats and items that need attention" width="100%"></a>
   <br>
@@ -20,6 +22,7 @@
 - **Connect** PostgreSQL, MySQL, SQL Server, Databricks, Snowflake, and Parquet files in AWS S3 or Azure Blob Storage. CSV and Excel files can be imported.
 - **Understand** the schema. An agent builds a semantic model over one or several connections, proves its relationships against the data and leaves the decision to you. You can also add to it by hand.
 - **Model** the business as an ontology: datasets and joins, plus concepts and relationships in plain sentences.
+- **Start from the business** when there is no data: describe concepts in a form, see which data people ask for and [connect it later](#start-from-the-business-before-the-data).
 - **Ask** in plain English, across connections too. Answers stream with charts, evidence and caveats.
 - **Research** bigger questions as a report with findings and evidence.
 - **Trace** every answer to its datasets, joins, filters and time windows.
@@ -47,6 +50,14 @@ Connect  ──>  Understand  ──>  Model  ──>  Ask
 2. **Understand** the schema. An agent reads tables, columns, types, keys and sample data into a [semantic model](https://en.wikipedia.org/wiki/Semantic_data_model) that records meaning as well as structure.
 3. **Model** it as a graph ontology in Neo4j. Datasets become nodes and relationships become edges, the source of truth for how your data connects.
 4. **Ask** in plain English. The agent grounds the question in the ontology, writes SQL, checks it, runs it read-only, verifies the result and explains it.
+
+There is a second way in, for a process that has no data yet:
+
+```
+Describe  ──>  Ask  ──>  See the data gaps  ──>  Connect data
+```
+
+You describe the business with no connection and no semantic model. The agent explains what things mean. It cannot answer a data question until data is connected: it says what is missing and runs no query. See [Start from the business](#start-from-the-business-before-the-data).
 
 Why an ontology:
 
@@ -151,13 +162,13 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
   <sub>Start at the domains, then open a concept.</sub>
 </p>
 
-- **Concepts and domains**, with relationships written as sentences and each concept mapped to datasets. Mapping status is derived from the data, not typed.
+- **Concepts and domains**, with relationships written as sentences. A concept is mapped to datasets once there is data. Mapping status is derived from the mapping, not typed.
 - **Business, Mapping and Physical views** of the same ontology.
 - **Search by meaning**, explore a concept's neighbourhood, browse by kind, or read the glossary.
 - **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
-- A draft model is seeded from the semantic model. Only people with write access change it.
-- **Built in the background** in five recorded steps with visible progress. A failed or partial build can be retried. A rebuild keeps chats and never changes a business concept.
+- With a semantic model, a draft business model is seeded from it. Only people with write access change it.
+- **Built from a semantic model in the background**, in five recorded steps with visible progress. A failed or partial build can be retried. A rebuild keeps chats and never changes a business concept.
 - The Data Agent always uses the business concepts that match a question.
 - **Ontology Doctor:** check-ups on demand, on a schedule or after a change find source changes that broke something, show what they affect and recommend a fix. It changes nothing ([guide](docs/guides/ONTOLOGY-DOCTOR.md)).
 
@@ -171,19 +182,31 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
 
 ### Start from the business, before the data
 
-You can describe a process before there is data for it, and connect the data when it arrives.
+You can describe a process before there is data for it, and connect the data when it arrives. The example is supplier management (sample data).
 
 <p align="center">
-  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-data-gaps-desktop-dark.png" alt="The Data gaps tab, listing the business items without data by how many questions needed them" width="49%"></a>
-  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-connected-graph-desktop-dark.png" alt="The graph of a business model after connecting data, with mapped concepts solid and concepts without data dashed" width="49%"></a>
+  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-concept-form-desktop-dark.png" alt="The New concept form filled in for Supplier: domain, meaning, other names, attributes and relationships" width="49%"></a>
+  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-agent-missing-data-desktop-dark.png" alt="An answer saying that Supplier, the contract end date and the supplier risk level have no data, that no query was run and that they were added to data gaps" width="49%"></a>
   <br>
-  <sub>What people asked for and the data does not have, then the same model with part of its data connected.</sub>
+  <sub>1. Describe a concept in a form. 2. Ask: the answer names what has no data.</sub>
+  <br>
+  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-data-gaps-desktop-dark.png" alt="The Data gaps tab of a business-only ontology, listing the items without data with the questions that needed them and the number of people" width="49%"></a>
+  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" alt="Connect concepts to data: the suggested table and fields for Supplier with the reason for each, risk level left with no data, and a button to connect 3 confirmed concepts" width="49%"></a>
+  <br>
+  <sub>3. See which data people need. 4. Check the suggested matches and confirm.</sub>
+  <br>
+  <a href="docs/guides/BUSINESS-FIRST-ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-connected-graph-desktop-dark.png" alt="The business graph after connecting data: mapped and partly mapped concepts with solid borders, Invoice and Risk assessment dashed with no data yet" width="70%"></a>
+  <br>
+  <sub>5. The same model with part of its data connected.</sub>
 </p>
 
-- **Describe concepts in a form**, in your team's words. No tables, SQL or YAML.
-- **Ask from the first day.** The Data Agent explains what things mean, names what has no data yet and runs no query for it.
+- **Describe concepts in a form**, in your team's words. No tables, SQL or YAML. You can explore them as a graph and a glossary at once.
+- **Ask from the first day.** The Data Agent explains what things mean. For a data question it names what has no data yet and runs no query.
 - **Data gaps** shows which missing items people ask for most, as counts only.
-- **Connect the data** by confirming suggested matches one concept at a time. No concept is lost, and every step is in the change history.
+- **Connect the data** from a semantic model that describes it. Check the suggested matches concept by concept, then connect the confirmed ones with one button. Nothing is written before that. Suggestions do not read your data, so confirm only what you know.
+- **The choice of semantic model is for good.** It cannot be changed or disconnected later.
+- **No concept is lost**, and every step is in the change history.
+- **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write`. Viewers read only.
 - **Partial answers** leave out a detail without data and say so first. They are off by default, and their effect on accuracy has not been measured.
 
 Details: [the guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md) and [the specification](docs/specs/BUSINESS-FIRST-ONTOLOGY.md).
@@ -380,6 +403,8 @@ npm run db:migrate
 Before the first sign-in, seed the roles and permissions as described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 The application is then at **http://localhost:8319**. Snowflake Cortex and Databricks providers are added in Administration, not through `.env`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+No database for your process yet? Choose **Ontologies** → **New ontology** → **From the business** and describe it ([guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md)). No connection or semantic model is needed.
 
 No data to try it with? An administrator installs the Adventure Works sample from **Administration > Sample data** ([what it does](docs/specs/SAMPLE-DATA.md)). The [command-line example](examples/adventure-works/README.md) does it by hand, up to your first benchmark.
 
