@@ -6,8 +6,13 @@ import type { PrismaService } from '../../prisma/prisma.service';
 /** Limit of a start decision, the wait for the lock included. */
 const START_DECISION_TIMEOUT_MS = 30_000;
 
-/** The ontologies of a benchmark suite are managed by the suite: only a person examines them. */
-export const NOT_A_BENCHMARK_ONTOLOGY = {
+/**
+ * The ontologies that get check-ups without a person asking. Those of a benchmark
+ * suite are managed by the suite: only a person examines them. One without a
+ * semantic model has no data to examine (BF.1).
+ */
+export const EXAMINED_AUTOMATICALLY = {
+  semanticModel: { isNot: null },
   benchmarkSuiteInstalls: { none: {} },
   benchmarkGeneratedInstalls: { none: {} },
 } satisfies Prisma.OntologyWhereInput;

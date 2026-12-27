@@ -65,7 +65,7 @@ export const OntologySchema = component(
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
-    semanticModelId: z.string(),
+    semanticModelId: z.string().nullable().describe('Null when the ontology has business concepts only: no data, no graph and no build.'),
     semanticModel: z.object({
       name: z.string(),
       status: z.enum(['draft', 'generating', 'ready', 'failed']),
