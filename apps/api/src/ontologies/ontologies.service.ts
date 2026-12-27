@@ -36,6 +36,7 @@ import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-e
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
 import type { EmbeddingOutcome } from './build/embedding-outcome';
 import { assertNotDeleting } from './deletion/deletion-guard';
+import { assertHasSemanticModel } from './no-semantic-model';
 import { toDeletionView } from './deletion/deletion-steps';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
@@ -231,7 +232,7 @@ export class OntologiesService {
    * ontology (benchmark suite installs); the HTTP route uses
    * `createInBackground`. Rejects when the claim of the build is lost.
    */
-  async create(dto: CreateOntologyDto, userId: string) {
+  async create(dto: CreateOntologyDto & { semanticModelId: string }, userId: string) {
     // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
     const { ontology, toBuild, recorder } = await this.createRecord(dto, userId, null);
     return this.whileHeld(recorder, ontology.id, () =>
@@ -245,12 +246,35 @@ export class OntologiesService {
    * the semantic model first (same 404 and 400 as `create`), then answers
    * with the ontology in `creating`; `GET /ontologies/:id` shows `ready` or
    * `failed` when the build ends. The build never rejects unhandled, and a
-   * build that throws does not leave the row in `creating`.
+   * build that throws does not leave the row in `creating`. Without a
+   * semantic model there is nothing to build: see `createBusinessOnly`.
    */
   async createInBackground(dto: CreateOntologyDto, userId: string) {
+    const { semanticModelId } = dto;
+    if (semanticModelId === undefined) return this.createBusinessOnly(dto, userId);
     await assertAiBudget({ userId, feature: 'ontology_build' });
-    const { ontology, toBuild, recorder } = await this.createRecord(dto, userId);
+    const { ontology, toBuild, recorder } = await this.createRecord({ ...dto, semanticModelId }, userId);
     return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, toBuild, userId, recorder));
+  }
+
+  /**
+   * An ontology of business concepts only (BF.1): `ready` at once, without a
+   * build, a graph or a seed. It is closed to the Data Agent, which has no data to answer from.
+   */
+  private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string) {
+    const ontology = await this.insert(
+      { name, description, semanticModelId: null, createdByUserId: userId, status: 'ready', dataAgentEnabled: false },
+      ONTOLOGY_VIEW_INCLUDE,
+    );
+    await this.createAuditEvent(userId, 'ontology.created', 'ontology', ontology.id, {
+      name: ontology.name,
+      semanticModelId: null,
+      status: ontology.status,
+      nodeCount: ontology.nodeCount,
+      relationshipCount: ontology.relationshipCount,
+    });
+    this.logger.log(`Ontology ${ontology.id} created without a semantic model by user ${userId}`);
+    return this.mapOntology(ontology);
   }
 
   /**
@@ -333,7 +357,7 @@ export class OntologiesService {
   }
 
   /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
-  private async createRecord(dto: CreateOntologyDto, userId: string, startedBy: string | null = userId) {
+  private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, userId: string, startedBy: string | null = userId) {
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
         new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
@@ -341,29 +365,20 @@ export class OntologiesService {
     const toBuild = await readModel();
     const build = this.builds?.creation(startedBy);
 
-    const ontology = await this.prisma.$transaction(async (tx) => {
-      // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
-      await holdModelUnlessDeleting(tx, dto.semanticModelId);
-      return tx.ontology.create({
-        data: {
-          name: dto.name,
-          description: dto.description,
-          semanticModelId: dto.semanticModelId,
-          createdByUserId: userId,
-          status: 'creating',
-          ...(build ? { build: { create: build.row } } : {}),
-        },
-        include: {
-          semanticModel: {
-            select: {
-              name: true,
-              status: true,
-            },
-          },
-          build: { select: { startedByUser: JOB_STARTER_SELECT } },
-        },
-      });
-    }).catch(async (error: unknown) => {
+    const ontology = await this.insert(
+      {
+        name: dto.name,
+        description: dto.description,
+        semanticModelId: dto.semanticModelId,
+        createdByUserId: userId,
+        status: 'creating',
+        ...(build ? { build: { create: build.row } } : {}),
+      },
+      {
+        semanticModel: { select: { name: true, status: true } },
+        build: { select: { startedByUser: JOB_STARTER_SELECT } },
+      },
+    ).catch(async (error: unknown) => {
       // The model was deleted since it was read (#746): 404, not the database's error
       if (isForeignKeyViolation(error)) await readModel();
       throw error;
@@ -371,6 +386,14 @@ export class OntologiesService {
 
     const recorder = build?.start(ontology.id) ?? OntologyBuildRecorder.unrecorded(ontology.id, 'create', this.prisma);
     return { ontology, toBuild, recorder };
+  }
+
+  private insert<I extends Prisma.OntologyInclude>(data: Prisma.OntologyUncheckedCreateInput, include: I) {
+    return this.prisma.$transaction(async (tx) => {
+      // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
+      if (data.semanticModelId) await holdModelUnlessDeleting(tx, data.semanticModelId);
+      return tx.ontology.create({ data, include });
+    });
   }
 
   /** The document of a semantic model a graph can be built from, and its connections: 400 unless it is `ready` and has one. */
@@ -644,18 +667,19 @@ export class OntologiesService {
    * Agent", BM.2). Off keeps it out of new chats, new messages and MCP; the
    * ontology pages, graph, rebuild, value index and verified queries are not
    * affected. Audited as `ontology.data_agent_availability_changed` with the
-   * new value.
+   * new value. 409 `ONTOLOGY_NO_SEMANTIC_MODEL` to switch on one without a semantic model.
    */
   async update(id: string, dto: UpdateOntologyDto, userId: string) {
     const existing = await this.prisma.ontology.findUnique({
       where: { id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, semanticModelId: true },
     });
 
     if (!existing) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
     }
     assertNotDeleting(existing);
+    if (dto.dataAgentEnabled) assertHasSemanticModel(existing);
 
     const ontology = await this.prisma.ontology.update({
       where: { id },
@@ -752,11 +776,12 @@ export class OntologiesService {
     return this.inBackground(ontology, job.recorder, job.userId, job.startedByUser, () => (full ? this.runFullBuild(job) : this.runRetry(job)));
   }
 
-  /** 404 without the ontology, 400 without a semantic model to build from, 409 when the claim is refused. */
+  /** 404 without the ontology, 400 without a semantic model to build from, 409 when none is linked or the claim is refused. */
   private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry', startedBy: string | null = userId): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
     assertNotDeleting(ontology);
+    assertHasSemanticModel(ontology);
     const toBuild = await this.modelToBuild(ontology.semanticModelId, () =>
       new BadRequestException('The linked semantic model no longer exists'),
     );

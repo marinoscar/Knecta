@@ -27,6 +27,7 @@ import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../s
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 import { commitWithinBudget, transactionLimits } from '../../common/request-budget';
+import { noSemanticModel } from '../../ontologies/no-semantic-model';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -276,6 +277,7 @@ export class AnswerReviewService {
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology.semanticModel) throw noSemanticModel();
     const sources = toModelSources(ontology.semanticModel.sources);
     if (sources.length === 0) {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });

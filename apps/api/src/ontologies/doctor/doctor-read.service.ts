@@ -618,7 +618,7 @@ export class DoctorReadService {
         semanticModel: { select: { sources: { select: { key: true, connection: { select: { dbType: true, username: true, options: true } } } } } },
       },
     });
-    const sources = ontology?.semanticModel.sources ?? [];
+    const sources = ontology?.semanticModel?.sources ?? [];
     return ({ evidence }) => {
       const key = sourceKeyOf(evidence as Record<string, unknown>);
       const source = key !== null ? sources.find((s) => s.key === key) : sources.length === 1 ? sources[0] : undefined;

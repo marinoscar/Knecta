@@ -65,6 +65,8 @@ export interface BusinessLayer {
     id: string;
     name: string;
     description: string | null;
+    /** Null: business concepts only (BF.1). */
+    semanticModelId?: string | null;
     semanticModelName: string | null;
     /** The stored semantic model JSON (only when asked for). */
     semanticModel?: unknown;
@@ -276,6 +278,7 @@ export class BusinessOntologyReadService {
         id: true,
         name: true,
         description: true,
+        semanticModelId: true,
         semanticModel: { select: { name: true, ...(options.withSemanticModel ? { model: true } : {}) } },
       },
     });
@@ -355,7 +358,7 @@ export class BusinessOntologyReadService {
   }
 
   private assembleLayer(
-    ontology: { id: string; name: string; description: string | null; semanticModel: unknown },
+    ontology: { id: string; name: string; description: string | null; semanticModelId: string | null; semanticModel: unknown },
     modelRow: OntologyBusinessModel | null,
     concepts: StoredConcept[],
     withSemanticModel: boolean,
@@ -391,6 +394,7 @@ export class BusinessOntologyReadService {
         id: ontology.id,
         name: ontology.name,
         description: ontology.description ?? null,
+        semanticModelId: ontology.semanticModelId,
         semanticModelName: semanticModel?.name ?? null,
         ...(withSemanticModel ? { semanticModel: semanticModel?.model ?? null } : {}),
       },

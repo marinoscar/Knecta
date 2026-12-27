@@ -74,6 +74,7 @@ import {
   type ConceptDetail,
 } from './business-ontology-read.service';
 import { assertNotDeleting, lockUnlessDeleting, ONTOLOGY_DELETING } from '../deletion/deletion-guard';
+import { assertHasSemanticModel } from '../no-semantic-model';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   MAX_DOMAIN_ASSIGN_CONCEPTS,
@@ -1208,6 +1209,8 @@ export class BusinessOntologyService {
           const mappingList = isObject(mappingDocument) && Array.isArray(mappingDocument.concept_mappings)
             ? (mappingDocument.concept_mappings as ConceptMapping[])
             : m.mappings;
+          // Without a semantic model there is no field to map to, and nothing to check a mapping against
+          if (mappingList.length > 0) assertHasSemanticModel(layer.ontology);
           await yieldToEventLoop();
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });

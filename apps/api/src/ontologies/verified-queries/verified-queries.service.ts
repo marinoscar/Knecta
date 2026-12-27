@@ -11,6 +11,7 @@ import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
+import { noSemanticModel } from '../no-semantic-model';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { cosineSimilarity, sqlDialectForDatabaseType } from './verified-query-match';
@@ -84,7 +85,8 @@ export class VerifiedQueriesService {
   // ─── Reads ────────────────────────────────────────────────────────────────
 
   async list(ontologyId: string, status?: VerifiedQueryStatus) {
-    await this.requireOntology(ontologyId);
+    // An ontology without a semantic model has none: an empty list
+    await this.loadScope(ontologyId);
     const items = await this.prisma.dataAgentVerifiedQuery.findMany({
       where: { ontologyId, ...(status ? { status } : {}) },
       orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
@@ -522,8 +524,15 @@ export class VerifiedQueriesService {
     return this.requireOntology(ontologyId);
   }
 
-  /** 409 `MODEL_SOURCE_MISSING` when the model has no connection to run SQL on. */
+  /** What SQL on the ontology runs against: 409 `ONTOLOGY_NO_SEMANTIC_MODEL` when it has no semantic model. */
   private async requireOntology(ontologyId: string): Promise<QueryScope> {
+    const scope = await this.loadScope(ontologyId);
+    if (!scope) throw noSemanticModel();
+    return scope;
+  }
+
+  /** Null without a semantic model; 409 `MODEL_SOURCE_MISSING` when the model has no connection to run SQL on. */
+  private async loadScope(ontologyId: string): Promise<QueryScope | null> {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
       select: {
@@ -532,6 +541,7 @@ export class VerifiedQueriesService {
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology.semanticModel) return null;
     const sources = toModelSources(ontology.semanticModel.sources);
     if (sources.length === 0) {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
