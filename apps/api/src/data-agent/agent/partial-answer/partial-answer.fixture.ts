@@ -5,7 +5,7 @@ export const attribute = (key: string, title: string, over: Partial<AttributeNam
   key,
   kind: 'attribute',
   title,
-  displayName: `${key.slice(0, key.indexOf('.'))} · ${title}`,
+  displayName: `${/^\w+/.exec(key)} · ${title}`,
   definition: null,
   names: [title],
   status: 'none',
