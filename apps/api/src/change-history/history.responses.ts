@@ -187,6 +187,15 @@ const RestoreWarningSchema = component(
   }),
 );
 
+export const OutOfDateOntologySchema = component(
+  'OutOfDateOntology',
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    builtFromVersion: z.number().nullable().describe('The model version its graph was built from. Null for a graph built before it was recorded.'),
+  }),
+);
+
 export const RestoreImpactSchema = component(
   'RestoreImpact',
   z.object({
@@ -210,7 +219,7 @@ export const RestoreImpactSchema = component(
       .array(z.object({ ontologyId: z.string(), name: z.string(), effect: z.enum(['mapping_affected', 'not_connected']) }))
       .describe('`mapping_affected`: mapped to the restored element of a model, never changed. `not_connected`: its mapping names data that the semantic model does not have.'),
     ontologiesOutOfDate: z
-      .array(z.object({ id: z.string(), name: z.string(), builtFromVersion: z.number().nullable() }))
+      .array(OutOfDateOntologySchema)
       .describe('Ontologies on the model that need a rebuild after the restore. Empty for a business layer.'),
     warnings: z.array(RestoreWarningSchema),
   }),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
@@ -361,7 +362,16 @@ export const SemanticModelYamlSchema = component(
 
 export const SemanticModelUpdatedSchema = component(
   'SemanticModelUpdated',
-  SemanticModelSchema.extend({ validation: z.object({ fixedIssues: z.array(z.string()), warnings: z.array(z.string()), normalization: OssieNormalizationSchema.optional() }).optional().describe('Only when the request had a model.') }),
+  SemanticModelSchema.extend({
+    validation: z.object({ fixedIssues: z.array(z.string()), warnings: z.array(z.string()), normalization: OssieNormalizationSchema.optional() }).optional().describe('Only when the request had a model.'),
+    ontologiesOutOfDate: z
+      .array(OutOfDateOntologySchema)
+      .optional()
+      .describe(
+        'Ontologies on the model whose graph was not built from the document as it is now stored, by name: they need a rebuild. An ontology without a recorded hash is not listed. ' +
+          'Only when the request had a model; empty when there are none. Also absent when the list could not be read: the model is saved all the same.',
+      ),
+  }),
 );
 
 export const FailedTableSchema = component(
