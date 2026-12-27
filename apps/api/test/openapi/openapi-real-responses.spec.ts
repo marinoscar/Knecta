@@ -13,6 +13,7 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
 import type { HistoryState } from '../../src/change-history/change-types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
@@ -239,6 +240,22 @@ describe('Real responses match the API reference', () => {
       db.semanticModel.findUnique.mockResolvedValue(model());
       db.semanticModel.update.mockResolvedValue({ ...model(), deletion: null });
       await matches('patch', '/api/semantic-models/{id}', 200, { params, body: { name: 'New' } });
+
+      // An update with a document also names the ontologies it leaves out of date
+      mockPrismaTransaction();
+      mockChangeHistoryTables(db);
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      const next = { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'sales.public.orders', fields: [{ name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } }] }] }] };
+      db.semanticModel.update.mockResolvedValue({ ...model(), model: next, modelVersion: 2, deletion: null });
+      db.semanticModelElement.count.mockResolvedValue(0);
+      db.semanticModelElement.findMany.mockResolvedValue([]);
+      db.semanticModelElement.createMany.mockResolvedValue({ count: 1 });
+      db.ontology.findMany.mockResolvedValue([
+        { id: ID, name: 'Ventas', sourceModelHash: 'sha256:old', sourceModelVersion: 1 },
+        { id: OTHER, name: 'Zonas', sourceModelHash: 'sha256:old', sourceModelVersion: null },
+      ]);
+      const updated = (await matches('patch', '/api/semantic-models/{id}', 200, { params, body: { model: next } })).data;
+      expect(updated.ontologiesOutOfDate.map((o: any) => o.builtFromVersion)).toEqual([1, null]);
 
       // The background work finds that it no longer holds the deletion
       db.semanticModelDeletion.updateMany.mockResolvedValue({ count: 0 });

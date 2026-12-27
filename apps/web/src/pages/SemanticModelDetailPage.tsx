@@ -15,6 +15,7 @@
  * link (`regenerationLinks.ts`).
  * #826: a model that is being deleted shows only its deletion card.
  * SMQ.21: the Domains tab (the business domains that group the datasets).
+ * #1223: "Instructions for AI" first on Overview (the model's own `ai_context`).
  * #1173: the History tab (who changed the model and what), for every reader.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +44,7 @@ import {
   Sync as DriftIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
-import { getSemanticModel, continueSemanticModelDeletion, exportSemanticModelYaml } from '../services/api';
+import { getSemanticModel, continueSemanticModelDeletion, exportSemanticModelYaml, type SemanticModelUpdate } from '../services/api';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
 import type { SemanticModel, SemanticModelSource } from '../types';
@@ -83,6 +84,7 @@ import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/
 import { failedTableRequest, severalSources, tableId } from '../components/semantic-models/modelSources';
 import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
+import { AiInstructionsCard } from '../components/semantic-models/overview/AiInstructionsCard';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip, DateTime, useDisplayTimeZone } from '../ui';
@@ -422,12 +424,16 @@ export default function SemanticModelDetailPage() {
     void fetchYaml();
   }, [id, tab, yaml, deletingNow]);
 
-  const handleYamlSave = useCallback(
-    (updatedModel: any) => {
-      setModel((m) => (m ? { ...m, ...updatedModel } : updatedModel));
-      if (updatedModel.model) {
+  /** What the API stored after a save of the document (the YAML tab, "Instructions for AI"): shown without reading the model again. */
+  const handleDocumentSave = useCallback(
+    // `validation` and `ontologiesOutOfDate` are about that one write, not part of the model
+    ({ validation: _validation, ontologiesOutOfDate: _ontologiesOutOfDate, ...stored }: SemanticModelUpdate) => {
+      // A read that began before the save must not put the old text back
+      readSeq.current += 1;
+      setModel((m) => (m ? { ...m, ...stored } : stored));
+      if (stored.model) {
         try {
-          setYaml(jsYaml.dump(updatedModel.model, { indent: 2, lineWidth: 120, noRefs: true }));
+          setYaml(jsYaml.dump(stored.model, { indent: 2, lineWidth: 120, noRefs: true }));
         } catch {
           setYaml('');
         }
@@ -663,6 +669,18 @@ export default function SemanticModelDetailPage() {
       <Box role="tabpanel" aria-label={TAB_LABEL[tab]}>
         {tab === 'overview' && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {model.model && (
+              <AiInstructionsCard
+                key={model.id}
+                modelId={model.id}
+                document={model.model}
+                modelVersion={model.modelVersion}
+                canWrite={canWrite}
+                canWriteOntologies={hasPermission('ontologies:write')}
+                onSaved={handleDocumentSave}
+                onReload={refresh}
+              />
+            )}
             <OverviewTab model={model} />
             {model.model && (
               <KeepUpToDateCard
@@ -758,7 +776,7 @@ export default function SemanticModelDetailPage() {
               modelId={model.id}
               modelVersion={model.modelVersion}
               readOnly={!canWrite}
-              onSaveSuccess={handleYamlSave}
+              onSaveSuccess={handleDocumentSave}
               onReload={() => void refresh()}
             />
           ))}

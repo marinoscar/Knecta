@@ -27,7 +27,7 @@ import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersi
 import { announceModelChange } from '../semantic-model-events';
 import { isQueryDataset, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, type ModelSource } from '../sources/source-rows';
-import { isOutOfDate } from '../utils/semantic-model-hash';
+import { ontologiesOutOfDate, type OutOfDateOntology } from '../utils/ontologies-out-of-date';
 import { missingParts, missingSource, refusal, refusalException, refusalOf, refusalOfCheck, refuseTakenName, type RestoreRefusal } from './restore-refusals';
 
 type Obj = Record<string, any>;
@@ -51,7 +51,7 @@ export interface RestoreImpact extends ElementUsersImpact {
   /** Null for an element that nothing is checked for. */
   check: RestoreCheck | null;
   dependents: { kind: ElementKind; key: string; effect: 'rewritten' | 'check_reset' | 'needs_edit' }[];
-  ontologiesOutOfDate: { id: string; name: string; builtFromVersion: number | null }[];
+  ontologiesOutOfDate: OutOfDateOntology[];
   warnings: RestoreWarning[];
 }
 
@@ -328,7 +328,7 @@ export class ElementRestoreService {
       }),
       warnings: [...checkWarnings(check, doubted), ...warnings.map(({ code, message, count }) => ({ code, message, ...(count === undefined ? {} : { details: { count } }) }))],
       ...(await this.usersOf(r, document, kind, key, inModel ? now.key : null)),
-      ontologiesOutOfDate: await this.outOfDate(r.id, document),
+      ontologiesOutOfDate: await ontologiesOutOfDate(this.prisma, r.id, document),
     });
     if (r.dryRun || out.refusals.length > 0) return null;
 
@@ -410,7 +410,7 @@ export class ElementRestoreService {
       if (!refused) throw error;
       return refuse(out, refused);
     }
-    out.impact.ontologiesOutOfDate = await this.outOfDate(r.id, checked.document);
+    out.impact.ontologiesOutOfDate = await ontologiesOutOfDate(this.prisma, r.id, checked.document);
     if (r.dryRun) return;
     await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, r.id, this.metaOf(r), async () => {
       await this.elements.storeDocument(tx, r.id, r.version, checked);
@@ -488,18 +488,6 @@ export class ElementRestoreService {
       verifiedQueries: [...new Map(lists.flatMap((l) => l.verifiedQueries).map((q) => [q.id, q])).values()],
       concepts: [...new Map(lists.flatMap((l) => l.concepts).map((c) => [`${c.ontologyId}:${c.name}`, { ...c, effect: 'mapping_affected' as const }])).values()],
     };
-  }
-
-  /** The ontologies whose graph would not be the one of this document. */
-  private async outOfDate(semanticModelId: string, document: unknown): Promise<RestoreImpact['ontologiesOutOfDate']> {
-    const rows = await this.prisma.ontology.findMany({
-      where: { semanticModelId },
-      select: { id: true, name: true, sourceModelHash: true, sourceModelVersion: true },
-      orderBy: { name: 'asc' },
-    });
-    return rows
-      .filter((o) => isOutOfDate(o.sourceModelHash, document))
-      .map(({ id, name, sourceModelVersion }) => ({ id, name, builtFromVersion: sourceModelVersion }));
   }
 
   private async withTexts(id: string, changes: RestoreChange[]): Promise<RestoreChange[]> {

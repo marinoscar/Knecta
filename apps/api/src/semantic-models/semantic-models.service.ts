@@ -28,6 +28,7 @@ import { MODEL_DELETION_SELECT, toModelDeletionView } from './deletion/model-del
 import { SemanticModelDeletionService } from './deletion/semantic-model-deletion.service';
 import { semanticModelExportFileName } from './export-file-name';
 import { computeModelStats } from './utils/compute-model-stats';
+import { ontologiesOutOfDate, type OutOfDateOntology } from './utils/ontologies-out-of-date';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
 import { runBulkTransaction } from './elements/element-batch';
@@ -401,8 +402,10 @@ export class SemanticModelsService {
 
     // Include validation feedback if model was updated
     if (validationResult) {
+      const outOfDate = await this.outOfDateAfterSave(id, model.model);
       return {
         ...result,
+        ...(outOfDate && { ontologiesOutOfDate: outOfDate }),
         validation: {
           fixedIssues: validationResult.fixedIssues,
           warnings: validationResult.warnings,
@@ -412,6 +415,20 @@ export class SemanticModelsService {
     }
 
     return result;
+  }
+
+  /**
+   * The ontologies that a saved document leaves out of date. The model is
+   * committed by now: a failed read gives null, never an error that would say
+   * the save failed, nor an empty list that would say no ontology needs a rebuild.
+   */
+  private async outOfDateAfterSave(id: string, document: unknown): Promise<OutOfDateOntology[] | null> {
+    try {
+      return await ontologiesOutOfDate(this.prisma, id, document);
+    } catch (error) {
+      this.logger.warn(`Semantic model ${id} saved, but its out-of-date ontologies could not be read (${error instanceof Error ? error.name : 'unknown'})`);
+      return null;
+    }
   }
 
   /**

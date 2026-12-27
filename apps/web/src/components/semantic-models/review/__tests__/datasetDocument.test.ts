@@ -1,12 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyFieldEdit,
+  applyModelContextEdit,
   datasetView,
   fieldEvidenceLines,
   fieldPointer,
   fieldValues,
   findField,
   knectaValue,
+  modelContextValues,
   replaceField,
   uniqueKeyBasis,
 } from '../datasetDocument';
@@ -95,5 +97,46 @@ describe('datasetDocument', () => {
       ['orders.note', '/label'],
       ['/semantic_model/0/name', undefined],
     ]);
+  });
+});
+
+describe('the model\'s own ai_context (#1223)', () => {
+  const withContext = (ai_context: unknown): any => ({ version: '0.1.1', semantic_model: [{ name: 'm', datasets: [], ai_context }] });
+  const contextOf = (d: any) => d.semantic_model[0].ai_context;
+
+  it('reads instructions and examples; a plain text is the instructions', () => {
+    expect(modelContextValues(withContext('Amounts are in USD.'))).toEqual({ instructions: 'Amounts are in USD.', examples: [] });
+    expect(modelContextValues(withContext({ instructions: 'USD.', examples: ['A?', '  ', 7] }))).toEqual({ instructions: 'USD.', examples: ['A?'] });
+    expect(modelContextValues(withContext(undefined))).toEqual({ instructions: '', examples: [] });
+    const plain = applyModelContextEdit(withContext('Amounts are in USD.'), { examples: ['A?'] });
+    expect(contextOf(plain)).toEqual({ instructions: 'Amounts are in USD.', examples: ['A?'] });
+  });
+
+  it('changes only instructions and examples; synonyms, other keys and the document stay', () => {
+    const d = withContext({ instructions: 'Old', examples: ['A?'], synonyms: ['retail'], owner: { team: 'x' } });
+    d.semantic_model[0].datasets = [{ name: 'orders', source: 'db.orders' }];
+    d.extra = 1;
+    const before = JSON.parse(JSON.stringify(d));
+    const next: any = applyModelContextEdit(d, { instructions: '  New  ', examples: [' B? ', ''] });
+    expect(contextOf(next)).toEqual({ instructions: 'New', examples: ['B?'], synonyms: ['retail'], owner: { team: 'x' } });
+    expect({ ...next, semantic_model: [{ ...next.semantic_model[0], ai_context: contextOf(before) }] }).toEqual(before);
+    expect(d).toEqual(before);
+  });
+
+  it('removes emptied values, and an ai_context left with no key', () => {
+    const d = withContext({ instructions: 'Old', examples: ['A?'], synonyms: ['retail'] });
+    expect(contextOf(applyModelContextEdit(d, { instructions: ' ', examples: [] }))).toEqual({ synonyms: ['retail'] });
+    const cleared: any = applyModelContextEdit(withContext({ instructions: 'Old', examples: ['A?'] }), { instructions: '', examples: [] });
+    expect(cleared.semantic_model[0]).not.toHaveProperty('ai_context');
+    expect(applyModelContextEdit(withContext('Old'), { instructions: '' })).toEqual({ version: '0.1.1', semantic_model: [{ name: 'm', datasets: [] }] });
+  });
+
+  it('keeps an example that is not a text while the examples are not edited', () => {
+    const next = applyModelContextEdit(withContext({ examples: ['A?', 7] }), { instructions: 'New' });
+    expect(contextOf(next)).toEqual({ examples: ['A?', 7], instructions: 'New' });
+  });
+
+  it('refuses a document with no semantic model', () => {
+    expect(() => applyModelContextEdit({}, { instructions: 'x' })).toThrow();
   });
 });

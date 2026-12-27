@@ -5,6 +5,7 @@
  */
 import { ApiError, api } from './api';
 import { MODEL_VERSION_STALE } from './errorCodes';
+import type { OntologyOutOfDate } from '../types';
 
 export type HistoryLayer = 'model' | 'business';
 
@@ -240,7 +241,7 @@ export interface RestoreImpact {
   /** They use the element. A restore never changes or validates them. */
   verifiedQueries: { ontologyId: string; id: string; question: string }[];
   concepts: { ontologyId: string; name: string; effect: 'mapping_affected' | 'not_connected' }[];
-  ontologiesOutOfDate: { id: string; name: string; builtFromVersion: number | null }[];
+  ontologiesOutOfDate: OntologyOutOfDate[];
   warnings: RestoreWarning[];
 }
 

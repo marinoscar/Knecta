@@ -265,6 +265,7 @@ describe('Semantic Models (Integration)', () => {
       context.prismaMock.semanticModelElement.count.mockResolvedValue(0);
       context.prismaMock.semanticModelElement.findMany.mockResolvedValue([]);
       context.prismaMock.semanticModelElement.createMany.mockImplementation(async ({ data }: any) => ({ count: data.length }));
+      context.prismaMock.ontology.findMany.mockResolvedValue([]);
     });
 
     it('should return 401 if not authenticated', async () => {

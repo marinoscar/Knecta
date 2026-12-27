@@ -23,7 +23,7 @@ import { checkChangedQueries } from '../interchange/import-queries';
 import { announceModelChange } from '../semantic-model-events';
 import { assertNoLiveRun } from '../semantic-model-removal';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, type ModelSource } from '../sources/source-rows';
-import { isOutOfDate } from '../utils/semantic-model-hash';
+import { ontologiesOutOfDate, type OutOfDateOntology } from '../utils/ontologies-out-of-date';
 import { goalOf, peopleOf, returningLineages, rowWritesOf, touchedOf, type RowWrites } from './model-restore-plan';
 import { missingSourcesOf, refusal, refusalException, refusalOf, refusalsOfQueries, type RestoreRefusal } from './restore-refusals';
 
@@ -38,7 +38,7 @@ export interface ModelRestoreImpact {
   dependents: never[];
   verifiedQueries: ElementUsers['verifiedQueries'];
   concepts: (ElementUsers['concepts'][number] & { effect: 'not_connected' })[];
-  ontologiesOutOfDate: { id: string; name: string; builtFromVersion: number | null }[];
+  ontologiesOutOfDate: OutOfDateOntology[];
   warnings: { code: 'CHECK_NOT_RUN' | 'MAPPING_TARGET_MISSING'; message: string; details: Record<string, number> }[];
 }
 
@@ -201,13 +201,9 @@ export class ModelRestoreService {
     from: number,
     { sources, model, after, touched }: { sources: ModelSource[]; model: unknown; after: unknown; touched: ReturnType<typeof touchedOf> },
   ): Promise<ModelRestoreImpact> {
-    const [users, ontologies] = await Promise.all([
+    const [users, outOfDate] = await Promise.all([
       readUsersOfChange(this.prisma, { semanticModelId, model, sources }, { after, touched }),
-      this.prisma.ontology.findMany({
-        where: { semanticModelId },
-        select: { id: true, name: true, sourceModelHash: true, sourceModelVersion: true },
-        orderBy: { name: 'asc' },
-      }),
+      ontologiesOutOfDate(this.prisma, semanticModelId, after),
     ]);
     const warnings: ModelRestoreImpact['warnings'] = [
       { code: 'CHECK_NOT_RUN', message: 'Nothing is checked against the data source: the check results are those of the older version', details: { fromVersion: from } },
@@ -224,9 +220,7 @@ export class ModelRestoreService {
       dependents: [],
       verifiedQueries: users.verifiedQueries,
       concepts: users.concepts.map((c) => ({ ...c, effect: 'not_connected' as const })),
-      ontologiesOutOfDate: ontologies
-        .filter((o) => isOutOfDate(o.sourceModelHash, after))
-        .map(({ id, name, sourceModelVersion }) => ({ id, name, builtFromVersion: sourceModelVersion })),
+      ontologiesOutOfDate: outOfDate,
       warnings,
     };
   }

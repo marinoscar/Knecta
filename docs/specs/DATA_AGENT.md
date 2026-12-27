@@ -387,6 +387,8 @@ interface RetrievalHit {
 }
 ```
 
+The `ai_context` part of `modelContext` is edited on the semantic model's Overview tab, **Instructions for AI**, and reaches the agent after a rebuild of the ontology ([`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#instructions-for-ai-1223)).
+
 (The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed`, `time_ranges_failed` and `verified_queries_failed`, and with the business layer on `business_terms_trimmed`, `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` (the last four are also answer caveats). They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
 
 `timeRanges` lists, for each time field of the pack's datasets, the earliest and latest date in the warehouse at the last value index refresh, as ISO text ([ONTOLOGY.md](ONTOLOGY.md#date-ranges-of-time-fields-854)). It is absent when the value index is off or no range is stored; a field without a known range is left out, which says nothing about its data. The dates are warehouse values: they are never logged, and `decisions` holds their count only. No prompt lists them; the [period coverage](#period-coverage-855) check compares them with the period of a question.

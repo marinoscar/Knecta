@@ -298,6 +298,29 @@ export function replaceField(doc: unknown, key: string, fragment: Obj): Obj {
   return copy;
 }
 
+/** The instructions and examples of the model itself, as its card shows them (#1223). */
+export interface ModelContextValues {
+  instructions: string;
+  examples: string[];
+}
+
+export function modelContextValues(doc: unknown): ModelContextValues {
+  const ctx = aiContext(definition(doc));
+  return { instructions: text(ctx.instructions), examples: strings(ctx.examples).filter((e) => e.trim() !== '') };
+}
+
+/**
+ * A copy of the document with the model's own `ai_context` changed. Only the
+ * parts given are written: a part left out stays as stored, whatever it holds.
+ */
+export function applyModelContextEdit(doc: unknown, edit: Partial<ModelContextValues>): Obj {
+  const copy = copyOf(doc);
+  const def = definition(copy);
+  if (!def) throw new Error('The document has no semantic model');
+  writeContext(def, edit);
+  return copy;
+}
+
 /** Whether two field value sets differ (the form's dirty flag). */
 export function fieldValuesDiffer(a: FieldValues, b: FieldValues): boolean {
   return JSON.stringify(a) !== JSON.stringify(b);

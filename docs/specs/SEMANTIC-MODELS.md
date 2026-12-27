@@ -1015,7 +1015,7 @@ PATCH /api/semantic-models/:id
 }
 ```
 
-**Response (200):** Updated semantic model object
+**Response (200):** Updated semantic model object. With a `model` it also has `validation` and `ontologiesOutOfDate` (see [`docs/API.md`](../API.md); absent means unknown).
 
 **Response (404):** Model not found
 
@@ -2938,9 +2938,19 @@ The record stays as written. What was built differs in these points:
 - **Stored dataset:** **Save and accept** accepts the dataset row only.
 - **Draft with AI** is offered for new metrics only.
 
+## Instructions for AI (#1223)
+
+The model's own Ossie `ai_context` (`semantic_model[0].ai_context`) holds what is true for the whole model: what it covers, units, the fiscal calendar, what to leave out. The **Instructions for AI** card, first on the Overview tab, reads and edits it (`components/semantic-models/overview/AiInstructionsCard.tsx`). The YAML tab edits the same text.
+
+- **What is edited:** `instructions` and `examples` (one per line). `synonyms` and any other key stay as stored. An emptied value is removed, and so is an `ai_context` with no key left. A plain-text `ai_context` is shown as the instructions.
+- **Saving** is `PATCH /api/semantic-models/:id` with the whole document and `If-Match`, so it is one version in the history. Nothing changed sends no request. A 409 `MODEL_VERSION_STALE` or a 422 keeps the typed text.
+- **The Data Agent** reads the instructions and examples from the ontology graph, not from the model: a build stores them, flattened to one text, on `OntologyMeta.aiContext` (see [`ONTOLOGY.md`](ONTOLOGY.md)). A change reaches it after a rebuild. After a save the card names each out-of-date ontology (`ontologiesOutOfDate`) and offers **Rebuild ontology** (`ontologies:write`).
+- **Not the generation context.** The [generation context](#generation-context-sms1) guides the AI steps that generate and edit the model, and the Data Agent never reads it.
+- **First version:** generation writes it. The relationship step's model call returns `model_ai_context` (instructions and synonyms); without one, `assemble_model` writes a one-line default that names the databases. A regeneration keeps the stored text.
+
 ## Generation context (SMS.1)
 
-Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI step on the model reads, whole. The Data Agent never reads it.
+Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI step on the model reads, whole. The Data Agent never reads it; what it reads is the model's [instructions for AI](#instructions-for-ai-1223).
 
 ### Parts
 
@@ -3379,7 +3389,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
 **Tabs.**
-- **Overview**: connection and database (with several [sources](#sources-of-a-model-638), a **Connections** list instead: name, type and database or "All databases" of each), counts, a **Domains** figure (the number of domains, with a link to the tab that reads "N to review" while any is still suggested, else "Open domains"), timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
+- **Overview**: first, the [Instructions for AI](#instructions-for-ai-1223) card; then connection and database (with several [sources](#sources-of-a-model-638), a **Connections** list instead: name, type and database or "All databases" of each), counts, a **Domains** figure (the number of domains, with a link to the tab that reads "N to review" while any is still suggested, else "Open domains"), timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
 - **Datasets**: the dataset and field editor below (SMQ.12).
 - **Domains** (SMQ.21, #484): see "Domains tab" below.
 - **Relationships**: the review screen of SMQ.13 below.

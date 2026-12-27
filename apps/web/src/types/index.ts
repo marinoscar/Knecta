@@ -630,6 +630,14 @@ export type TableRequest =
   | { sourceKey: string; schema: string; table: string }
   | { connectionId: string; database: string; schema: string; table: string };
 
+/** An ontology whose graph was built from an earlier state of its semantic model. */
+export interface OntologyOutOfDate {
+  id: string;
+  name: string;
+  /** Null when the version was not recorded. */
+  builtFromVersion: number | null;
+}
+
 export interface SemanticModel {
   id: string;
   name: string;

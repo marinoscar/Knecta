@@ -858,10 +858,16 @@ const SM_DOMAIN_SUGGESTION = {
   report: { answer: 'suggested', suggested: 6, fromSchema: 4, fromAi: 2, unassignedDatasets: 3, droppedNames: 0 },
   usage: { promptTokens: 4200, completionTokens: 900 },
 };
+// #1223: what the Data Agent reads about the whole model ("Instructions for AI", first on Overview).
+const SM1223_CONTEXT = {
+  instructions: 'Covers sales orders, order lines, customers and products since 2022. Amounts are in USD unless the field says otherwise. The fiscal year starts on July 1. Leave out internal test orders (channel = TEST) unless the question asks for them. "Active customer" means at least one order in the last 12 months.',
+  examples: ['Net sales by region for the last fiscal year', 'Top 10 customers by number of orders'],
+};
 const SM_DOCUMENT = {
   version: '0.1.1',
   semantic_model: [{
     name: 'Sales and customers',
+    ai_context: SM1223_CONTEXT,
     // SMQ.21: the domain list of the model (the tab count and the Overview figure read it)
     custom_extensions: smExt({ domains: SM_DOMAIN_LIST }),
     datasets: SM12_DATASETS,
@@ -1247,6 +1253,24 @@ const sm646Respond = (method, path) => {
     ...SM646_LIVE, promptTokens: null, completionTokens: null, llmCalls: null,
   });
   return undefined;
+};
+
+// #1223: the edit form, and a save answered with the next version and one ontology to rebuild
+const sm1223Respond = (method, path, data) => {
+  if (method !== 'PATCH' || !/\/semantic-models\/m-1$/.test(path)) return sm646Respond(method, path);
+  return { ...sm646Respond('GET', path), model: JSON.parse(data).model, modelVersion: 8, ontologiesOutOfDate: [{ id: 'o-1', name: 'Sales knowledge graph', builtFromVersion: 7 }] };
+};
+const sm1223Edit = async (p) => {
+  await p.getByRole('button', { name: 'Edit instructions for AI' }).click();
+  await p.getByRole('textbox', { name: 'Instructions' }).waitFor();
+  await p.waitForTimeout(500);
+};
+const sm1223Save = async (p) => {
+  await sm1223Edit(p);
+  await p.getByRole('textbox', { name: 'Instructions' }).fill(`${SM1223_CONTEXT.instructions} Weeks start on Monday.`);
+  await p.getByRole('button', { name: 'Save', exact: true }).click();
+  await p.getByText('Ontology "Sales knowledge graph" is out of date').waitFor();
+  await p.waitForTimeout(500);
 };
 
 // #650: the models list, with one connection, two and four.
@@ -3461,6 +3485,9 @@ const SHOTS = [
   { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
   { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
+  // #1223: "Instructions for AI" in edit mode, and after a save that leaves an ontology out of date (reading is the shot above)
+  { name: 'semantic-model-ai-instructions-edit', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond, action: sm1223Edit },
+  { name: 'semantic-model-ai-instructions-saved', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1223Respond, action: sm1223Save },
   { name: 'semantic-model-relationships-across-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond, action: sm646Across },
   { name: 'semantic-model-relationships-across', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: sm646Respond, action: async (p) => { await sm646Across(p); await p.getByText('purchase_orders.item_code → products.product_sku', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   {
