@@ -150,6 +150,7 @@ import type {
   SemanticModelsResponse,
   SemanticModel,
   SemanticModelValidation,
+  OntologyOutOfDate,
   SemanticModelRun,
   CreateRunPayload,
   ColumnInfo,
@@ -368,6 +369,13 @@ export async function getSemanticModel(id: string): Promise<SemanticModel> {
   return api.get<SemanticModel>(`/semantic-models/${id}`);
 }
 
+/** The answer of an update: the stored model, and what came with this write only. */
+export type SemanticModelUpdate = SemanticModel & {
+  validation?: { fixedIssues: string[]; warnings: string[] };
+  /** The ontologies to rebuild after this write; absent when the API could not tell. */
+  ontologiesOutOfDate?: OntologyOutOfDate[];
+};
+
 /**
  * Update a semantic model. With `modelVersion` the API checks it (`If-Match`)
  * and answers 409 `MODEL_VERSION_STALE` when the model changed since.
@@ -376,8 +384,8 @@ export async function updateSemanticModel(
   id: string,
   data: { name?: string; description?: string; model?: Record<string, unknown> },
   modelVersion?: number,
-): Promise<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }> {
-  return api.patch<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }>(
+): Promise<SemanticModelUpdate> {
+  return api.patch<SemanticModelUpdate>(
     `/semantic-models/${id}`,
     data,
     modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
