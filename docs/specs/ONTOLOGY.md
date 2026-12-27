@@ -760,6 +760,10 @@ An ontology without a semantic model gets its data in three steps (#1236; routes
 
 **Afterwards.** The status of each concept is derived as always. What stays without data is refused with `no_data_yet`. Run `mode: "add_missing"` of the seed after applying, not before: it skips a dataset that a mapping names. The two routes also work on an ontology that always had a semantic model, for concepts without data.
 
+**Screens** (BF.10, #1237). "Connect data" on the ontology page opens the dialog that chooses the semantic model, or, when there is one, `/ontologies/:id/connect` with the concepts without data. The screen reads the layer version first and the suggestions after it, 50 concepts per request, asks again for one concept when the person chooses another table, and sends every confirmed concept in one `mappings/apply`. Nothing is confirmed beforehand. The choices are kept in the person's browser until they are applied. On a 409 the screen reads both again and keeps the choices that still hold. A relationship whose other concept has no data is left out of the write and the screen says so; because a mapping is never replaced, it is added later in the Data tab of the concept. Behaviour: [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md), "Connect data".
+
+![Connecting concepts to data: the concepts at the left, the table, fields and reasons of the chosen one at the right](../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png)
+
 ---
 
 ### 4. Delete Ontology
@@ -952,7 +956,7 @@ A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
-- "Export to RDF" button on ontology detail page
+- "Export to RDF" on the ontology detail page, in the "More" menu when there are other lesser actions
 - Visible when ontology status is `ready`
 - Downloads `.ttl` file with ontology name
 
@@ -1647,7 +1651,7 @@ For every `ready` ontology that has a business model: `node scripts/backfill-bus
 "No data yet" means that no dataset is mapped to the concept. It says nothing about whether the tables hold rows. A Deep research question on such concepts ends with `no_data_yet` and runs no query.
 
 - **Cause.** The semantic model declares no primary keys, and the ontology was seeded before the key fallback, so its concepts have no mapping.
-- **Repair.** On the ontology's business view choose **Map from the semantic model**, or call `mode: "map_unmapped"`, or run the backfill with `--map-unmapped`.
+- **Repair.** On the ontology's business view choose **Choose the data** and confirm each concept, or **Map from the semantic model** to map all of them by name, or call `mode: "map_unmapped"`, or run the backfill with `--map-unmapped`.
 - **`add_missing` does not repair this.** It reports such a dataset as `unmapped_concept` and leaves its concept as it is. A renamed concept is not recognised, so its dataset gets a second concept.
 - A concept that is still skipped can be mapped by hand (`PUT /business/concepts/:name/mapping`, or the Data tab of the concept).
 

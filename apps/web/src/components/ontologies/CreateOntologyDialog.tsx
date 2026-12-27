@@ -165,7 +165,7 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
           )}
           {start === 'business' && (
             <Alert severity="info" sx={{ mt: 1.5 }}>
-              It is ready at once. You add the concepts and how they relate, and can search them and see their history. What needs data starts when data is connected.
+              It is ready at once. You add the concepts and how they relate, search them, see their history and ask the Data Agent about them. What needs data starts when data is connected.
             </Alert>
           )}
         </DialogContent>

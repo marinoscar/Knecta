@@ -173,6 +173,27 @@ export function historyFixtures({ ago, me, model }) {
 }
 
 /** #1176: the business layer of o-1 at version 112, whose last change deleted the concept Loyalty tier. */
+/** Supplier management, from an empty business model to connected data (#1237). `rest` answers everything else. */
+export function businessFirstHistoryFixtures({ ago, rest }) {
+  const version = versionOf(ago);
+  const concepts = (...names) => names.map((name) => label('concept', name));
+  const versions = [
+    version(13, 25, JAVIER, 'mappings_connected', { current: true, labels: ['Contract', 'PurchaseRequest', 'Site'].map((name) => label('mapping', name)), counts: { mapping: { added: 4 } } }),
+    version(12, 40, JAVIER, 'data_connected', { semanticModel: { id: 'm-procurement', name: 'Procurement' } }),
+    version(11, DAY * 6, MARIA, 'concept_edited', { labels: [label('concept', 'Supplier', 'description')], counts: { concept: { changed: 1 } } }),
+    version(10, DAY * 8, LUCIA, 'concept_added', { labels: concepts('RiskAssessment'), counts: { concept: { added: 1 }, concept_relationship: { added: 3 } } }),
+    version(9, DAY * 8 + 20, LUCIA, 'concept_added', { labels: concepts('Invoice'), counts: { concept: { added: 1 }, concept_relationship: { added: 4 } } }),
+    version(8, DAY * 9, MARIA, 'concept_added', { labels: concepts('Contract'), counts: { concept: { added: 1 }, concept_relationship: { added: 5 } } }),
+    version(7, DAY * 9 + 30, MARIA, 'concept_added', { labels: concepts('Supplier'), counts: { concept: { added: 1 }, concept_relationship: { added: 6 } } }),
+  ];
+  return (method, path, body) => {
+    const [route] = path.split('?');
+    if (method === 'GET' && /\/business\/history\/authors$/.test(route)) return { items: [JAVIER, LUCIA, MARIA] };
+    if (method === 'GET' && /\/business\/history$/.test(route)) return { ...list(versions), pageSize: 25, currentVersion: 13, historyStartsAt: ago(DAY * 9 + 30), retentionDays: 365 };
+    return rest(method, path, body);
+  };
+}
+
 export function businessHistoryFixtures({ ago, me }) {
   const version = versionOf(ago);
   const labels = (...names) => names.map((name) => label('concept', name));

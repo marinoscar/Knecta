@@ -13,7 +13,9 @@ vi.mock('../../../services/businessOntology', async (importOriginal) => ({
 
 import { render } from '../../utils/test-utils';
 import {
+  CHOOSE_DATA_ACTION,
   MAP_UNMAPPED_ACTION,
+  MAP_UNMAPPED_NOTE,
   UNMAPPED_NOTICE_BODY,
   UnmappedConceptsNotice,
   mapUnmappedSentence,
@@ -94,6 +96,22 @@ describe('UnmappedConceptsNotice', () => {
     expect(within(notice).getByText(UNMAPPED_NOTICE_BODY)).toBeInTheDocument();
     expect(actionButton()).toBeEnabled();
     expect(mapUnmapped).not.toHaveBeenCalled();
+  });
+
+  it('leads to the matching screen first, and says what mapping all at once does', async () => {
+    mapUnmapped.mockResolvedValue(result(2, 0));
+    const user = userEvent.setup();
+    render(<UnmappedConceptsNotice ontologyId="o1" unmapped={2} canConnect />);
+    expect(screen.getByRole('link', { name: CHOOSE_DATA_ACTION })).toHaveAttribute('href', '/ontologies/o1/connect');
+    expect(screen.getByTestId('unmapped-concepts-notice')).toHaveTextContent(MAP_UNMAPPED_NOTE);
+    await user.click(actionButton());
+    expect(await screen.findByTestId('map-unmapped-result')).toHaveTextContent('Mapped 2 concepts.');
+  });
+
+  it('is as before without the permission to read semantic models', () => {
+    render(<UnmappedConceptsNotice ontologyId="o1" unmapped={2} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByText(/by name/)).not.toBeInTheDocument();
   });
 
   it('is busy while the run is going and cannot be started twice', async () => {

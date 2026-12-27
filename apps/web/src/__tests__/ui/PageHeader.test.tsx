@@ -54,6 +54,29 @@ describe('PageHeader', () => {
     expect(actions[1].onClick).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the lesser actions in "More" from sm up, and one alone as a button', async () => {
+    restore = mockViewportWidth(1440);
+    const user = userEvent.setup();
+    const onImport = vi.fn();
+    const list = [
+      { key: 'connect', label: 'Connect', onClick: vi.fn() },
+      { key: 'export', label: 'Export', lesser: true, onClick: vi.fn() },
+      { key: 'import', label: 'Import', lesser: true, onClick: onImport },
+      { key: 'secret', label: 'Hidden one', lesser: true, hidden: true },
+    ];
+    const { rerender } = render(<PageHeader title="Sales" actions={list} />);
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Connect', 'More']);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Export', 'Import']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Import' }));
+    expect(onImport).toHaveBeenCalledTimes(1);
+
+    rerender(<PageHeader title="Sales" actions={list.slice(0, 2)} />);
+    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
+  });
+
   it('renders a back link', () => {
     restore = mockViewportWidth(1440);
     render(<PageHeader title="Detail" back={{ to: '/ontologies', label: 'Ontologies' }} />);

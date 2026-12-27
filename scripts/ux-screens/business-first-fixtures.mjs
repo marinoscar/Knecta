@@ -84,6 +84,16 @@ export function businessFirstFixtures({ ago, modelOntology }) {
   /** An ontology with data, where a few items still have none. */
   const gapsWithData = (method, path) => (isGaps(method, path) ? gapsPage([GAPS[2], GAPS[7]], 2, { withoutData: 2, allItems: 32, questions: 8, people: 4 }) : undefined);
 
+  /** Supplier management after its data was connected (connect-data-fixtures.mjs): 19 of 32 items have data (#1237). */
+  const notAsked = (kind, name, displayName) => gap(kind, name, displayName, 0, 0, null);
+  const LEFT = [
+    GAPS[2], GAPS[5], notAsked('concept', 'BuyingPolicy', 'Buying policy'), notAsked('attribute', 'BuyingPolicy.approval_limit', 'Buying policy · Approval limit'), notAsked('attribute', 'BuyingPolicy.approver', 'Buying policy · Approver'),
+    notAsked('attribute', 'Invoice.invoice_number', 'Invoice · Invoice number'), notAsked('attribute', 'Invoice.total', 'Invoice · Total'), notAsked('relationship', 'Invoice.billed_under', 'Invoice is billed under Contract'),
+    notAsked('attribute', 'PurchaseRequest.needed_by', 'Purchase request · Needed by'), notAsked('concept', 'RiskAssessment', 'Risk assessment'), notAsked('attribute', 'RiskAssessment.reviewed_on', 'Risk assessment · Reviewed on'),
+    notAsked('attribute', 'RiskAssessment.result', 'Risk assessment · Result'), notAsked('relationship', 'Supplier.rated_by', 'Supplier is rated by Risk assessment'),
+  ];
+  const gapsConnected = (method, path) => (isGaps(method, path) ? gapsPage(LEFT, LEFT.length, { withoutData: LEFT.length, allItems: 32, questions: 9, people: 4 }) : undefined);
+
   const QUESTION = 'Which suppliers have a contract that ends in the next 90 days, and which of them are high risk?';
   const needed = [
     { name: 'Supplier', displayName: 'Supplier', definition: 'A company approved to sell goods or services to us' },
@@ -154,5 +164,5 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     if (one[2] === '/neighbourhood') return { center: c.name, truncated: false, groups: [], ...(c === ALONE ? { concepts: [ALONE], relationships: [] } : { concepts: CONCEPTS, relationships: LINKS }) };
     return detail(c);
   };
-  return { respond, gaps, gapsOlder, gapsNotRecorded, gapsWithData, chats };
+  return { respond, gaps, gapsOlder, gapsNotRecorded, gapsWithData, gapsConnected, chats };
 }

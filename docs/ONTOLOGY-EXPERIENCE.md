@@ -95,7 +95,7 @@ And three ways in, because a large ontology cannot be shown at once:
 - Each **line** is a relationship, labelled with its verb ("places", "contains", "covers"). Hovering a line shows the full sentences in both directions.
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
-- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
+- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. Someone who can also read semantic models first gets **Choose the data**, which leads to the screen where a person confirms each concept. **Map from the semantic model** maps by name, without asking about each one; it maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
 - When the business model is above the API's safety limit, the notice "Part of this business model is not shown" gives the true totals (`business/LayerNotice.tsx`, #699). It sits above the Business and Mapping views and in the Glossary; when links are left out, the graph views also say "Showing X of Y links". It is not shown in full screen (screens `ontology-over-limit` and `ontology-over-limit-glossary` in `scripts/ux-screens/web.mjs`).
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
@@ -138,6 +138,24 @@ Editing says what the form does not show and links to the YAML tab. Saving keeps
 
 <table>
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
+</table>
+
+**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data** asks for the semantic model once and says what happens to the work. How to use it: [the guide](guides/BUSINESS-FIRST-ONTOLOGY.md). Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-desktop-dark.png" width="420" alt="The Connect data dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-phone-dark.png" width="200" alt="The Connect data dialog, phone, dark"></td></tr>
+</table>
+
+Knecta suggests a table and fields for each concept and says why, and how sure it is. A person confirms each concept; what has no match stays without data. On a phone: the list, then one concept per screen.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" width="420" alt="Connecting concepts to data, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-phone-dark.png" width="200" alt="Connecting concepts to data, phone, dark"></td></tr>
+</table>
+
+One button connects all the confirmed concepts, as one version of the history.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connected-desktop-dark.png" width="420" alt="The result on the ontology page, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connected-phone-dark.png" width="200" alt="The result on the ontology page, phone, dark"></td></tr>
 </table>
 
 ### 4.3 Mapping view

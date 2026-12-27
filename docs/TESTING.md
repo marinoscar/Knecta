@@ -622,9 +622,8 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
-
-| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
+| Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -632,7 +631,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
-- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the eight `*` jobs. The epic's pull request to `main` runs them.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the nine `*` jobs. The epic's pull request to `main` runs them.
 - Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
 - Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
@@ -1538,6 +1537,32 @@ It edits a metric and reads the new version on the History tab and on its page; 
 For the business layer it edits a concept and reads who, when and what in the ontology's History tab and the version panel; deletes a mapped concept that other concepts name (through the API, since the web app has no delete: first the other concepts' relationships and their link mappings), restores it from the version that deleted it, and compares definition, mapping and relationships of all three concepts through the API (the other concepts' relationships and their links in the mappings come back with it; a relationship that the sample's import had replaced earlier does not); and checks that a person without `ontologies:write` is offered no restore. Times are compared by the `datetime` attribute, so neither the hour nor the time zone matters.
 
 Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
+
+### In the browser: business-first journey (#1237)
+
+`tests/e2e/specs/business-first.spec.ts` is the journey of [BUSINESS-FIRST-ONTOLOGY.md](specs/BUSINESS-FIRST-ONTOLOGY.md) as one headful test, on the same kind of throwaway stack, with the same needs, ports and `E2E_*` variables as "Long-running Work":
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite business-first
+```
+
+A suite with a file `scripts/e2e/<suite>-setup.mjs` prepares its own data in place of the sample suite. This one makes a small purchasing schema (suppliers and contracts, in a database of its own) and the semantic model over it.
+
+| Step | Asserted |
+|---|---|
+| María Quispe starts from the business and describes Contract and Supplier with the form | One version per concept, by her; no semantic model |
+| Joaquín Ramírez explores | The drawer and the graph say "No data yet" |
+| He asks in English, then in Spanish | Refused with `no_data_yet`, exactly the items asked for in the card and in the stored answer (Contract, Supplier and Risk level; no "Contract number"), no SQL and no step result in the message |
+| Data gaps | Exactly those items have questions, with their number, in the API and in the table; every other one says "Not asked yet" |
+| He connects the semantic model and confirms two matches, with the keyboard alone | The focus is never lost: from the button to the dialog and back with Escape, to the matches after the build, to the next concept after a confirmation, to the result at the end. Concepts and mappings are unchanged until the last button; then one version, with only what he confirmed; same concepts, none lost or doubled |
+| He asks the first question again | The rows of the database |
+| Data gaps | Supplier and Contract are gone; Risk level is the only item with questions, one more than before |
+| An administrator switches partial answers on, and he asks about risk level | The answer says first that it is not filtered by risk level, and the card names it |
+| History | Concepts, `data_connected` and `mappings_connected`, each with its person; an edited concept is restored as a new version |
+
+The stand-in model gives the scripted replies of `scripts/e2e/business-first-questions.mjs`, and no provider is called. The test proves what Knecta does with a model's replies. It does not measure how well a model answers, nor what partial answers do to accuracy.
+
+**CI:** the `business-first-e2e` job, on the pushes and pull requests that get `full` and touch the API, the web app or these files.
 
 **PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own, as does `data-gaps.pg.integration.spec.ts` (BF.7: what is recorded, that nothing else counts it, the list and its file, and its time on 3,000 concepts). CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
