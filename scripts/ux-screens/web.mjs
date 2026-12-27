@@ -30,7 +30,7 @@ import { confirmThree, connectAll, connectDataFixtures } from './connect-data-fi
 import { businessFirstFixtures } from './business-first-fixtures.mjs';
 import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
-import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
+import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
@@ -3951,6 +3951,16 @@ const SHOTS = [
     mock: (method, p) => (method === 'POST' && /mappings\/apply$/.test(p) ? { status: 409, json: { code: 'CONFLICT', message: 'The business model changed', details: { reason: 'stale' } } } : undefined),
   },
   { name: 'ontology-connected', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll },
+  {
+    name: 'ontology-connected-graph', path: '/ontologies/o-supply?entry=explore', viewports: ['desktop'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('connected'),
+    action: async (p) => {
+      await p.getByRole('button', { name: /^Full screen/ }).click();
+      await p.waitForTimeout(1500);
+    },
+  },
+  { name: 'ontology-connected-gaps', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], tall: 'phone', respond: (m, path, body) => BUSINESS_FIRST.gapsConnected(m, path) ?? CONNECT_DATA.respond('connected')(m, path, body) },
+  // Who described the business, who connected the data, and when.
+  { name: 'ontology-connected-history', path: '/ontologies/o-supply?section=history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: businessFirstHistoryFixtures({ ago, rest: CONNECT_DATA.respond('connected') }) },
   // BF.4 (#1231): the concept form, opened from the toolbar and from the drawer.
   { name: 'ontology-concept-form', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false), action: async (p, vp) => { await writeSupplier(p, vp); } },
   {

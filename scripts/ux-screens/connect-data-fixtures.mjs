@@ -30,14 +30,16 @@ const JOINS = [['contract_to_vendor', 1, 0], ['requisition_to_vendor', 2, 0], ['
 const FIELDS = { vendor_master: ['vendor_no', 'vendor_name', 'cntry_cd', 'tax_cntry_cd', 'city', 'created_on', 'status', 'phone', 'email'] };
 
 const CONNECTED = new Set(ITEMS.filter((i) => i.suggestion).map((i) => i.concept));
+// One attribute of each has no field.
+const PARTLY = new Set(['PurchaseRequest', 'Supplier']);
 const LINKED = new Set(['PurchaseRequest.placed_with', 'PurchaseRequest.for_site', 'Supplier.holds']);
 /** The same answer when the concepts with a table have data. */
 function withData(value) {
   if (Array.isArray(value)) return value.map(withData);
   if (!value || typeof value !== 'object') return value;
   const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withData(v)]));
-  if (out.status === 'none' && (CONNECTED.has(out.name) || LINKED.has(out.key))) return { ...out, status: 'mapped', statusReason: null };
-  if (typeof out.status?.none === 'number') return { ...out, status: { ...out.status, mapped: CONNECTED.size, none: out.status.none - CONNECTED.size } };
+  if (out.status === 'none' && (CONNECTED.has(out.name) || LINKED.has(out.key))) return { ...out, status: PARTLY.has(out.name) ? 'partial' : 'mapped', statusReason: null };
+  if (typeof out.status?.none === 'number') return { ...out, status: { ...out.status, mapped: CONNECTED.size - PARTLY.size, partial: PARTLY.size, none: out.status.none - CONNECTED.size } };
   return out;
 }
 
@@ -47,14 +49,14 @@ export function connectDataFixtures({ ago, business, build }) {
     { id: 'm-procurement', name: 'Procurement', tableCount: 4, fieldCount: 31, createdAt: ago(200) },
     { id: 'm-finance', name: 'Finance', tableCount: 11, fieldCount: 96, createdAt: ago(60 * 24 * 21) },
   ].map((m) => ({ description: null, status: 'ready', sources: [], modelVersion: 3, relationshipCount: 3, metricCount: 0, updatedAt: m.createdAt, ...m }));
-  /** `state`: "business" (no model yet), "building", "failed" or "ready". */
+  /** `state`: "business" (no model yet), "building", "failed", "ready" or "connected" (the matches are confirmed too). */
   const respond = (state) => {
     // After the write the four concepts have data; the matching screen starts over.
-    let connected = false;
+    let connected = state === 'connected';
     return (method, path, body) => {
       if (method === 'POST' && /mapping-suggestions$/.test(path)) connected = false;
       if (method === 'POST' && /mappings\/apply$/.test(path)) connected = true;
-      const answer = one(state, method, path, body);
+      const answer = one(state === 'connected' ? 'ready' : state, method, path, body);
       return connected ? withData(answer) : answer;
     };
   };
