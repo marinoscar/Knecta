@@ -281,7 +281,7 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 
 ### Recording data gaps
 
-The usage record will be extended. There is no new table.
+Built (BF.7, [#1234](https://github.com/marinoscar/knecta/issues/1234)): the usage record is extended and there is no new table. Details: [`QUESTION-USAGE.md`](QUESTION-USAGE.md#data-gaps).
 
 | Item | Change |
 |---|---|
@@ -290,9 +290,9 @@ The usage record will be extended. There is no new table.
 | What is stored | Only names of elements of the business model. A missing phrase that matches no element is not stored here. It stays in Administration > Answers > Insights |
 | Refusals and partial answers | Both keep their missing items. Today a refusal keeps no element |
 | Attribute gaps seen in `observe` | Kept the same way, although the answer itself did not change |
-| "What is used" counts | Must leave `missing` rows out, so a gap never counts as use |
+| "What is used" counts | Leave `missing` rows out, so a gap never counts as use |
 | When | After the answer, never awaited, no model call |
-| Older answers | The derive version is raised. The existing usage rebuild, started by an administrator, fills missing **concepts** for answers that still exist. Attributes cannot be recovered |
+| Older answers | The derive version is raised to 3. The existing usage rebuild, started by an administrator, fills missing **concepts** for answers that still exist. Attributes cannot be recovered |
 | Benchmark chats | Never counted |
 
 **Reading.** The list is every concept, attribute and relationship of the current layer with no data, joined with the number of questions, the number of people and when it was last asked, plus totals.

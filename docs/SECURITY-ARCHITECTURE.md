@@ -1163,6 +1163,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Answers reads and downloads (`data_agent.answers_listed`, `data_agent.answer_viewed`, `data_agent.answers_exported`), with ids, filters, page numbers, format and counts only (see "Answers")
 - Question usage reads and downloads (`data_agent.question_groups_listed`, `data_agent.usage_exported`), with ids, filters, page numbers, format and counts only (see "Question usage")
+- Data gaps downloads (`ontology.data_gaps_exported`), with the ontology id, filters, format and counts only (see "Question usage")
 - Suggested verified queries read, dismissed and restored (`data_agent.query_suggestions_listed`, `data_agent.query_suggestion_dismissed`, `data_agent.query_suggestion_restored`), with ids, period, page numbers, pattern key and counts only (see "Question usage")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - AI usage downloads (`ai_usage.exported`), with the detail, the format, the period, the filters (ids and codes) and the number of rows only
@@ -1751,6 +1752,7 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **Audited with ids, filters and counts only.** `data_agent.question_groups_listed` and `data_agent.usage_exported`. The suggestions list and each change of a dismissal are audited too. The summary, the elements and the dismissed list are not. No question, label, pattern, SQL or value is logged or audited. A failed audit write never fails the request.
 - **Rebuild and retention.** `POST .../answers/usage/rebuild`, its two reads and its cancel need `data_agent:diagnostics`. A rebuild reads stored answers, calls no model and writes usage records only; its job row holds ids, codes, counts and times. It also records answers given while recording was off. A daily job deletes records older than `dataAgent.usage.retentionDays` (0 keeps everything).
 - **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). The routes write dismissals, rebuild jobs, usage records and audit rows, nothing else.
+- **Data gaps** (`GET /api/ontologies/:id/data-gaps` and `.../export`, BF.7) are open to everyone with `ontologies:read`, a Viewer included: they show names of the business model, which that person can already read, with the number of questions and people and the last time. Never a question, SQL, a value or who asked. An item asked for once shows 1 person, so someone who knows who was asking can guess who it was. 30 reads and 10 downloads per user per minute; the download is audited. No MCP tool reaches them.
 
 ### Answer audit
 

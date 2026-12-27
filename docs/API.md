@@ -4487,6 +4487,65 @@ Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set 
 
 **Audit** (`targetType: ontology`): `ontology.business_domain_assigned` (`domain`, `requested`, `changed`, `layerVersion`), `ontology.business_domain_renamed` (`from`, `to`, `merged`, `changed`), `ontology.business_domain_removed` (`domain`, `changed`), `ontology.business_domains_filled` (`requested`, `changed`; by the `fill_domains` seed mode) and `ontology.business_domains_suggested` (counts and token numbers only). Never a concept name list, a reason or a prompt.
 
+#### Data gaps (BF.7)
+
+What the business model has and the data does not (tag **Data gaps**; design: [`specs/QUESTION-USAGE.md`](specs/QUESTION-USAGE.md#data-gaps)). Both routes need `ontologies:read`; a web session or a personal access token works. Also for an ontology without a semantic model. No MCP tool reaches them.
+
+| Route | Per user per minute | Audit |
+|---|---|---|
+| `GET /ontologies/:id/data-gaps?from=&to=&domain=&kind=&sort=&page=&pageSize=` | 30 | not audited |
+| `GET /ontologies/:id/data-gaps/export?format=&from=&to=&domain=&kind=&sort=` | 10 | `ontology.data_gaps_exported` |
+
+401, 403, 400 (a value is not valid), 429 `TOO_MANY_REQUESTS` with `Retry-After`, 404 (unknown ontology).
+
+| Parameter | Value |
+|---|---|
+| `from`, `to` | The period of the counts, ISO 8601 with a time zone; `from` inclusive, `to` exclusive. Default: the last 30 days |
+| `domain` | One of `domains`; `Unassigned` for items of a concept without a domain |
+| `kind` | `concept`, `attribute` or `relationship` |
+| `sort` | `questions` (default), `people`, `lastAsked`, each descending, or `name`. Items nobody asked for come last, except by name |
+| `page`, `pageSize` | 25 per page, at most 100 |
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "kind": "attribute",
+        "name": "Supplier.risk_level",
+        "concept": "Supplier",
+        "displayName": "Supplier · Risk level",
+        "conceptDisplayName": "Supplier",
+        "domain": "Buying",
+        "questions": 7,
+        "people": 3,
+        "lastAskedAt": "2026-12-20T16:40:00.000Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 25,
+    "totalPages": 1,
+    "summary": { "withoutData": 1, "allItems": 24, "questions": 7, "people": 3, "olderAnswersNotCounted": false },
+    "domains": ["Buying"],
+    "countsRecorded": true,
+    "countsReason": null,
+    "from": "2026-11-27T00:00:00.000Z",
+    "to": "2026-12-27T00:00:00.000Z"
+  }
+}
+```
+
+- An item is listed while its mapping status is `none`. It leaves the list as soon as data is mapped to it.
+- `summary` and `domains` are of the whole ontology and period, not cut by `domain` or `kind`. `questions` and `people` there count each question and person once, over the items that still have no data.
+- `questions`, `people` and `lastAskedAt` are null when `countsRecorded` is false. `countsReason` is then `usage_off` (`dataAgent.usage.enabled` is off) or `nothing_recorded`. When counts are recorded, an item nobody asked for has 0, 0 and null.
+- `summary.olderAnswersNotCounted` is true while the period has answers that were recorded before gaps were. What they missed is in no count until the [usage records are rebuilt](specs/QUESTION-USAGE.md#rebuild).
+- Benchmark trial chats are never counted. No question, SQL, value or person is returned.
+
+**Export.** `format` is `csv` (default; UTF-8 with a byte order mark) or `xlsx`; text is never read as a formula. An attachment with `Cache-Control: no-store` and the columns `item`, `kind`, `concept`, `domain`, `questions`, `people`, `last_asked_at` and `name`; a count that is not recorded is an empty cell. At most 10,000 rows. Headers: `X-Data-Gaps-Count`, `X-Data-Gaps-Total`, `X-Data-Gaps-Truncated`.
+
+**Audit.** `ontology.data_gaps_exported`: `ontologyId`, `format`, `filters` (`from`, `to`, `domain`, `kind`; null when not used; `domain` is `unknown` when the business model has no such domain), `sort`, `count`, `truncated`. A failed audit write does not fail the request.
+
 #### Business layer slices (BO.7)
 
 Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary`, `overview` and the index `attributes` is cut from are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
