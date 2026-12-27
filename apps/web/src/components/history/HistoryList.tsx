@@ -2,7 +2,8 @@
  * The change history of a semantic model or of a business layer (#1173, epic
  * #1146; docs/specs/CHANGE-HISTORY.md, "The screens"): every recorded version,
  * newest first, with its filters in the address. It only reads. Opening,
- * comparing and restoring a version come in through `renderAction` and `tools`.
+ * comparing and restoring a version come in through `renderAction` and `tools`
+ * (`RestorableHistory` gives them).
  */
 import { History as HistoryIcon } from '@mui/icons-material';
 import { Box, Card, Typography } from '@mui/material';

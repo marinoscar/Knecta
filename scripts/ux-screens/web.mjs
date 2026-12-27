@@ -950,6 +950,21 @@ const SM_VALIDATION = {
     sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'ANALYTICS.SALES.ORDERS', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
   },
 };
+/** Open the preview of a restore and wait until it is there. */
+async function openRestore(p, name = 'Restore this one, version 44') {
+  await p.getByRole('button', { name, exact: true }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Restore as version 49' }).waitFor();
+  await p.waitForTimeout(500);
+}
+async function confirmRestore(p) {
+  await p.getByRole('button', { name: 'Restore as version 49' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await p.waitForTimeout(500);
+}
+const restoreShot = (name, over = {}) => ({
+  name, path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.restoring(), action: (p) => openRestore(p), ...over,
+});
+
 /** Open a header action: a button from sm up, an item of the More menu on a phone. */
 async function headerAction(p, vp, name) {
   if (vp === 'phone') {
@@ -3364,6 +3379,12 @@ const SHOTS = [
   { name: 'semantic-model-compare', path: '/semantic-models/m-1/history/compare?from=44&to=48', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
   { name: 'semantic-model-element-history', path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
   { name: 'semantic-model-element-history-compare', path: '/semantic-models/m-1/history/elements/l-net?version=44', viewports: ['phone'], modes: ['light', 'dark'], settle: 1200, respond: HISTORY.respond },
+  // #1175: what a restore would do (mock 04), one that cannot be done, what follows it (mock 05), and the whole model (mock 06)
+  restoreShot('semantic-model-restore-element'),
+  restoreShot('semantic-model-restore-refused', { modes: ['dark'], respond: HISTORY.restoring({ refuse: true }) }),
+  restoreShot('semantic-model-restored', { action: async (p) => { await openRestore(p); await confirmRestore(p); } }),
+  restoreShot('semantic-model-restored-validated', { modes: ['dark'], action: async (p) => { await openRestore(p); await confirmRestore(p); await p.getByRole('button', { name: 'Validate now' }).click(); await p.getByText('1 of 2 passed.').waitFor(); } }),
+  restoreShot('semantic-model-restore-whole', { path: '/semantic-models/m-1/history', tall: 'desktop', action: async (p) => { await openRestore(p, 'Restore version 46'); } }),
   // SMQ.14: the run report (mock 4), the Runs list, the wizard's table step with its search.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
@@ -4301,7 +4322,7 @@ try {
           if (audit.overflow > 0) for (const w of audit.wide) console.log(`  overflows: ${w}`);
           for (const v of audit.violations) console.log(`  ${v}`);
         }
-        if (shot.tall) {
+        if (shot.tall === true || shot.tall === vp) {
           // The whole page in one window: grow the window to the page's height, so a
           // fixed bar (the phone's bottom navigation) sits at the bottom, not mid-page.
           const height = await p.evaluate(() => document.documentElement.scrollHeight);

@@ -3,7 +3,8 @@
  * semantic model or the business layer of an ontology, and what. Both layers
  * have the same routes and answers, so every function takes the subject.
  */
-import { api } from './api';
+import { ApiError, api } from './api';
+import { MODEL_VERSION_STALE } from './errorCodes';
 
 export type HistoryLayer = 'model' | 'business';
 
@@ -212,6 +213,91 @@ export interface HistoryQuery extends HistoryPaging {
   q?: string;
 }
 
+// ---------------------------------------------------------------- restore (#1167 to #1169)
+
+/** Why an older state cannot come back. The names in `details` depend on the code. */
+export interface RestoreRefusal {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export type RestoreWarning = RestoreRefusal;
+
+export interface RestoreCheck {
+  type: 'relationship_proof' | 'metric_dry_run' | 'dataset_query' | 'catalog';
+  status: 'passed' | 'failed' | 'inconclusive' | 'not_checked';
+  reasonCode: string | null;
+}
+
+export type DependentEffect = 'rewritten' | 'check_reset' | 'needs_edit' | 'reference_rewritten' | 'restored';
+
+/** What a restore touches besides the element itself. */
+export interface RestoreImpact {
+  /** The check that ran on the older version. Null: nothing was checked. */
+  check: RestoreCheck | null;
+  dependents: { kind: HistoryKind; key: string; effect: DependentEffect }[];
+  /** They use the element. A restore never changes or validates them. */
+  verifiedQueries: { ontologyId: string; id: string; question: string }[];
+  concepts: { ontologyId: string; name: string; effect: 'mapping_affected' | 'not_connected' }[];
+  ontologiesOutOfDate: { id: string; name: string; builtFromVersion: number | null }[];
+  warnings: RestoreWarning[];
+}
+
+export interface RestoreChange {
+  kind: HistoryKind;
+  lineageId: string;
+  parentLineageId: string | null;
+  key: string;
+  /** The name it has today, when the restore renames it. */
+  previousKey: string | null;
+  change: 'added' | 'removed' | 'changed';
+  fields: ChangedField[];
+  /** How it is now. */
+  before: HistoryElementState | null;
+  /** How it would be. */
+  after: HistoryElementState | null;
+}
+
+interface Preview {
+  canRestore: boolean;
+  refusals: RestoreRefusal[];
+  fromVersion: number;
+  /** The number the restore would get: one more than the version that was previewed. */
+  nextVersion: number;
+  impact: RestoreImpact;
+}
+
+export interface ElementRestorePreview extends Preview {
+  /** The restored element first, then its own parts, at most 200. */
+  changes: RestoreChange[];
+  changesTotal: number;
+}
+
+export interface ElementRestored {
+  version: number;
+  element: { lineageId: string; kind: HistoryKind; key: string } | null;
+  impact: RestoreImpact;
+}
+
+export type RestoreCounts = Partial<Record<HistoryKind, { removed: number; changedBack: number; addedBack: number }>>;
+
+export interface WholeRestorePreview extends Preview {
+  /** The versions after the chosen one, newest first, at most 50. */
+  undone: HistoryVersion[];
+  undoneTotal: number;
+  counts: RestoreCounts;
+}
+
+export interface WholeRestored {
+  version: number;
+  counts: RestoreCounts;
+  impact: RestoreImpact;
+}
+
+/** The most characters of a reason. */
+export const RESTORE_REASON_MAX = 500;
+
 /** The most characters of a pin name. */
 export const PIN_NAME_MAX = 120;
 export const HISTORY_PAGE_SIZE = 25;
@@ -268,4 +354,36 @@ export function pinHistoryVersion(subject: HistorySubject, version: number, name
 
 export function unpinHistoryVersion(subject: HistorySubject, version: number): Promise<void> {
   return api.delete<void>(`${base(subject)}/${version}/pin`);
+}
+
+const ifMatch = (version: number) => ({ headers: { 'If-Match': `"${version}"` } });
+const reasonOf = (reason: string) => (reason.trim() ? { reason: reason.trim() } : {});
+
+/**
+ * What a restore of one element would do. Writes nothing. With the version the
+ * person has seen, an answer over another one is refused (`isStaleRestore`).
+ */
+export function previewElementRestore(subject: HistorySubject, version: number, lineageId: string, seen?: number): Promise<ElementRestorePreview> {
+  return api.post<ElementRestorePreview>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: true }, seen === undefined ? undefined : ifMatch(seen));
+}
+
+/** Brings one element back as a new version. `previewed`: the version the preview was made over. */
+export function restoreElement(subject: HistorySubject, version: number, lineageId: string, previewed: number, reason: string): Promise<ElementRestored> {
+  return api.post<ElementRestored>(`${base(subject)}/${version}/elements/${encodeURIComponent(lineageId)}/restore`, { dryRun: false, ...reasonOf(reason) }, ifMatch(previewed));
+}
+
+/** The same for the whole model or business layer. Writes nothing. */
+export function previewWholeRestore(subject: HistorySubject, version: number, seen?: number): Promise<WholeRestorePreview> {
+  return api.post<WholeRestorePreview>(`${base(subject)}/${version}/restore`, { dryRun: true }, seen === undefined ? undefined : ifMatch(seen));
+}
+
+export function restoreWhole(subject: HistorySubject, version: number, previewed: number, reason: string): Promise<WholeRestored> {
+  return api.post<WholeRestored>(`${base(subject)}/${version}/restore`, { dryRun: false, ...reasonOf(reason) }, ifMatch(previewed));
+}
+
+/** Somebody changed the subject after the version that was sent. The business layer says it in `details.reason`. */
+export function isStaleRestore(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  const reason = (err.details as { reason?: unknown } | undefined)?.reason;
+  return err.code === MODEL_VERSION_STALE || reason === 'stale' || reason === 'concurrent_write';
 }

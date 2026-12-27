@@ -62,7 +62,7 @@ import { MetricsReviewTab } from '../components/semantic-models/review/MetricsRe
 import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
-import { CompareVersionsLink, HistoryList, ViewVersionLink, modelHistoryPaths } from '../components/history';
+import { RestorableHistory, modelHistoryPaths } from '../components/history';
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
 import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
@@ -727,11 +727,13 @@ export default function SemanticModelDetailPage() {
           />
         )}
         {tab === 'history' && (
-          <HistoryList
+          <RestorableHistory
             subject={{ layer: 'model', id: model.id }}
+            paths={modelHistoryPaths(model.id)}
             currentVersion={model.modelVersion}
-            tools={<CompareVersionsLink paths={modelHistoryPaths(model.id)} />}
-            renderAction={(v) => <ViewVersionLink paths={modelHistoryPaths(model.id)} version={v.version} />}
+            canWrite={canWrite}
+            canWriteOntologies={hasPermission('ontologies:write')}
+            onRestored={() => void refresh()}
           />
         )}
         {tab === 'run-report' && (

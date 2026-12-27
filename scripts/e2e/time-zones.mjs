@@ -164,9 +164,27 @@ function madridMidnight(day) {
 }
 
 /**
+ * "Last 7 days" changes at midnight in Madrid, and the next run of the spec's
+ * schedule at 12:15 UTC. The answers must not be stored, nor the spec run,
+ * across one of them: when one is close, wait until it has passed.
+ */
+async function awayFromTurns() {
+  const nextRun = new Date();
+  nextRun.setUTCHours(12, 15, 0, 0);
+  if (nextRun.getTime() <= Date.now()) nextRun.setUTCDate(nextRun.getUTCDate() + 1);
+  const turns = [madridMidnight(shiftDay(dayIn(new Date(), 'Europe/Madrid'), 1)), nextRun];
+  const turn = turns.find((at) => at.getTime() - Date.now() < 5 * 60_000);
+  if (!turn) return;
+  log(`waiting until ${turn.toISOString()} has passed: an expected text changes then`);
+  await new Promise((r) => setTimeout(r, turn.getTime() - Date.now() + 2000));
+}
+
+/**
  * One ontology and three answers about it, on days counted from today (the
- * Answers history and "Last 7 days" both are): one two days old, and one half an
- * hour on each side of the midnight that starts the last 7 days in Madrid.
+ * Answers history and "Last 7 days" both are): one half an hour on each side of
+ * the midnight that starts the last 7 days in Madrid, and a recent one two days
+ * before today in Bogota. Bogota is never a day ahead of Madrid, so neither zone
+ * ever calls that one "today" or "yesterday".
  */
 async function storeAnswers() {
   const { Client } = require('pg');
@@ -174,9 +192,10 @@ async function storeAnswers() {
   await client.connect();
   try {
     const today = dayIn(new Date(), 'Europe/Madrid');
+    const todayInBogota = dayIn(new Date(), 'America/Bogota');
     const cut = madridMidnight(shiftDay(today, -6)).getTime();
     const answers = {
-      recent: { at: new Date(`${shiftDay(today, -2)}T14:05:00Z`), question: 'How many orders did Lima ship?' },
+      recent: { at: new Date(`${shiftDay(todayInBogota, -2)}T14:05:00Z`), question: 'How many orders did Lima ship?' },
       inside: { at: new Date(cut + 30 * 60_000), question: 'Which warehouse sold the most coffee?' },
       outside: { at: new Date(cut - 30 * 60_000), question: 'What did returns cost last month?' },
     };
@@ -311,6 +330,7 @@ try {
   await prepareDatabase();
   await startApi();
   await startWeb();
+  await awayFromTurns();
   exitCode = await runSpec(await storeAnswers());
 } catch (error) {
   console.error(`[e2e-time-zones] ${error.message}`);
