@@ -138,6 +138,8 @@ interface ResearchScopeResult {
 
 An ontology whose business layer has no concept ends in `cannot_answer` (`no_matching_data`) with no model call.
 
+An ontology without a semantic model never reaches this graph: it is answered as in Standard mode ([DATA_AGENT.md](DATA_AGENT.md#21-business-only-ontologies)).
+
 **Steps.**
 
 1. Count the concepts (`getConceptOverview`) and read the summary slice (domains with counts). The whole layer is never read. The facts of a concept (display name, domain, status, definition, source) are read only for the concepts the run touches, in batches and once each (`concept-facts.ts`): the concept's row and mapping (`getConceptStatuses`), the dataset and field names of the semantic model (`getSemanticModelIndex`, read once) and, for a value type, the entities that use it, 200 at a time.

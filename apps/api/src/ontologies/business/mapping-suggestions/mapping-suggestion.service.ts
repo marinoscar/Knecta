@@ -1,6 +1,8 @@
 import { HttpException, HttpStatus, Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
+import { throwIfBudgetEnded } from '../../../common/request-budget';
 import { totalPagesOf } from '../../../common/utils/paging';
+import { runYielding, type Steps } from '../../../common/utils/yield-to-event-loop';
 import { NeoGraphService } from '../../../neo-graph/neo-graph.service';
 import { InMemoryRateLimiter } from '../../../oauth/rate-limiter';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -94,8 +96,9 @@ export class MappingSuggestionService {
       names,
       choices: new Map((body.choices ?? []).map((c) => [c.concept, c.dataset])),
     };
-    this.checkChoices(input);
-    const suggestions = names.length > 0 ? await this.match(ontologyId, input) : [];
+    const matcher = new MappingMatcher(input);
+    this.checkChoices(input, matcher);
+    const suggestions = names.length > 0 ? await this.match(ontologyId, input, matcher) : [];
 
     const byName = new Map(layer.document.concepts.map((c) => [c.name, c]));
     const items = suggestions.map(({ concept, displayName, ...rest }): MappingSuggestion => ({
@@ -123,8 +126,7 @@ export class MappingSuggestionService {
     return layer.concepts.filter((c) => c.mapping === null && canConnect(c.document) && (!only || only.has(c.name))).map((c) => c.name);
   }
 
-  private checkChoices(input: MatchInput): void {
-    const matcher = new MappingMatcher(input);
+  private checkChoices(input: MatchInput, matcher: MappingMatcher): void {
     const concepts = new Set(input.concepts.map((c) => c.name));
     const all = [...(input.choices ?? [])];
     const unknownConcepts = all.filter(([concept]) => !concepts.has(concept)).map(([concept]) => concept);
@@ -137,10 +139,10 @@ export class MappingSuggestionService {
     });
   }
 
-  private async match(ontologyId: string, input: MatchInput): Promise<ConceptSuggestion[]> {
+  private async match(ontologyId: string, input: MatchInput, matcher: MappingMatcher): Promise<ConceptSuggestion[]> {
     const datasets = await this.similar(ontologyId, MAPPING_SIMILARITY_CYPHER.datasets, { concepts: [...input.names], nearest: neo4j.int(NEAREST_DATASETS) });
-    if (!datasets) return new MappingMatcher(input).match();
-    const first = new MappingMatcher({ ...input, similarities: { datasets } }).match();
+    if (!datasets) return runYielding(withinBudget(matcher.match()));
+    const first = await runYielding(withinBudget(matcher.match({ datasets })));
 
     // Fields are compared by meaning only in the table that was found, for the attributes no name found
     const byName = new Map(input.concepts.map((c) => [c.name, c]));
@@ -153,7 +155,7 @@ export class MappingSuggestionService {
     });
     if (pairs.length === 0) return first;
     const fields = await this.similar(ontologyId, MAPPING_SIMILARITY_CYPHER.fields, { pairs });
-    return fields && fields.size > 0 ? new MappingMatcher({ ...input, similarities: { datasets, fields } }).match() : first;
+    return fields && fields.size > 0 ? runYielding(withinBudget(matcher.match({ datasets, fields }))) : first;
   }
 
   /** Similarities of stored embeddings, or null when the graph does not answer. Every query is limited to the ontology. */
@@ -189,5 +191,15 @@ export class MappingSuggestionService {
     } catch (error) {
       this.logger.error(`Audit of mapping suggestions for ontology ${ontologyId} failed: ${error instanceof Error ? error.name : typeof error}`);
     }
+  }
+}
+
+/** The same steps, ended by the 504 of the request once its time is over. */
+function* withinBudget<T>(steps: Steps<T>): Steps<T> {
+  for (;;) {
+    throwIfBudgetEnded();
+    const step = steps.next();
+    if (step.done) return step.value;
+    yield;
   }
 }

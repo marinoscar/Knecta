@@ -49,7 +49,7 @@ export function NoDataNotice() {
     >
       <AlertTitle sx={{ m: 0, typography: { xs: 'subtitle2', sm: 'subtitle1' }, fontWeight: 600 }}>No data is connected yet</AlertTitle>
       <Typography component="p" sx={{ typography: { xs: 'caption', sm: 'body2' }, m: 0 }}>
-        The model works without data: you can describe, search and share your concepts. What needs data starts when it is connected.
+        The model works without data: you can describe, search and ask about your concepts. What needs data starts when it is connected.
       </Typography>
     </Alert>
   );

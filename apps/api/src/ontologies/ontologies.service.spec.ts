@@ -568,7 +568,7 @@ describe('OntologiesService: an ontology that is being deleted (#747)', () => {
 });
 
 describe('OntologiesService: an ontology without a semantic model (BF.1)', () => {
-  const row = { id: 'ont-1', name: 'Ventas', description: null, semanticModelId: null, semanticModel: null, status: 'ready', dataAgentEnabled: false, nodeCount: 0, relationshipCount: 0, build: null };
+  const row = { id: 'ont-1', name: 'Ventas', description: null, semanticModelId: null, semanticModel: null, status: 'ready', dataAgentEnabled: true, nodeCount: 0, relationshipCount: 0, build: null };
   const setup = () => {
     const prisma: any = {
       ontology: { findUnique: jest.fn(async () => row), create: jest.fn(async () => row), update: jest.fn(async ({ data }: any) => ({ ...row, ...data })), updateMany: jest.fn() },
@@ -580,10 +580,10 @@ describe('OntologiesService: an ontology without a semantic model (BF.1)', () =>
     return { prisma, neo, service: new OntologiesService(prisma, neo, {} as any) };
   };
 
-  it('is created ready, closed to the Data Agent, with nothing built and its audit row', async () => {
+  it('is created ready, open to the Data Agent, with nothing built and its audit row', async () => {
     const { prisma, neo, service } = setup();
     await expect(service.createInBackground({ name: 'Ventas' }, 'user-1')).resolves.toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null });
-    expect(prisma.ontology.create.mock.calls[0][0].data).toEqual({ name: 'Ventas', description: undefined, semanticModelId: null, createdByUserId: 'user-1', status: 'ready', dataAgentEnabled: false });
+    expect(prisma.ontology.create.mock.calls[0][0].data).toEqual({ name: 'Ventas', description: undefined, semanticModelId: null, createdByUserId: 'user-1', status: 'ready', dataAgentEnabled: true });
     expect(prisma.auditEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ action: 'ontology.created', targetId: 'ont-1', meta: expect.objectContaining({ semanticModelId: null, status: 'ready' }) }),
     });
@@ -592,7 +592,6 @@ describe('OntologiesService: an ontology without a semantic model (BF.1)', () =>
   });
 
   it.each([
-    ['switching it on', (s: OntologiesService) => s.update('ont-1', { dataAgentEnabled: true }, 'user-1')],
     ['a rebuild', (s: OntologiesService) => s.rebuildInBackground('ont-1', 'user-1')],
     ['a retry', (s: OntologiesService) => s.retryBuild('ont-1', 'user-1')],
   ])('refuses %s with 409 ONTOLOGY_NO_SEMANTIC_MODEL and writes nothing', async (_name, write) => {
@@ -602,7 +601,7 @@ describe('OntologiesService: an ontology without a semantic model (BF.1)', () =>
     expect(prisma.ontology.updateMany).not.toHaveBeenCalled();
   });
 
-  it('can be switched off', async () => {
-    await expect(setup().service.update('ont-1', { dataAgentEnabled: false }, 'user-1')).resolves.toMatchObject({ dataAgentEnabled: false });
+  it.each([true, false])('can be switched on and off: %s', async (dataAgentEnabled) => {
+    await expect(setup().service.update('ont-1', { dataAgentEnabled }, 'user-1')).resolves.toMatchObject({ dataAgentEnabled });
   });
 });

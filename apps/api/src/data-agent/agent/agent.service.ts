@@ -47,6 +47,7 @@ import type { PriceOverride } from '../../llm/pricing';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
+import { answerBusinessOnly } from './business-only/run';
 import { tagSubQuestionEvents } from './research/budget';
 import { buildResearchGraph, type ResearchRunResult } from './research/graph';
 import { ResearchRunRegistry } from './research/run-registry';
@@ -312,7 +313,50 @@ export class DataAgentAgentService {
     if (ontology.status !== 'ready') throw new Error('Ontology is not ready');
 
     const semanticModel = ontology.semanticModel;
-    if (!semanticModel) throw new NotFoundException('Semantic model not found');
+    if (!semanticModel) {
+      // BF.5 (#1232): business concepts and no data. Its own module answers; nothing below runs
+      if (!this.businessReadService || !this.businessSearchService) throw new NotFoundException('Semantic model not found');
+      const startedAt = Date.now();
+      onEvent({ type: 'message_start', startedAt });
+      const settings = await this.agentSettings();
+      const profileZone = options.todayZone ? null : await this.profileTimeZone(userId);
+      const today = { day: askerToday(new Date(startedAt), options.todayZone ?? profileZone).today, source: profileZone ? 'profile' : 'utc' };
+      const history = await this.prisma.dataChatMessage.findMany({
+        where: { chatId, status: { in: ['complete', 'clarification_needed'] } },
+        orderBy: MESSAGES_NEWEST_FIRST,
+        take: settings.historyMessages,
+      });
+      const activityOptions = this.activityOptions(settings, startedAt);
+      const mode = deepResearch ? 'deep_research' : 'standard';
+      return answerBusinessOnly({
+        ontologyId: ontology.id,
+        messageId,
+        question: userQuestion,
+        history: history.reverse(),
+        mode,
+        provider,
+        providerConfig,
+        startedAt,
+        suggestionsEnabled: settings.suggestionsEnabled,
+        activityOptions,
+        storeActivity: !chat.benchmarkId,
+        run,
+        activityLog,
+        emit: onEvent,
+        diagnose: (metadata, status, answered) =>
+          this.attachDiagnostics({ ...metadata, today }, status, {
+            messageId, mode, providerConfig, agentSettings: settings, activity: activityLog.list(), sqlErrors: [], ...answered,
+          }),
+        deps: {
+          reads: this.businessReadService,
+          search: this.businessSearchService,
+          phaseModels: () => this.llmService.getPhaseModels(provider, providerConfig, this.clientOptions(activityOptions, settings.maxOutputTokens)),
+          llm: this.llmService,
+          messages: this.dataAgentService,
+          logger: this.logger,
+        },
+      });
+    }
 
     // The connections the answer reads (#649). With one, the run has it from the start. With several the
     // three stay empty until the steps are routed to one, so nothing can run on a connection nobody chose.

@@ -78,7 +78,7 @@ export class OntologiesController {
   @ApiOperation({
     summary: 'Create an ontology',
     description:
-      'From a semantic model, or without one (no `semanticModelId`): then it is ready at once with nothing to build, holds business concepts only, and is closed to the Data Agent (`dataAgentEnabled: false`). With one, it checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
+      'From a semantic model, or without one (no `semanticModelId`): then it is ready at once with nothing to build, holds business concepts only, and the Data Agent explains its terms and says what has no data yet. With one, it checks the semantic model, creates the ontology and answers at once with status "creating". The graph, its embeddings and the business concepts are built in the background, in five steps: poll GET /api/ontologies/{id} until the status is "ready" or "failed" (errorMessage says why). `build` holds the progress and the outcome: a "ready" ontology whose build is "partial" lacks what the failed step would have made. The value index follows in its own background job. An ontology still "creating" when the API restarts is marked "failed".',
   })
   @ApiData(OntologySchema, { status: 201, description: 'Ontology created in status "creating"; the build continues in the background. Without a semantic model: status "ready", `build` null' })
   @ApiResponse({ status: 400, description: 'Invalid request data, or the semantic model is not ready or has no data' })
@@ -111,7 +111,7 @@ export class OntologiesController {
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted. ONTOLOGY_NO_SEMANTIC_MODEL: switching on an ontology that has business concepts only' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateOntologyDto,
@@ -179,7 +179,7 @@ export class OntologiesController {
   @ApiResponse({
     status: 409,
     description:
-      'ONTOLOGY_HAS_SEMANTIC_MODEL: it has one already. ONTOLOGY_BUILDING: a build of it is running. ONTOLOGY_DELETING: it is being deleted. SEMANTIC_MODEL_DELETING: the semantic model is being deleted',
+      'ONTOLOGY_HAS_SEMANTIC_MODEL: it has one already. ONTOLOGY_BUILDING: a build of it is running. ONTOLOGY_DELETING: it is being deleted. SEMANTIC_MODEL_DELETING: the semantic model is being deleted. CONFLICT with details.reason concurrent_write: the business model was changed at the same moment; nothing is stored, try again',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async connectSemanticModel(

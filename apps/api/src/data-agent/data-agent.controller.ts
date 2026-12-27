@@ -75,6 +75,7 @@ export class DataAgentController {
     description:
       'At most 6 questions built in code, no model call: the question text of active verified queries (most recently validated first), ' +
       'then "{metric} by {dimension}" templates over the semantic model. Never a value of a field. ' +
+      'For an ontology without a semantic model, questions about its definitions ("What is a Supplier?"). ' +
       'Empty when dataAgent.suggestions.enabled is off.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

@@ -28,6 +28,7 @@ import { QuerySpecSchema } from '../../src/data-agent/agent/nodes/sql-builder.no
 import { RouterQuerySchema, routerOutputSchemaFor } from '../../src/data-agent/agent/nodes/router.node';
 import { planOutputSchemaFor } from '../../src/data-agent/agent/nodes/planner.node';
 import { ReflectOutputSchema } from '../../src/data-agent/agent/research/reflect.node';
+import { BusinessQuestionSchema } from '../../src/data-agent/agent/business-only/schema';
 import { ResearchBriefOutputSchema } from '../../src/data-agent/agent/research/scope.node';
 
 // The conversion `@langchain/openai` runs on a Zod schema; the package does not export it.
@@ -56,6 +57,7 @@ const SCHEMAS: Record<string, ZodTypeAny> = {
   RouterQuerySchema,
   ReflectOutputSchema,
   ResearchBriefOutputSchema,
+  BusinessQuestionSchema,
 };
 
 /** Schemas built per call from the guard switches: every combination is converted. */

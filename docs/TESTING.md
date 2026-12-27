@@ -1571,7 +1571,9 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\
 
 `test/ontology-without-model.pg.integration.spec.ts` (#1228, `CHANGE_HISTORY_IT_DATABASE`) calls every route of an ontology on one without a semantic model, with the list of routes taken from the controllers, and tests the change history of its business layer. Without `NEO4J_HOST` it runs over an empty graph.
 
-`test/ontology-connect-data.pg.integration.spec.ts` (#1236, `CHANGE_HISTORY_IT_DATABASE`) connects a semantic model to such an ontology, asks for matches and applies them: refusals, two requests at once, a failed build and its retry, the versions recorded and rebuilt, and a restore. With `NEO4J_HOST` it also builds a real graph and refreshes the projection. The matcher itself is tested without a database (`src/ontologies/business/mapping-suggestions/`), with the supplier example of the design and with look-alike tables, and a time limit for 100 concepts over 300 datasets.
+`test/business-only-answers.pg.integration.spec.ts` (#1232, the same variable) asks questions to such an ontology over HTTP and MCP with scripted models, and reads the answer back through Answers, diagnostics and sharing. With `NEO4J_HOST` its concepts are also projected; it removes only its own graph.
+
+`test/ontology-connect-data.pg.integration.spec.ts` (#1236, `CHANGE_HISTORY_IT_DATABASE`) connects a semantic model to such an ontology, asks for matches and applies them: refusals, two requests at once, a failed build and its retry, the versions recorded and rebuilt, and a restore. With `NEO4J_HOST` it also builds a real graph and refreshes the projection. The matcher itself is tested without a database (`src/ontologies/business/mapping-suggestions/`), with the supplier example of the design and with look-alike tables, and time limits for 100 concepts over 300 datasets and over 500 datasets that all share a word with every concept (`SHOW_TIMES=1` prints the times).
 
 The other specs on PostgreSQL:
 
@@ -1580,7 +1582,7 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
   POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model|ontology-connect-data)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model|business-only-answers|ontology-connect-data)\.pg'
 ```
 
 ### Change history scale check

@@ -1,10 +1,10 @@
 import type { ConceptDocument } from '../business.types';
 import { declared, entity, model, PROCUREMENT_MODEL, SUPPLIER_CONCEPTS, table } from '../../../../test/helpers/supplier-mapping.fixture';
-import { matchConcepts, type MatchInput } from './mapping-matcher';
+import { MappingMatcher, matchConcepts, type MatchInput, type Similarities } from './mapping-matcher';
 
-const run = (concepts: ConceptDocument[], semanticModel: unknown, more: Partial<MatchInput> = {}) => {
+const run = (concepts: ConceptDocument[], semanticModel: unknown, more: Partial<MatchInput> = {}, similarities?: Similarities) => {
   const names = concepts.filter((c) => c.type === 'EntityType').map((c) => c.name);
-  const items = matchConcepts({ concepts, semanticModel, mappings: [], names, ...more });
+  const items = matchConcepts({ concepts, semanticModel, mappings: [], names, ...more }, similarities);
   return Object.fromEntries(items.map((i) => [i.concept, i]));
 };
 /** `field strength reasons` per attribute. */
@@ -86,6 +86,96 @@ describe('nothing doubtful is strong', () => {
   });
 });
 
+describe('names that only look the same', () => {
+  /** The first concept with the type of one attribute replaced by a value type that another concept uses too. */
+  const sharing = (attribute: string, valueType: string, kind: string): ConceptDocument[] => {
+    const concepts = [
+      ...entity('Supplier', { key: 'Code', attributes: { Code: 'String', [attribute]: 'String', City: 'String' } }),
+      ...entity('Site', { attributes: { Label: 'String' } }),
+      { name: valueType, type: 'ValueType', extends: [kind] } as ConceptDocument,
+    ];
+    for (const c of concepts) for (const rel of c.relationships ?? []) if ([attribute, 'Label'].some((a) => rel.name === a.toLowerCase().replace(' ', '_'))) rel.roles = [{ concept: valueType }];
+    return concepts;
+  };
+  const suppliers = (fields: Record<string, string>) => model([table('suppliers', { code: 'varchar', city: 'varchar', ...fields }, { key: ['code'] })]);
+
+  it('the name of a value type that several attributes share', () => {
+    expect(fieldsOf(run(sharing('Contact name', 'Name', 'String'), suppliers({ name: 'varchar' })).Supplier).contact_name).toBe('null none no_field');
+    expect(fieldsOf(run(sharing('Discount', 'Amount', 'Decimal'), suppliers({ amount: 'numeric' })).Supplier).discount).toBe('amount check similar_name');
+  });
+
+  it('the name of a value type of one attribute is a name of that attribute', () => {
+    const concepts = sharing('Discount', 'Amount', 'Decimal').filter((c) => c.name !== 'Site');
+    expect(fieldsOf(run(concepts, suppliers({ amount: 'numeric' })).Supplier).discount).toBe('amount strong same_name');
+    // Unless it says less than the attribute
+    const contact = sharing('Contact name', 'Name', 'String').filter((c) => c.name !== 'Site');
+    expect(fieldsOf(run(contact, suppliers({ name: 'varchar' })).Supplier).contact_name).toBe('null none no_field');
+  });
+
+  it('a concept that nothing identifies has no sure table', () => {
+    const found = run(entity('Supplier', { attributes: { Name: 'String', City: 'String' } }), model([table('supplier', { row_id: 'int', name: 'varchar', city: 'varchar' }, { key: ['row_id'] })])).Supplier;
+    expect(found.suggestion).toMatchObject({ strength: 'check', reasons: ['same_name', 'fields_fit', 'identifier_not_found'] });
+  });
+
+  it.each([
+    ['Invoice', 'inv', 'inv_no'],
+    ['Product', 'prod', 'prod_no'],
+    ['Employee', 'emp', 'emp_no'],
+    ['Supplier', 'supp', 'supp_no'],
+  ])('%s is a guess for a table %s', (concept, name, key) => {
+    const concepts = entity(concept, { key: 'Number', attributes: { Number: 'String', City: 'String' } });
+    const fields = { [key]: 'varchar', city: 'varchar' };
+    const guess = run(concepts, model([table(name, fields, { key: [key] })]))[concept];
+    expect(guess.suggestion).toMatchObject({ dataset: name, strength: 'check', reasons: ['similar_name', 'fields_fit'] });
+    // In a table with the full name, the short form in front of a field is no doubt
+    const full = run(concepts, model([table(`${concept}s`, fields, { key: [key] })]))[concept];
+    expect(full.suggestion).toMatchObject({ strength: 'strong' });
+    expect(fieldsOf(full).number).toBe(`${key} strong key+same_name`);
+  });
+
+  it('a field that is a guess', () => {
+    const concepts = entity('Order', { key: 'Code', attributes: { Code: 'String', Product: 'String' } });
+    expect(fieldsOf(run(concepts, model([table('orders', { code: 'varchar', prod: 'varchar' }, { key: ['code'] })])).Order).product).toBe('prod check similar_name');
+  });
+
+  it('a bare id gives way to a field with the name of the attribute', () => {
+    const concepts = entity('Product', { key: 'Code', attributes: { Code: 'String', Name: 'String' } });
+    const both = run(concepts, model([table('products', { id: 'int', name: 'varchar', product_code: 'varchar' }, { key: ['id'] })])).Product;
+    expect(fieldsOf(both).code).toBe('product_code check same_name+similar_field');
+    expect(both.suggestion).toMatchObject({ strength: 'check', reasons: ['same_name', 'fields_fit', 'identifier_not_found'] });
+    const idOnly = run(concepts, model([table('products', { id: 'int', name: 'varchar' }, { key: ['id'] })])).Product;
+    expect(fieldsOf(idOnly).code).toBe('id strong key');
+  });
+});
+
+describe('names in other languages and scripts', () => {
+  const found = (display: string, tableName: string, synonyms?: string[]) =>
+    run(entity('Item', { display, key: 'Id', attributes: { Id: 'Integer', City: 'String' } }), model([table(tableName, { id: 'int', city: 'varchar' }, { key: ['id'], synonyms })])).Item.suggestion;
+
+  it.each([
+    ['客户 1', '客户 1', 'strong'],
+    ['客户 1', '供应商 1', null],
+    ['Клиент', 'клиент', 'strong'],
+    ['Клиент', 'Заказ', null],
+    ['ガス', 'カス', null],
+    ['Año', 'ano', 'strong'],
+  ])('%s and %s: %s', (display, synonym, strength) => {
+    expect(found(display, 't9', [synonym])?.strength ?? null).toBe(strength);
+  });
+
+  it.each([
+    ['Proveedor', 'proveedores'],
+    ['Orden', 'ordenes'],
+    ['Órdenes de compra', 'orden_de_compra'],
+    ['Factura', 'facturas'],
+    ['Sucursal', 'sucursales'],
+    ['Purchase', 'purchases'],
+    ['Store', 'stores'],
+  ])('%s and its other number %s', (display, name) => {
+    expect(found(display, name)?.strength).toBe('strong');
+  });
+});
+
 describe('relationships', () => {
   const concepts = [
     ...entity('Supplier', { key: 'Code', attributes: { Code: 'String' }, links: [['buys from', 'Supplier'], ['ships to', 'Site']] }),
@@ -107,7 +197,23 @@ describe('relationships', () => {
 
   it('a concept with itself, only through a declared relationship of the table with itself', () => {
     expect(links([])[0]).toBe('buys_from null none not_declared');
-    expect(links([declared('parent', 'suppliers', 'suppliers', 'parent_code', 'code')])[0]).toBe('buys_from parent strong declared');
+    expect(links([declared('parent', 'suppliers', 'suppliers', 'parent_code', 'code')])[0]).toBe('buys_from parent check declared+to_itself');
+  });
+
+  it('one join is never sure for two relationships', () => {
+    const order = [
+      ...entity('Order', { key: 'Code', attributes: { Code: 'String' }, links: [['is billed to', 'Customer'], ['is shipped to', 'Customer']] }),
+      ...entity('Customer', { key: 'Code', attributes: { Code: 'String' } }),
+    ];
+    const orders = model(
+      [table('orders', { code: 'varchar', bill_to: 'varchar' }, { key: ['code'] }), table('customers', { code: 'varchar' }, { key: ['code'] })],
+      [declared('orders_bill_to', 'orders', 'customers', 'bill_to', 'code')],
+    );
+    const found = run(order, orders).Order.suggestion!.relationships;
+    expect(found.map((x) => `${x.name} ${x.semanticRelationship} ${x.strength} ${x.reasons.join('+')}`)).toEqual([
+      'is_billed_to orders_bill_to check declared+shared_declared',
+      'is_shipped_to orders_bill_to check declared+shared_declared',
+    ]);
   });
 
   it('follows the table a concept has already', () => {
@@ -148,13 +254,13 @@ describe('stored embeddings', () => {
   });
 
   it('meaning alone gives check, never strong', () => {
-    const { suggestion } = run(concepts, semanticModel, { similarities: similarities(0.99) }).Partner;
+    const { suggestion } = run(concepts, semanticModel, {}, similarities(0.99)).Partner;
     expect(suggestion).toMatchObject({ dataset: 'counterparty', strength: 'check', reasons: expect.arrayContaining(['meaning']) });
     expect(suggestion!.attributes[1]).toMatchObject({ field: 'rating', strength: 'check', reasons: ['meaning'] });
   });
 
   it('a weak similarity is no evidence, and so is none', () => {
-    expect(run(concepts, semanticModel, { similarities: similarities(0.8) }).Partner.suggestion).toBeNull();
+    expect(run(concepts, semanticModel, {}, similarities(0.8)).Partner.suggestion).toBeNull();
     expect(run(concepts, semanticModel).Partner.suggestion).toBeNull();
   });
 });
@@ -182,4 +288,43 @@ it('matches 100 concepts over 300 tables in well under a request', () => {
   if (process.env.SHOW_TIMES) process.stdout.write(`100 concepts over 300 tables of 30 fields: ${Math.round(ms)} ms\n`);
   expect(items.map((i) => i.suggestion?.dataset)).toEqual(words.slice(0, 100).map((w) => w.replace(' ', '_')));
   expect(ms).toBeLessThan(10_000);
+});
+
+describe('a model where every table shares a word with every concept', () => {
+  const roots = ['sales', 'store', 'region', 'budget', 'plan', 'cost', 'ledger', 'stock', 'item', 'route'];
+  const nameOf = (i: number) => `${roots[i % 10]}_${roots[Math.floor(i / 10) % 10]}_x${i}`;
+  const attributes = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`Attr ${i}`, 'String' as const]));
+  const concepts = Array.from({ length: 1000 }, (_, i) =>
+    entity(`C${i}`, { display: nameOf(i).replace(/_/g, ' '), synonyms: ['store sales', 'budget plan'], key: 'Attr 0', attributes, links: [['has', `C${(i + 7) % 1000}`], ['uses', `C${(i + 31) % 1000}`]] }),
+  ).flat();
+  const fields = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`attr_${i}`, 'varchar']));
+  const semanticModel = model(
+    Array.from({ length: 500 }, (_, i) => table(nameOf(i), fields, { key: ['attr_0'], synonyms: ['sales', 'store plan'] })),
+    Array.from({ length: 2000 }, (_, i) => declared(`r${i}`, nameOf(i % 500), nameOf((i * 7 + 3) % 500), 'attr_1', 'attr_0')),
+  );
+  const names = Array.from({ length: 100 }, (_, i) => `C${i}`);
+
+  it('ends well within a request, finds the tables, and lets other work run', async () => {
+    const started = performance.now();
+    const matcher = new MappingMatcher({ concepts, semanticModel, mappings: [], names });
+    let longest = 0;
+    let last = performance.now();
+    const steps = matcher.match();
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    }
+    const ms = performance.now() - started;
+    if (process.env.SHOW_TIMES) process.stdout.write(`every name shares a word: ${Math.round(ms)} ms, longest step ${Math.round(longest)} ms\n`);
+    expect(step.value.map((i) => i.suggestion?.dataset)).toEqual(names.map((_, i) => nameOf(i)));
+    expect(ms).toBeLessThan(20_000);
+    expect(longest).toBeLessThan(500);
+  });
+
+  it('keeps the table with the same name among the few it compares', () => {
+    const many = model([...Array.from({ length: 200 }, (_, i) => table(`supplier_x${i}`, { number: 'varchar', city: 'varchar' }, { key: ['number'] })), table('suppliers', { no: 'varchar', town: 'varchar' }, { key: ['no'] })]);
+    const { suggestion } = run(entity('Supplier', { key: 'Number', attributes: { Number: 'String', City: 'String' } }), many).Supplier;
+    expect(suggestion).toMatchObject({ dataset: 'suppliers', strength: 'check' });
+  });
 });

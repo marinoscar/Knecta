@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
-import { NOT_WITHOUT_DATA, OntologyAvailabilitySwitch } from '../../../components/ontologies/OntologyAvailabilitySwitch';
+import { OntologyAvailabilitySwitch } from '../../../components/ontologies/OntologyAvailabilitySwitch';
 
 const ontology = (dataAgentEnabled?: boolean) => ({
   id: 'onto-1',
@@ -115,9 +115,10 @@ describe('OntologyAvailabilitySwitch', () => {
     expect(screen.getByText('Off')).toBeInTheDocument();
   });
 
-  it('waits for data on an ontology without a semantic model (#1229)', () => {
+  it('works on an ontology without a semantic model (#1232)', async () => {
+    server.use(http.patch('*/api/ontologies/:id', () => HttpResponse.json({ data: { ...ontology(true), semanticModelId: null } })));
     render(<OntologyAvailabilitySwitch ontology={{ ...ontology(false), semanticModelId: null }} canWrite />);
-    expect(screen.getByRole('switch', SWITCH)).toBeDisabled();
-    expect(screen.getByRole('switch', SWITCH)).toHaveAccessibleDescription(NOT_WITHOUT_DATA);
+    await userEvent.setup().click(screen.getByRole('switch', SWITCH));
+    await waitFor(() => expect(screen.getByText('On')).toBeInTheDocument());
   });
 });

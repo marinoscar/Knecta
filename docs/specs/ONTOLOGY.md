@@ -711,17 +711,17 @@ Steps 3 to 9 run after the response. `OntologiesService.create()` still waits fo
 
 #### Ontology without a semantic model
 
-An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is false. `ontology.created` is audited with `semanticModelId: null`.
+An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is true. `ontology.created` is audited with `semanticModelId: null`.
 
 | Part | Behaviour |
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
-| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review, `dataAgentEnabled: true` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
+| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
 | Graph, slices, RDF, values, verified queries | Empty |
 | Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
-| Home | No semantic model name and no "out of date" notice |
-| Data Agent and MCP | Closed: chats and starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown |
+| Home | Offered for asking, after the ontologies with data the person has not used either. No semantic model name and no "out of date" notice |
+| Data Agent and MCP | Explains its terms and refuses data questions, naming what has no data ([DATA_AGENT.md](DATA_AGENT.md#21-business-only-ontologies)). Starter questions ask for definitions. It can be switched off and on |
 | Deletion | As any other; the preview has `semanticModel: null` |
 
 The check is in one place, `apps/api/src/ontologies/no-semantic-model.ts`. `test/ontology-without-model.pg.integration.spec.ts` calls every ontology route on such an ontology and takes the list of routes from the controllers: a new route needs a case there.
@@ -744,15 +744,19 @@ An ontology without a semantic model gets its data in three steps (#1236; routes
 
 | Of | `strong` |
 |---|---|
-| Dataset | A name of the concept (technical, display or other name) is a name of the dataset (name, label or other name), after words such as `dim`, `tbl` or `master`, plural and letter case are taken out; it has a `primary_key` or unique key; the identifying attributes are on exactly that key; at least half of the attributes have a fitting field; no value kind differs; and no other dataset or concept is as close |
-| Attribute | The names are the same, or both are the only key; the value kind fits; only one field fits |
-| Relationship | Exactly one declared relationship joins the two datasets, and both are `strong` or already connected |
+| Dataset | A name of the concept (technical, display or other name) is a name of the dataset (name, label or other name), after words such as `dim`, `tbl` or `master`, plural and letter case are taken out; it has a `primary_key` or unique key; the concept has identifying attributes, and they are on exactly that key; at least half of the attributes have a fitting field; no value kind differs; and no other dataset or concept is as close |
+| Attribute | The names are the same, or both are the only key; the value kind fits; only one field fits. A field with the name of the attribute goes before a bare `id` that is the key, and is then `check` |
+| Relationship | Exactly one declared relationship joins the two datasets, no other relationship of the concept gets it (`shared_declared`), the concept is not its own target (`to_itself`: "manages" and "reports to" are the same join), and both datasets are `strong` or already connected |
 
 - Two concepts never have the same dataset as `strong`: both are `check`, `wanted_by_another`.
+- Words are compared in any script, without Latin accents, and singular with plural in English and Spanish (`proveedor`, `proveedores`). Usual short forms are read in full (`no`, `amt`). `inv`, `prod`, `emp` and `supp` have several meanings: alone they are a guess and give `check` at most, but `inv_no` in a table `invoices` is no doubt. The name of a value type is a name of its attribute only when no other attribute has that type and it says no less than the attribute (`Name` for "Contact name" does).
 - A similarity of meaning counts from 0.85 and is never enough for `strong`. A dataset whose name says nothing is a candidate only when at least two telling field names, and half of the attributes, are the same.
 - Numbers, texts, dates and flags are different value kinds. Only a clear difference counts: a field without a type fits any.
 - A relationship between more than two concepts gets no suggestion. Neither does a value type or a calculated concept, or a calculated attribute.
-- 100 concepts over 300 datasets of 30 fields took 0.3 s (2026-12-27, a shared machine with 4 cores).
+- At most 20 datasets are compared field by field for one concept (`MAX_COMPARED_TABLES`): those with the same name first, then those with the most fields named like an attribute. The few found by their fields alone are extra. The API answers other requests between two concepts, and the request ends with 504 after 50 seconds.
+- Times (2026-12-27, a shared machine with 4 cores): 100 concepts over 300 datasets of 30 fields took 0.6 s, over 500 datasets of 100 fields 1.4 to 1.7 s, and 1.7 s where every one of 500 datasets shares a word with every concept, with no pause between two steps longer than 42 ms.
+
+**A relationship through the other table.** "Supplier holds Contract" is a column of `contracts`, so the mapping of Supplier reads `contracts` too, and Supplier `MAPS_TO` both datasets. The relationship cannot be answered without it. The consequence: a question about suppliers can bring `contracts` into the [grounding](DATA_AGENT.md#business-concepts-bo13-215) as well. Leave the relationship out, or put it on the other concept ("Contract is held by Supplier"), to avoid that. The seed writes only links whose foreign key is in the concept's own table.
 
 **Afterwards.** The status of each concept is derived as always. What stays without data is refused with `no_data_yet`. Run `mode: "add_missing"` of the seed after applying, not before: it skips a dataset that a mapping names. The two routes also work on an ontology that always had a semantic model, for concepts without data.
 
@@ -2034,7 +2038,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 | Place | What it shows |
 |---|---|
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
-| "Available in the Data Agent" | Off and disabled, with "Not available without data yet." |
+| "Available in the Data Agent" | On from the start, and can be switched: the Data Agent explains the concepts and says what has no data yet |
 | Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
 | Graph, Business with no concepts | "No concepts yet" with **New concept** and, second, **Import business model** (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |

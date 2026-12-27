@@ -1,4 +1,5 @@
 import type { ConceptDocument, ConceptMapping } from '../business.types';
+import { mappingFieldRefs } from '../business-seed';
 import { deriveStatus } from '../mapping-status';
 import { validateBusinessModel } from '../business-validator';
 import { declared, entity, model, PROCUREMENT_MODEL, SUPPLIER_CONCEPTS, table } from '../../../../test/helpers/supplier-mapping.fixture';
@@ -40,6 +41,12 @@ describe('the mapping of a match', () => {
         { object_mapping: byNumber('contracts.vendor_no'), children: [{ relationship: 'holds', object_mapping: { concept: 'Contract', ...contractObjects } }] },
       ],
     });
+  });
+
+  it('a link through the foreign key of the other table makes the concept map to that dataset too', () => {
+    const datasets = (items: MappingItem[]) => [...new Set(mappingFieldRefs(build(items).mappings[0]).map((r) => r.dataset))];
+    expect(datasets([supplier, contract])).toEqual(['vendor_master', 'contracts']);
+    expect(datasets([{ ...supplier, relationships: [] }])).toEqual(['vendor_master']);
   });
 
   it('a link whose foreign key is in the table of the concept itself', () => {

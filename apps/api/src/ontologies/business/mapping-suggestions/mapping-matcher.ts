@@ -8,13 +8,16 @@
  * `strong` needs every one of these; anything less is `check`, and no evidence
  * is `none` (docs/specs/BUSINESS-FIRST-ONTOLOGY.md, "Connecting data"):
  * - a table: a name of the concept is a name of the table, the table has a
- *   declared key, the attributes that identify the concept are that key, at
- *   least half of the attributes have a field that fits, no field has a wrong
- *   value kind, and no other table and no other concept comes close;
+ *   declared key, the concept has attributes that identify it and they are that
+ *   key, at least half of the attributes have a field that fits, no field has a
+ *   wrong value kind, and no other table and no other concept comes close;
  * - a field: a name is the same, or both are the only key; the value kind fits;
  *   one field only;
- * - a relationship: exactly one is declared between the two tables, and both
- *   tables are strong or already connected.
+ * - a relationship: exactly one is declared between the two tables, no other
+ *   relationship of the concept gets it, both tables are strong or already
+ *   connected, and the concept is not its own target.
+ * A guess (`inv` for invoice, the name of a value type that several attributes
+ * share) never counts as the same name.
  */
 import { BUILT_IN_VALUE_TYPES, type ConceptDocument, type ConceptMapping, type RelationshipDocument } from '../business.types';
 import {
@@ -29,7 +32,8 @@ import {
   type Relationship,
 } from '../business-seed';
 import { classifyRelationship, knectaAnnotations } from '../business-validator';
-import { isCommonName, isIdentifierName, isWithin, keyOf, tableTokensOf, tokensOf, withoutPrefix } from './name-match';
+import { runToEnd, type Steps } from '../../../common/utils/yield-to-event-loop';
+import { isCommonName, isIdentifierName, isWithin, keyOf, readingsOf, tokensOf, withoutPrefix, withoutTableWords } from './name-match';
 
 export type MatchStrength = 'strong' | 'check' | 'none';
 
@@ -62,6 +66,8 @@ export const ATTRIBUTE_REASONS = [
 export const RELATIONSHIP_REASONS = [
   'declared',
   'several_declared',
+  'shared_declared',
+  'to_itself',
   'table_not_sure',
   'not_declared',
   'target_has_no_table',
@@ -123,7 +129,6 @@ export interface MatchInput {
   names: readonly string[];
   /** The table a person picked for a concept. */
   choices?: ReadonlyMap<string, string>;
-  similarities?: Similarities;
 }
 
 /** Similarity from which meaning alone is worth showing. It is never `strong`. */
@@ -133,12 +138,21 @@ const MAX_ALTERNATIVES = 3;
 const MIN_FIT = 0.5;
 /** Fields that must fit, by a name that is not a common one, before a table without a similar name is shown. */
 const MIN_FIELDS_WITHOUT_NAME = 2;
+/** Tables compared field by field for one concept: the same name first, then the most fields with the name of an attribute. */
+export const MAX_COMPARED_TABLES = 20;
 
 interface Name {
   tokens: string[];
   key: string;
   /** False for a synonym. */
   main: boolean;
+  /** False for a guess: it can make a name similar, never the same. */
+  sure: boolean;
+  /** Words that are read from an ambiguous short form. */
+  guessed: string[];
+  words: ReadonlySet<string>;
+  common: boolean;
+  identifier: boolean;
 }
 
 interface FieldInfo {
@@ -158,8 +172,8 @@ interface TableInfo {
   /** `primary_key` or `unique_keys` names it. */
   declaredKey: boolean;
   fields: FieldInfo[];
-  /** Key of the words of a name → fields, for a quick look. */
-  byName: Map<string, FieldInfo[]>;
+  /** The names of the fields, for a quick look; no guesses. */
+  byName: ReadonlySet<string>;
 }
 
 type Kind = 'boolean' | 'date' | 'number' | 'text';
@@ -197,49 +211,69 @@ interface Candidate {
   attributes: AttributeSuggestion[];
 }
 
-const nameList = (main: Array<string | undefined>, others: string[], split: (s: string) => string[] = tokensOf): Name[] => {
-  const out: Name[] = [];
+const nameOf = (tokens: string[], main: boolean, sure: boolean, guessed: string[]): Name => ({
+  tokens,
+  key: keyOf(tokens),
+  main,
+  sure,
+  guessed,
+  words: new Set(tokens),
+  common: isCommonName(tokens),
+  identifier: isIdentifierName(tokens),
+});
+
+/** Every way to read the names, without repeats; the sure ones first, so that no guess hides one. */
+function nameList(
+  names: { main: Array<string | undefined>; others: string[]; guesses?: Array<string | undefined> },
+  shorten: (tokens: string[]) => string[],
+): Name[] {
+  const all = [names.main, names.others, names.guesses ?? []].flatMap((list, i) =>
+    list.flatMap((value) =>
+      readingsOf(value ?? '').map(({ tokens, guessed }) => {
+        const short = shorten(tokens);
+        const left = guessed.filter((g) => short.includes(g));
+        return nameOf(short, i !== 1, i !== 2 && left.length === 0, left);
+      }),
+    ),
+  );
   const seen = new Set<string>();
-  const add = (value: string | undefined, isMain: boolean) => {
-    if (!value) return;
-    const tokens = split(value);
-    const key = keyOf(tokens);
-    if (tokens.length === 0 || seen.has(key)) return;
-    seen.add(key);
-    out.push({ tokens, key, main: isMain });
-  };
-  for (const m of main) add(m, true);
-  for (const o of others) add(o, false);
-  return out;
-};
+  return [...all.filter((n) => n.sure), ...all.filter((n) => !n.sure)].filter((n) => n.key !== '' && !seen.has(n.key) && seen.add(n.key));
+}
 
 const lc = (s: string) => s.toLowerCase();
 
 export class MappingMatcher {
-  private readonly tables: TableInfo[];
-  private readonly tableByName: Map<string, TableInfo>;
+  private readonly datasets: Dataset[];
+  private readonly datasetNames: Set<string>;
+  private readonly tables: TableInfo[] = [];
+  private readonly tableByName = new Map<string, TableInfo>();
   /** Word of a table name → tables. */
   private readonly tablesByWord = new Map<string, Set<TableInfo>>();
+  /** Name of a table → tables; no guesses. */
+  private readonly tablesByName = new Map<string, Set<TableInfo>>();
   private readonly relationships: Relationship[];
   private readonly conceptByName: Map<string, ConceptDocument>;
   /** Concept with a mapping → the tables (lower-cased) that hold its objects. */
   private readonly connected = new Map<string, string[]>();
   private readonly connectedTables = new Set<string>();
   private readonly infos = new Map<string, ConceptInfo>();
+  /** Value types that more than one relationship leads to. */
+  private readonly sharedTypes = new Set<string>();
+
+  private similarities: Similarities = {};
+  private rankings = new Map<string, Candidate[]>();
+  /** Concept → how its tables compare by names and `datasets`: a second run that only adds `fields` uses them again. */
+  private compared = new Map<string, Candidate[]>();
 
   constructor(private readonly input: MatchInput) {
     const model = readModel(input.semanticModel);
     this.relationships = model.relationships;
-    const into = relationshipsBy('to', model.relationships);
-    this.tables = model.datasets.map((d, position) => tableInfo(d, position, into.get(lc(d.name)) ?? []));
-    this.tableByName = new Map(this.tables.map((t) => [lc(t.dataset.name), t]));
-    for (const table of this.tables) {
-      for (const n of table.names) {
-        for (const word of n.tokens) {
-          const list = this.tablesByWord.get(word) ?? new Set();
-          this.tablesByWord.set(word, list.add(table));
-        }
-      }
+    this.datasets = model.datasets;
+    this.datasetNames = new Set(model.datasets.map((d) => lc(d.name)));
+    const used = new Set<string>();
+    for (const role of input.concepts.flatMap((c) => c.relationships ?? []).flatMap((r) => r.roles ?? [])) {
+      if (used.has(role.concept)) this.sharedTypes.add(role.concept);
+      used.add(role.concept);
     }
     this.conceptByName = new Map(input.concepts.map((c) => [c.name, c]));
     for (const m of input.mappings) {
@@ -251,11 +285,33 @@ export class MappingMatcher {
 
   /** Whether the semantic model has the dataset, by its name in any letter case. */
   hasDataset(name: string): boolean {
-    return this.tableByName.has(lc(name));
+    return this.datasetNames.has(lc(name));
   }
 
-  match(): ConceptSuggestion[] {
-    const claims = this.claims();
+  /** Reads the names of the tables and their fields, once for every run. */
+  private *readTables(): Steps<void> {
+    if (this.tables.length > 0) return;
+    const into = relationshipsBy('to', this.relationships);
+    const add = (map: Map<string, Set<TableInfo>>, key: string, table: TableInfo) => map.set(key, (map.get(key) ?? new Set()).add(table));
+    for (const [position, dataset] of this.datasets.entries()) {
+      yield;
+      const table = tableInfo(dataset, position, into.get(lc(dataset.name)) ?? []);
+      this.tables.push(table);
+      this.tableByName.set(lc(dataset.name), table);
+      for (const n of table.names) {
+        if (n.sure) add(this.tablesByName, n.key, table);
+        for (const word of n.tokens) add(this.tablesByWord, word, table);
+      }
+    }
+  }
+
+  /** The suggestions, with a pause possible after each table read and each concept. A second run with more `fields` compares again only what they touch. */
+  *match(similarities: Similarities = {}): Steps<ConceptSuggestion[]> {
+    if (similarities.datasets !== this.similarities.datasets || this.similarities.fields) this.compared = new Map();
+    this.similarities = similarities;
+    this.rankings = new Map();
+    yield* this.readTables();
+    const claims = yield* this.claims();
     const best = new Map<string, Candidate | null>();
     const suggestionOf = (name: string): Candidate | null => {
       const known = best.get(name);
@@ -266,33 +322,50 @@ export class MappingMatcher {
       best.set(name, settled);
       return settled;
     };
-    return this.input.names.map((name) => {
-      const info = this.infoOf(name);
+    const out: ConceptSuggestion[] = [];
+    for (const name of this.input.names) {
+      yield;
       const suggestion = suggestionOf(name);
+      if (suggestion) {
+        for (const target of this.targetsOf(name)) {
+          yield;
+          suggestionOf(target);
+        }
+      }
       const others = this.ranked(name).filter((c) => c.table !== suggestion?.table);
-      return {
+      out.push({
         concept: name,
-        displayName: info.displayName,
+        displayName: this.infoOf(name).displayName,
         suggestion: suggestion && {
           ...alternativeOf(suggestion),
           attributes: suggestion.attributes,
           relationships: this.relationshipsOf(name, suggestion, suggestionOf),
         },
         alternatives: others.slice(0, MAX_ALTERNATIVES).map((c) => alternativeOf(this.settle(name, { ...c, strong: false }, claims, []))),
-      };
-    });
+      });
+    }
+    return out;
+  }
+
+  /** The other concepts whose table the relationships of `concept` depend on. */
+  private targetsOf(concept: string): string[] {
+    const links = linksToConnect(this.conceptByName.get(concept) as ConceptDocument, this.conceptByName);
+    return links
+      .flatMap((r) => (r.roles?.length === 1 ? [r.roles[0].concept] : []))
+      .filter((t) => t !== concept && !this.connected.has(t) && this.conceptByName.has(t) && canConnect(this.conceptByName.get(t)!));
   }
 
   /** The concepts that want each table by its name, of the whole layer and not only of this page. */
-  private claims(): Map<TableInfo, Set<string>> {
+  private *claims(): Steps<Map<TableInfo, Set<string>>> {
     const claims = new Map<TableInfo, Set<string>>();
     const add = (table: TableInfo, concept: string) => claims.set(table, (claims.get(table) ?? new Set()).add(concept));
     for (const c of this.input.concepts) {
+      yield;
       if (!canConnect(c) || this.connected.has(c.name)) continue;
       const chosen = this.input.choices?.get(c.name);
       const table = chosen === undefined ? undefined : this.tableByName.get(lc(chosen));
       if (table) add(table, c.name);
-      else for (const t of this.namedTables(this.infoOf(c.name)).named) add(t, c.name);
+      else for (const t of this.tablesNamed(conceptNames(c))) add(t, c.name);
     }
     return claims;
   }
@@ -317,66 +390,58 @@ export class MappingMatcher {
     return { ...candidate, strong, reasons };
   }
 
-  private readonly rankings = new Map<string, Candidate[]>();
-
-  /** Every table with some evidence for the concept, best first. */
+  /** The tables with some evidence for the concept that are worth a comparison, best first. */
   private ranked(name: string): Candidate[] {
     const known = this.rankings.get(name);
     if (known) return known;
     const info = this.infoOf(name);
-    const { named, similar } = this.namedTables(info);
-    const meaning = this.input.similarities?.datasets?.get(name);
-    const telling = new Set([...named, ...similar]);
-    for (const [dataset, score] of meaning ?? []) {
-      const table = this.tableByName.get(dataset);
-      if (table && score >= MEANING_MIN) telling.add(table);
-    }
-    const out = [...telling, ...this.byFieldsAlone(info, telling)].map((table) => this.compare(info, table));
+    const before = this.compared.get(name);
+    const out = before
+      ? before.map((c) => (this.hasNearField(info, c.table) ? this.compare(info, c.table) : c))
+      : this.tablesFor(info).map((table) => this.compare(info, table));
+    if (!before) this.compared.set(name, [...out]);
     out.sort((a, b) => b.score - a.score || a.table.position - b.table.position);
     this.rankings.set(name, out);
     return out;
   }
 
-  /** The tables whose name is a name of the concept, and those that share its words. */
-  private namedTables(info: ConceptInfo): { named: Set<TableInfo>; similar: Set<TableInfo> } {
-    const named = new Set<TableInfo>();
-    const similar = new Set<TableInfo>();
-    for (const n of info.names) {
-      for (const word of n.tokens) {
-        for (const table of this.tablesByWord.get(word) ?? []) {
-          const how = nameEvidence(info.names, table.names);
-          if (how.exact) named.add(table);
-          else if (how.within) similar.add(table);
-        }
-      }
-    }
-    return { named, similar };
+  private tablesNamed(names: Name[]): Set<TableInfo> {
+    return new Set(names.flatMap((n) => (n.sure ? [...(this.tablesByName.get(n.key) ?? [])] : [])));
   }
 
-  /** The tables whose name says nothing but whose fields have the exact names of the attributes: the few best. */
-  private byFieldsAlone(info: ConceptInfo, known: ReadonlySet<TableInfo>): TableInfo[] {
-    if (info.attributes.length < MIN_FIELDS_WITHOUT_NAME) return [];
-    const found: Array<{ table: TableInfo; count: number }> = [];
+  /**
+   * The tables to compare: those with the name of the concept, those that share
+   * its words or its meaning, and the few whose name says nothing but whose
+   * fields have the exact names of the attributes.
+   */
+  private tablesFor(info: ConceptInfo): TableInfo[] {
+    const named = this.tablesNamed(info.names);
+    const sharing = new Set(info.names.flatMap((n) => n.tokens).flatMap((word) => [...(this.tablesByWord.get(word) ?? [])]));
+    const meaning = this.similarities.datasets?.get(info.document.name);
+    const telling: Array<{ table: TableInfo; count: number }> = [];
+    const byFieldsAlone: Array<{ table: TableInfo; count: number }> = [];
     for (const table of this.tables) {
-      if (known.has(table)) continue;
-      let count = 0;
-      let telling = 0;
-      for (const a of info.attributes) {
-        const hit = a.names.find((n) => table.byName.has(n.key));
-        if (!hit) continue;
-        count += 1;
-        if (!isCommonName(hit.tokens)) telling += 1;
-      }
-      if (telling >= MIN_FIELDS_WITHOUT_NAME && count / info.attributes.length >= MIN_FIT) found.push({ table, count });
+      const { count, distinctive } = sameFields(info, table);
+      const known = named.has(table) || (meaning?.get(lc(table.dataset.name)) ?? 0) >= MEANING_MIN || (sharing.has(table) && nameEvidence(info.names, table.names).within);
+      if (known) telling.push({ table, count });
+      else if (distinctive >= MIN_FIELDS_WITHOUT_NAME && count / info.attributes.length >= MIN_FIT) byFieldsAlone.push({ table, count });
     }
     // Stable, so equals stay in the order of the document
-    return found.sort((a, b) => b.count - a.count).slice(0, MAX_ALTERNATIVES + 1).map((f) => f.table);
+    telling.sort((a, b) => Number(named.has(b.table)) - Number(named.has(a.table)) || b.count - a.count);
+    byFieldsAlone.sort((a, b) => b.count - a.count);
+    return [...telling.slice(0, MAX_COMPARED_TABLES), ...byFieldsAlone.slice(0, MAX_ALTERNATIVES + 1)].map((t) => t.table);
+  }
+
+  /** Whether a stored similarity is known between an attribute and a field of the table. */
+  private hasNearField(info: ConceptInfo, table: TableInfo): boolean {
+    const prefix = `${lc(table.dataset.name)}.`;
+    return info.attributes.some((a) => [...(this.similarities.fields?.get(a.valueType)?.keys() ?? [])].some((f) => f.startsWith(prefix)));
   }
 
   private compare(info: ConceptInfo, table: TableInfo): Candidate {
     const name = nameEvidence(info.names, table.names);
-    const meaning = this.input.similarities?.datasets?.get(info.document.name)?.get(lc(table.dataset.name)) ?? 0;
-    const attributes = matchAttributes(info, table, this.input.similarities?.fields);
+    const meaning = this.similarities.datasets?.get(info.document.name)?.get(lc(table.dataset.name)) ?? 0;
+    const attributes = matchAttributes(info, table, this.similarities.fields);
     // A field found by meaning alone is worth a look, not a vote for the table
     const fitting = attributes.filter((a) => a.field !== null && !a.reasons.includes('value_kind_differs') && !(a.reasons.length === 1 && a.reasons[0] === 'meaning'));
     const fit = info.attributes.length === 0 ? 0 : fitting.length / info.attributes.length;
@@ -395,7 +460,7 @@ export class MappingMatcher {
     if (!fieldsFit) doubts.push('few_fields');
     if (!table.declaredKey) doubts.push('no_key');
     const identifying = attributes.filter((a) => info.attributes.find((x) => x.name === a.attribute)?.identifies);
-    if (table.declaredKey && identifying.length > 0) {
+    if (table.declaredKey) {
       const fields = identifying.map((a) => (a.field === null ? null : lc(a.field)));
       const isKey = fields.length === table.key.length && fields.every((f) => f !== null && table.key.includes(f));
       if (!isKey) doubts.push('identifier_not_found');
@@ -416,7 +481,7 @@ export class MappingMatcher {
 
   private relationshipsOf(concept: string, own: Candidate, suggestionOf: (name: string) => Candidate | null): RelationshipSuggestion[] {
     const document = this.conceptByName.get(concept) as ConceptDocument;
-    return linksToConnect(document, this.conceptByName).map((rel) => {
+    const found = linksToConnect(document, this.conceptByName).map((rel): RelationshipSuggestion => {
       const target = rel.roles?.[0]?.concept ?? '';
       const base = { name: rel.name, verb: verbOf(rel), concept: target };
       const none = (reason: RelationshipReason): RelationshipSuggestion => ({ ...base, semanticRelationship: null, strength: 'none', reasons: [reason] });
@@ -432,6 +497,8 @@ export class MappingMatcher {
       if (declared.length === 0) return none('not_declared');
       const reasons: RelationshipReason[] = ['declared'];
       if (declared.length > 1) reasons.push('several_declared');
+      // Which end is which cannot be told: "manages" and "reports to" are the same join
+      if (target === concept) reasons.push('to_itself');
       if (!own.strong || !(connected?.length === 1 || suggested?.strong)) reasons.push('table_not_sure');
       return {
         ...base,
@@ -440,6 +507,10 @@ export class MappingMatcher {
         reasons,
       };
     });
+    const uses = (name: string | null) => found.filter((r) => r.semanticRelationship === name).length;
+    return found.map((r) =>
+      r.semanticRelationship !== null && uses(r.semanticRelationship) > 1 ? { ...r, strength: 'check' as const, reasons: [...r.reasons, 'shared_declared' as const] } : r,
+    );
   }
 
   /** Whether each column of the relationship is a field, so that a mapping can name it. */
@@ -450,7 +521,7 @@ export class MappingMatcher {
   private infoOf(name: string): ConceptInfo {
     const known = this.infos.get(name);
     if (known) return known;
-    const info = conceptInfo(this.conceptByName.get(name) as ConceptDocument, this.conceptByName);
+    const info = conceptInfo(this.conceptByName.get(name) as ConceptDocument, this.conceptByName, this.sharedTypes);
     this.infos.set(name, info);
     return info;
   }
@@ -462,8 +533,8 @@ const alternativeOf = (c: Candidate): DatasetAlternative => ({
   reasons: c.reasons,
 });
 
-/** Suggestions for the concepts of `input.names`. */
-export const matchConcepts = (input: MatchInput): ConceptSuggestion[] => new MappingMatcher(input).match();
+/** Suggestions for the concepts of `input.names`, without a pause. */
+export const matchConcepts = (input: MatchInput, similarities?: Similarities): ConceptSuggestion[] => runToEnd(new MappingMatcher(input).match(similarities));
 
 // ---------------------------------------------------------------------------
 // Rules that the mapping builder shares
@@ -502,37 +573,55 @@ export function columnPairs(r: Relationship, from: Dataset | undefined, to: Data
 // ---------------------------------------------------------------------------
 
 function tableInfo(dataset: Dataset, position: number, into: Relationship[]): TableInfo {
-  const names = nameList([dataset.name, dataset.label], dataset.synonyms, tableTokensOf);
+  const names = nameList({ main: [dataset.name, dataset.label], others: dataset.synonyms }, withoutTableWords);
   const { key, keySource } = chooseKey(dataset, into);
   const owner = names.map((n) => n.tokens);
   const fields = dataset.fields.map((f, i): FieldInfo => ({
     name: f.name,
     position: i,
-    names: nameList([f.name, f.label], f.synonyms, (s) => withoutPrefix(tokensOf(s), owner)),
+    names: nameList({ main: [f.name, f.label], others: f.synonyms }, (tokens) => withoutPrefix(tokens, owner)),
     description: new Set(f.description ? tokensOf(f.description) : []),
     kind: f.dataType ? KIND[builtInFor(f.dataType)] : null,
   }));
-  const byName = new Map<string, FieldInfo[]>();
-  for (const f of fields) for (const n of f.names) byName.set(n.key, [...(byName.get(n.key) ?? []), f]);
+  const byName = new Set(fields.flatMap((f) => f.names.filter((n) => n.sure).map((n) => n.key)));
   return { dataset, position, names, key: key.map(lc), declaredKey: keySource === 'primary_key' || keySource === 'unique_key', fields, byName };
 }
 
-function conceptInfo(document: ConceptDocument, concepts: ReadonlyMap<string, ConceptDocument>): ConceptInfo {
+function conceptNames(document: ConceptDocument): Name[] {
   const { displayName, synonyms } = knectaAnnotations(document);
-  const names = nameList([displayName, document.name], synonyms, tableTokensOf);
-  const owner = names.map((n) => n.tokens);
+  return nameList({ main: [displayName, document.name], others: synonyms }, withoutTableWords);
+}
+
+function conceptInfo(document: ConceptDocument, concepts: ReadonlyMap<string, ConceptDocument>, sharedTypes: ReadonlySet<string>): ConceptInfo {
+  const { displayName } = knectaAnnotations(document);
+  const names = conceptNames(document);
+  const owner = names.filter((n) => n.sure).map((n) => n.tokens);
   const identifying = new Set(document.identify_by ?? []);
   const attributes = attributesToConnect(document, concepts).map((rel): AttributeInfo => {
     const valueType = rel.roles?.[0]?.concept ?? '';
     const value = concepts.get(valueType);
     const own = knectaAnnotations(rel);
     const its = knectaAnnotations(value);
+    // "Contact name" and "Name" can both be of type Name: a type in common use says little about one attribute
+    const shared = sharedTypes.has(valueType);
+    const ofType = value ? [its.displayName, valueType] : [];
+    const words = withoutPrefix(tokensOf(rel.name), owner);
+    // Nor does one that says less than the attribute itself
+    const telling = (name: string | undefined) => {
+      const tokens = withoutPrefix(tokensOf(name ?? ''), owner);
+      return !shared && !(tokens.length < words.length && isWithin(tokens, new Set(words)));
+    };
     return {
       name: rel.name,
       displayName: own.displayName ?? its.displayName ?? humanize(rel.name),
       valueType,
-      names: nameList([rel.name, own.displayName, its.displayName, value && valueType], [...own.synonyms, ...its.synonyms], (s) =>
-        withoutPrefix(tokensOf(s), owner),
+      names: nameList(
+        {
+          main: [rel.name, own.displayName, ...ofType.filter(telling)],
+          others: [...own.synonyms, ...(shared ? [] : its.synonyms)],
+          guesses: [...ofType, ...(shared ? its.synonyms : [])],
+        },
+        (tokens) => withoutPrefix(tokens, owner),
       ),
       kind: kindOf(valueType, concepts),
       identifies: identifying.has(rel.name),
@@ -567,17 +656,30 @@ function verbOf(rel: RelationshipDocument): string {
 // Comparing
 // ---------------------------------------------------------------------------
 
+/** The names of the attributes that are names of fields too, and how many of them say something. */
+function sameFields(info: ConceptInfo, table: TableInfo): { count: number; distinctive: number } {
+  let count = 0;
+  let distinctive = 0;
+  for (const a of info.attributes) {
+    const hit = a.names.find((n) => n.sure && table.byName.has(n.key));
+    if (!hit) continue;
+    count += 1;
+    if (!hit.common) distinctive += 1;
+  }
+  return { count, distinctive };
+}
+
 function nameEvidence(concept: Name[], table: Name[]): { exact: boolean; main: boolean; within: boolean } {
   let exact = false;
   let main = false;
   let within = false;
   for (const c of concept) {
     for (const t of table) {
-      if (c.key === t.key) {
+      if (c.key === t.key && c.sure && t.sure) {
         exact = true;
         main ||= c.main && t.main;
       }
-      within ||= isWithin(c.tokens, new Set(t.tokens)) || (!isCommonName(t.tokens) && isWithin(t.tokens, new Set(c.tokens)));
+      within ||= isWithin(c.tokens, t.words) || (!t.common && isWithin(t.tokens, c.words));
     }
   }
   return { exact, main, within };
@@ -591,11 +693,13 @@ interface Hit {
 }
 
 function matchAttributes(info: ConceptInfo, table: TableInfo, similarities: Similarities['fields']): AttributeSuggestion[] {
-  const owner = info.names.map((n) => n.tokens);
+  const owner = info.names.filter((n) => n.sure).map((n) => n.tokens);
   // `vendor_no` of a table that is not named after vendors still starts with a name of the concept
   const fields = table.fields.map((f) => ({ ...f, names: f.names.map((n) => {
       const tokens = withoutPrefix(n.tokens, owner);
-      return tokens === n.tokens ? n : { ...n, tokens, key: keyOf(tokens) };
+      if (tokens === n.tokens) return n;
+      const guessed = n.guessed.filter((g) => tokens.includes(g));
+      return nameOf(tokens, n.main, guessed.length === 0, guessed);
     }) }));
   const soleKey = info.attributes.filter((a) => a.identifies).length === 1 && table.key.length === 1;
   const hits: Hit[] = [];
@@ -622,13 +726,18 @@ function matchAttributes(info: ConceptInfo, table: TableInfo, similarities: Simi
     const hit = chosen.get(attribute.name);
     if (!hit) return { ...base, field: null, strength: 'none', reasons: ['no_field'] };
     const tie = hits.some((o) => o !== hit && o.score === hit.score && (o.attribute === attribute) !== (o.field === hit.field));
-    const reasons: AttributeReason[] = tie ? [...hit.reasons, 'similar_field'] : hit.reasons;
-    return { ...base, field: hit.field.name, strength: hit.score >= SURE && !tie ? 'strong' : 'check', reasons };
+    // "Code" is `product_code` by its name and `id` by the key: the name wins, and a person decides
+    const keyElsewhere = !hit.reasons.includes('key') && hits.some((o) => o.attribute === attribute && o.score === KEY_ALONE);
+    const doubt = tie || keyElsewhere;
+    const reasons: AttributeReason[] = doubt ? [...hit.reasons, 'similar_field'] : hit.reasons;
+    return { ...base, field: hit.field.name, strength: hit.score >= SURE && !doubt ? 'strong' : 'check', reasons };
   });
 }
 
 /** Score from which a field is `strong`. */
 const SURE = 80;
+/** Score of two only keys whose names are different words for an identifier: less than any same name. */
+const KEY_ALONE = 85;
 
 function compareField(a: AttributeInfo, f: FieldInfo, isKey: boolean, similarity: number): { score: number; reasons: AttributeReason[] } | null {
   let exact = false;
@@ -637,24 +746,25 @@ function compareField(a: AttributeInfo, f: FieldInfo, isKey: boolean, similarity
   let identifier = false;
   for (const x of a.names) {
     for (const y of f.names) {
-      if (x.key === y.key) {
+      const sure = x.sure && y.sure;
+      if (sure && x.key === y.key) {
         exact = true;
         main ||= x.main && y.main;
-      } else if (isIdentifierName(x.tokens) && isIdentifierName(y.tokens)) {
-        identifier = true;
+      } else if (x.identifier && y.identifier) {
+        identifier ||= sure;
       } else {
-        near ||= nearName(x.tokens, y.tokens);
+        near ||= nearName(x, y);
       }
     }
   }
-  const described = a.names.some((n) => n.main && !isCommonName(n.tokens) && isWithin(n.tokens, f.description));
+  const described = a.names.some((n) => n.main && !n.common && isWithin(n.tokens, f.description));
   const meaning = similarity >= MEANING_MIN;
 
   const reasons: AttributeReason[] = [];
   let score = 0;
   if (isKey && (exact || identifier)) {
     reasons.push('key');
-    score = 100;
+    score = exact ? 100 : KEY_ALONE;
   }
   if (exact) {
     reasons.push(main ? 'same_name' : 'other_name');
@@ -677,9 +787,9 @@ function compareField(a: AttributeInfo, f: FieldInfo, isKey: boolean, similarity
 }
 
 /** One name holds every word of the other, and the words they share say something. */
-function nearName(x: string[], y: string[]): boolean {
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-  return !isCommonName(short) && isWithin(short, new Set(long));
+function nearName(x: Name, y: Name): boolean {
+  const [short, long] = x.tokens.length <= y.tokens.length ? [x, y] : [y, x];
+  return !short.common && isWithin(short.tokens, long.words);
 }
 
 /** An unknown kind differs from nothing. A number is a usual way to keep an identifier that people call a text. */
