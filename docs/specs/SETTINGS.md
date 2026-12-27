@@ -675,7 +675,6 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 | `schedule.fullTime` | `"02:00"` | `HH:mm` | Time of the full examination on that day, in `fullTimeZone` |
 | `schedule.fullTimeZone` | `"UTC"` | IANA id or `UTC` | Zone of the full examination |
 | `schedule.quickChangedByUserId`, `quickChangedAt`, `fullChangedByUserId`, `fullChangedAt` | absent | written by the server only | Who last changed the time, weekday or zone of that schedule, and when; a client's values are dropped |
-| `schedule.quickTimeUtc`, `schedule.fullTimeUtc` | computed | `HH:mm` (UTC) | Deprecated, kept for one release: the UTC clock of the next slot |
 | `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
 | `quick.maxQueryDatasets` | `50` | integer 1-500 | Most datasets from a query that one check-up runs with zero rows, and that a full examination proves keys for; the rest is reported as not checked (#675) |
 | `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
@@ -691,8 +690,8 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 - PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
 - The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table and changed with `PUT /api/ontologies/{id}/doctor/schedule`.
 - Time zones of a write: a set schedule keeps its zone unless the write names one. A change of the time or weekday of a default schedule that names none gives it the writer's profile zone, else `UTC`. A PUT that sends `ontologyDoctor` gives an omitted time or weekday its default, but keeps the zone unless the rule above applies.
-- A stored block with only `quickTimeUtc` or `fullTimeUtc` is read as that time in `UTC`. A write of one without the new time and zone keys of that schedule sets the time in `UTC`; with either of them in the body it is ignored.
-- A save also stores `quickTimeUtc` and `fullTimeUtc`, so a rollback runs at the right time. Limit: the old code reads `fullWeekday` as a UTC weekday, so a full examination whose zone puts it on another UTC day runs one day off until it is saved again.
+- The former keys `quickTimeUtc` and `fullTimeUtc` are no longer written, returned or accepted ([#1203](https://github.com/marinoscar/knecta/issues/1203)). In a request body they are ignored, so a `PUT` that sends only them gives the times their defaults. A stored block with only these keys is still read as that time in `UTC` (read only, no migration).
+- Rollback limit: a build from before time zones ([#1181](https://github.com/marinoscar/knecta/issues/1181)) reads only the former keys, so it would use the default times.
 - A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today in its zone and no quick check-up has run since, one starts at that tick.
 - No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
 

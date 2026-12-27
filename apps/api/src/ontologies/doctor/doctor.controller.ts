@@ -71,7 +71,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'Get the check-up schedule',
     description:
-      '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTime, quickTimeZone, fullWeekday, fullTime, fullTimeZone, quickTimeUtc, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings, each a clock time in its time zone (`fullWeekday` is a weekday in `fullTimeZone`; 0 is Sunday). `quickTimeUtc` and `fullTimeUtc` are deprecated: the UTC clock of the next slot. `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. `emailAvailable` is false when the deployment cannot send an email; `emailEnabled` then has no effect. Requires ontologies:read.',
+      '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTime, quickTimeZone, fullWeekday, fullTime, fullTimeZone, nextQuickAt, nextFullAt }`. The times are system settings, each a clock time in its time zone (`fullWeekday` is a weekday in `fullTimeZone`; 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. `emailAvailable` is false when the deployment cannot send an email; `emailEnabled` then has no effect. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(DoctorScheduleSchema, { description: 'The schedule' })

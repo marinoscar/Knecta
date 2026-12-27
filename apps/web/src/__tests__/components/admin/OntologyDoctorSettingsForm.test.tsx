@@ -84,6 +84,7 @@ describe('doctorLimitError and withDoctorDefaults', () => {
   });
 
   it('keeps stored keys and fills the absent ones', () => {
+    // `quickTimeUtc`, which the API no longer returns, is not carried into the form
     const partial = { schedule: { quickTime: '05:30', quickTimeUtc: '11:30', quickChangedAt: 'x' }, full: { concurrency: 4 } } as unknown as OntologyDoctorSystemSettings;
     expect(withDoctorDefaults(partial)).toEqual({
       ...DOCTOR_DEFAULTS,

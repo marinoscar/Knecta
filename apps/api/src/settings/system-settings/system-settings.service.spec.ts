@@ -892,8 +892,6 @@ describe('SystemSettingsService', () => {
         fullWeekday: 3,
         fullTime: '03:30',
         fullTimeZone: 'UTC',
-        quickTimeUtc: '07:15',
-        fullTimeUtc: '03:30',
       },
       quick: { timeoutSeconds: 60, maxQueryDatasets: 25 },
       full: {
@@ -907,11 +905,7 @@ describe('SystemSettingsService', () => {
       retention: { runsPerOntology: 50 },
       renameSuggestion: { enabled: false },
     };
-    /** The defaults as responses carry them, with the deprecated UTC times. */
-    const defaults = {
-      ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
-      schedule: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.schedule, quickTimeUtc: '06:00', fullTimeUtc: '02:00' },
-    };
+    const defaults = DEFAULT_ONTOLOGY_DOCTOR_SETTINGS;
     const written = (): any => (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
 
     beforeEach(() => {

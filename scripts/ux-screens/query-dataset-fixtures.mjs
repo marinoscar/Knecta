@@ -243,7 +243,7 @@ export function queryDatasetFixtures({ ago, baseModel, smField, smExt, smRow, da
     }),
     errorCode: null, startedBy: { id: 'u-1', name: 'Ana Morales' }, createdAt: ago(187), startedAt: ago(187), finishedAt: ago(180), durationMs: 398_000, affectedConcepts: 2,
   };
-  const schedule = { quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: false, emailAvailable: false, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: ago(-60 * 9), nextFullAt: ago(-60 * 24 * 3) };
+  const schedule = { quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: false, emailAvailable: false, quickTime: '06:00', quickTimeZone: 'UTC', fullWeekday: 0, fullTime: '02:00', fullTimeZone: 'UTC', nextQuickAt: ago(-60 * 9), nextFullAt: ago(-60 * 24 * 3) };
   const doctor = (method, path) => {
     const p = path.split('?')[0];
     if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return model(true);

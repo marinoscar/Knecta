@@ -333,7 +333,7 @@ Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run re
 | `schedule.quickTime`, `schedule.quickTimeZone` | `06:00`, `UTC` | Clock time of the daily quick check-up and its zone |
 | `schedule.fullWeekday`, `schedule.fullTime`, `schedule.fullTimeZone` | `0` (Sunday), `02:00`, `UTC` | Weekday, clock time and zone of the weekly full examination |
 
-`schedule.quickTimeUtc` and `fullTimeUtc` are deprecated for one release (computed, and stored on save for a rollback). After a rollback the old code reads `fullWeekday` as a UTC weekday, so a full examination whose zone puts it on another UTC day runs one day off. Writes, zones and the server-written change keys: [SETTINGS.md](SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
+The former keys `schedule.quickTimeUtc` and `fullTimeUtc` are no longer written, returned or accepted; a stored block with only them is still read as that time in UTC. A rollback to a build from before time zones (#1181) would use the default times. Writes, zones and the server-written change keys: [SETTINGS.md](SETTINGS.md#ontology-doctor-ontologydoctor-epic-565).
 
 The scheduler reads the block again before every start.
 

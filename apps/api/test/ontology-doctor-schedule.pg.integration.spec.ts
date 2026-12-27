@@ -240,11 +240,15 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
         fullEnabled: false,
         onChangeEnabled: true,
         emailEnabled: false,
-        quickTimeUtc: '06:00',
+        quickTime: '06:00',
+        quickTimeZone: 'UTC',
         fullWeekday: 0,
-        fullTimeUtc: '02:00',
+        fullTime: '02:00',
+        fullTimeZone: 'UTC',
         nextFullAt: null,
       });
+      expect(res.body.data).not.toHaveProperty('quickTimeUtc');
+      expect(res.body.data).not.toHaveProperty('fullTimeUtc');
       const next = res.body.data.nextQuickAt;
       expect(Date.parse(next)).toBeGreaterThan(Date.now() - 1000);
       const overview = await api.as(viewer).get(`/api/ontologies/${id}/doctor`);

@@ -168,8 +168,6 @@ describe('Responses in the API reference', () => {
     expect(deprecated.sort()).toEqual([
       'DeviceSessionPage.limit: Use `pageSize`.',
       'DeviceSessionPage.sessions: Use `items`.',
-      'DoctorSchedule.fullTimeUtc: Use fullTime and fullTimeZone.',
-      'DoctorSchedule.quickTimeUtc: Use quickTime and quickTimeZone.',
       'SemanticModelRunPage.runs: Use `items`.',
       'StorageObjectPage.meta: Use the fields beside it: `total` is its `totalItems`.',
     ]);

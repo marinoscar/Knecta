@@ -1,6 +1,6 @@
 # Time zones
 
-**Status:** Built. Epic [#1145](https://github.com/marinoscar/knecta/issues/1145). Where the build changed a decision, see [Decisions changed during the build](#decisions-changed-during-the-build). The deprecated schedule keys are removed by [#1203](https://github.com/marinoscar/knecta/issues/1203), after the next release.
+**Status:** Built. Epic [#1145](https://github.com/marinoscar/knecta/issues/1145). Where the build changed a decision, see [Decisions changed during the build](#decisions-changed-during-the-build). [#1203](https://github.com/marinoscar/knecta/issues/1203) removed the deprecated schedule keys `quickTimeUtc` and `fullTimeUtc` from the API.
 
 The screenshots are the product with invented people and dates. The pictures drawn before the build are under [Design mocks](#design-mocks).
 
@@ -343,13 +343,9 @@ One schedule screen exists today: the Ontology Doctor's two times, system settin
 They keep running at the same instant.
 
 - **Reading.** A stored block with `quickTimeUtc` and no `quickTime` is read as `quickTime = quickTimeUtc`, `quickTimeZone = "UTC"`; the full one the same way. `fullWeekday` needs no change in UTC. Nothing rewrites the row until someone saves.
-- **For one release:**
-  - responses still carry `quickTimeUtc` and `fullTimeUtc`, computed: the UTC clock of the next slot;
-  - a write of `quickTimeUtc` without `quickTime` and `quickTimeZone` sets `quickTime` and zone `UTC` (the same for full); when the new keys are in the body, the old one is ignored;
-  - a save also stores `quickTimeUtc` and `fullTimeUtc` computed, so a rollback runs at the right time.
-- Limit of a rollback: the old code reads `fullWeekday` as a UTC weekday. A full schedule whose zone puts it on another UTC day runs one day off until it is saved again.
+- **Former keys** (removed by [#1203](https://github.com/marinoscar/knecta/issues/1203)): `quickTimeUtc` and `fullTimeUtc` are no longer written, returned or accepted. In a request body they are ignored, so a `PUT` that sends only them gives the times their defaults. The reading above stays, with no migration.
+- Limit of a rollback: a build from before time zones ([#1181](https://github.com/marinoscar/knecta/issues/1181)) reads only the former keys, so it would use the default times.
 - `fullWeekday` in responses is the stored weekday, in `fullTimeZone`; the only client is the web app.
-- The next release removes the old keys.
 - A schedule entered in UTC stays in UTC until a person changes its zone. A profile change never moves a schedule.
 
 ### Which zone a change gets
@@ -394,7 +390,7 @@ The period is added to the calendar day, not as hours, so the clock time holds a
 | `GET /api/ontology-doctor/schedule` (new) | `system_settings:read` | `{ enabled, quick, full }`; each `{ time, timeZone, source: "default"\|"set", changedBy: { id, displayName }\|null, changedAt, nextRunAt, utcTime }`, `full` also `weekday` and `utcWeekday` |
 | `GET /api/ontology-doctor/schedule/preview?time=&timeZone=&weekday=` (new) | `system_settings:read` | `{ nextRunAt, utcTime, utcWeekday, adjusted: "none"\|"skipped"\|"repeated" }`; `weekday` absent: daily. 400 for a bad value |
 | `PATCH` and `PUT /api/system-settings` | as today | Take the new keys; 400 for an unknown zone or a bad time |
-| `GET /api/ontologies/:id/doctor/schedule` | as today | Adds `quickTime`, `quickTimeZone`, `fullTime`, `fullTimeZone`; keeps `quickTimeUtc`, `fullTimeUtc` (computed, deprecated). `nextQuickAt`, `nextFullAt` as before |
+| `GET /api/ontologies/:id/doctor/schedule` | as today | Adds `quickTime`, `quickTimeZone`, `fullTime`, `fullTimeZone`; no longer returns `quickTimeUtc`, `fullTimeUtc` (#1203). `nextQuickAt`, `nextFullAt` as before |
 
 The server computes every next run; the web app has no scheduling code of its own (the Doctor tab places a clock time only to display it, see "The screen"). `nextRunAt` here is the schedule's next slot; per ontology, the switches and runs still decide (`nextQuickAt`).
 
