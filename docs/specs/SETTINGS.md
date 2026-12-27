@@ -756,7 +756,7 @@ The optional `changeHistory` block of system settings (`changeHistorySettingsSch
 | `retentionDays` | `365` | `0`, or 30 to 3650 | Days a version is kept. `0` keeps everything |
 | `fullCopyEvery` | `25` | whole number, 5 to 200 | A full copy is stored every this many versions. Fewer versions between copies: quicker to read, more storage |
 
-- A daily job (05:40 UTC) deletes older versions. It never deletes the current version, a pinned one, one that an ontology was built from, or the one before an import or a restore. See [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md#retention).
+- A daily job (05:40 UTC) deletes older versions. It never deletes the current version, a pinned one, one that an ontology was built from, one that connected a semantic model to an ontology, or the one before an import or a restore. See [`CHANGE-HISTORY.md`](CHANGE-HISTORY.md#retention).
 - A changed `retentionDays` applies from the next run. Raising it does not bring deleted versions back.
 - When the settings cannot be read, or the stored `retentionDays` is not valid, nothing is deleted and a warning is logged.
 - A changed `fullCopyEvery` applies to new versions within a minute. When it cannot be read, the last value stays: a write never fails for it. Versions stored before stay readable.

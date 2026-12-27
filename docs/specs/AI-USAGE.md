@@ -286,6 +286,7 @@ Where a job that calls a model is refused before it starts:
 | `POST /ontologies` | `OntologiesService.createInBackground` | The embedding step fails with `TOKEN_BUDGET_EXCEEDED`; the build is `partial`, the ontology `ready`; retry goes on from that step |
 | `POST /ontologies/:id/rebuild` | `OntologiesService.rebuildInBackground` | The same |
 | `POST /ontologies/:id/build/retry` | `OntologiesService.retryBuild` | The same |
+| `PUT /ontologies/:id/semantic-model` | `OntologiesService.connectSemanticModel`, before the model is set | The same |
 | `POST /sample-data/install` | `SampleDataService.install`, after its 409s and before the job is stored; only when the ontology or a question has to be embedded | `progress.errorCode` `TOKEN_BUDGET_EXCEEDED`; what was made stays, and another install goes on |
 | `POST /data-agent/chats/:chatId/messages/:messageId/stream` | `AgentStreamController`, after the claim and before the stream opens; the message ends `failed` with `budget_exceeded` | Nothing: an answer that started finishes |
 | MCP `ask_question` | `McpToolsService.askQuestion`, before the chat is created; the error is `budget_exceeded` | Nothing |

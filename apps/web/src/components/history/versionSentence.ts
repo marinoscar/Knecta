@@ -153,6 +153,14 @@ function concept(v: HistoryVersion, verb: string): SentencePart[] {
   return label ? [`${verb} the ${kindNoun(label.kind)} `, { name: label.key }] : [`${verb} a concept`];
 }
 
+/** The concepts that got data. One whose key was set in the same step is there twice, as a concept and as a mapping. */
+function connected(v: HistoryVersion): SentencePart[] {
+  const total = v.counts.mapping?.added ?? 0;
+  const names: SentencePart[] = [...new Set(v.labels.map((l) => l.key))].map((name) => ({ name }));
+  if (names.length === 0) return ['Connected concepts to data'];
+  return ['Connected ', ...joined(total > names.length ? [...names, `${num(total - names.length)} more`] : names), ' to data'];
+}
+
 function restored(v: HistoryVersion): SentencePart[] {
   const from = v.restoredFromVersion === null ? 'an earlier version' : `v${num(v.restoredFromVersion)}`;
   return touched(v) > 0 && touched(v) <= v.labels.length ? about(v, 'Restored', '', ` from ${from}`) : withTally(v, `Restored from ${from}`);
@@ -187,6 +195,8 @@ const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) =>
   concept_edited: (v) => (v.labels.length === 0 ? ['Edited a concept'] : edited(v)),
   concept_deleted: (v) => concept(v, 'Deleted'),
   mapping_edited: mapped,
+  data_connected: (v) => (v.semanticModel?.name ? ['Connected the semantic model ', { name: v.semanticModel.name }] : ['Connected a semantic model']),
+  mappings_connected: connected,
   seeded: (v) => withTally(v, 'Filled in from the semantic model'),
   domain_assigned: (v) => about(v, 'Changed the domain of', 'Changed the domain of concepts'),
   domain_renamed: (v) => about(v, 'Renamed the domain of', 'Renamed a domain'),

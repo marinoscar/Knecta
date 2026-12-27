@@ -17,7 +17,7 @@ const label = (kind, key, ...fields) => ({ kind, key, fields });
 const versionOf = (ago) => (number, minutes, actor, action, v) => {
   const counts = Object.fromEntries(Object.entries(v.counts ?? {}).map(([kind, c]) => [kind, of(c)]));
   return {
-    version: number, action, createdAt: ago(minutes), actor, labels: [], reason: null, fileName: null, restoredFromVersion: null,
+    version: number, action, createdAt: ago(minutes), actor, labels: [], reason: null, fileName: null, restoredFromVersion: null, semanticModel: null,
     current: false, pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
     ...v, counts, elementCount: Object.values(counts).reduce((n, c) => n + c.added + c.changed + c.removed, 0),
   };

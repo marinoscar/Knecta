@@ -25,6 +25,7 @@ import { BusinessSeedService } from './business/business-seed.service';
 import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
+import { MappingSuggestionService } from './business/mapping-suggestions/mapping-suggestion.service';
 import { OntologyBuildService } from './build/ontology-build.service';
 import { DeletionPreviewController } from './deletion/deletion-preview.controller';
 import { DeletionPreviewService } from './deletion/deletion-preview.service';
@@ -43,6 +44,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // DomainSuggestionService (SMQ.20) is not exported either: only the business
 // controller reaches it, and it makes the one model call of this module
 // (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
+// MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
   controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, BusinessHistoryController, DeletionPreviewController],
@@ -68,6 +70,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     BusinessHistoryService,
     HistoryPinsService,
     DomainSuggestionService,
+    MappingSuggestionService,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,

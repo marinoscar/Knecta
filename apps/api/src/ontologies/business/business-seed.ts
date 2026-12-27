@@ -66,7 +66,7 @@ interface SmRelationship {
   ai_context?: unknown;
 }
 
-interface Dataset {
+export interface Dataset {
   name: string;
   label?: string;
   description?: string;
@@ -79,7 +79,7 @@ interface Dataset {
   fields: Array<{ name: string; label?: string; description?: string; synonyms: string[]; dataType?: string }>;
 }
 
-interface Relationship {
+export interface Relationship {
   name: string;
   from: string;
   to: string;
@@ -169,7 +169,7 @@ export function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + rest;
 }
 
-function words(name: string): string[] {
+export function words(name: string): string[] {
   return name.split(/[^A-Za-z0-9]+/).filter((w) => w.length > 0);
 }
 
@@ -251,7 +251,7 @@ function claim(taken: Set<string>, candidates: string[]): string {
 // Reading the semantic model
 // ---------------------------------------------------------------------------
 
-function readModel(model: unknown): { datasets: Dataset[]; relationships: Relationship[]; description?: string } {
+export function readModel(model: unknown): { datasets: Dataset[]; relationships: Relationship[]; description?: string } {
   const defs = isObject(model) && Array.isArray(model.semantic_model) ? model.semantic_model.filter(isObject) : isObject(model) ? [model] : [];
   const datasets: Dataset[] = [];
   const relationships: Relationship[] = [];
@@ -383,7 +383,7 @@ interface Planned {
 }
 
 /** The name in `names` equal to `name`, else the first that differs only by letter case. */
-function spelledAs(name: string, names: string[]): string | undefined {
+export function spelledAs(name: string, names: string[]): string | undefined {
   if (names.includes(name)) return name;
   const lower = name.toLowerCase();
   return names.find((n) => n.toLowerCase() === lower);
@@ -414,7 +414,7 @@ function columnSetKey(columns: string[]): string {
  * identity. Every key field is a field of the dataset, in its spelling.
  * `into` holds the relationships whose `to` is the dataset, in document order.
  */
-function chooseKey(ds: Dataset, into: Relationship[]): { key: string[]; keySource: SeedKeySource } {
+export function chooseKey(ds: Dataset, into: Relationship[]): { key: string[]; keySource: SeedKeySource } {
   const fieldNames = ds.fields.map((f) => f.name);
   if (fieldNames.length === 0) return { key: [], keySource: 'none' };
 
@@ -444,7 +444,7 @@ function chooseKey(ds: Dataset, into: Relationship[]): { key: string[]; keySourc
 }
 
 /** The relationships per dataset (lower-cased) they start from or lead to, each list in document order. */
-function relationshipsBy(end: 'from' | 'to', relationships: Relationship[]): Map<string, Relationship[]> {
+export function relationshipsBy(end: 'from' | 'to', relationships: Relationship[]): Map<string, Relationship[]> {
   const out = new Map<string, Relationship[]>();
   for (const r of relationships) {
     const key = r[end].toLowerCase();

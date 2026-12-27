@@ -726,11 +726,39 @@ An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINES
 
 The check is in one place, `apps/api/src/ontologies/no-semantic-model.ts`. `test/ontology-without-model.pg.integration.spec.ts` calls every ontology route on such an ontology and takes the list of routes from the controllers: a new route needs a case there.
 
-**Rollback.** The migration only drops `NOT NULL` on `ontologies.semantic_model_id` and changes no row. An earlier build does not know a null model and fails on these ontologies. Before rolling back, delete every ontology without a semantic model, or connect it to one where the build can do that:
+**Rollback.** The migration only drops `NOT NULL` on `ontologies.semantic_model_id` and changes no row. An earlier build does not know a null model and fails on these ontologies. Before rolling back, delete every ontology without a semantic model, or [connect it to one](#connecting-data-bf9):
 
 ```sql
 SELECT id, name FROM ontologies WHERE semantic_model_id IS NULL;
 ```
+
+#### Connecting data (BF.9)
+
+An ontology without a semantic model gets its data in three steps (#1236; routes and examples: [API.md](../API.md#put-ontologiesidsemantic-model) and [Connecting concepts to data](../API.md#connecting-concepts-to-data-bf9)). A person does each of them; no MCP tool, Data Agent code or job does.
+
+1. **Connect.** `PUT /api/ontologies/:id/semantic-model`. One transaction (`OntologyBuildService.claimConnection`) sets the model, claims the build and records the version `data_connected` in [change history](CHANGE-HISTORY.md), also when the layer has no root record yet. The usual five steps then build the graph. Concepts stay as they are; the seed runs only when there is none. When the build fails, the ontology is `failed` with its model, and [retry](#8-retry-a-build) goes on. The model cannot be changed or taken away.
+2. **Suggest.** `POST .../business/mapping-suggestions` compares each concept without data with the datasets, in code (`business/mapping-suggestions/mapping-matcher.ts`): names, labels, other names, descriptions, value kinds, keys and declared relationships, and the embeddings a build stored in the graph. It calls no model, reads no data source and writes nothing. The same layer and model give the same answer. When the graph does not answer in 5 seconds, names alone decide.
+3. **Apply.** `POST .../business/mappings/apply` checks what the person confirmed, builds the Ossie mappings (`mapping-builder.ts`) and writes them through `BusinessOntologyService.write` as one version, `mappings_connected`. It never replaces a mapping.
+
+**What `strong` means.** Everything below must hold. Some evidence with a doubt is `check`; no evidence is `none`.
+
+| Of | `strong` |
+|---|---|
+| Dataset | A name of the concept (technical, display or other name) is a name of the dataset (name, label or other name), after words such as `dim`, `tbl` or `master`, plural and letter case are taken out; it has a `primary_key` or unique key; the concept has identifying attributes, and they are on exactly that key; at least half of the attributes have a fitting field; no value kind differs; and no other dataset or concept is as close |
+| Attribute | The names are the same, or both are the only key; the value kind fits; only one field fits. A field with the name of the attribute goes before a bare `id` that is the key, and is then `check` |
+| Relationship | Exactly one declared relationship joins the two datasets, no other relationship of the concept gets it (`shared_declared`), the concept is not its own target (`to_itself`: "manages" and "reports to" are the same join), and both datasets are `strong` or already connected |
+
+- Two concepts never have the same dataset as `strong`: both are `check`, `wanted_by_another`.
+- Words are compared in any script, without Latin accents, and singular with plural in English and Spanish (`proveedor`, `proveedores`). Usual short forms are read in full (`no`, `amt`). `inv`, `prod`, `emp` and `supp` have several meanings: alone they are a guess and give `check` at most, but `inv_no` in a table `invoices` is no doubt. The name of a value type is a name of its attribute only when no other attribute has that type and it says no less than the attribute (`Name` for "Contact name" does).
+- A similarity of meaning counts from 0.85 and is never enough for `strong`. A dataset whose name says nothing is a candidate only when at least two telling field names, and half of the attributes, are the same.
+- Numbers, texts, dates and flags are different value kinds. Only a clear difference counts: a field without a type fits any.
+- A relationship between more than two concepts gets no suggestion. Neither does a value type or a calculated concept, or a calculated attribute.
+- At most 20 datasets are compared field by field for one concept (`MAX_COMPARED_TABLES`): those with the same name first, then those with the most fields named like an attribute. The few found by their fields alone are extra. The API answers other requests between two concepts, and the request ends with 504 after 50 seconds.
+- Times (2026-12-27, a shared machine with 4 cores): 100 concepts over 300 datasets of 30 fields took 0.6 s, over 500 datasets of 100 fields 1.4 to 1.7 s, and 1.7 s where every one of 500 datasets shares a word with every concept, with no pause between two steps longer than 42 ms.
+
+**A relationship through the other table.** "Supplier holds Contract" is a column of `contracts`, so the mapping of Supplier reads `contracts` too, and Supplier `MAPS_TO` both datasets. The relationship cannot be answered without it. The consequence: a question about suppliers can bring `contracts` into the [grounding](DATA_AGENT.md#business-concepts-bo13-215) as well. Leave the relationship out, or put it on the other concept ("Contract is held by Supplier"), to avoid that. The seed writes only links whose foreign key is in the concept's own table.
+
+**Afterwards.** The status of each concept is derived as always. What stays without data is refused with `no_data_yet`. Run `mode: "add_missing"` of the seed after applying, not before: it skips a dataset that a mapping names. The two routes also work on an ontology that always had a semantic model, for concepts without data.
 
 ---
 
