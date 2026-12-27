@@ -1,3 +1,4 @@
+import * as lexical from '../../../ontologies/grounding/lexical';
 import type { ConceptCoverageResult } from '../utils/concept-coverage';
 import type { RequiredConcept } from '../types';
 import { attribute, CLIENT_NAMES, SUPPLIER_NAMES } from './partial-answer.fixture';
@@ -8,6 +9,7 @@ import {
   gapRefusal,
   leftOutSentences,
   matchAttributes,
+  matchingAttributes,
   mergedConcepts,
   mergedCoverage,
   type NeededGap,
@@ -16,6 +18,9 @@ import {
   usesLeftOut,
   wantsData,
 } from './partial-answer';
+
+/** As it is, but open to a spy. */
+jest.mock('../../../ontologies/grounding/lexical', () => ({ __esModule: true, ...jest.requireActual('../../../ontologies/grounding/lexical') }));
 
 const item = (phrase: string, kind: RequiredConcept['kind'] = 'attribute', over: Partial<RequiredConcept> = {}): RequiredConcept => ({ phrase, kind, mappedTo: null, ...over });
 const gapsOf = (...args: Parameters<typeof matchAttributes>) => matchAttributes(...args).gaps;
@@ -122,6 +127,44 @@ describe('matchAttributes (BF.6, #1233)', () => {
   it('cuts a long definition', () => {
     const long = { ...SUPPLIER_NAMES, attributes: [attribute('Supplier.risk_level', 'Risk level', { definition: 'x'.repeat(900) })] };
     expect(gapsOf([item('risk level')], 'risk level of suppliers', [long])[0].gap.definition).toHaveLength(600);
+  });
+});
+
+describe('matchAttributes at the largest size one answer looks up', () => {
+  const ITEMS = 10;
+  const concepts = Array.from({ length: 200 }, (_, i) => ({
+    key: `E${i}`,
+    title: `Entity ${i}`,
+    names: [`Entity ${i}`, `Thing ${i}`],
+    fields: Array.from({ length: 40 }, (_f, j) => `field_${j}`),
+    attributes: Array.from({ length: 15 }, (_a, j) => attribute(`E${i}.a${j}`, `Risk level ${j}`, { names: [`Risk level ${j}`, `measure ${i} ${j}`] })),
+  }));
+  const items = (n: number) => Array.from({ length: n }, (_, i) => item(`high risk level ${i}`, i % 2 ? 'attribute' : 'filter_value'));
+  const splits = (n: number) => {
+    const spies = [jest.spyOn(lexical, 'questionTerms'), jest.spyOn(lexical, 'tokenize')];
+    matchAttributes(items(n), 'entities with a high risk level 3', concepts);
+    const count = spies.reduce((sum, s) => sum + s.mock.calls.length, 0);
+    spies.forEach((s) => s.mockRestore());
+    return count;
+  };
+
+  it('splits each name once, however many items there are', () => {
+    const NAMES = 200 * 2 + 200 * 15 * 2;
+    const [one, all] = [splits(1), splits(ITEMS)];
+    expect(one).toBeLessThan(NAMES + 50);
+    expect(all - one).toBeLessThan(ITEMS * 5);
+  });
+
+  it('is done in many short steps, with the same result', () => {
+    const steps = matchingAttributes(items(ITEMS), 'entities with a high risk level 3', concepts);
+    let count = 0;
+    let step = steps.next();
+    while (!step.done) {
+      count += 1;
+      step = steps.next();
+    }
+    expect(count).toBeGreaterThan(ITEMS);
+    expect(step.value).toEqual(matchAttributes(items(ITEMS), 'entities with a high risk level 3', concepts));
   });
 });
 
@@ -248,6 +291,18 @@ describe('nothing is left out without a word', () => {
     expect(decide(high, null)).toEqual(refused('high risk'));
   });
 
+  it('a period is left out only when the query keeps to it, or is not written yet', () => {
+    const month = item('last month', 'attribute', { essential: false } as object);
+    const run = (dated: boolean | null, c = month) => decidePartialAnswer([c], coverage({ unresolved: [] }), matched(), 'Spend of suppliers last month', [], dated);
+    expect(run(true)).toEqual({ kind: 'as_today' });
+    expect(run(null)).toEqual({ kind: 'as_today' });
+    expect(run(false)).toEqual(refused('last month'));
+    // Listed as a value too
+    expect(run(false, { ...month, kind: 'filter_value' })).toEqual(refused('last month'));
+    // One the model keeps is as today
+    expect(run(false, { ...month, essential: true } as RequiredConcept)).toEqual({ kind: 'as_today' });
+  });
+
   it('refuses one in words that are not the question\'s: the coverage check passes over it', () => {
     const list = [colour] as RequiredConcept[];
     const passedOver = mergedCoverage([list, undefined], null, QUESTION);
@@ -339,6 +394,27 @@ describe('what the answer says', () => {
     expect(leftOutSentences(null)).toEqual([]);
   });
 
+  it('says both of an attribute that was asked for and that a value may filter', () => {
+    const both = { ...RISK.gap, leftOut: 'filter' as const, notShown: true as const };
+    expect(leftOutSentences(partial({ gaps: [both] }))).toEqual(['The risk level is not shown, and this list is not filtered by it: it has no data yet.']);
+    expect(leftOutSentences(partial({ gaps: [{ ...ADVISED, leftOut: 'filter', notShown: true }] }))).toEqual([
+      '"Client is advised by Employee" is not shown, and this list is not filtered by it: it has no data yet.',
+    ]);
+  });
+
+  it.each<[string, string, Array<[string, RequiredConcept['kind']]>, boolean]>([
+    ['Suppliers in Cartago, with their risk level', 'risk level', [['Cartago', 'filter_value']], true],
+    ['Suppliers with a high risk level, and show the risk level', 'risk level', [['high', 'filter_value']], true],
+    ['Suppliers whose risk level is high', 'risk level', [['high', 'filter_value']], false],
+    ['Which suppliers are high risk?', 'risk level', [['high', 'filter_value']], false],
+    ['Suppliers at risk', 'risk level', [], false],
+  ])('"%s": %#', (asked, phrase, values, shown) => {
+    const c = coverage({ unresolved: [item(phrase), ...values.map(([p, k]) => item(p, k))] as Coverage['unresolved'] });
+    const decision = decidePartialAnswer(extra, c, matched(RISK), asked) as { partial: PartialAnswer };
+    expect(decision.partial.gaps[0].leftOut).toBe('filter');
+    expect(decision.partial.gaps[0].notShown).toBe(shown || undefined);
+  });
+
   it('names a link with its sentence', () => {
     expect(leftOutSentences(partial({ gaps: [{ ...ADVISED, leftOut: 'column' }] }))).toEqual(['"Client is advised by Employee" is not shown: it has no data yet.']);
   });
@@ -367,6 +443,17 @@ describe('usesLeftOut: nothing stands for what was left out', () => {
     ['an assumption that replaces it', { assumptions: ['Used the credit rating as the risk level'] }],
     ['an assumption that replaces it in other words', { assumptions: ['Risk level is not available, so credit rating was used instead'] }],
   ])('sees %s', (_what, over) => expect(check(over)).toBe(true));
+
+  it.each(['risk', 'risk_rating', 'risk_score', 'riskiness', 'risk_band', 'level', 'Risk'])('sees a column under a name like it: %s', (name) => {
+    expect(check({ columns: ['name', name] })).toBe(true);
+    expect(check({ statements: [`SELECT s.name, s.x AS "${name}" FROM suppliers s`] })).toBe(true);
+  });
+
+  it('but not a column of something else the question names', () => {
+    const type = partial({ gaps: [{ ...RISK.gap, name: 'Supplier.contract_type', displayName: 'Supplier · Contract type', leftOut: 'column' }], phrases: ['contract type'], known: ['suppliers', 'contracts', 'category'] });
+    for (const name of ['contract_count', 'contract_id', 'contracts', 'category', 'city', 'revenue']) expect(check({ columns: [name] }, type)).toBe(false);
+    for (const name of ['contract_kind', 'type', 'contract_type']) expect(check({ columns: [name] }, type)).toBe(true);
+  });
 
   it('sees a link by its key and by the words of the question, not by its concepts', () => {
     const link = partial({ gaps: [{ ...ADVISED, leftOut: 'column' }], phrases: ['advisor'], known: ['clients'] });

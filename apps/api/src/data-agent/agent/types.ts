@@ -987,7 +987,11 @@ export interface GapItem {
 }
 
 /** A gap that an answer left out: a column it does not show, or a filter it did not apply. */
-export type PartialGap = GapItem & { leftOut: 'column' | 'filter' };
+export type PartialGap = GapItem & {
+  leftOut: 'column' | 'filter';
+  /** With `filter`: the question also asked to see it, or may have. */
+  notShown?: true;
+};
 
 /** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
 export interface ConceptCoverageInfo {

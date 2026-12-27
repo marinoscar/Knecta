@@ -16,6 +16,7 @@ import { KIND_LABELS } from '../ontologies/data-gaps/useDataGapsAddress';
 import { missingItemsOf, type MissingItem } from './missingItems';
 
 const LEFT_OUT = { column: 'This answer does not show it.', filter: 'This answer is not filtered by it.' } as const;
+const NEITHER = 'This answer does not show it, and is not filtered by it.';
 
 export interface MissingItemsCardProps {
   metadata: DataChatMessage['metadata'];
@@ -81,7 +82,7 @@ export function MissingItemsCard({ metadata, ontologyId, recorded = false }: Mis
                     {item.definition}
                   </Typography>
                 )}
-                {item.leftOut && <Typography variant="body2">{LEFT_OUT[item.leftOut]}</Typography>}
+                {item.leftOut && <Typography variant="body2">{item.leftOut === 'filter' && item.notShown ? NEITHER : LEFT_OUT[item.leftOut]}</Typography>}
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 'none', ml: refused ? 'auto' : 0 }}>
                 <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', border: 2, borderColor: 'text.secondary' }} />

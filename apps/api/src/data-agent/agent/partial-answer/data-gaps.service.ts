@@ -5,7 +5,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { PoolBusyError, shortTransaction, TimeLimitError } from '../../../prisma/short-transaction';
 import type { GapItem, RequiredConcept } from '../types';
 import { checkConceptCoverage } from '../utils/concept-coverage';
-import { dataGapsOf, matchAttributes, type MatchedAttributes, type NeededConcepts, type UnresolvedConcepts, wantsData } from './partial-answer';
+import { dataGapsOf, matchingAttributes, type MatchedAttributes, type NeededConcepts, type UnresolvedConcepts, wantsData } from './partial-answer';
 
 /**
  * Longest time anything waits for the read of the business model, and for the
@@ -16,6 +16,8 @@ import { dataGapsOf, matchAttributes, type MatchedAttributes, type NeededConcept
 export const DATA_GAPS_LIMIT_MS = 2000;
 /** Unresolved items looked up for one answer, at most. */
 const MAX_ITEMS = 10;
+/** Longest time the comparison of names holds the process before other work runs. */
+const HOLD_MS = 10;
 
 /** The pack was built without the business model: nothing is known of its attributes. */
 const NOT_READ = new Set(['business_terms_failed', 'business_terms_unavailable']);
@@ -138,10 +140,23 @@ export class DataGapsService {
   /** Null when the pack was built without the business model. */
   private async read(ontologyId: string, { unresolved, pack, question }: UnresolvedConcepts): Promise<MatchedAttributes | null> {
     if (wasNotRead(pack)) return null;
+    const end = performance.now() + this.limitMs;
     const looked: RequiredConcept[] = unresolved.slice(0, MAX_ITEMS);
     const concepts = await this.businessRead.attributesNamed(ontologyId, looked.map((c) => c.phrase), question);
-    const { gaps, uncertain } = matchAttributes(looked, question, concepts);
+    const { gaps, uncertain } = await this.inTurns(matchingAttributes(looked, question, concepts), end);
     return { gaps, uncertain: [...uncertain, ...unresolved.slice(MAX_ITEMS).map((c) => c.phrase)] };
+  }
+
+  /** Runs the steps with a pause for other work between them, and stops at `end`: nobody waits for the result any more. */
+  private async inTurns<T>(steps: Generator<void, T>, end: number): Promise<T> {
+    let since = performance.now();
+    for (let step = steps.next(); ; step = steps.next()) {
+      if (step.done) return step.value;
+      if (performance.now() - since < HOLD_MS) continue;
+      await new Promise((resolve) => setImmediate(resolve));
+      since = performance.now();
+      if (since > end) throw new TimeLimitError();
+    }
   }
 
   private warn(what: 'read' | 'recorded', messageId: string, error: unknown): void {
