@@ -300,6 +300,11 @@ export class BusinessOntologyReadService {
     return (await readConceptsByName(this.prisma, ontologyId, [name]))[0] ?? null;
   }
 
+  /** The named concepts that exist, as `loadLayer` returns them, without reading the layer; in layer order. */
+  async loadStoredConcepts(ontologyId: string, names: readonly string[]): Promise<StoredConcept[]> {
+    return readConceptsByName(this.prisma, ontologyId, names);
+  }
+
   /** Every concept of the layer, in position order. */
   private async readConcepts(db: BusinessDbClient, ontologyId: string): Promise<StoredConcept[]> {
     // The database decides the order once; the pages follow the ids.

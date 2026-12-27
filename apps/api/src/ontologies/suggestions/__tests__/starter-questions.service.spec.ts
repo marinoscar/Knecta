@@ -51,6 +51,31 @@ describe('StarterQuestionsService (DA4.22)', () => {
     expect(verified.listActiveQuestions).toHaveBeenCalledTimes(3);
   });
 
+  describe('an ontology without a semantic model (BF.5)', () => {
+    const concept = (name: string, description?: string, over: object = {}) => ({ name, type: 'EntityType', displayName: null, document: { description }, ...over });
+    const withLayer = (concepts: unknown[] | Error) => {
+      const business = { listConcepts: concepts instanceof Error ? jest.fn().mockRejectedValue(concepts) : jest.fn().mockResolvedValue({ total: 9, concepts }) };
+      prisma.ontology.findUnique.mockResolvedValue({ ...ontologyRow(null), semanticModel: null });
+      verified.listActiveQuestions.mockResolvedValue([]);
+      service = new StarterQuestionsService(prisma as any, verified as any, settings as any, business as any);
+      return service.getStarterQuestions(ontologyId);
+    };
+
+    it('asks what its terms mean: the defined entity concepts, by display name', async () => {
+      await expect(
+        withLayer([concept('Supplier', 'Who sells to us'), concept('RiskLevel', 'A level', { type: 'ValueType' }), concept('Depot'), concept('PurchaseOrder', 'An order', { displayName: 'Order' })]),
+      ).resolves.toEqual([
+        { text: 'What is a Supplier?', source: 'template' },
+        { text: 'What is an Order?', source: 'template' },
+      ]);
+    });
+
+    it('gives at most six, and none when the business model cannot be read', async () => {
+      await expect(withLayer(Array.from({ length: 9 }, (_, i) => concept(`Term${i}`, 'x')))).resolves.toHaveLength(6);
+      await expect(withLayer(new Error('down'))).resolves.toEqual([]);
+    });
+  });
+
   describe('display names of the business model (#856)', () => {
     let business: { getLayerVersion: jest.Mock; attributeDisplayNames: jest.Mock };
     const texts = async () => (await service.getStarterQuestions(ontologyId)).map((q) => q.text);
