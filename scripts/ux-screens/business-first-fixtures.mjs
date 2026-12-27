@@ -54,6 +54,79 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     };
   };
 
+  // #1235: the Data gaps tab, and what a chat says when data is missing.
+  const gap = (kind, concept, displayName, questions, people, last, domain = 'Purchasing') => ({
+    kind, name: displayName.includes(' · ') ? `${concept}.${displayName.split(' · ')[1].toLowerCase().replaceAll(' ', '_')}` : concept, concept, displayName,
+    conceptDisplayName: displayName.split(' · ')[0], domain, questions, people, lastAskedAt: last === null ? null : ago(last),
+  });
+  const GAPS = [
+    gap('concept', 'Supplier', 'Supplier', 14, 6, 120),
+    gap('attribute', 'Contract', 'Contract · End date', 9, 5, 120),
+    gap('attribute', 'Supplier', 'Supplier · Risk level', 8, 4, 120),
+    gap('relationship', 'Supplier', 'Supplier · Holds', 5, 3, 60 * 26),
+    gap('concept', 'PurchaseRequest', 'Purchase request', 3, 2, 60 * 24 * 3),
+    gap('concept', 'Invoice', 'Invoice', 1, 1, 60 * 24 * 9, 'Finance'),
+    gap('concept', 'Site', 'Site', 0, 0, null, 'Operations'),
+    gap('attribute', 'RiskAssessment', 'Risk assessment · Date of the last yearly review of the supplier and its insurance', 0, 0, null, null),
+  ];
+  const gapsPage = (items, total, summary, over = {}) => ({
+    items, total, page: 1, pageSize: 25, totalPages: Math.ceil(total / 25), summary, domains: ['Finance', 'Operations', 'Purchasing'],
+    countsRecorded: true, countsReason: null, from: ago(60 * 24 * 30), to: ago(0), ...over,
+  });
+  const isGaps = (method, path) => method === 'GET' && /\/ontologies\/[^/]+\/data-gaps(\?|$)/.test(path);
+  const gaps = (method, path) => (isGaps(method, path) ? gapsPage(GAPS, 32, { withoutData: 32, allItems: 32, questions: 18, people: 7 }) : respond(method, path));
+  /** Question usage is switched off: the items, without counts. */
+  const gapsNotRecorded = (method, path) =>
+    isGaps(method, path)
+      ? gapsPage(GAPS.map((g) => ({ ...g, questions: null, people: null, lastAskedAt: null })), 32, { withoutData: 32, allItems: 32, questions: null, people: null }, { countsRecorded: false, countsReason: 'usage_off' })
+      : respond(method, path);
+  /** An ontology with data, where a few items still have none. */
+  const gapsWithData = (method, path) => (isGaps(method, path) ? gapsPage([GAPS[2], GAPS[7]], 2, { withoutData: 2, allItems: 32, questions: 8, people: 4 }) : undefined);
+
+  const QUESTION = 'Which suppliers have a contract that ends in the next 90 days, and which of them are high risk?';
+  const needed = [
+    { name: 'Supplier', displayName: 'Supplier', definition: 'A company approved to sell goods or services to us' },
+    { name: 'Contract.end_date', displayName: 'Contract · End date', definition: 'The day the agreed terms stop applying' },
+    { name: 'Supplier.risk_level', displayName: 'Supplier · Risk level', definition: 'How exposed we are if this supplier fails: low, medium or high' },
+  ];
+  const refused = {
+    businessOnly: true,
+    cannotAnswer: { reason: 'no_data_yet', detail: 'The business model defines what the question needs, but no data is mapped to it.', missingConcepts: needed.map((n) => n.displayName), concepts: needed },
+    dataGaps: needed.map((n) => ({ ...n, kind: n.name.includes('.') ? 'attribute' : 'concept' })),
+    followUps: [{ text: 'What is a Site?', kind: 'detail' }, { text: 'What is an Invoice?', kind: 'detail' }],
+    durationMs: 1_900,
+  };
+  const REFUSAL_TEXT = `The business model defines Supplier, Contract · End date and Supplier · Risk level, but no data is mapped to them. No query was run.\n\n${needed.map((n) => `- **${n.displayName}** (business model): ${n.definition}`).join('\n')}`;
+  const ENDING = [['Talleres Quirós', 'CT-2041', '2027-01-29'], ['Grupo Andino Logística', 'CT-1987', '2027-02-12'], ['Suministros del Pacífico', 'CT-2110', '2027-02-28']];
+  const partial = {
+    plan: { complexity: 'simple', intent: 'Contracts that end soon', steps: [{ id: 1, description: 'Contracts that end in the next 90 days', strategy: 'sql', datasets: ['contracts', 'suppliers'] }] },
+    stepResults: [{
+      stepId: 1, description: 'Contracts that end in the next 90 days', strategy: 'sql',
+      sqlResult: { rowCount: 3, columns: ['supplier', 'contract', 'ends_on'], data: '', truncated: false, rows: ENDING },
+      columns: [{ name: 'supplier', label: 'Supplier', type: 'string' }, { name: 'contract', label: 'Contract', type: 'string' }, { name: 'ends_on', label: 'Ends on', type: 'date' }],
+    }],
+    dataGaps: [{ ...needed[2], kind: 'attribute' }],
+    partialGaps: [{ ...needed[2], kind: 'attribute', leftOut: 'filter' }],
+    durationMs: 7_400,
+  };
+  const PARTIAL_TEXT = 'I cannot say which of them are high risk: Supplier has data, but its risk level does not. This list is not filtered by risk.\n\n**3 suppliers have a contract that ends in the next 90 days.** The first is Talleres Quirós, on January 29.';
+  const answers = { 'ch-gaps': [REFUSAL_TEXT, refused], 'ch-partial': [PARTIAL_TEXT, partial] };
+  const thread = (id) => [
+    { id: `${id}-q`, chatId: id, role: 'user', content: QUESTION, status: 'complete', createdAt: ago(13) },
+    { id: `${id}-a`, chatId: id, role: 'assistant', content: answers[id][0], status: 'complete', createdAt: ago(12), metadata: answers[id][1], feedback: null },
+  ];
+  /** The two chats, and the public view of each at `/share/<chat id>`. */
+  const chats = (method, path) => {
+    const m = method === 'GET' ? /\/data-agent\/(chats|share)\/(ch-gaps|ch-partial)$/.exec(path) : null;
+    if (!m) return undefined;
+    const name = 'Contracts ending soon';
+    if (m[1] === 'share') return { chatName: name, ontologyName: SUPPLY.name, sharedAt: ago(5), messages: thread(m[2]) };
+    return {
+      id: m[2], name, ontologyId: 'o-supply', ontology: { id: 'o-supply', name: SUPPLY.name, status: 'ready', datasetCount: 0, semanticModelId: null, dataAgentEnabled: true },
+      ownerId: 'u-1', createdAt: ago(13), updatedAt: ago(12), messages: thread(m[2]),
+    };
+  };
+
   const respond = (method, path) => {
     const [p, query = ''] = path.replace(/^\/api/, '').split('?');
     const q = new URLSearchParams(query);
@@ -80,5 +153,5 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     if (one[2] === '/neighbourhood') return { center: c.name, truncated: false, groups: [], ...(c === ALONE ? { concepts: [ALONE], relationships: [] } : { concepts: CONCEPTS, relationships: LINKS }) };
     return detail(c);
   };
-  return { respond };
+  return { respond, gaps, gapsNotRecorded, gapsWithData, chats };
 }
