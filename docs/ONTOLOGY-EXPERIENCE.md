@@ -101,11 +101,11 @@ And three ways in, because a large ontology cannot be shown at once:
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
-**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **Import business model**.
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Import business model**.
 
 <table>
 <tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
-<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers the import, phone, dark"></td></tr>
+<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and the import, phone, dark"></td></tr>
 </table>
 
 ### 4.2 Open a concept

@@ -2008,7 +2008,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
 | "Available in the Data Agent" | Off and disabled, with "Not available without data yet." |
 | Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
-| Graph, Business with no concepts | "No concepts yet" with **Import business model** (`ontologies:write`) |
+| Graph, Business with no concepts | "No concepts yet" with **New concept** and, second, **Import business model** (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
 | Glossary, Review, History | As for any ontology |
 
