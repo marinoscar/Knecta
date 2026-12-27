@@ -115,7 +115,10 @@ A relationship can be connected only when the semantic model has a join for it.
 
 ### 3. Connect
 
-Choose **Connect**, for example **Connect 3 concepts**. Nothing is written before this button, and only the concepts you confirmed are connected, all together. What you left out stays as a data gap, and you can come back for it with **Connect data**.
+Choose **Connect**, for example **Connect 3 concepts**. Nothing is written before this button, and only the concepts you confirmed are connected, all together. What you left out stays as a data gap:
+
+- **A whole concept:** come back for it with **Connect data**.
+- **An attribute or a relationship of a concept you connected:** that concept does not come back to this screen. Open it in the graph on a computer, and add the field or the join in its **Data** tab with **Edit mapping**. This is also the way for a relationship that said "Joined only when Contract is confirmed too".
 
 ![The graph after connecting, with solid and dashed concepts](../ux/screenshots/web-ontology-connected-graph-desktop-dark.png)
 
