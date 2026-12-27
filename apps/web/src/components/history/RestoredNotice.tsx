@@ -8,10 +8,9 @@ import { Alert, AlertTitle, Box, Button, Link, Typography } from '@mui/material'
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
-import { ApiError, rebuildOntology, validateVerifiedQuery } from '../../services/api';
+import { ApiError, validateVerifiedQuery } from '../../services/api';
 import type { RestoreImpact } from '../../services/changeHistory';
-import { useConfirm } from '../../ui';
-import { buildStartError } from '../ontologies/build/buildText';
+import { OutOfDateOntologyNotice } from '../ontologies/build/OutOfDateOntologyNotice';
 import { sourceRefusalOf } from '../ontologies/verifiedQuerySource';
 import type { HistoryPaths } from './historyPaths';
 import { TouchList } from './RestoreFrame';
@@ -20,65 +19,6 @@ import { SUBJECT_NOUN, num } from './versionSentence';
 import type { RestoreOutcome } from './useRestore';
 
 const BUTTON = { minHeight: 44, width: { xs: '100%', sm: 'auto' } } as const;
-
-type Rebuild = { state: 'starting' | 'started' } | { state: 'failed'; message: string };
-
-function OutOfDate({ ontology, version, thing, canWrite }: { ontology: RestoreImpact['ontologiesOutOfDate'][number]; version: number; thing: string; canWrite: boolean }) {
-  const confirm = useConfirm();
-  const [rebuild, setRebuild] = useState<Rebuild | null>(null);
-  const { id, name, builtFromVersion } = ontology;
-  const link = (
-    <Link component={RouterLink} to={`/ontologies/${id}`}>
-      Open the ontology
-    </Link>
-  );
-
-  const start = async () => {
-    const ok = await confirm({
-      title: 'Rebuild ontology graph?',
-      body: `The graph of "${name}" is deleted and loaded again from the semantic model as it is now. Chats and business concepts are kept. A verified query that does not run any more is disabled. Questions asked while it rebuilds may fail.`,
-      confirmLabel: 'Rebuild',
-    });
-    if (!ok) return;
-    setRebuild({ state: 'starting' });
-    try {
-      await rebuildOntology(id);
-      setRebuild({ state: 'started' });
-    } catch (err) {
-      setRebuild({ state: 'failed', message: buildStartError(err).message });
-    }
-  };
-
-  if (rebuild?.state === 'started') {
-    return (
-      <Alert severity="info" variant="outlined" role="status">
-        <AlertTitle>Ontology "{name}" is being rebuilt</AlertTitle>
-        It runs in the background and also validates its verified queries. {link} to follow it.
-      </Alert>
-    );
-  }
-  return (
-    <Alert severity="warning" variant="outlined" sx={{ overflowWrap: 'anywhere' }}>
-      <AlertTitle>Ontology "{name}" is out of date</AlertTitle>
-      <Typography variant="body2">
-        {builtFromVersion === null ? 'It was built from an earlier version.' : `It was built from version ${builtFromVersion}.`}{' '}
-        {canWrite
-          ? `Rebuild it so that the Data Agent uses ${thing} as it is in version ${version}.`
-          : `The Data Agent does not use ${thing} as it is in version ${version} until someone who can change ontologies rebuilds it.`}
-      </Typography>
-      {rebuild?.state === 'failed' && (
-        <Typography variant="body2" role="alert" sx={{ mt: 1 }}>
-          The rebuild did not start. {rebuild.message} {link}.
-        </Typography>
-      )}
-      {canWrite && (
-        <Button variant="contained" color="warning" onClick={() => void start()} disabled={rebuild?.state === 'starting'} sx={{ ...BUTTON, mt: 1.5 }}>
-          {rebuild?.state === 'starting' ? 'Starting…' : 'Rebuild ontology'}
-        </Button>
-      )}
-    </Alert>
-  );
-}
 
 type Query = RestoreImpact['verifiedQueries'][number];
 type Validation = { outcome: 'running' | 'passed' | 'disabled' } | { outcome: 'unknown'; message: string };
@@ -223,7 +163,7 @@ export function RestoredNotice({ outcome, paths, canWriteOntologies, onUndo, onC
         </Box>
       </Alert>
       {impact.ontologiesOutOfDate.map((o) => (
-        <OutOfDate key={o.id} ontology={o} version={version} thing={thing} canWrite={canWriteOntologies} />
+        <OutOfDateOntologyNotice key={o.id} ontology={o} waitingFor={`${thing} as it is in version ${version}`} canWrite={canWriteOntologies} />
       ))}
       {impact.verifiedQueries.length > 0 && <VerifiedQueries queries={impact.verifiedQueries} canWrite={canWriteOntologies} />}
     </Box>
