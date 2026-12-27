@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { component, dateTime, jsonColumn, pageOf } from '../../openapi/response-schema';
 import { SUGGESTION_REASONS } from './suggestions';
-import { FIELD_ROLES, METRIC_ROLES, PERIOD_KINDS, USAGE_GAPS } from './usage-codes';
+import { FIELD_ROLES, METRIC_ROLES, MISSING_KINDS, PERIOD_KINDS, USAGE_GAPS } from './usage-codes';
 
 export const UsageSummarySchema = component(
   'QuestionUsageSummary',
@@ -99,6 +99,35 @@ export const UsageElementPageSchema = component(
     usedInModel: z.number().nullable().describe('How many of them an answer of the period used.'),
     untracked: z.number().describe('Fields of the current model whose use is not recorded: calculated ones, and a second field on the same column. They are in no list of unused fields. 0 for the other kinds.'),
     truncated: z.boolean().describe('The list of unused fields was cut.'),
+  }),
+);
+
+export const DataGapPageSchema = component(
+  'DataGapPage',
+  z.object({
+    ...pageOf(component('DataGap', z.object({
+      kind: z.enum(MISSING_KINDS),
+      name: z.string().describe('The concept, or `Concept.attribute` and `Concept.relationship` as the business model names them.'),
+      concept: z.string().describe('The concept it belongs to; for a concept, itself.'),
+      displayName: z.string().describe('"Supplier", "Supplier · Risk level" or "Supplier is rated by Risk assessment".'),
+      conceptDisplayName: z.string(),
+      domain: z.string().nullable().describe('The domain of the concept.'),
+      questions: z.number().nullable().describe('Questions of the period that needed it, 0 when nobody asked; null when they are not recorded.'),
+      people: z.number().nullable().describe('Different people who asked them; deleted users are not counted.'),
+      lastAskedAt: dateTime().nullable(),
+    }))),
+    summary: z.object({
+      withoutData: z.number(),
+      allItems: z.number().describe('Every concept, attribute and relationship that can have data; calculated ones cannot.'),
+      questions: z.number().nullable().describe('Questions that needed at least one item without data, each once.'),
+      people: z.number().nullable(),
+      olderAnswersNotCounted: z.boolean().describe('True while the period has an answer whose record is from before gaps were recorded: what it missed is in no count until the usage records are rebuilt.'),
+    }).describe('Of the whole ontology and period, whatever `domain` and `kind`.'),
+    domains: z.array(z.string()).describe('Values for `domain`: those that have an item without data, `Unassigned` last.'),
+    countsRecorded: z.boolean(),
+    countsReason: z.enum(['usage_off', 'nothing_recorded']).nullable().describe('Why the counts are null; null when they are recorded.'),
+    from: dateTime(),
+    to: dateTime(),
   }),
 );
 

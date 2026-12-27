@@ -40,18 +40,20 @@ import { ImportBusinessDialog } from '../components/ontologies/business/ImportBu
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
 import { plural } from '../components/ontologies/doctor/findingText';
+import { gapDrawerParams } from '../components/ontologies/data-gaps/dataGapPaths';
 import { useBusinessCounts } from '../hooks/useBusinessCounts';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
 import { useDatasetConnections } from '../hooks/useDatasetConnections';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
-// The History tab (#1176), the same.
+// The Data gaps tab (#1235) and the History tab (#1176), the same.
+const DataGapsPanel = lazy(() => import('../components/ontologies/data-gaps/DataGapsPanel'));
 const BusinessHistoryPanel = lazy(() => import('../components/ontologies/business/BusinessHistoryPanel'));
 
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
-type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'history' | 'doctor';
-const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'history', 'doctor'];
+type Section = 'graph' | 'glossary' | 'gaps' | 'verified' | 'review' | 'history' | 'doctor';
+const SECTIONS: Section[] = ['graph', 'glossary', 'gaps', 'verified', 'review', 'history', 'doctor'];
 import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction, useDisplayTimeZone } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -112,9 +114,9 @@ export default function OntologyDetailPage() {
   const [exporting, setExporting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
-  // The Review tab (DA4.18) is for users with ontologies:write only, the History (#1176) and Doctor (OD.8) tabs need ontologies:read.
+  // The Review tab (DA4.18) is for users with ontologies:write only, the Data gaps (#1235), History (#1176) and Doctor (OD.8) tabs need ontologies:read.
   const tab: Section =
-    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) && ((sectionParam !== 'history' && sectionParam !== 'doctor') || canRead) ? sectionParam : 'graph';
+    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) && (!['gaps', 'history', 'doctor'].includes(sectionParam) || canRead) ? sectionParam : 'graph';
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
@@ -674,6 +676,7 @@ export default function OntologyDetailPage() {
         >
           <Tab value="graph" label="Graph" />
           <Tab value="glossary" label="Glossary" />
+          {canRead && <Tab value="gaps" label="Data gaps" />}
           <Tab value="verified" label="Verified queries" />
           {canWrite && <Tab value="review" label="Review" />}
           {canRead && <Tab value="history" label="History" />}
@@ -702,6 +705,12 @@ export default function OntologyDetailPage() {
             onSearch={(gq) => setSearchParams(gq ? { section: 'glossary', gq } : { section: 'glossary' }, { replace: true })}
             onOpenConcept={(name) => setSearchParams({ concept: name })}
           />
+        </Suspense>
+      )}
+
+      {tab === 'gaps' && ontology.status !== 'creating' && (
+        <Suspense fallback={<CardSkeleton rows={3} />}>
+          <DataGapsPanel ontologyId={ontology.id} reloadKey={businessKey} onOpen={(gap) => setSearchParams(gapDrawerParams(gap.concept, gap.kind))} />
         </Suspense>
       )}
 

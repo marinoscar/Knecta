@@ -3840,6 +3840,19 @@ const SHOTS = [
   { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
   { name: 'ontology-business-only-mapping', path: '/ontologies/o-supply?view=mapping', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
   { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
+  // #1235: what the business needs and the data does not have, and the same in a chat.
+  { name: 'ontology-data-gaps', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gaps, tall: 'phone' },
+  { name: 'ontology-data-gaps-older-answers', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsOlder, tall: 'phone' },
+  { name: 'ontology-data-gaps-not-recorded', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsNotRecorded, tall: 'phone' },
+  { name: 'ontology-data-gaps-with-data', path: '/ontologies/o-1?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsWithData, tall: 'phone' },
+  { name: 'agent-missing-data', path: '/agent/ch-gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, action: (p, vp) => (vp === 'phone' ? scrollAnswerTo : centreOn)(p, 'missing-items') },
+  { name: 'agent-partial-answer', path: '/agent/ch-partial', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, action: (p) => centreOn(p, 'missing-items') },
+  { name: 'shared-missing-data', path: '/share/ch-gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, signedOut: true, action: async (p, vp) => {
+    // Insights opens over the thread on a phone.
+    if (vp === 'phone') await p.keyboard.press('Escape');
+    await p.waitForTimeout(400);
+    await centreOn(p, 'missing-items');
+  } },
   { name: 'ontology-business-only-concept', path: '/ontologies/o-supply?entry=explore&concept=Contract&tab=data', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },

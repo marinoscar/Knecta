@@ -166,6 +166,9 @@ export async function readSharedValueTypes(db: BusinessDbClient, ontologyId: str
   return sharedValueTypes([{ relationships: relationships as RelationshipDocument[] }, ...extending], names);
 }
 
+/** The concept of a `Concept.relationship` reference; the name of a concept is its own. */
+export const conceptOfReference = (reference: string): string => reference.split('.')[0];
+
 /** An entity concept that uses a value type. */
 export interface ValueTypeUser {
   name: string;

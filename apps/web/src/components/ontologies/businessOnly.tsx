@@ -4,11 +4,14 @@
  * or tool that needs data shows `WaitsForData`; it sends no request, because
  * the API answers those with 409 `ONTOLOGY_NO_SEMANTIC_MODEL`.
  */
-import { Alert, AlertTitle, Typography } from '@mui/material';
+import { Alert, AlertTitle, Link, Typography } from '@mui/material';
 import { BusinessCenterOutlined as BusinessIcon, HourglassEmptyOutlined as WaitingIcon } from '@mui/icons-material';
+
+import { Link as RouterLink } from 'react-router-dom';
 
 import { EmptyState } from '../../ui';
 import type { Ontology } from '../../types';
+import { DATA_GAPS_SECTION } from './data-gaps/dataGapPaths';
 
 export { BusinessIcon };
 
@@ -51,6 +54,9 @@ export function NoDataNotice() {
       <Typography component="p" sx={{ typography: { xs: 'caption', sm: 'body2' }, m: 0 }}>
         The model works without data: you can describe, search and ask about your concepts. What needs data starts when it is connected.
       </Typography>
+      <Link component={RouterLink} to={`?section=${DATA_GAPS_SECTION}`} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, sm: 28 } }}>
+        See data gaps
+      </Link>
     </Alert>
   );
 }

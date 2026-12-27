@@ -1,4 +1,5 @@
 import type { CanSaveVerified } from './answers';
+import type { DataGapItem, PartialGap } from './dataGaps';
 import type { JobProgressView } from './jobProgress';
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
@@ -1795,6 +1796,12 @@ export interface DataChatMessage {
       /** The retention period, in days, that deleted them. */
       tracesRetentionDays?: number;
     };
+    /** Answered from the business model of an ontology without data (#1232). */
+    businessOnly?: boolean;
+    /** Items with no data the question needed, whatever was answered; absent when none and on older messages. */
+    dataGaps?: DataGapItem[];
+    /** The ones a partial answer left out. */
+    partialGaps?: PartialGap[];
     cannotAnswer?: {
       /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
@@ -1804,6 +1811,8 @@ export interface DataChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Business items the question needs that have no data. */
+      concepts?: Array<Omit<DataGapItem, 'kind'>>;
       /** Datasets the answer lacks; with reason 'dataset_query_refused', the query datasets that cannot be read (#674). */
       missingDatasets?: string[];
       missingJoins?: string[];
@@ -2080,6 +2089,10 @@ export interface SharedChatMessage {
         }>;
       }>;
     };
+    /** The three marks of the missing-items card, as on a message of a chat (#1235). */
+    businessOnly?: boolean;
+    dataGaps?: DataGapItem[];
+    partialGaps?: PartialGap[];
     cannotAnswer?: {
       /** A code (`no_matching_data`, a `SourceRefusalReason`, …) or a sentence. */
       reason: string;
@@ -2089,6 +2102,8 @@ export interface SharedChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Business items the question needs that have no data. */
+      concepts?: Array<Omit<DataGapItem, 'kind'>>;
       missingDatasets?: string[];
       availableDatasets?: string[];
     };

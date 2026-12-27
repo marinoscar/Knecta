@@ -31,7 +31,7 @@ describe('deriveAnswerUsage (QU.2)', () => {
         patternStatus: 'complete',
         patternGaps: [],
         periodKind: 'stated',
-        deriveVersion: 2,
+        deriveVersion: 3,
       });
       expect(usage.pattern).toEqual({
         v: 1,

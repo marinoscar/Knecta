@@ -1539,13 +1539,13 @@ For the business layer it edits a concept and reads who, when and what in the on
 
 Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
 
-**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
+**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own, as does `data-gaps.pg.integration.spec.ts` (BF.7: what is recorded, that nothing else counts it, the list and its file, and its time on 3,000 concepts). CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=answer_usage npm run prisma:migrate
 ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild|data-gaps)\.pg'
 ```
 
 ## Change History Tests (epic #1146)

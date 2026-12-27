@@ -277,6 +277,20 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 
 The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning (a value type with no domain shows none), a letter index, "Read more" for the full description and other names, and a print layout.
 
+### 4.8b Data gaps
+
+**Built (#1235).** The **Data gaps** tab (`?section=gaps`), after Glossary, lists what the business needs and the data does not have. Everyone who can view the ontology sees it.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-data-gaps-desktop-dark.png" width="420" alt="Data gaps: three totals and the items with the number of questions, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-data-gaps-phone-dark.png" width="200" alt="Data gaps on a phone, a card per item, dark"></td></tr>
+</table>
+
+- The items most asked for come first. "Not asked yet" is said for the rest.
+- A tap on an item opens it in the concept drawer.
+- It shows counts only, never who asked or the text of a question.
+- Without recorded counts, the items stay and a notice says why.
+- A line under the totals says when answers from before data gaps were recorded are not counted. An administrator gets a link to rebuild the usage records.
+
 ### 4.9 Long descriptions and concepts with no relationships
 
 **Built.** Cards clamp at two lines; hovering a card shows a hover card; concepts with no relationship sit in a "Not connected to anything" shelf whose "Show all" opens Browse filtered to them. The details are opened by a tap on the card (not from the hover). Design intent: [10-long-descriptions-unconnected.png](ux/mocks/ontology/10-long-descriptions-unconnected.png).

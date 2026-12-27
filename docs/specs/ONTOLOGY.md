@@ -2031,7 +2031,7 @@ const [chosen, setChosen] = useState<Start | null>(null); // null: the default s
 
 File: `apps/web/src/pages/OntologyDetailPage.tsx`
 
-**Purpose:** Main page of one ontology. Tabs: Graph, Glossary, Verified queries, Review (`ontologies:write`) and Doctor (`ontologies:read`; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)). The layout below is the Physical view of the Graph tab.
+**Purpose:** Main page of one ontology. Tabs: Graph, Glossary, Data gaps (`ontologies:read`), Verified queries, Review (`ontologies:write`) and Doctor (`ontologies:read`; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)). The layout below is the Physical view of the Graph tab.
 
 **Business only** (#1229). An ontology whose `semanticModelId` is `null` has no data. `components/ontologies/businessOnly.tsx` holds the rule (`isBusinessOnly`) and the texts.
 
@@ -2042,9 +2042,11 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 | Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
 | Graph, Business with no concepts | "No concepts yet" with **New concept** and, second, **Import business model** (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
-| Glossary, Review, History | As for any ontology |
+| Glossary, Data gaps, Review, History | As for any ontology |
 
-The page asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
+**Data gaps** (#1235; `components/ontologies/data-gaps/DataGapsPanel.tsx`, `?section=gaps`). What the business model describes and no data is mapped to, with how often it was asked for. The page works out no number itself. The banner "No data is connected yet" links to it. States, filters and the chat side: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
+
+The page of a business-only ontology asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
 
 **Layout:**
 ```
