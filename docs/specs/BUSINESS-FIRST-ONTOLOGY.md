@@ -178,6 +178,19 @@ What waits for data:
 | Home | Shows no model name, and no "out of date" notice |
 | Starter questions | They are built from the model today, so the list is empty |
 
+#### The screens (BF.2)
+
+Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/components/ontologies/businessOnly.tsx); [ONTOLOGY.md](ONTOLOGY.md#3-ontologydetailpage) lists what each place shows.
+
+- **New ontology** offers both starts. From a semantic model stays the default while a ready model exists.
+- **The ontology page** has the chips "Business only" and "No data connected" and a banner. What needs data says "Starts when data is connected", with no button that would be refused.
+- **An ontology with no concepts** offers the import. The concept form joins it with BF.4.
+- **The Data Agent switch** is off and disabled until BF.5.
+
+<img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected, the banner and the graph" width="900">
+
+*The page of a business-only ontology.*
+
 ### The concept form
 
 | Field | Stored as |

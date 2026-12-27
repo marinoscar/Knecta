@@ -1283,6 +1283,15 @@ PageContainer wide
 
 A new thing with a long form, such as a connection, has its own page (`/connections/new`, `PageContainer narrow`, `back` to where the person came from); editing a connection stays in a dialog. Row actions (test, edit, delete) are icon buttons with `aria-label="Delete connection {name}"` (and `Test connection …`, `Edit connection …`) plus a tooltip. Delete goes through `useConfirm`.
 
+When a new thing can start in two ways, the dialog asks first, with two radio cards (icon, name, one sentence; the whole card is the target), and shows only the fields of the chosen way. "New ontology" is the example (`CreateOntologyDialog.tsx`, #1229).
+
+<table>
+<tr>
+<td align="center"><b>New ontology, desktop</b><br><img src="ux/screenshots/web-ontology-new-business-desktop-dark.png" width="420" alt="New ontology dialog with From the business chosen, dark"></td>
+<td align="center"><b>New ontology, phone</b><br><img src="ux/screenshots/web-ontology-new-business-phone-dark.png" width="200" alt="New ontology dialog on a phone, dark"></td>
+</tr>
+</table>
+
 <table>
 <tr>
 <td align="center"><b>Connections, desktop</b><br><img src="ux/screenshots/web-connections-linked-desktop-dark.png" width="420" alt="Connections table with one row highlighted, dark"></td>
@@ -1552,6 +1561,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | KPI | A `secondary.main` pill joined by a dashed accent line to the concept it is measured on (metric → dataset → the concept mapped to it). |
 | Not connected | A side panel "Not connected to anything · N" (below the canvas on a phone) lists the first few; a tap draws that concept alone. "Show all" opens Browse filtered to the unconnected concepts. |
 | No business model | `EmptyState` "No business model yet" with **Create from the semantic model** for `ontologies:write`, and a "Show the Physical view" button for everyone. |
+| Business only (no semantic model, #1229) | Chips "Business only" and "No data connected", the banner "No data is connected yet". What needs data is an `EmptyState` "Starts when data is connected" with one sentence and no button (`WaitsForData`). No concepts: `EmptyState` "No concepts yet" with **Import business model**. |
 
 - **Card text is HTML over the canvas** (`business/CardLabelLayer.tsx`): a canvas label has one font and colour, a card needs three. The layer draws only the cards in view, scaled with the zoom, and follows every render and viewport change; it takes no pointer events. Card size is computed in code from the same fonts, so the layout knows it. Below zoom 0.5 the layer hides and the canvas draws each card's title alone.
 - **Mapping view.** Same layout and elements; cards are tinted by status (fill `alpha(status, 0.1–0.16)`, border the status colour), the description is replaced by the mapped sources in monospace (two at most, then `+N`), and every line's label adds its status ("contains · Partly mapped").
@@ -2630,6 +2640,15 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-build-failed` | `/ontologies/o-b5` (a failed build) | desktop, phone | light, dark |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
+| `ontologies-business-only` | `/ontologies` (with a business-only ontology) | desktop, phone | dark |
+| `ontology-new` | `/ontologies` (opens "New ontology") | desktop, phone | dark |
+| `ontology-new-business` | `/ontologies` ("From the business" chosen) | desktop, phone | dark |
+| `ontology-business-only` | `/ontologies/o-supply` (no data connected) | desktop, phone | dark |
+| `ontology-business-only-graph` | `/ontologies/o-supply?entry=explore` (full screen on a desktop) | desktop, phone | dark |
+| `ontology-business-only-empty` | `/ontologies/o-new` (no concepts yet) | desktop, phone | dark |
+| `ontology-business-only-mapping` | `/ontologies/o-supply?view=mapping` (waits for data) | desktop, phone | dark |
+| `ontology-business-only-verified` | `/ontologies/o-supply?section=verified` (waits for data) | desktop, phone | dark |
+| `ontology-business-only-concept` | `/ontologies/o-supply?entry=explore&concept=Contract&tab=data` (the Data tab of a concept) | desktop, phone | dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
 | `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |

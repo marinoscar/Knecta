@@ -38,6 +38,7 @@ import {
   SuggestBusinessDomainsDto,
   suggestBusinessDomainsSchema,
   AssignDomainDto,
+  ComposeConceptDto,
   RemoveDomainDto,
   RenameDomainDto,
   RestoreBusinessElementDto,
@@ -50,7 +51,7 @@ import {
 } from './dto/business.dto';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
-import { ApplyMappingsResultSchema, BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema, MappingSuggestionPageSchema } from './business.responses';
+import { ApplyMappingsResultSchema, BusinessDomainsSchema, BusinessImportResultSchema, BusinessModelSummarySchema, BusinessNeighbourhoodSchema, BusinessOverviewSchema, BusinessSearchPageSchema, BusinessSeedResultSchema, BusinessSummarySchema, BusinessValidationSchema, ComposeResultSchema, ComposedConceptSchema, ConceptAttributesListSchema, ConceptDetailSchema, ConceptListPageSchema, ConceptMappingDetailSchema, ConceptMappingWriteResultSchema, ConceptReplaceResultSchema, ConceptWriteResultSchema, DomainSuggestionResultSchema, DomainWriteResultSchema, HierarchyRowSchema, MappingSuggestionPageSchema } from './business.responses';
 import { ElementRestoreSchema, WholeRestoreSchema } from '../../change-history/history.responses';
 import { ParseVersionPipe } from '../../change-history/history-query';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
@@ -65,6 +66,16 @@ const PROBLEMS_422 = {
   status: 422,
   description:
     'The resulting business model has errors: details.problems = [{ severity, code, message, path (JSON pointer), document, suggestion?, concept?, conceptPath? }]',
+};
+
+const COMPOSE_BODY =
+  'The body is { displayName, domain?, description?, synonyms, attributes: [{ name?, displayName, valueKind, description?, identifier? }], relationships: [{ name?, verb, concept, createIfMissing?, description? }] }. valueKind is text, integer, decimal, boolean, date or datetime. A relationship reads as a sentence: this concept, the verb, the other concept; createIfMissing creates the other one by name only.';
+const COMPOSE_HEADER = { name: 'If-Match', description: 'The layer version, e.g. "7"; "0" before the first concept', required: true };
+const COMPOSE_409 = { status: 409, description: 'The layer changed since it was read; ONTOLOGY_DELETING' };
+const COMPOSE_422 = {
+  status: 422,
+  description:
+    'Nothing was saved: details.problems = [{ severity, code, message, path, document, suggestion?, concept?, conceptPath? }]. path is the place in the body, such as attributes[2].displayName, or empty when it cannot be told',
 };
 
 const RESTORE_HEADER = { name: 'If-Match', description: 'The layer version, e.g. "7". Required to restore; optional on a dry run, which is 409 when it is stale.', required: false };
@@ -133,6 +144,78 @@ export class BusinessOntologyController {
   ) {
     const result = await this.service.createConcept(id, body, userId);
     res.header('ETag', etag(result.concept.version));
+    return result;
+  }
+
+  @Post('concepts/compose')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Create a concept from a form',
+    description: `Adds a concept with its attributes and relationships in one write, so one version of the change history. ${COMPOSE_BODY} The technical names are made from the names given. Audited as ontology.concept_created (names and counts only).`,
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader(COMPOSE_HEADER)
+  @ApiData(ComposeResultSchema, { status: 201, description: 'The concept as saved; ETag is the layer version' })
+  @ApiResponse(COMPOSE_409)
+  @ApiResponse(COMPOSE_422)
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async composeConcept(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ComposeConceptDto,
+    @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    const result = await this.service.composeConcept(id, dto, parseIfMatch(ifMatch), userId);
+    res.header('ETag', etag(result.layerVersion));
+    return result;
+  }
+
+  @Get('concepts/:name/compose')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Get a concept as a form',
+    description:
+      'An entity concept as a person writes it: names, attributes with their kind of value, and relationships in words. notShown says what else the concept has, such as rules or a hierarchy, which an edit keeps. The technical names in attributes and relationships tell an edit what is kept.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'name', type: String })
+  @ApiData(ComposedConceptSchema, { description: 'The concept; ETag is the layer version' })
+  @ApiResponse({ status: 422, description: 'The name is that of a value type, not of a concept with attributes' })
+  @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
+  async getComposedConcept(@Param('id', ParseUUIDPipe) id: string, @Param('name') name: string, @Res({ passthrough: true }) res: FastifyReply) {
+    const concept = await this.reader.getComposedConcept(id, name);
+    res.header('ETag', etag(concept.layerVersion));
+    return concept;
+  }
+
+  @Put('concepts/:name/compose')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Update a concept from a form',
+    description: `Changes a concept, its attributes and its relationships in one write, so one version of the change history. ${COMPOSE_BODY} An entry with the name the GET gave is that attribute or relationship; one without a name is new; one that is left out is removed, with its link to data. A new display name can give the concept a new technical name, and every reference follows it. What notShown lists stays as it is, as does all the data mapping of what is kept. A body that changes nothing writes nothing. Audited as ontology.concept_updated (names and counts only).`,
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'name', type: String })
+  @ApiHeader(COMPOSE_HEADER)
+  @ApiData(ComposeResultSchema, { description: 'The concept as saved, under its new name when it was renamed; ETag is the layer version' })
+  @ApiResponse(COMPOSE_409)
+  @ApiResponse(COMPOSE_422)
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
+  async recomposeConcept(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('name') name: string,
+    @Body() dto: ComposeConceptDto,
+    @CurrentUser('id') userId: string,
+    @Res({ passthrough: true }) res: FastifyReply,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    const result = await this.service.recomposeConcept(id, name, dto, parseIfMatch(ifMatch), userId);
+    res.header('ETag', etag(result.layerVersion));
     return result;
   }
 

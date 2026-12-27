@@ -103,9 +103,11 @@ export function startedText(deletion: Pick<OntologyDeletion, 'startedAt' | 'star
   return `Started${by}${day} at ${formatTime(at)}`;
 }
 
-/** The end, for the person who was looking. */
-export const deletedText = (names: string[]): string =>
-  names.length === 1 ? `“${names[0]}” was deleted. Its semantic model is still there.` : `${names.map((n) => `“${n}”`).join(', ')} were deleted. Their semantic models are still there.`;
+/** The end, for the person who was looking. `withModel` is false when one of them had no semantic model to keep. */
+export const deletedText = (names: string[], withModel = true): string =>
+  !withModel
+    ? `${names.map((n) => `“${n}”`).join(', ')} ${names.length === 1 ? 'was' : 'were'} deleted.`
+    : names.length === 1 ? `“${names[0]}” was deleted. Its semantic model is still there.` : `${names.map((n) => `“${n}”`).join(', ')} were deleted. Their semantic models are still there.`;
 
 // ─── Refusals ────────────────────────────────────────────────────────────────
 

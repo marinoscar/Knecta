@@ -25,17 +25,19 @@ import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/on
 import { BudgetRetryButton } from '../components/ai-usage/BudgetRetryButton';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
-import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText, stoppedAtBudget } from '../components/ontologies/build/buildText';
+import { BUILD_CONNECTION_LOST, NO_GRAPH, buildStartError, deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText, stoppedAtBudget } from '../components/ontologies/build/buildText';
 import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
 import { DELETION_TEXT, STOPPED_DELETION_POLL_MS, deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
+import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
 import { plural } from '../components/ontologies/doctor/findingText';
+import { useBusinessCounts } from '../hooks/useBusinessCounts';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
 import { useDatasetConnections } from '../hooks/useDatasetConnections';
 
@@ -129,8 +131,14 @@ export default function OntologyDetailPage() {
   // Several connections (#648): named where one could not be read.
   const connections = useDatasetConnections(ontology);
 
+  // Started from the business (#1229): concepts and no data, so nothing about data is asked.
+  const businessOnly = isBusinessOnly(ontology);
+  /** Bumped after a write in the graph panel that can change the counts of the header. */
+  const [conceptsKey, setConceptsKey] = useState(0);
+  const businessCounts = useBusinessCounts(id, businessOnly && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
+
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
-  const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating' && ontology.status !== 'deleting');
+  const doctor = useOntologyDoctor(id, canRead && !!ontology && !businessOnly && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
   const checkUp = doctor.overview?.live ?? null;
   const doctorMarks = [checkUp && 'check-up running', breaking > 0 && plural(breaking, 'breaking finding')].filter(Boolean);
@@ -138,7 +146,7 @@ export default function OntologyDetailPage() {
   /** Raised by every read and every change, and when the page goes, so a late answer never undoes a newer one. */
   const readSeq = useRef(0);
   /** The ontology the page has shown as `deleting`: a 404 on it is the end of the deletion (#751). */
-  const seenDeleting = useRef<{ id: string; name: string } | null>(null);
+  const seenDeleting = useRef<{ id: string; name: string; businessOnly: boolean } | null>(null);
   /** Put what the API returned after a change in place. */
   const applyChange = (next: Ontology) => {
     readSeq.current += 1;
@@ -146,15 +154,15 @@ export default function OntologyDetailPage() {
   };
   const deletingNow = ontology !== null && isOntologyDeleting(ontology);
   useEffect(() => {
-    if (ontology && deletingNow) seenDeleting.current = { id: ontology.id, name: ontology.name };
-  }, [ontology, deletingNow]);
+    if (ontology && deletingNow) seenDeleting.current = { id: ontology.id, name: ontology.name, businessOnly };
+  }, [ontology, deletingNow, businessOnly]);
   /** The ontology is gone after the page showed its deletion: back to the list, which says so. Once only. */
   const leaveIfDeleted = useCallback(
     (err: unknown): boolean => {
       const seen = seenDeleting.current;
       if (!seen || seen.id !== id || !hasErrorStatus(err, 404)) return false;
       seenDeleting.current = null;
-      navigate('/ontologies', { replace: true, state: { deletedOntology: seen.name } });
+      navigate('/ontologies', { replace: true, state: { deletedOntology: seen.name, ...(seen.businessOnly && { businessOnly: true }) } });
       return true;
     },
     [id, navigate],
@@ -516,7 +524,8 @@ export default function OntologyDetailPage() {
       Icon: DownloadIcon,
       onClick: () => void handleExportRdf(),
       disabled: exporting,
-      hidden: ontology.status !== 'ready',
+      // The RDF file holds the graph of the data, not the concepts.
+      hidden: ontology.status !== 'ready' || businessOnly,
     },
     {
       key: 'import',
@@ -531,7 +540,7 @@ export default function OntologyDetailPage() {
       Icon: RebuildIcon,
       onClick: () => void handleRebuild(),
       disabled: rebuilding || buildRunning,
-      hidden: !canWrite || ontology.status === 'creating' || stopped,
+      hidden: !canWrite || businessOnly || ontology.status === 'creating' || stopped,
     },
     {
       key: 'delete',
@@ -552,10 +561,24 @@ export default function OntologyDetailPage() {
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
           {checkUp && <JobStatusCompact {...doctorJobStatus(checkUp, tab === 'doctor')} />}
-          {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
-          {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
-          <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
-          {ontology.status === 'ready' && (
+          {businessOnly ? (
+            <>
+              <Chip icon={<BusinessIcon />} label={BUSINESS_ONLY} color="primary" variant="outlined" />
+              {businessCounts && <Chip label={`Concepts: ${formatCount(businessCounts.concepts)}`} variant="outlined" />}
+              {businessCounts && <Chip label={`Relationships: ${formatCount(businessCounts.relationships)}`} variant="outlined" />}
+              <Chip label={NO_DATA_CONNECTED} variant="outlined" />
+              <Typography variant="body2" color="text.secondary">
+                Value index: {STARTS_WITH_DATA.toLowerCase()}
+              </Typography>
+            </>
+          ) : (
+            <>
+              {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
+              {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
+              <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+            </>
+          )}
+          {ontology.status === 'ready' && !businessOnly && (
             <ValueIndexStatus
               ontologyId={ontology.id}
               canRefresh={canWrite}
@@ -648,7 +671,9 @@ export default function OntologyDetailPage() {
         </Suspense>
       )}
 
-      {tab === 'verified' && ontology.status !== 'creating' && (
+      {businessOnly && ontology.status !== 'creating' && (tab === 'verified' || tab === 'doctor') && <WaitsForData area={tab} />}
+
+      {tab === 'verified' && ontology.status !== 'creating' && !businessOnly && (
         <VerifiedQueriesPanel
           ontologyId={ontology.id}
           semanticModelId={ontology.semanticModelId}
@@ -685,7 +710,7 @@ export default function OntologyDetailPage() {
         </Suspense>
       )}
 
-      {tab === 'doctor' && ontology.status !== 'creating' && (
+      {tab === 'doctor' && ontology.status !== 'creating' && ontology.semanticModelId !== null && (
         <DoctorPanel
           ontologyId={ontology.id}
           semanticModelId={ontology.semanticModelId}
@@ -727,6 +752,8 @@ export default function OntologyDetailPage() {
                   canWrite={canWrite}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
+                  onImport={canWrite ? () => setImportOpen(true) : undefined}
+                  onConceptsChanged={() => setConceptsKey((k) => k + 1)}
                   onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
