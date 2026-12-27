@@ -111,6 +111,28 @@ The dark theme is shown above; the design mock in light is [02-business-view-lig
 
 Selecting a concept lights its neighbours and opens its details: meaning first, data last.
 
+**Write or edit a concept.** **New concept** in the toolbar and **Edit** in the details open a form in plain words: what it is called, what it means, what you need to know about it and how it connects to the rest. Design intent: [02-new-concept-dark.png](ux/mocks/business-first-ontology/02-new-concept-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-desktop-dark.png" width="420" alt="The New concept form, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-phone-dark.png" width="200" alt="The New concept form, phone, dark"></td></tr>
+</table>
+
+A relationship is a sentence. When no concept has the name you type, the form offers to create it.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-desktop-dark.png" width="420" alt="Creating a concept from a relationship, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-relationships-phone-dark.png" width="200" alt="Creating a concept from a relationship, phone, dark"></td></tr>
+</table>
+
+Editing says what the form does not show and links to the YAML tab. Saving keeps the data mapping, except the links of an attribute or relationship you remove, which the form says first; and the confirmation links to the new version in the history.
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-desktop-dark.png" width="420" alt="Editing a concept, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-edit-phone-dark.png" width="200" alt="Editing a concept, phone, dark"></td></tr>
+</table>
+
+<table>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
+</table>
+
 ### 4.3 Mapping view
 
 **Built.** Same layout, cards tinted by status, the mapped sources in monospace on each card. Design intent: [04-mapping-view.png](ux/mocks/ontology/04-mapping-view.png).

@@ -203,6 +203,15 @@ What waits for data:
 - The YAML tab stays. The form edits only what it shows. Rules, hierarchy and relationships with more than two roles are kept unchanged, and the form points to the YAML tab for them.
 - The existing concept routes do not change.
 
+**The screen (BF.4).** `apps/web/src/components/ontologies/business/conceptForm/`; how it looks and behaves is in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Concept form".
+
+- A new row left empty is not sent. A problem of the API (`attributes[1].displayName`) is placed on the row it came from, also when empty rows were left out.
+- Descriptions of attributes and relationships are not shown, and are sent back as they were read.
+- An attribute or relationship that is removed takes its link to data with it. The form says so before the save and can put it back.
+- On 409 the form reads the model again and keeps the typed text. When this concept did not change, the next save goes through; when it did, the person loads the new state or keeps their text.
+
+![The New concept form](../ux/screenshots/web-ontology-concept-form-desktop-dark.png)
+
 ### New and changed routes
 
 All paths start with `/api/ontologies`. Every change updates `docs/API.md` and the API reference.
