@@ -23,8 +23,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 17. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
 18. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
 19. [Long-running Work](#long-running-work)
-20. [Test Configuration](#test-configuration)
-21. [Best Practices](#best-practices)
+20. [Business-First Safety Net](#business-first-safety-net-epic-1226)
+21. [Test Configuration](#test-configuration)
+22. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1568,6 +1569,8 @@ cd apps/api
 AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
 ```
 
+`test/ontology-without-model.pg.integration.spec.ts` (#1228, `CHANGE_HISTORY_IT_DATABASE`) calls every route of an ontology on one without a semantic model, with the list of routes taken from the controllers, and tests the change history of its business layer. Without `NEO4J_HOST` it runs over an empty graph.
+
 The other specs on PostgreSQL:
 
 ```bash
@@ -1575,7 +1578,7 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
   POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model)\.pg'
 ```
 
 ### Change history scale check
@@ -1636,6 +1639,10 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 **Files:** `scripts/e2e/time-zones.mjs` (stack and run), `tests/e2e/playwright.time-zones.config.ts`, `tests/e2e/specs/time-zones.spec.ts`.
 
 **CI:** the `time-zones-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
+
+## Business-First Safety Net (epic #1226)
+
+`apps/api/src/data-agent/agent/__tests__/business-first-unchanged*.spec.ts` (BF.0, #1227) record what the Data Agent does for an ontology with a semantic model: every prompt in full, every structured-output schema, the order of the model calls, the warehouse statements, the context pack, `cannotAnswer`, the final text, the message metadata and the streamed events, with scripted model replies, a fixed clock and no network, with the default settings and with `dataAgent.guards.conceptCoverage.enabled` off. `.rich.spec.ts` adds every optional prompt section (value-index matches, a verified example, preferences, business terms, embedding hits), follow-up turns, an SQL repair, a verifier revision, a streamed structured call and the router and planner schemas as Anthropic is sent them. The snapshots were written by the code before the epic, and **no issue of epic #1226 may write them again**: a failure means the change reached an ontology with a semantic model, so fix the code. Metadata, pack and settings are compared over the keys that existed then, listed by name in `business-first-unchanged.fixture.ts`; a key added later does not fail. Run them with `cd apps/api && npx jest --config ./test/jest.config.js business-first-unchanged --ci` (`--ci` writes no new snapshot).
 
 ## Test Configuration
 

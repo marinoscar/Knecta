@@ -3512,7 +3512,7 @@ Datasets, metrics and fields whose name or label contains `q`, ignoring case. Da
 `dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
 #### POST /ontologies
-Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
+Create an ontology, from a semantic model or [without one](#an-ontology-without-a-semantic-model). With a semantic model, the API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
 
 **Permission:** `ontologies:write`
 
@@ -3557,6 +3557,22 @@ Poll as described under [`build`](#the-build-object-ob4). The response has no `b
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Semantic model not found
+
+##### An ontology without a semantic model
+
+Leave `semanticModelId` out to start from the business concepts (`null` is a 400):
+
+```json
+{ "name": "Sales Analytics Ontology", "description": "Optional" }
+```
+
+The answer (201) has `status: "ready"`, `semanticModelId`, `semanticModel` and `build` `null`, counts 0 and `dataAgentEnabled: false`. Nothing is built or seeded, and no model is called. `ontology.created` is audited with `semanticModelId: null`.
+
+- **Works:** the business layer (concepts, domains, import, export, search, change history with pins and restores) and deletion.
+- **409 `ONTOLOGY_NO_SEMANTIC_MODEL`:** `PATCH` with `dataAgentEnabled: true`, rebuild, build retry, `values/refresh`, verified query create, update and validate, `doctor/runs`, `business/seed` in every mode, a concept mapping (`PUT .../mapping` with one, or an import that has mappings) and `PUT .../answer-reviews/:messageId`.
+- **Empty:** the graph, its slices and the RDF export, the values, the verified queries and the answers. `semanticModel` of the deletion preview is `null`.
+- **Closed to the Data Agent:** chats, messages, the stream and the starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, and MCP treats it as unknown.
+- **Skipped** by scheduled and triggered check-ups and by the list of benchmark suites.
 
 #### DELETE /ontologies/:id
 Delete an ontology in the background: its graph, its business concepts, **every user's chats on it**, its verified queries and everything else that hangs from it. The semantic model, its connections and the warehouse data stay. It cannot be stopped or undone. Audited as `ontology.deletion_started`, and `ontology.deleted` when it ends.
@@ -3608,6 +3624,7 @@ What deleting the ontology would remove, as counts only: never a chat title, a q
 - `chats` leaves benchmark chats out (they are deleted too). `people` counts their owners, `yours` the caller's own chats, `activeShares` links that are neither revoked nor expired.
 - `concepts.byPeople`: concepts with an `origin` other than `seeded`, or `reviewed`. An edit of a seeded draft changes neither.
 - `graph` is `null`, never zeros, when Neo4j does not answer within 3 seconds or the ontology has no graph.
+- `semanticModel` is `null` for [an ontology without a semantic model](#an-ontology-without-a-semantic-model).
 - `blockedBy`: `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `null`.
 
 **Errors:** 403; 404 unknown ontology.
@@ -3632,7 +3649,7 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 - 400 Bad Request - Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - `ONTOLOGY_DELETING`
+- 409 Conflict - `ONTOLOGY_DELETING`, or `ONTOLOGY_NO_SEMANTIC_MODEL` when switching on [an ontology without a semantic model](#an-ontology-without-a-semantic-model)
 
 **Data Agent on a switched-off ontology:** `POST /data-agent/chats`, `POST /data-agent/chats/:id/messages` and `POST /data-agent/chats/:chatId/messages/:messageId/stream` answer 409 with body code `ONTOLOGY_NOT_AVAILABLE`:
 ```json
@@ -3709,7 +3726,7 @@ A rebuild never deletes or changes a concept. Only when the ontology has no busi
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: a create, a rebuild or a retry of the ontology is running. Or `ONTOLOGY_NO_SEMANTIC_MODEL`
 
 #### POST /ontologies/:id/build/retry
 Continue the last build from its first failed step, in the background. Audited as `ontology.build_retried` when it ends (meta: `step`, `outcome`).
@@ -3731,6 +3748,7 @@ In the second case `build.percent` starts from the steps that are done (for exam
 - 400, 403, 404 - As for a rebuild
 - 409 Conflict - Code `ONTOLOGY_BUILDING`: a build of the ontology is running. Of several requests at the same moment, one starts and the others get this answer
 - 409 Conflict - Code `NOTHING_TO_RETRY`: the ontology is `ready` and no step of its last build failed
+- 409 Conflict - Code `ONTOLOGY_NO_SEMANTIC_MODEL`: there is nothing to build
 
 #### GET /ontologies/:id/values
 The ontology's value index (DA2.14): whether it is on, the last refresh with its progress and outcome, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. For a time field it says whether the dates it covers are stored. **Never returns the stored values or dates.**
@@ -3810,7 +3828,7 @@ Start a background refresh of the value index: distinct values of low-cardinalit
 - 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - Code `VALUE_INDEX_REFRESHING`: a refresh of this ontology is already running, in any API process. Or `ONTOLOGY_DELETING`
+- 409 Conflict - Code `VALUE_INDEX_REFRESHING`: a refresh of this ontology is already running, in any API process. Or `ONTOLOGY_DELETING` or `ONTOLOGY_NO_SEMANTIC_MODEL`
 
 #### Verified queries (DA2.15)
 
@@ -3857,7 +3875,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
 - 404 Not Found - Ontology or verified query not found
-- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes)
+- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes). `ONTOLOGY_NO_SEMANTIC_MODEL` (create, update, validate)
 - 409 Conflict - `ANSWER_ALREADY_VERIFIED`: an active verified query of this ontology was already saved from the answer of `sourceMessageId` (create, whatever its `status`), or from the answer of the query being enabled (`PATCH` with `status: "active"`). `details: { verifiedQueryId }` is the existing one. Nothing is created or changed. A disabled one does not count: after it is disabled or deleted, the answer can be saved again. A save without `sourceMessageId` is never refused this way
 - 422 - The three codes above
 - 502 Bad Gateway - The question could not be embedded
@@ -4002,12 +4020,12 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:read` | The concept as that form, with `notShown` and `layerVersion`; `ETag` = layer version |
 | PUT | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:write` | Change the concept from that form; what the form does not show stays. `If-Match` = the layer version |
 | GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
-| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version |
+| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version. A mapping on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) is 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing. A given `ontology` document needs `version: "0.3.0.dev0"` (`shape` problem) |
 | GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... The mapping's references have `name` and a relative `iri` (see **Import** below) |
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
-| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
-| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
+| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional; 409 `ONTOLOGY_NO_SEMANTIC_MODEL` in every mode without a semantic model) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional. Mappings on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) are 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, dry run included |
 | GET | `/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20), `conceptKind` `entity` or `value` (default both); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
@@ -4476,7 +4494,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 **Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
 
-**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
+**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING` or `ONTOLOGY_NO_SEMANTIC_MODEL`.
 
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
@@ -6679,6 +6697,7 @@ The common codes; routes with their own codes list them in their sections.
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
+| `ONTOLOGY_NO_SEMANTIC_MODEL` | 409 | The ontology has business concepts only, and the request needs a semantic model (see [an ontology without a semantic model](#an-ontology-without-a-semantic-model)) |
 | `DELETION_RUNNING` | 409 | `deletion/continue` (ontology or semantic model) while the deletion runs |
 | `SEMANTIC_MODEL_DELETING` | 409 | The semantic model is being deleted: a second delete, or a write, run or AI step on it, or an ontology created from it |
 | `RUN_IN_PROGRESS` | 409 | A run of the semantic model is pending or running (delete, regeneration, removal of a benchmark suite, its generated variant or a pack); `details.runId` |

@@ -315,7 +315,7 @@ export class BusinessOntologyController {
   @ApiHeader({ name: 'If-Match', description: 'The concept version', required: false })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
   @ApiData(ConceptMappingWriteResultSchema, { description: '{ concept, version, mapping, warnings, layerVersion }' })
-  @ApiResponse({ status: 409, description: 'Stale version' })
+  @ApiResponse({ status: 409, description: 'Stale version. ONTOLOGY_NO_SEMANTIC_MODEL: a mapping, but the ontology has business concepts only' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
   async putConceptMapping(
@@ -410,7 +410,7 @@ export class BusinessOntologyController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: false })
   @ApiData(BusinessImportResultSchema, { description: '{ dryRun, diff: { added, changed, removed }, problems, valid, layerVersion }' })
-  @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read. ONTOLOGY_NO_SEMANTIC_MODEL: a mapping, but the ontology has business concepts only' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async import(
@@ -434,7 +434,7 @@ export class BusinessOntologyController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(BusinessSeedResultSchema, { status: 201, description: '{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }; mode=fill_domains: { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; mode=map_unmapped: { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion }; mode=refresh_descriptions: { mode, dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }' })
   @ApiResponse({ status: 400, description: 'The linked semantic model has no data; dryRun or includeUnrecorded with a mode other than refresh_descriptions' })
-  @ApiResponse({ status: 409, description: 'A business model exists (mode initial); ONTOLOGY_DELETING' })
+  @ApiResponse({ status: 409, description: 'A business model exists (mode initial); ONTOLOGY_DELETING; ONTOLOGY_NO_SEMANTIC_MODEL: there is nothing to seed from, in every mode' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async seedModel(

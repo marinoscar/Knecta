@@ -79,7 +79,7 @@ export class VerifiedQueriesController {
   @ApiResponse({
     status: 409,
     description:
-      'ONTOLOGY_DELETING: the ontology is being deleted. ANSWER_ALREADY_VERIFIED: an active verified query was already saved from the answer of sourceMessageId (details.verifiedQueryId); nothing is created. A disabled one does not count',
+      'ONTOLOGY_DELETING: the ontology is being deleted. ONTOLOGY_NO_SEMANTIC_MODEL: the ontology has business concepts only. ANSWER_ALREADY_VERIFIED: an active verified query was already saved from the answer of sourceMessageId (details.verifiedQueryId); nothing is created. A disabled one does not count',
   })
   async create(
     @Param('id', ParseUUIDPipe) id: string,
@@ -107,7 +107,7 @@ export class VerifiedQueriesController {
   @ApiResponse({
     status: 409,
     description:
-      'ONTOLOGY_DELETING: the ontology is being deleted. ANSWER_ALREADY_VERIFIED: enabling it while another active verified query was saved from the same answer (details.verifiedQueryId); nothing is changed',
+      'ONTOLOGY_DELETING: the ontology is being deleted. ONTOLOGY_NO_SEMANTIC_MODEL: the ontology has business concepts only. ANSWER_ALREADY_VERIFIED: enabling it while another active verified query was saved from the same answer (details.verifiedQueryId); nothing is changed',
   })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -154,7 +154,7 @@ export class VerifiedQueriesController {
   @ApiBody({ type: ValidateVerifiedQueryDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse(SOURCE_REFUSED)
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted. ONTOLOGY_NO_SEMANTIC_MODEL: the ontology has business concepts only' })
   async validate(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,

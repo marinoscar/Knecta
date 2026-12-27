@@ -13,7 +13,7 @@ import {
 import { scheduleSlot, utcClock, type ClockSchedule } from '../../common/time/schedule-slot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
+import { EXAMINED_AUTOMATICALLY } from './automatic-start';
 import { DoctorAlertService } from './doctor-alert.service';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { isDue, nextTick, slotOf } from './doctor-schedule';
@@ -203,7 +203,7 @@ export class DoctorScheduleService {
     const scheduled =
       settings.enabled &&
       settings.schedule.enabled &&
-      (await this.prisma.ontology.count({ where: { id: ontologyId, status: 'ready', ...NOT_A_BENCHMARK_ONTOLOGY } })) > 0;
+      (await this.prisma.ontology.count({ where: { id: ontologyId, status: 'ready', ...EXAMINED_AUTOMATICALLY } })) > 0;
     if (!scheduled) return { nextQuickAt: null, nextFullAt: null };
     return { nextQuickAt: await next('quick', switches.quickEnabled), nextFullAt: await next('full', switches.fullEnabled) };
   }

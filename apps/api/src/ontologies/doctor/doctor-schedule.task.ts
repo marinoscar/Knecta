@@ -15,7 +15,7 @@ import { Cron } from '@nestjs/schedule';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { EXAMINED_AUTOMATICALLY, servesRequests, withStartLock } from './automatic-start';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { TICK_MINUTES, isDue, slotOf } from './doctor-schedule';
@@ -124,7 +124,7 @@ export class DoctorScheduleTask implements OnModuleDestroy {
     const slots = this.slots(settings);
     if (slots.length === 0) return [];
     const ontologies = await this.prisma.ontology.findMany({
-      where: { ...(ontologyId ? { id: ontologyId } : {}), status: 'ready', ...NOT_A_BENCHMARK_ONTOLOGY },
+      where: { ...(ontologyId ? { id: ontologyId } : {}), status: 'ready', ...EXAMINED_AUTOMATICALLY },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, doctorSchedule: { select: SWITCH_COLUMNS } },
     });

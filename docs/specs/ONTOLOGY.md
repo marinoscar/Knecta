@@ -470,7 +470,7 @@ model Ontology {
   id                  String           @id @default(uuid()) @db.Uuid
   name                String
   description         String?
-  semanticModelId     String           @map("semantic_model_id") @db.Uuid
+  semanticModelId     String?          @map("semantic_model_id") @db.Uuid
   status              OntologyStatus   @default(creating)
   nodeCount           Int              @default(0) @map("node_count")
   relationshipCount   Int              @default(0) @map("relationship_count")
@@ -483,7 +483,7 @@ model Ontology {
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
+  semanticModel SemanticModel? @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
   createdByUser User?         @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])
@@ -500,7 +500,7 @@ model Ontology {
 | `id` | UUID | Yes | Primary key, also used as `ontologyId` in Neo4j |
 | `name` | String | Yes | User-defined ontology name |
 | `description` | String | No | Optional description |
-| `semanticModelId` | UUID | Yes | Foreign key to semantic_models.id |
+| `semanticModelId` | UUID | No | Foreign key to semantic_models.id; null for an [ontology without a semantic model](#ontology-without-a-semantic-model) |
 | `status` | Enum | Yes | creating, ready, failed, or deleting (being deleted, #744) |
 | `nodeCount` | Integer | Yes | Dataset, Field, Metric and OntologyMeta nodes in the physical graph (default: 0) |
 | `relationshipCount` | Integer | Yes | HAS_FIELD, RELATES_TO and USES edges (default: 0) |
@@ -615,6 +615,8 @@ PATCH /api/ontologies/:id
 
 **Response (404):** Ontology not found
 
+**Response (409):** `ONTOLOGY_DELETING`, or `ONTOLOGY_NO_SEMANTIC_MODEL` when switching on an ontology without a semantic model
+
 **Side Effects:** Audit event `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <new value> }`
 
 #### Availability in the Data Agent
@@ -665,7 +667,7 @@ POST /api/ontologies
 **Validation Rules:**
 - `name`: Required, 1-255 characters
 - `description`: Optional, max 1000 characters
-- `semanticModelId`: Required, must reference a "ready" semantic model
+- `semanticModelId`: Optional; when given it must reference a "ready" semantic model. Without it, see [Ontology without a semantic model](#ontology-without-a-semantic-model); the rest of this section is about an ontology with one
 
 **Response (201):**
 ```json
@@ -706,6 +708,29 @@ POST /api/ontologies
 Steps 3 to 9 run after the response. `OntologiesService.create()` still waits for the whole build; the benchmark suite install and the generated semantics use it.
 
 **Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart or a crash cuts it short. An API process then ends the abandoned build and marks an ontology still `creating` as `failed` with `The build was interrupted by an API restart. Try the build again.` (see [Restart](#restart)). A [retry](#8-retry-a-build) then builds it from step 1, concepts included.
+
+#### Ontology without a semantic model
+
+An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is false. `ontology.created` is audited with `semanticModelId: null`.
+
+| Part | Behaviour |
+|---|---|
+| Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
+| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review, `dataAgentEnabled: true` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
+| Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
+| Graph, slices, RDF, values, verified queries | Empty |
+| Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
+| Home | No semantic model name and no "out of date" notice |
+| Data Agent and MCP | Closed: chats and starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown |
+| Deletion | As any other; the preview has `semanticModel: null` |
+
+The check is in one place, `apps/api/src/ontologies/no-semantic-model.ts`. `test/ontology-without-model.pg.integration.spec.ts` calls every ontology route on such an ontology and takes the list of routes from the controllers: a new route needs a case there.
+
+**Rollback.** The migration only drops `NOT NULL` on `ontologies.semantic_model_id` and changes no row. An earlier build does not know a null model and fails on these ontologies. Before rolling back, delete every ontology without a semantic model, or connect it to one where the build can do that:
+
+```sql
+SELECT id, name FROM ontologies WHERE semantic_model_id IS NULL;
+```
 
 ---
 

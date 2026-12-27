@@ -19,6 +19,7 @@ import {
   type SeedKeySource,
 } from './business-seed';
 import { buildMappingDocument } from './business-rows';
+import { assertHasSemanticModel } from '../no-semantic-model';
 
 export type SeedMode = 'initial' | 'add_missing';
 
@@ -139,6 +140,11 @@ function touchedNames(diff: LayerDiff): string[] {
   return [...diff.added, ...diff.changed, ...diff.removed];
 }
 
+/** A backfill leaves out the ontologies of business concepts only: they have nothing to fill in from. */
+function withSemanticModel<T extends { semanticModelId?: string | null }>(ontologies: T[]): T[] {
+  return ontologies.filter((o) => o.semanticModelId !== null);
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -202,6 +208,7 @@ export class BusinessSeedService {
     layer: BusinessLayer,
     confirm?: ConfirmWrite,
   ): Promise<{ outcome: SeedOutcome; touched: string[] }> {
+    assertHasSemanticModel(layer.ontology);
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const exists = layer.model !== null || layer.concepts.length > 0;
@@ -266,6 +273,7 @@ export class BusinessSeedService {
     options: { dryRun?: boolean },
   ): Promise<{ outcome: MapUnmappedOutcome; touched: string[] }> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    assertHasSemanticModel(layer.ontology);
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const plan = planMappingRepair({
@@ -311,11 +319,11 @@ export class BusinessSeedService {
    * business model. Used by `scripts/backfill-business-seed.mjs --map-unmapped`.
    */
   async backfillMappings(options: { dryRun?: boolean } = {}): Promise<MappingBackfillResult> {
-    const ontologies = await this.prisma.ontology.findMany({
+    const ontologies = withSemanticModel(await this.prisma.ontology.findMany({
       where: { status: 'ready', businessModel: { isNot: null } },
-      select: { id: true },
+      select: { id: true, semanticModelId: true },
       orderBy: { createdAt: 'asc' },
-    });
+    }));
     const result: MappingBackfillResult = { dryRun: options.dryRun === true, ontologies: [], failed: [] };
     for (const o of ontologies) {
       try {
@@ -358,6 +366,7 @@ export class BusinessSeedService {
     options: { dryRun?: boolean; includeUnrecorded?: boolean },
   ): Promise<{ outcome: DescriptionRefreshOutcome; touched: string[] }> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    assertHasSemanticModel(layer.ontology);
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const includeUnrecorded = options.includeUnrecorded === true;
@@ -415,11 +424,11 @@ export class BusinessSeedService {
    * (#1139). Used by `scripts/backfill-business-seed.mjs --refresh-descriptions`.
    */
   async backfillDescriptions(options: { dryRun?: boolean; includeUnrecorded?: boolean } = {}): Promise<DescriptionBackfillResult> {
-    const ontologies = await this.prisma.ontology.findMany({
+    const ontologies = withSemanticModel(await this.prisma.ontology.findMany({
       where: { status: 'ready', businessModel: { isNot: null } },
-      select: { id: true },
+      select: { id: true, semanticModelId: true },
       orderBy: { createdAt: 'asc' },
-    });
+    }));
     const result: DescriptionBackfillResult = {
       dryRun: options.dryRun === true,
       includeUnrecorded: options.includeUnrecorded === true,
@@ -453,6 +462,7 @@ export class BusinessSeedService {
     options: { dryRun?: boolean; onlySeededDrafts?: boolean } = {},
   ): Promise<DomainFillOutcome> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    assertHasSemanticModel(layer.ontology);
     const plan = planDomainFill(layer.concepts, layer.ontology.semanticModel, { onlySeededDrafts: options.onlySeededDrafts });
     const wanted = Object.keys(plan.assign).length;
     const outcome: DomainFillOutcome = {
@@ -477,11 +487,11 @@ export class BusinessSeedService {
    * `scripts/backfill-business-seed.mjs --fill-domains`.
    */
   async backfillDomains(options: { dryRun?: boolean } = {}): Promise<DomainBackfillResult> {
-    const ontologies = await this.prisma.ontology.findMany({
+    const ontologies = withSemanticModel(await this.prisma.ontology.findMany({
       where: { status: 'ready', businessModel: { isNot: null } },
-      select: { id: true },
+      select: { id: true, semanticModelId: true },
       orderBy: { createdAt: 'asc' },
-    });
+    }));
     const result: DomainBackfillResult = { dryRun: options.dryRun === true, ontologies: [], failed: [] };
     for (const o of ontologies) {
       try {
@@ -610,11 +620,11 @@ export class BusinessSeedService {
    * Used by scripts/backfill-business-seed.mjs. Seeded concepts carry no user.
    */
   async backfill(options: { dryRun?: boolean } = {}): Promise<BackfillResult> {
-    const ontologies = await this.prisma.ontology.findMany({
+    const ontologies = withSemanticModel(await this.prisma.ontology.findMany({
       where: { status: 'ready', businessModel: null },
-      select: { id: true, name: true },
+      select: { id: true, name: true, semanticModelId: true },
       orderBy: { createdAt: 'asc' },
-    });
+    }));
     const result: BackfillResult = {
       dryRun: options.dryRun === true,
       candidates: ontologies.map((o) => ({ ontologyId: o.id, name: o.name })),

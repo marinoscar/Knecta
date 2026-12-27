@@ -12,6 +12,7 @@ import type { VerifiedQueryRow } from './checks/verified-query-checks';
 import type { DependencyConceptMapping, DependencyInput } from './dependency-index';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { decideQuerySource, type QuerySourceDecision } from '../verified-queries/verified-query-source';
+import { noSemanticModel } from '../no-semantic-model';
 
 /** A `semantic_model_elements` row, as the semantic model checks take it (OD.4). */
 export interface DoctorElementRow {
@@ -97,7 +98,7 @@ export class DoctorInputsService {
   /**
    * Read again after `load` for the graph check (OD.18, #586): the catalog read
    * between the two takes long enough for a concept edit or a rebuild. Throws
-   * 404 when the ontology does not exist.
+   * 404 when the ontology does not exist, 409 when it has no semantic model.
    */
   async loadGraphState(ontologyId: string): Promise<DoctorGraphState> {
     const [row, concepts, relationships] = await this.prisma.$transaction([
@@ -114,6 +115,7 @@ export class DoctorInputsService {
       this.prisma.ontologyConceptRelationship.count({ where: { ontologyId } }),
     ]);
     if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!row.semanticModel) throw noSemanticModel();
     return {
       status: row.status,
       sourceModelHash: row.sourceModelHash,
@@ -123,7 +125,7 @@ export class DoctorInputsService {
     };
   }
 
-  /** Throws 404 when the ontology does not exist, and 409 when its model has no source. */
+  /** Throws 404 when the ontology does not exist, and 409 when it has no semantic model or the model has no source. */
   async load(ontologyId: string): Promise<DoctorInputs> {
     const row = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
@@ -142,6 +144,7 @@ export class DoctorInputsService {
       },
     });
     if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!row.semanticModel) throw noSemanticModel();
     const semanticModel = { ...row.semanticModel, sources: toModelSources(row.semanticModel.sources) };
     const { model, sources } = semanticModel;
     if (sources.length === 0) {

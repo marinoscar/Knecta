@@ -113,7 +113,7 @@ describe('Real responses match the API reference', () => {
       createdByUser: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
       ...values,
     });
-  const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
+  const ontology = () => prismaRow('Ontology', { id: ID, status: 'ready', semanticModelId: ID, semanticModel: { name: 'Sales', status: 'ready' }, builds: [], build: null });
 
   describe('connections', () => {
     it('list', async () => {
@@ -525,6 +525,14 @@ describe('Real responses match the API reference', () => {
       db.ontology.findUnique.mockResolvedValue(ontology());
       db.ontology.findFirst.mockResolvedValue(ontology());
       await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
+    });
+
+    it('get and create without a semantic model (BF.1)', async () => {
+      const alone = { ...ontology(), semanticModelId: null, semanticModel: null };
+      db.ontology.findUnique.mockResolvedValue(alone);
+      expect((await matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } })).data.semanticModelId).toBeNull();
+      db.ontology.create.mockResolvedValue(alone);
+      expect((await matches('post', '/api/ontologies', 201, { body: { name: 'Ventas' } })).data).toMatchObject({ semanticModelId: null, build: null });
     });
 
     it('get, with a build and with a deletion', async () => {
