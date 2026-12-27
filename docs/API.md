@@ -3754,6 +3754,7 @@ Connect a semantic model to [an ontology without one](#an-ontology-without-a-sem
 - 404 Not Found - Ontology or semantic model not found
 - 409 Conflict - `ONTOLOGY_HAS_SEMANTIC_MODEL`: it has one already. Of two requests at the same moment, one connects and the other gets this answer
 - 409 Conflict - `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `SEMANTIC_MODEL_DELETING`
+- 409 Conflict - `CONFLICT` with `details.reason: "concurrent_write"`: the business model was changed at the same moment. Nothing is stored and no build starts; try again
 - 429 Too Many Requests - `TOKEN_BUDGET_EXCEEDED`: the build embeds the graph
 
 #### POST /ontologies/:id/build/retry
@@ -4312,11 +4313,11 @@ A person who picks another table asks again:
 
 | Of | Codes for | Codes against |
 |---|---|---|
-| Dataset | `same_name`, `other_name` (a synonym or label), `similar_name` (shares words), `meaning` (stored embeddings), `fields_fit` | `few_fields`, `no_key`, `identifier_not_found` (the identifying attributes are not the key), `value_kind_differs`, `similar_table` (another table is as close), `wanted_by_another` (another concept fits it too), `already_connected` (a concept has it), `no_evidence` |
-| Attribute | `same_name`, `other_name`, `key`, `similar_name`, `description`, `meaning` | `value_kind_differs`, `similar_field`, `no_field` |
-| Relationship | `declared` | `several_declared`, `table_not_sure`, `not_declared`, `target_has_no_table`, `not_between_two_concepts` |
+| Dataset | `same_name`, `other_name` (a synonym or label), `similar_name` (shares words), `meaning` (stored embeddings), `fields_fit` | `few_fields`, `no_key`, `identifier_not_found` (the concept has no identifying attribute, or they are not the key), `value_kind_differs`, `similar_table` (another table is as close), `wanted_by_another` (another concept fits it too), `already_connected` (a concept has it), `no_evidence` |
+| Attribute | `same_name`, `other_name`, `key`, `similar_name`, `description`, `meaning` | `value_kind_differs`, `similar_field` (another field is as close, or is the key), `no_field` |
+| Relationship | `declared` | `several_declared`, `shared_declared` (another relationship of the concept gets the same one), `to_itself` (the concept is its own target, so the direction cannot be known), `table_not_sure`, `not_declared`, `target_has_no_table`, `not_between_two_concepts` |
 
-No model call, no statement on a data source and no data value. Audited `ontology.business_mappings_suggested` (counts only). Errors: 400 for an invalid body; 404; 409 `ONTOLOGY_NO_SEMANTIC_MODEL`; 422 `CONCEPTS_NOT_FOUND` (`details.unknown`) and `CHOICES_NOT_FOUND` (`details.concepts`, `details.datasets`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`) above 30 per user per minute.
+No model call, no statement on a data source and no data value. Audited `ontology.business_mappings_suggested` (counts only). Errors: 400 for an invalid body; 404; 409 `ONTOLOGY_NO_SEMANTIC_MODEL`; 422 `CONCEPTS_NOT_FOUND` (`details.unknown`) and `CHOICES_NOT_FOUND` (`details.concepts`, `details.datasets`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`) above 30 per user per minute; 504 `REQUEST_TIMED_OUT` after 50 seconds (ask for fewer concepts per page).
 
 **`POST /ontologies/:id/business/mappings/apply`** (200) writes the mapping of 1 to 500 concepts, all or nothing, as one version `mappings_connected`. `If-Match` is the layer version (`layerVersion` of `GET /business`).
 
@@ -4353,7 +4354,7 @@ Content-Type: application/json
 }
 ```
 
-An attribute or relationship that is not named stays without data. The server checks everything again and builds the mapping itself. A concept without `identify_by` takes the attributes on the key of its dataset. `status` is the mapping status derived after the write. Audited `ontology.business_mappings_connected` (counts only).
+An attribute or relationship that is not named stays without data. When the foreign key of a relationship is in the table of the other concept, the concept is connected to that table too ([why](specs/ONTOLOGY.md#connecting-data-bf9)). The server checks everything again and builds the mapping itself. A concept without `identify_by` takes the attributes on the key of its dataset. `status` is the mapping status derived after the write. Audited `ontology.business_mappings_connected` (counts only).
 
 | Status | Code | When |
 |---|---|---|
