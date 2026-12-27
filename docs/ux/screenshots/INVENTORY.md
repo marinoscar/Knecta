@@ -8,8 +8,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 87 Markdown files (this one not counted); 45 embed images, 385 rows below.
-- 1491 committed files in `docs/ux/screenshots/`, 32 of them (epic #984, AI usage and token budgets) without a row here yet.
+- 109 Markdown files (this one not counted); the sections below have 428 rows. Documents added after #831 may have no section yet.
+- 1519 committed files in `docs/ux/screenshots/`, 101 of them without a row here yet (AI usage and token budgets, change history and time zones).
 - #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`). #1178 regenerated 21 files used by README and the docs, whose rail now says Change history or whose ontology tab bar now shows History (`web-admin-*` rail pictures, `web-admin-hub`, `web-ontology-detail`, `web-ontology-domains`); older pictures of Administration and of ontology pages still show the earlier rail and tab bar. #1223 added 8 (`web-semantic-model-ai-instructions-*`) and regenerated the 4 of `web-semantic-model-overview-connections`, which now show the Instructions for AI card. #1229 added 18 (`web-ontologies-business-only`, `web-ontology-new*` and `web-ontology-business-only*`). #1235 added 14 (`web-ontology-data-gaps*`, `web-agent-missing-data`, `web-agent-partial-answer` and `web-shared-missing-data`) and regenerated the 2 of `web-ontology-business-only`, whose banner links to Data gaps. #1237 (journey) added 5 (`web-ontology-connected-graph`, `-gaps` and `-history`) and regenerated 17 (`web-ontology-business-only*`, `web-ontology-data-gaps*`, `web-ontology-connected`, `web-ontology-concept-form` and `web-ontology-connect-data`), whose page header or Data gaps tab now shows Connect data.
 
 ## Images by document
@@ -43,6 +43,11 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-semantic-model-query-dataset-tested` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-semantic-model-relationships` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `CI badge` | other (status badge on another site) | one | - | unchanged |
+| `web-ontology-connected-graph` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-data-gaps` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-agent-missing-data` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-concept-form` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connect-concepts` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/ARCHITECTURE.md
 
@@ -115,6 +120,10 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-ontology-physical-large-dataset` | screenshot (ux-screens) | desktop dark | no | unchanged |
 | `web-ontology-physical-large-fields` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-ontology-physical-large-search` | screenshot (ux-screens) | desktop dark | no | unchanged |
+| `web-ontology-concept-form` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-concept-form-edit` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-concept-form-relationships` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-concept-form-saved` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
 
 ### docs/SECURITY-ARCHITECTURE.md
 
@@ -220,6 +229,23 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
 |---|---|---|---|---|
 | `knecta-banner` in `docs/brand/` | other | dark | - | unchanged |
+
+### docs/guides/BUSINESS-FIRST-ONTOLOGY.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-agent-missing-data` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-agent-partial-answer` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-business-only-graph` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-business-only` | screenshot (ux-screens) | phone dark | no | added |
+| `web-ontology-concept-form` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connect-concepts` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-connect-data` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-gaps` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-graph` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-history` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-data-gaps` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-new-business` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/guides/ONTOLOGY-DOCTOR.md
 
@@ -377,6 +403,23 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-benchmarks-suite-uninstalling` | screenshot (ux-screens) | desktop dark | yes | added |
 | `web-benchmarks-trial` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-ontologies-deleting` | screenshot (ux-screens) | desktop dark | yes | unchanged |
+
+### docs/specs/BUSINESS-FIRST-ONTOLOGY.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-agent-missing-data` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-agent-partial-answer` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-business-only` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-business-only-graph` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-concept-form` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connect-concepts` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connect-data` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-gaps` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-graph` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-connected-history` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ontology-data-gaps` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-new-business` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/CLOUD-STORAGE-CONNECTIONS.md
 
@@ -1078,6 +1121,29 @@ A shot still writes them.
 | `web-work-in-progress` | desktop light, phone dark, phone light | yes | added |
 | `web-work-in-progress-button` | desktop dark, desktop light, phone dark, phone light, w360 dark, w360 light | yes | added |
 | `web-work-in-progress-incomplete` | desktop dark, phone dark | yes | added |
+| `web-admin-agents-partial-answer` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-agents-partial-answer-on` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-agent-partial-answer` | phone dark | no | added |
+| `web-ontologies-business-only` | desktop dark, phone dark | no | added |
+| `web-ontology-business-only-concept` | desktop dark, phone dark | no | added |
+| `web-ontology-business-only-empty` | desktop dark | no | added |
+| `web-ontology-business-only-graph` | phone dark | no | added |
+| `web-ontology-business-only-mapping` | phone dark | no | added |
+| `web-ontology-business-only-verified` | desktop dark, phone dark | no | added |
+| `web-ontology-concept-form-problems` | desktop dark, phone dark | no | added |
+| `web-ontology-concept-form-remove` | desktop dark, phone dark | no | added |
+| `web-ontology-connect-building` | desktop dark, phone dark | no | added |
+| `web-ontology-connect-changed` | desktop dark, phone dark | no | added |
+| `web-ontology-connect-concept` | phone dark | no | added |
+| `web-ontology-connect-failed` | desktop dark, phone dark | no | added |
+| `web-ontology-connect-field` | desktop dark, phone dark | no | added |
+| `web-ontology-connected-gaps` | phone dark | no | added |
+| `web-ontology-connected-history` | phone dark | no | added |
+| `web-ontology-data-gaps-not-recorded` | desktop dark, phone dark | no | added |
+| `web-ontology-data-gaps-older-answers` | desktop dark, phone dark | no | added |
+| `web-ontology-data-gaps-with-data` | desktop dark, phone dark | no | added |
+| `web-ontology-new` | desktop dark, phone dark | no | added |
+| `web-shared-missing-data` | desktop dark, phone dark | no | added |
 
 ## Shots with no committed image
 

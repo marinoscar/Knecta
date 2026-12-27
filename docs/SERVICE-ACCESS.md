@@ -164,7 +164,7 @@ Neo4j Browser is the built-in web UI for querying and visualising the graph data
 
 **Connect URL:** `neo4j://localhost:7687` or `bolt://localhost:7687`
 
-Neo4j stores the ontology graphs generated from semantic models. You can inspect Dataset nodes, Field nodes, and `HAS_FIELD` / `RELATES_TO` relationships here. All nodes carry an `ontologyId` property for namespace isolation between ontologies.
+Neo4j stores the ontology graphs: the data graph generated from a semantic model and the graph of business concepts. An ontology without a semantic model has the second only. You can inspect Dataset nodes, Field nodes, and `HAS_FIELD` / `RELATES_TO` relationships here. All nodes carry an `ontologyId` property for namespace isolation between ontologies.
 
 **Example Cypher queries:**
 ```cypher

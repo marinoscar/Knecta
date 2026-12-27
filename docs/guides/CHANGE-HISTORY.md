@@ -36,6 +36,8 @@ Some rows have a mark:
 | **Ontology built** | An ontology graph was built from this version. Never deleted by age |
 | **Pinned** | A person gave it a name. Never deleted by age |
 
+Connecting data to a business ontology has two rows of its own: "Connected the semantic model ..." when someone chooses the model, and "Connected ... to data" when the matches are confirmed. See [Connect the data](BUSINESS-FIRST-ONTOLOGY.md#connect-the-data).
+
 A row by **Knecta** was made by the system, not by a person. A row by **Deleted user** was made by a person whose account is gone. "History starts here" marks the first recorded version of something that existed before history.
 
 ## Look at one version, or compare two
@@ -115,7 +117,7 @@ Both need `ontologies:write`.
 
 *After a restore (sample data).*
 
-A restore of a business ontology needs no rebuild and changes no verified query.
+A restore of a business ontology needs no rebuild and changes no verified query. It never connects or disconnects a semantic model. A restore to a version from before matches were confirmed removes those mappings, so the concepts are without data again.
 
 ## Pin a version
 
@@ -136,7 +138,7 @@ A shorter period asks you to confirm first.
 
 *Administration > Change history (sample data).*
 
-These are never deleted by age: the current version, pinned versions, versions an ontology was built from, and the version just before an import or a restore. A few others stay so that the remaining history can still be read. See [Retention](../specs/CHANGE-HISTORY.md#retention).
+These are never deleted by age: the current version, pinned versions, versions an ontology was built from, the version where someone connected a semantic model to an ontology, and the version just before an import or a restore. A few others stay so that the remaining history can still be read. See [Retention](../specs/CHANGE-HISTORY.md#retention).
 
 The daily job runs at 05:40 UTC.
 

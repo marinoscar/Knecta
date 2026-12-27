@@ -1053,7 +1053,7 @@ Unlike before, **the runs of a model and their traces are deleted with it**.
 
 **Synonym suggestions that are being made** (#827) do not refuse a deletion. The request asks their jobs to stop: each ends as `cancelled` before its next model call, or simply goes with the model when that is gone first. No new job starts on a `deleting` model.
 
-**Other writers** answer 409 `SEMANTIC_MODEL_DELETING`: update, import, validating the stored model, context, elements and their checks, domains, suggestions, drafts, dataset query test and draft, regeneration, and `POST /api/ontologies` on the model. Reads still answer, and the model's name is free for a new model. The `backfill-extensions` and `fix-time-flags` maintenance runs skip it, and Home does not count it. Its connections stay in use until it is gone.
+**Other writers** answer 409 `SEMANTIC_MODEL_DELETING`: update, import, validating the stored model, context, elements and their checks, domains, suggestions, drafts, dataset query test and draft, regeneration, `POST /api/ontologies` on the model and `PUT /api/ontologies/:id/semantic-model` with it. Reads still answer, and the model's name is free for a new model. The `backfill-extensions` and `fix-time-flags` maintenance runs skip it, and Home does not count it. Its connections stay in use until it is gone.
 
 **Stopped and continue.** A step that fails for a passing reason is tried 3 times (waits of 2 s and 8 s). After that, or on another failure, the deletion is `stopped` (`errorCode` `database_error` or `internal`) and the model stays `deleting`. `POST .../deletion/continue` (202, the model with its `deletion`) goes on at the first step that is not done; 404 without a deletion, 409 `DELETION_RUNNING` while it runs.
 

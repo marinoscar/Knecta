@@ -91,7 +91,7 @@ Imported elements show as **Needs review**. They are part of the model and the o
 ## 4. Build the ontology
 
 1. **Ontologies > New ontology**.
-2. Enter a name, choose the `Adventure Works` semantic model, and select **Create**.
+2. Enter a name, keep **From a semantic model**, choose the `Adventure Works` semantic model, and select **Create ontology**.
 3. Wait until it is ready. Copy the ontology id from the page address: `/ontologies/<id>`.
 
 ## 5. Add the verified questions
