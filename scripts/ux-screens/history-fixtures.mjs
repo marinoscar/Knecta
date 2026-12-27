@@ -1,4 +1,4 @@
-// Fixtures of the change history (epic #1146: #1173, #1174) for web.mjs.
+// Fixtures of the change history (epic #1146: #1173 to #1175) for web.mjs.
 //
 // The versions of mock 01 (docs/ux/mocks/change-history/) on the model m-1.
 // Shapes follow apps/web/src/services/changeHistory.ts, as the API returns. The people and names are invented.
@@ -105,19 +105,67 @@ export function historyFixtures({ ago, me, model }) {
     return v && elementsOf[number] ? { ...v, previousVersion: number - 1, restorableWhole: true, ...list(elementsOf[number]) } : undefined;
   };
 
-  /** The model at version 48, its history, and a person with a time zone in the profile. */
-  return {
-    respond: (method, path) => {
-      const [route, query] = path.split('?');
-      if (method !== 'GET') return undefined;
-      if (/\/auth\/me$/.test(route)) return { ...me, timeZone: 'America/Mexico_City' };
-      if (/\/semantic-models\/m-1$/.test(route)) return { ...model(), modelVersion: 48 };
-      if (/\/semantic-models\/m-1\/history\/authors$/.test(route)) return { items: PEOPLE };
-      if (/\/semantic-models\/m-1\/history\/compare$/.test(route)) return { from: 44, to: 48, counts: { dataset: of({ changed: 1 }), metric: of({ added: 1, changed: 1, removed: 1 }) }, ...list(compared) };
-      if (/\/semantic-models\/m-1\/history\/elements\/l-net$/.test(route)) return timeline;
-      if (/\/semantic-models\/m-1\/history\/\d+$/.test(route)) return one(Number(route.split('/').pop()));
-      if (/\/semantic-models\/m-1\/history$/.test(route)) return page(new URLSearchParams(query));
-      return undefined;
-    },
+  // #1175: previews and what follows a restore
+  const SALES = { id: 'o-1', name: 'Sales', builtFromVersion: 43 };
+  const QUERIES = ['What was net revenue last month?', 'Which stores sold the most this year?'].map((question, i) => ({ ontologyId: 'o-1', id: `q-${i + 1}`, question }));
+  const impact = {
+    check: { type: 'metric_dry_run', status: 'passed', reasonCode: null },
+    dependents: [{ kind: 'metric', key: 'net_revenue_per_order', effect: 'check_reset' }],
+    verifiedQueries: QUERIES, concepts: [{ ontologyId: 'o-1', name: 'Net revenue', effect: 'mapping_affected' }], ontologiesOutOfDate: [SALES],
+    warnings: [{ code: 'plain_aggregate', message: 'This is a plain total of one column.' }],
   };
+  const changes = [{ kind: 'metric', lineageId: 'l-net', parentLineageId: null, key: 'net_revenue', previousKey: null, change: 'changed', fields: ['expression', 'description', 'synonyms'], before: NET.now, after: NET.pinned }];
+  const preview = { canRestore: true, refusals: [], fromVersion: 44, nextVersion: 49, changes, changesTotal: 1, impact };
+  const refused = { ...preview, canRestore: false, refusals: [{ code: 'RESTORE_REFERENCE_MISSING', message: 'Missing', details: { missing: ['orders.discount'] } }] };
+  const kinds = { dataset: [1, 0, 0], field: [9, 28, 2], metric: [2, 1, 0] };
+  const wholeImpact = { ...impact, check: null, dependents: [], warnings: [{ code: 'CHECK_NOT_RUN', message: 'Nothing is checked', details: { fromVersion: 46 } }] };
+  const whole = {
+    canRestore: true, refusals: [], fromVersion: 46, nextVersion: 49, undone: versions.slice(0, 2), undoneTotal: 2, impact: wholeImpact,
+    counts: Object.fromEntries(Object.entries(kinds).map(([k, [removed, changedBack, addedBack]]) => [k, { removed, changedBack, addedBack }])),
+  };
+  const restoredTimeline = { ...timeline, ...list([{ ...entry(48, changes[0].fields, NET.pinned), version: 49, action: 'restored', createdAt: ago(0) }, ...timeline.items]), currentVersion: 49 };
+
+  /** The model at version 48, its history, and a person with a time zone in the profile. */
+  const respond = (method, path) => {
+    const [route, query] = path.split('?');
+    if (method !== 'GET') return undefined;
+    if (/\/auth\/me$/.test(route)) return { ...me, timeZone: 'America/Mexico_City' };
+    if (/\/semantic-models\/m-1$/.test(route)) return { ...model(), modelVersion: 48 };
+    if (/\/semantic-models\/m-1\/history\/authors$/.test(route)) return { items: PEOPLE };
+    if (/\/semantic-models\/m-1\/history\/compare$/.test(route)) return { from: 44, to: 48, counts: { dataset: of({ changed: 1 }), metric: of({ added: 1, changed: 1, removed: 1 }) }, ...list(compared) };
+    if (/\/semantic-models\/m-1\/history\/elements\/l-net$/.test(route)) return timeline;
+    if (/\/semantic-models\/m-1\/history\/\d+$/.test(route)) return one(Number(route.split('/').pop()));
+    if (/\/semantic-models\/m-1\/history$/.test(route)) return page(new URLSearchParams(query));
+    return undefined;
+  };
+
+  /**
+   * The same with restores: the first request of a preview is the dry run, the
+   * next one the restore, after which the history has version 49. A new page starts again.
+   */
+  const restoring = ({ refuse = false } = {}) => {
+    let previewed = false;
+    let restored = false;
+    return (method, path) => {
+      const [route] = path.split('?');
+      if (/\/auth\/me$/.test(route)) previewed = restored = false;
+      if (method === 'POST' && /\/semantic-models\/m-1\/history\/\d+\/(elements\/l-net\/)?restore$/.test(route)) {
+        const element = route.includes('/elements/');
+        if (!previewed) {
+          previewed = true;
+          return element ? (refuse ? refused : preview) : whole;
+        }
+        restored = true;
+        return element ? { version: 49, element: { lineageId: 'l-net', kind: 'metric', key: 'net_revenue' }, impact } : { version: 49, counts: whole.counts, impact: wholeImpact };
+      }
+      if (method === 'POST' && /\/verified-queries\/q-\d\/validate$/.test(route)) {
+        const ok = route.includes('q-1');
+        return { validation: { ok, error: ok ? null : 'It does not run' }, item: { id: ok ? 'q-1' : 'q-2', status: ok ? 'active' : 'disabled' } };
+      }
+      if (restored && /\/history\/elements\/l-net$/.test(route)) return restoredTimeline;
+      return respond(method, path);
+    };
+  };
+
+  return { respond, restoring };
 }

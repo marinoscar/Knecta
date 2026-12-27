@@ -2,7 +2,7 @@
  * One recorded version (#1174; docs/specs/CHANGE-HISTORY.md, "One version"):
  * who changed what and when, and every element before and after. For either
  * layer: the page passes the addresses. Restoring comes in through `actions`
- * and `renderElementAction`.
+ * and `renderElementAction` (`useRestore`).
  */
 import BookmarkAddIcon from '@mui/icons-material/BookmarkAddOutlined';
 import BookmarkRemoveIcon from '@mui/icons-material/BookmarkRemoveOutlined';
@@ -37,6 +37,8 @@ export interface VersionViewProps {
   actions?: (version: HistoryVersionDetail) => PageAction[];
   /** More actions of the open element. */
   renderElementAction?: (element: HistoryElement, version: HistoryVersionDetail) => ReactNode;
+  /** Another one reads the version again. */
+  reloadKey?: number;
 }
 
 function Subtitle({ data, name }: { data: HistoryVersionDetail; name?: string }) {
@@ -66,11 +68,11 @@ function VersionNotice({ data, noun }: { data: HistoryVersionDetail; noun: strin
   return <EmptyState title="No element changed in this version" />;
 }
 
-export function VersionView({ subject, subjectName, version, paths, place, onPlace, canWrite, actions, renderElementAction }: VersionViewProps) {
+export function VersionView({ subject, subjectName, version, paths, place, onPlace, canWrite, actions, renderElementAction, reloadKey }: VersionViewProps) {
   const { layer, id } = subject;
   const { page } = place;
   const read = useCallback(() => getHistoryVersion({ layer, id }, version, { page }), [layer, id, version, page]);
-  const { data, loading, error, reload, patch } = useHistoryRead(`${layer} ${id} ${version}`, read);
+  const { data, loading, error, reload, patch } = useHistoryRead(`${layer} ${id} ${version}`, read, reloadKey);
   const [pinning, setPinning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; severity: 'success' | 'error' } | null>(null);

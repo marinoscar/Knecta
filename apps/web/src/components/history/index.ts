@@ -6,7 +6,12 @@ export { ElementHistoryView, type ElementHistoryPlace, type ElementHistoryViewPr
 export { HistoryList, type HistoryListProps } from './HistoryList';
 export { HistoryProblem } from './HistoryProblem';
 export { modelElementHistoryPath, modelHistoryPaths, type HistoryPaths } from './historyPaths';
+export { RestorableHistory, type RestorableHistoryProps } from './RestorableHistory';
+export { RestoreElementButton, RestoreEntryButton, RestoreVersionButton } from './RestoreButtons';
+export { RestoreElementDialog, type ElementToRestore } from './RestoreElementDialog';
+export { RestoreModelDialog, type VersionToRestore } from './RestoreModelDialog';
 export { useElementPlace, type ElementPlace, type SetElementPlace } from './useElementPlace';
+export { useRestore, type Restore, type RestoreOptions, type RestoreOutcome } from './useRestore';
 export { CompareVersionsLink, ViewVersionLink } from './VersionLinks';
 export { VersionChips } from './VersionChips';
 export { VersionActor, WhatChanged } from './VersionParts';

@@ -36,6 +36,9 @@ export const HISTORY_UNREADABLE = 'HISTORY_UNREADABLE';
 /** 422 on the name of a pinned version (#1170). */
 export const PIN_NAME_INVALID = 'PIN_NAME_INVALID';
 
+/** 409 on a write or preview of a semantic model over a version that is not the current one. */
+export const MODEL_VERSION_STALE = 'MODEL_VERSION_STALE';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;
