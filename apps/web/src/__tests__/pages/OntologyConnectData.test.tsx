@@ -11,6 +11,7 @@ const { permissions } = vi.hoisted(() => ({ permissions: new Set<string>() }));
 vi.mock('../../hooks/usePermissions', () => ({ usePermissions: () => ({ hasPermission: (p: string) => permissions.has(p), isAdmin: false }) }));
 
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
+import { gapsPage } from '../helpers/dataGaps';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 
@@ -212,5 +213,45 @@ describe('Connect data', () => {
     await user.click(within(banner).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(/19 items now have data/)).not.toBeInTheDocument();
     expect(screen.getByTestId('kept')).toHaveTextContent('null');
+  });
+
+  describe('beside the data gaps (#1237)', () => {
+    const gaps = () => {
+      server.use(http.get('*/api/ontologies/o-b/data-gaps', () => data(gapsPage())));
+      app(undefined, '/ontologies/o-b?section=gaps');
+    };
+    const panel = async () => {
+      await screen.findByText('Supplier · Risk level');
+      return within(screen.getByRole('region', { name: 'What your business needs and the data does not have' }));
+    };
+
+    it('opens the choice of a semantic model when none is connected', async () => {
+      const user = userEvent.setup();
+      gaps();
+      await user.click(await (await panel()).findByRole('button', { name: 'Connect data' }));
+      expect(await screen.findByRole('dialog', { name: 'Connect data' })).toBeInTheDocument();
+    });
+
+    it('leads to the matches of an ontology with a model', async () => {
+      now = ready;
+      gaps();
+      expect(await (await panel()).findByRole('link', { name: 'Connect data' })).toHaveAttribute('href', '/ontologies/o-b/connect');
+    });
+
+    it.each<[string, () => void]>([
+      ['every concept has data and only attributes are left', () => { now = ready; concepts = 0; }],
+      ['the person may not change the ontology', () => permissions.delete('ontologies:write')],
+      ['the person may not read semantic models', () => permissions.delete('semantic_models:read')],
+      ['the ontology is not ready', () => { now = failed; }],
+    ])('is not offered when %s', async (_why, given) => {
+      given();
+      gaps();
+      const shown = await panel();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Download list' })).toBeEnabled());
+      // Time for the counts of the business model to arrive
+      await new Promise((r) => setTimeout(r, 100));
+      expect(shown.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+      expect(shown.queryByRole('link', { name: 'Connect data' })).not.toBeInTheDocument();
+    });
   });
 });

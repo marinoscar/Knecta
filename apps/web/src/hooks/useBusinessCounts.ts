@@ -1,6 +1,7 @@
 // How many concepts and links between them an ontology holds, for the header of
-// one that started from the business (#1229). Null until known, and when it
-// could not be read: the header then leaves the counts out.
+// one that started from the business (#1229), and how many concepts have no
+// data to offer "Connect data" beside the data gaps (#1237). Null until known,
+// and when it could not be read: the page then leaves out what needs them.
 import { useEffect, useState } from 'react';
 
 import { getBusinessSummary } from '../services/businessOntology';
@@ -8,6 +9,8 @@ import { getBusinessSummary } from '../services/businessOntology';
 export interface BusinessCounts {
   concepts: number;
   relationships: number;
+  /** Concepts with no mapping (`status.none`): what the matching screen lists. */
+  withoutData: number;
 }
 
 export function useBusinessCounts(ontologyId: string | undefined, active: boolean, reloadKey: string | number): BusinessCounts | null {
@@ -19,7 +22,7 @@ export function useBusinessCounts(ontologyId: string | undefined, active: boolea
     }
     let current = true;
     getBusinessSummary(ontologyId).then(
-      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links }),
+      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links, withoutData: s.status.none }),
       () => current && setCounts(null),
     );
     return () => {

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
-import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
   Box,
@@ -152,7 +152,7 @@ export default function OntologyDetailPage() {
   const businessOnly = isBusinessOnly(ontology);
   /** Bumped after a write in the graph panel that can change the counts of the header. */
   const [conceptsKey, setConceptsKey] = useState(0);
-  const businessCounts = useBusinessCounts(id, businessOnly && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
+  const businessCounts = useBusinessCounts(id, (businessOnly || (tab === 'gaps' && canConnect)) && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const doctor = useOntologyDoctor(id, canRead && !!ontology && !businessOnly && ontology.status !== 'creating' && ontology.status !== 'deleting');
@@ -542,13 +542,15 @@ export default function OntologyDetailPage() {
 
   const skippedSearch = ontology.status === 'ready' ? skippedSearchText(build) : null;
 
+  const offerConnect = canConnect && ontology.status === 'ready';
+  const connectPath = `/ontologies/${ontology.id}/connect`;
   const actions: PageAction[] = [
     {
       key: 'connect',
       label: CONNECT_DATA,
       Icon: ConnectIcon,
-      ...(businessOnly ? { onClick: () => setConnectOpen(true) } : { to: `/ontologies/${ontology.id}/connect` }),
-      hidden: !canConnect || ontology.status !== 'ready',
+      ...(businessOnly ? { onClick: () => setConnectOpen(true) } : { to: connectPath }),
+      hidden: !offerConnect,
     },
     {
       key: 'export',
@@ -710,7 +712,24 @@ export default function OntologyDetailPage() {
 
       {tab === 'gaps' && ontology.status !== 'creating' && (
         <Suspense fallback={<CardSkeleton rows={3} />}>
-          <DataGapsPanel ontologyId={ontology.id} reloadKey={businessKey} onOpen={(gap) => setSearchParams(gapDrawerParams(gap.concept, gap.kind))} />
+          <DataGapsPanel
+            ontologyId={ontology.id}
+            reloadKey={businessKey}
+            onOpen={(gap) => setSearchParams(gapDrawerParams(gap.concept, gap.kind))}
+            // The matching screen lists concepts: with only attributes left it would have nothing.
+            connectData={
+              offerConnect && businessCounts !== null && businessCounts.withoutData > 0 ? (
+                <Button
+                  variant="outlined"
+                  startIcon={<ConnectIcon />}
+                  sx={{ minHeight: { xs: 44, md: 40 }, flex: { xs: '1 1 100%', md: 'none' }, whiteSpace: 'nowrap' }}
+                  {...(businessOnly ? { onClick: () => setConnectOpen(true) } : { component: RouterLink, to: connectPath })}
+                >
+                  {CONNECT_DATA}
+                </Button>
+              ) : undefined
+            }
+          />
         </Suspense>
       )}
 
