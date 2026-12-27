@@ -482,6 +482,8 @@ export interface CannotAnswerArtifact {
   nearest?: { what: string; basis: string };
   /** Refused after a query ran, because its SQL stood for something without data (BF.6, mode `on` only). */
   queriesRan?: boolean;
+  /** `missingConcepts` could not be matched to the data, which is not the same as having none (BF.6, mode `on` only). */
+  unmatched?: boolean;
 }
 
 /** A business concept named in a refusal (BO.13). */

@@ -2,19 +2,27 @@ import { Injectable, Logger } from '@nestjs/common';
 import { errorKind } from '../../../common/utils/error-kind';
 import { BusinessOntologyReadService } from '../../../ontologies/business/business-ontology-read.service';
 import { PrismaService } from '../../../prisma/prisma.service';
-import type { GapItem } from '../types';
+import { PoolBusyError, shortTransaction, TimeLimitError } from '../../../prisma/short-transaction';
+import type { GapItem, RequiredConcept } from '../types';
 import { checkConceptCoverage } from '../utils/concept-coverage';
-import { dataGapsOf, gapsOf, type NeededConcepts, type NeededGap } from './partial-answer';
+import { dataGapsOf, matchAttributes, type MatchedAttributes, type NeededConcepts, type UnresolvedConcepts, wantsData } from './partial-answer';
 
-/** Longest time the business model is read for one answer, and one record is written. */
+/**
+ * Longest time anything waits for the read of the business model, and for the
+ * write of one record. The database ends both before that
+ * (`SHORT_TRANSACTION`): this one is for a database that does
+ * not answer at all.
+ */
 export const DATA_GAPS_LIMIT_MS = 2000;
 /** Unresolved items looked up for one answer, at most. */
 const MAX_ITEMS = 10;
 
 /** The pack was built without the business model: nothing is known of its attributes. */
 const NOT_READ = new Set(['business_terms_failed', 'business_terms_unavailable']);
+const wasNotRead = (pack: NeededConcepts['pack']): boolean => !!pack?.warnings?.some((w) => NOT_READ.has(w));
 
-class TimeLimitError extends Error {}
+/** Another lookup still runs in this process. */
+class LookupRunningError extends Error {}
 
 /** `work`, or `TimeLimitError` after `ms`. */
 async function within<T>(ms: number, work: Promise<T>): Promise<T> {
@@ -30,15 +38,21 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   }
 }
 
-/** What to look up after an answer, or null: the check did not run, or everything has data. Never throws. */
-export function neededConcepts(requiredConcepts: unknown, pack: NeededConcepts['pack'], question: string): NeededConcepts | null {
-  try {
-    if (!Array.isArray(requiredConcepts) || requiredConcepts.length === 0) return null;
-    if (pack?.warnings?.some((w) => NOT_READ.has(w))) return null;
-    return checkConceptCoverage(requiredConcepts, pack, question).unresolved.length > 0 ? { requiredConcepts, pack, question } : null;
-  } catch {
-    return null;
-  }
+const MAY_BE_UNRESOLVED = new Set(['attribute', 'filter_value']);
+
+/**
+ * What to look up after an answer, or null: the question asked for no data, or
+ * the models listed no attribute and no filter. Reads the kinds only, so the
+ * answer does not wait: the pack is read after it is stored.
+ */
+export function neededConcepts(
+  { plan, routing, routerConcepts }: Parameters<typeof wantsData>[0] & { routerConcepts?: unknown },
+  pack: NeededConcepts['pack'],
+  question: string,
+): NeededConcepts | null {
+  const requiredConcepts: unknown = plan?.requiredConcepts ?? routerConcepts;
+  if (!Array.isArray(requiredConcepts) || !wantsData({ plan, routing }) || wasNotRead(pack)) return null;
+  return requiredConcepts.some((c) => MAY_BE_UNRESOLVED.has(c?.kind)) ? { requiredConcepts, pack, question } : null;
 }
 
 /**
@@ -53,58 +67,86 @@ export class DataGapsService {
   private readonly logger = new Logger(DataGapsService.name);
   /** Changed by tests only. */
   limitMs = DATA_GAPS_LIMIT_MS;
+  /** Lookups and writes of `record` that have not ended, also those nobody waits for any more. */
+  private running = 0;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly businessRead: BusinessOntologyReadService,
   ) {}
 
-  /** Mode `on`: the gaps of a question before it is answered; none when they cannot be read in time. */
-  async gapsFor(ontologyId: string, messageId: string, needed: NeededConcepts): Promise<NeededGap[]> {
+  /** Mode `on`: what the unresolved items of a question name, before it is answered; null when that cannot be read in time. */
+  async gapsFor(ontologyId: string, messageId: string, asked: UnresolvedConcepts): Promise<MatchedAttributes | null> {
     try {
-      return await within(this.limitMs, this.read(ontologyId, needed));
+      return await within(this.limitMs, this.read(ontologyId, asked));
     } catch (error) {
       this.warn('read', messageId, error);
-      return [];
+      return null;
     }
   }
 
   /**
    * After an answer was stored: writes `metadata.dataGaps` when there is a gap
-   * and returns it. The write adds one key in the database to an answer that
-   * has ended as `complete`, so it cannot undo another write, and does nothing
-   * when the message is gone.
+   * and returns it. One lookup at a time in this process: while one runs, the
+   * gaps of another answer are not recorded, so lookups never take more than
+   * one connection and never queue.
+   *
+   * The write adds one key in the database to an answer that has ended as
+   * `complete`, so it cannot undo another write, and does nothing when the
+   * message is gone. The database undoes a write that is too slow.
    */
-  async record(ontologyId: string, messageId: string, needed: NeededConcepts): Promise<GapItem[]> {
+  async record(ontologyId: string, messageId: string, { requiredConcepts, pack, question }: NeededConcepts): Promise<GapItem[]> {
     try {
-      // The answer is sent first
-      await new Promise((resolve) => setImmediate(resolve));
-      const gaps = dataGapsOf(await within(this.limitMs, this.read(ontologyId, needed)));
-      if (gaps.length === 0) return [];
-      const written = await within(
-        this.limitMs,
-        this.prisma.$executeRaw`
-          UPDATE data_chat_messages
-          SET metadata = metadata || jsonb_build_object('dataGaps', ${JSON.stringify(gaps)}::jsonb)
-          WHERE id = ${messageId}::uuid AND status = 'complete' AND jsonb_typeof(metadata) = 'object'`,
-      );
-      return written > 0 ? gaps : [];
+      if (this.running > 0) throw new LookupRunningError();
+      return await this.counted(async () => {
+        // The answer is sent first
+        await new Promise((resolve) => setImmediate(resolve));
+        const unresolved = checkConceptCoverage(requiredConcepts, pack, question).unresolved;
+        if (unresolved.length === 0) return [];
+        const read = this.counted(() => this.read(ontologyId, { unresolved, pack, question }));
+        const gaps = dataGapsOf((await within(this.limitMs, read))?.gaps ?? []);
+        if (gaps.length === 0) return [];
+        const write = this.counted(() => this.write(messageId, gaps));
+        return (await within(this.limitMs, write)) > 0 ? gaps : [];
+      });
     } catch (error) {
       this.warn('recorded', messageId, error);
       return [];
     }
   }
 
-  private async read(ontologyId: string, { requiredConcepts, pack, question }: NeededConcepts): Promise<NeededGap[]> {
-    if (pack?.warnings?.some((w) => NOT_READ.has(w))) return [];
-    const unresolved = checkConceptCoverage(requiredConcepts, pack, question).unresolved.slice(0, MAX_ITEMS);
-    if (unresolved.length === 0) return [];
-    const concepts = await this.businessRead.attributesNamed(ontologyId, unresolved.map((c) => c.phrase), question);
-    return gapsOf(unresolved, question, concepts);
+  private async counted<T>(work: () => Promise<T>): Promise<T> {
+    this.running += 1;
+    try {
+      return await work();
+    } finally {
+      this.running -= 1;
+    }
+  }
+
+  private write(messageId: string, gaps: GapItem[]): Promise<number> {
+    return shortTransaction(this.prisma, (tx, limited) =>
+      limited(
+        () => tx.$executeRaw`
+          UPDATE data_chat_messages
+          SET metadata = metadata || jsonb_build_object('dataGaps', ${JSON.stringify(gaps)}::jsonb)
+          WHERE id = ${messageId}::uuid AND status = 'complete' AND jsonb_typeof(metadata) = 'object'`,
+      ),
+    );
+  }
+
+  /** Null when the pack was built without the business model. */
+  private async read(ontologyId: string, { unresolved, pack, question }: UnresolvedConcepts): Promise<MatchedAttributes | null> {
+    if (wasNotRead(pack)) return null;
+    const looked: RequiredConcept[] = unresolved.slice(0, MAX_ITEMS);
+    const concepts = await this.businessRead.attributesNamed(ontologyId, looked.map((c) => c.phrase), question);
+    const { gaps, uncertain } = matchAttributes(looked, question, concepts);
+    return { gaps, uncertain: [...uncertain, ...unresolved.slice(MAX_ITEMS).map((c) => c.phrase)] };
   }
 
   private warn(what: 'read' | 'recorded', messageId: string, error: unknown): void {
-    const why = error instanceof TimeLimitError ? 'time limit' : errorKind(error);
+    const why =
+      error instanceof TimeLimitError ? 'time limit' : error instanceof LookupRunningError || error instanceof PoolBusyError ? 'busy' : errorKind(error);
     this.logger.warn(`Data gaps of answer ${messageId} not ${what} (${why})`);
   }
 }

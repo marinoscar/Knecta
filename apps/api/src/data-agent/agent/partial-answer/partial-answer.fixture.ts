@@ -16,6 +16,7 @@ export const CLIENT_NAMES: ConceptAttributes = {
   key: 'Client',
   title: 'Client',
   names: ['Client', 'buyer'],
+  fields: ['id', 'name', 'email'],
   attributes: [
     attribute('Client.has_loyalty_tier', 'Loyalty tier', { definition: 'The level of a client in the loyalty programme.' }),
     attribute('Client.has_email', 'Email', { status: 'mapped' }),
@@ -28,6 +29,7 @@ export const SUPPLIER_NAMES: ConceptAttributes = {
   key: 'Supplier',
   title: 'Supplier',
   names: ['Supplier', 'vendor'],
+  fields: ['id', 'name', 'city'],
   attributes: [
     attribute('Supplier.risk_level', 'Risk level', { definition: 'How likely a supplier is to fail.' }),
     attribute('Supplier.has_status', 'Status'),

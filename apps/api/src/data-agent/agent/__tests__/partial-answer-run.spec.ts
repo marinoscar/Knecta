@@ -3,7 +3,7 @@
  * through the real agent service, grounding, graph and nodes on the shop of
  * the business-first safety net. Models, warehouse and databases are fakes.
  */
-import { CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
+import { attribute, CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
 import { DataGapsService } from '../partial-answer/data-gaps.service';
 import { type Case, HAS_TIER, shop, shopWithoutConcepts, silenceAndFix, wire } from './business-first-unchanged.fixture';
 
@@ -73,6 +73,7 @@ async function ask(mode: Mode | undefined, structured: Record<string, unknown[]>
     true,
   );
   const prisma: any = { $executeRaw: jest.fn(async () => 1) };
+  prisma.$transaction = async (work: (tx: unknown) => Promise<unknown>) => work(prisma);
   const business: any = { attributesNamed: jest.fn(read) };
   const gaps = new DataGapsService(prisma, business);
   gaps.limitMs = 50;
@@ -131,11 +132,26 @@ describe('modes off and observe', () => {
     await expect(observe.record()).resolves.toMatchObject([{ kind: 'attribute', name: 'Client.has_loyalty_tier', displayName: 'Client · Loyalty tier' }]);
   });
 
-  it('gives nothing to look up when everything has data, for a clarification, for a benchmark and with an unread business model', async () => {
-    expect((await ask('observe', simple(KNOWN))).needed).toEqual([undefined]);
+  it('looks nothing up when everything has data, for a clarification and for a benchmark', async () => {
+    const known = await ask('observe', simple(KNOWN));
+    await expect(known.record()).resolves.toEqual([]);
+    expect(known.business.attributesNamed).not.toHaveBeenCalled();
     const asks = { ...route([...KNOWN, TIER], {}, 'clarify'), confidenceLevel: 'low', clarificationQuestions: [{ question: 'Which clients?', assumption: 'All' }] };
     expect((await ask('observe', { route_question: [asks] })).needed).toEqual([undefined]);
     expect((await ask('observe', simple([...KNOWN, TIER]), { benchmark: true })).needed).toEqual([undefined]);
+  });
+
+  it.each(['information', 'conversational'])('looks nothing up for a question that asks for no data: %s', async (tier) => {
+    const run = await ask('observe', { route_question: [route([TIER], {}, tier)] }, { question: 'What does loyalty tier mean?' });
+    expect(run.answer.metadata.routing.tier).toBe(tier);
+    expect(run.needed).toEqual([undefined]);
+  });
+
+  it('records the gap of a question that is refused for its measure', async () => {
+    const question = `${QUESTION} And their churn rate?`;
+    const run = await ask('observe', simple([...KNOWN, TIER, concept('churn rate', 'measure', null)]), { question });
+    expect(run.answer.metadata.cannotAnswer).toBeDefined();
+    await expect(run.record()).resolves.toHaveLength(1);
   });
 
   it('reads the list of the Planner when it made one, else the list of the Router; the plan holds only the first', async () => {
@@ -242,6 +258,213 @@ describe('mode on', () => {
       expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
       expect(run.warehouse).toEqual([]);
     });
+
+    const question = 'What is the revenue by region of clients with a gold loyalty tier?';
+    const list = [...KNOWN, concept('loyalty tier', 'attribute', null, false), concept('gold', 'filter_value', null, false)];
+    const run = async (script: Record<string, unknown[]>) => {
+      const on = await ask('on', script, { question });
+      return { reason: on.answer.metadata.cannotAnswer?.reason, warehouse: on.warehouse, content: on.answer.content as string };
+    };
+
+    it.each(['o.amount > 1000', "c.name = 'VIP'", 'c.id < 100', 'c.active = TRUE'])('nor by a value nobody asked for: %s', async (condition) => {
+      await expect(run(simple(list, { sql: where(condition) }))).resolves.toMatchObject({ reason: 'no_data_yet', warehouse: [] });
+      await expect(run(analytical(list, where(condition)))).resolves.toMatchObject({ reason: 'no_data_yet', warehouse: [] });
+    });
+
+    it('nor in the second statement of an answer, nor in Python, nor in a statement that cannot be read', async () => {
+      const refusal = { reason: 'no_data_yet', warehouse: [] };
+      await expect(run(simple(list, { reconcileSql: where('o.amount > 1000') }))).resolves.toMatchObject(refusal);
+      await expect(run(simple(list, { sql: `${SQL} HAVING HAVING` }))).resolves.toMatchObject(refusal);
+      const python = analytical(list);
+      const step = (python.create_plan[0] as any).steps[0];
+      python.create_plan = [plan(list, { steps: [step, { ...step, id: 2, strategy: 'python', dependsOn: [1] }] })];
+      await expect(run(python)).resolves.toMatchObject(refusal);
+    });
+
+    it('but the rest of the question is answered, and says that it is not filtered', async () => {
+      const answered = await run(simple(list));
+      expect(answered.reason).toBeUndefined();
+      expect(answered.content).toMatch(/^This list is not filtered by loyalty tier: it has no data yet\.\n\n/);
+    });
+  });
+
+  describe('a value of the question may say the attribute without data: a filter is left out', () => {
+    const RISK = { ...CLIENT_NAMES, attributes: [attribute('Client.risk_level', 'Risk level')] };
+    const question = 'What is the revenue by region of clients who are high risk?';
+    const level = concept('risk level', 'attribute', null, false);
+    const high = (mappedTo: string | null = null, essential = false) => concept('high', 'filter_value', mappedTo, essential);
+    const stored = { matches: [{ phrase: 'high', value: 'High', dataset: 'orders', field: 'priority', matchType: 'exact', score: 1 }], lists: [], ranges: [] };
+    const world = () => shop({ valueIndex: stored } as any);
+    const run = async (script: Record<string, unknown[]>, over: Parameters<typeof ask>[2] = {}) => {
+      const on = await ask('on', script, { question, read: async () => [RISK], ...over });
+      return { reason: on.answer.metadata.cannotAnswer?.reason, warehouse: on.warehouse, content: on.answer.content as string, gaps: on.answer.metadata.partialGaps };
+    };
+    const refusal = { reason: 'no_data_yet', warehouse: [] };
+    const NOT_FILTERED = /^This list is not filtered by risk level: it has no data yet\.\n\n/;
+
+    it.each<[string, unknown[], Parameters<typeof ask>[2]]>([
+      ['the value is an extra without data', [level, high()], {}],
+      ['the value is essential', [level, high(null, true)], {}],
+      ['the value index has the value for another field', [level, high()], { world }],
+      ['the value is mapped to a real column', [level, high('orders.amount')], {}],
+      ['only the attribute is listed', [level], {}],
+      ['the filter is listed as an attribute', [concept('high risk', 'attribute', null, false)], {}],
+    ])('%s: it says "not filtered by"', async (_what, extra, over) => {
+      const answered = await run(simple([...KNOWN, ...extra]), over);
+      expect(answered).toMatchObject({ reason: undefined, gaps: [{ name: 'Client.risk_level', leftOut: 'filter' }] });
+      expect(answered.content).toMatch(NOT_FILTERED);
+    });
+
+    it.each<[string, unknown[], string, Parameters<typeof ask>[2]]>([
+      ['the value index gives a stand-in', [level, high()], "o.priority = 'High'", { world }],
+      ['the value index gives one, and only the attribute is listed', [level], "o.priority = 'High'", { world }],
+      ['the value is mapped to a real column', [level, high('orders.amount')], 'o.amount > 1000', {}],
+      ['the value is essential', [level, high(null, true)], "o.priority = 'High'", {}],
+    ])('refused before the statement is sent: %s', async (_what, extra, condition, over) => {
+      await expect(run(simple([...KNOWN, ...extra], { sql: where(condition) }), over)).resolves.toMatchObject(refusal);
+      await expect(run({ ...analytical([...KNOWN, ...extra], where(condition)), route_question: [route([...KNOWN, ...extra], {}, 'analytical')] }, over)).resolves.toMatchObject(refusal);
+    });
+
+    it('refuses when a value that has data may be about something else, but does not say so', async () => {
+      const asked = 'What is the revenue by region of high value clients, with their risk level?';
+      await expect(run(simple([...KNOWN, level, high('orders.amount')]), { question: asked })).resolves.toMatchObject(refusal);
+      const says = 'What is the revenue by region of clients in the region North, with their risk level?';
+      const answered = await run(simple([...KNOWN, level, concept('region North', 'filter_value', 'regions.region_name', true)], { sql: where("r.region_name = 'North'") }), { question: says });
+      expect(answered).toMatchObject({ reason: undefined, gaps: [{ leftOut: 'column' }] });
+    });
+
+    it.each([
+      'o.amount > (SELECT AVG(amount) FROM public.orders)',
+      'o.amount >= (SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY amount) FROM public.orders)',
+      'o.amount > c.region_id',
+      'c.region_id IS NOT NULL',
+      'c.id IN (SELECT customer_id FROM public.orders)',
+    ])('refuses a stand-in without a value: %s', async (condition) => {
+      await expect(run(simple([...KNOWN, level, high()], { sql: where(condition) }))).resolves.toMatchObject(refusal);
+      // Also when only a column is left out
+      const column = await ask('on', simple([...KNOWN, TIER], { sql: where(condition) }));
+      expect(refused(column)).toMatchObject({ reason: 'no_data_yet' });
+      expect(column.warehouse).toEqual([]);
+    });
+
+    it.each([
+      ['a cut nobody asked for', `${SQL} ORDER BY revenue DESC LIMIT 10`],
+      ['a value of a CTE', `WITH p AS (SELECT 1000 AS lim) ${SQL.replace(' GROUP BY', ' CROSS JOIN p WHERE o.amount > p.lim GROUP BY')}`],
+    ])('refuses %s', async (_what, sql) => {
+      await expect(run(simple([...KNOWN, level, high()], { sql }))).resolves.toMatchObject(refusal);
+      expect(refused(await ask('on', simple([...KNOWN, TIER], { sql })))).toMatchObject({ reason: 'no_data_yet' });
+    });
+
+    it('answers with a cut the question asks for', async () => {
+      const asked = 'What are the top 10 regions by revenue of clients who are high risk?';
+      const sql = `${SQL} ORDER BY revenue DESC LIMIT 10`;
+      expect((await run(simple([...KNOWN, level, high()], { sql }), { question: asked })).content).toMatch(NOT_FILTERED);
+    });
+  });
+
+  it('refuses a step in Python for a left-out column too', async () => {
+    const python = analytical([...KNOWN, TIER]);
+    const step = (python.create_plan[0] as any).steps[0];
+    python.create_plan = [plan([...KNOWN, TIER], { steps: [step, { ...step, id: 2, strategy: 'python', dependsOn: [1] }] })];
+    const run = await ask('on', python);
+    expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+    expect(run.warehouse).toEqual([]);
+  });
+
+  describe('nothing is refused without need', () => {
+    it('for a period the model lists as an attribute', async () => {
+      const question = 'What is the revenue of clients by region last month?';
+      const script = simple([...KNOWN, concept('last month', 'attribute', null, false)]);
+      const [on, observe] = [await ask('on', script, { question }), await ask('observe', script, { question })];
+      expect(on.answer.content).toBe(observe.answer.content);
+      expect(on.answer.metadata.cannotAnswer).toBeUndefined();
+    });
+
+    it('for an attribute that has data and that the query shows, although the model found none', async () => {
+      const question = 'What is the revenue of clients by region, with their names?';
+      const list = [...KNOWN, concept('names', 'attribute', null, false)];
+      const shown = await ask('on', simple(list, { sql: SQL.replace('SELECT', 'SELECT c.name,').replace('GROUP BY', 'GROUP BY c.name,'), expectedColumns: ['name', 'region_name', 'revenue'] }), { question });
+      expect(shown.answer.metadata.cannotAnswer).toBeUndefined();
+      // Another column under its name
+      const other = { sql: SQL.replace('SELECT', 'SELECT c.state AS name,').replace('GROUP BY', 'GROUP BY c.state,'), expectedColumns: ['name', 'region_name', 'revenue'] };
+      expect(refused(await ask('on', simple(list, other), { question }))).toMatchObject({ unmatched: true });
+      // Not shown: nothing would say so
+      expect(refused(await ask('on', simple(list), { question }))).toMatchObject({ unmatched: true });
+    });
+
+    it('for the condition of a metric of the semantic model', async () => {
+      const expression = "SUM(CASE WHEN orders.status <> 'cancelled' THEN orders.amount END)";
+      const world = () => { const w = shop(); return { ...w, metrics: w.metrics.map((m) => (m.name === 'revenue' ? { ...m, expression } : m)) }; };
+      const sql = (status: string) => SQL.replace('SUM(o.amount)', `SUM(CASE WHEN o.status <> '${status}' THEN o.amount END)`);
+      const run = (status: string) => ask('on', simple([...KNOWN, TIER], { sql: sql(status) }), { world });
+      expect((await run('cancelled')).answer.metadata.cannotAnswer).toBeUndefined();
+      expect(refused(await run('returned'))).toMatchObject({ reason: 'no_data_yet' });
+    });
+  });
+
+  it('keeps an item only the Router or only the Planner lists: said first, in the caveats, in the metadata and to the SQL Builder', async () => {
+    const question = `${QUESTION} And their advisor?`;
+    const advisor = concept('advisor', 'attribute', null, false);
+    const script = { ...analytical([...KNOWN, advisor]), route_question: [route([...KNOWN, TIER], {}, 'analytical')] };
+    const run = await ask('on', script, { question });
+    expect(run.answer.metadata.partialGaps.map((g: any) => g.name).sort()).toEqual(['Client.advised_by', 'Client.has_loyalty_tier']);
+    const said = ['The loyalty tier is not shown: it has no data yet.', '"Client is advised by Employee" is not shown: it has no data yet.'];
+    expect(run.answer.content.startsWith(`${said.join('\n\n')}\n\n`)).toBe(true);
+    expect(run.answer.metadata.caveats.slice(0, 2)).toEqual(said);
+    const prompt = run.calls.find((c) => c.name === 'generate_queries').messages[0].content.split('## Left Out: No Data')[1];
+    for (const phrase of ['loyalty tier', 'advisor']) expect(prompt).toContain(`- ${phrase}`);
+  });
+
+  it('says it in a follow-up too, where the words are only in the turn before', async () => {
+    const before = (await ask('observe', simple(KNOWN))).answer;
+    const turn = (role: string, content: string, metadata: unknown, at: string) => ({ id: `msg-${role}`, chatId: 'chat-1', role, content, status: 'complete', metadata, createdAt: new Date(`2026-01-15T11:59:0${at}Z`) });
+    const history = [turn('user', QUESTION, null, '0'), turn('assistant', before.content, before.metadata, '5')];
+    const script = (extra: unknown) => ({ route_question: [{ ...route([...KNOWN, extra]), followUpOf: 'previous' }] });
+    const run = await ask('on', script(TIER), { question: 'And for 2025?', history });
+    expect(run.answer.content).toMatch(/^The loyalty tier is not shown: it has no data yet\./);
+    const colour = await ask('on', script(concept('favourite colour', 'attribute', null, false)), { question: 'And for 2025?', history });
+    expect(refused(colour)).toMatchObject({ unmatched: true, missingConcepts: ['favourite colour'] });
+    const essential = await ask('on', script({ ...TIER, essential: true }), { question: 'And for 2025?', history });
+    expect(refused(essential)).toMatchObject({ reason: 'no_data_yet' });
+  });
+
+  it('refuses when only one of them says that the attribute is essential', async () => {
+    const essential = { ...TIER, essential: true };
+    for (const [router, planner] of [[TIER, essential], [essential, TIER]]) {
+      const script = { ...analytical([...KNOWN, planner]), route_question: [route([...KNOWN, router], {}, 'analytical')] };
+      const run = await ask('on', script);
+      expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+      expect(run.warehouse).toEqual([]);
+    }
+  });
+
+  describe('nothing is left out without a word', () => {
+    const COLOUR = concept('favourite colour', 'attribute', null, false);
+    const question = 'What is the revenue of clients by region, with their favourite colour?';
+
+    it('refuses an extra the business model does not have, and says that it was not matched', async () => {
+      const run = await ask('on', simple([...KNOWN, COLOUR]), { question });
+      expect(refused(run)).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['favourite colour'], unmatched: true });
+      expect(run.answer.content).toContain('I could not match "favourite colour" to the data available to me. No query was run.');
+      expect(run.warehouse).toEqual([]);
+      // Off and observe answer as before
+      const observe = await ask('observe', simple([...KNOWN, COLOUR]), { question });
+      expect(observe.answer.metadata.cannotAnswer).toBeUndefined();
+    });
+
+    it('also in an ontology without business concepts', async () => {
+      const run = await ask('on', simple([...KNOWN, COLOUR]), { question, world: shopWithoutConcepts, read: async () => [] });
+      expect(refused(run)).toMatchObject({ unmatched: true });
+    });
+
+    it('answers a value alone as today: the models are told to keep it', async () => {
+      const gold = { question: 'What is the revenue by region of gold clients?' };
+      const script = simple([...KNOWN, concept('gold', 'filter_value', null, false)]);
+      const [on, observe] = [await ask('on', script, gold), await ask('observe', script, gold)];
+      expect(on.answer.content).toBe(observe.answer.content);
+      expect(on.answer.metadata).not.toHaveProperty('partialGaps');
+      expect(on.calls[0].messages[0].content).toContain('Never leave out anything else because it has no data: a value alone ("gold clients")');
+    });
   });
 
   it('keeps the decision of the Router when the Planner forgets the attribute', async () => {
@@ -250,14 +473,19 @@ describe('mode on', () => {
     expect(run.answer.content).toMatch(/^The loyalty tier is not shown/);
   });
 
-  it('answers as today when the business model cannot be read in time, and when nothing matches it', async () => {
+  it('refuses when the business model cannot be read in time: nothing could say what is left out', async () => {
     const script = simple([...KNOWN, TIER]);
-    const today = await ask('observe', script);
     for (const read of [() => new Promise<never>(() => undefined), async () => { throw new Error('down'); }, async () => []]) {
       const run = await ask('on', script, { read });
-      expect(run.answer.content).toBe(today.answer.content);
-      expect(run.answer.metadata).not.toHaveProperty('partialGaps');
+      expect(refused(run)).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['loyalty tier'], unmatched: true });
+      expect(run.warehouse).toEqual([]);
     }
+  });
+
+  it('is as today when everything has data: the business model is not read', async () => {
+    const [on, observe] = [await ask('on', simple(KNOWN)), await ask('observe', simple(KNOWN))];
+    expect(on.answer.content).toBe(observe.answer.content);
+    expect(on.business.attributesNamed).not.toHaveBeenCalled();
   });
 
   it('is off with the concept coverage guard off: there is no list', async () => {

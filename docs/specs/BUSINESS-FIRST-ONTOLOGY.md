@@ -298,7 +298,7 @@ All paths start with `/api/ontologies`. Every change updates `docs/API.md` and t
 2. It matches a business attribute or link.
 3. That attribute or link has status `none`.
 
-It is named as "Supplier · Risk level". An attribute that matches nothing in the business model behaves as before. In mode `observe` the gap is recorded and the answer does not change. Only in mode `on` is it named in the answer. Attribute information is read from the business model separately. It is never added to the context pack or a prompt.
+It is named as "Supplier · Risk level". An attribute that matches nothing in the business model behaves as before in `off` and `observe`; in `on` it is refused when the model would leave it out, because nothing could say so. In mode `observe` the gap is recorded and the answer does not change. Only in mode `on` is it named in the answer. Attribute information is read from the business model separately. It is never added to the context pack or a prompt.
 
 Point 1 follows what the concept check does: a field with a matching name counts as covering the phrase, even when the business attribute has no mapping.
 
@@ -307,7 +307,8 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 **Partial answer in Standard mode, only in mode `on`.** When the missing item is only an extra (another column, a filter or a classification) and the main thing asked has data, the agent answers the rest. It says first what it left out. When the missing item is the measure or the main entity, or when that is not certain, the whole question is refused.
 
 - Code decides, from an `essential` mark in the router's and planner's `requiredConcepts`. Unclear counts as essential. The prompts and schemas gain the mark only in mode `on`.
-- Never a substitute column.
+- Never a substitute column or filter. Whatever is left out, a condition, a comparison or a cut in the query that does not come from the question or the plan refuses it. A value that may belong to the left-out attribute ("high" beside "risk") makes it a filter, also when the data has that value for something else. [What is accepted, refused and not checked](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
+- An attribute that code cannot name as one without data is refused, never left out silently.
 - **Leaving out a filter changes which rows come back.** The sentence must say that the list is **not** filtered by it.
 - `metadata.partialGaps` records it, and a caveat is always stored.
 - Follow-up buttons only ask what can be answered now.
@@ -423,7 +424,7 @@ With settings at their defaults there is no change to existing prompts, structur
 | Mode | What runs | Effect on the answer |
 |---|---|---|
 | `off` | Nothing | None |
-| `observe` (default) | After the answer is final, code compares the attributes the router or planner already listed (`requiredConcepts`, including those nothing matched) with the business model, and records which had no data | None. No model call and no prompt change. Time limited. An error records nothing and logs a warning |
+| `observe` (default) | After the answer is final, code compares the attributes the router or planner already listed (`requiredConcepts`, including those nothing matched) with the business model, and records which had no data | None. No model call and no prompt change. One lookup at a time, with a limit the database keeps. An error or a limit records nothing and logs a warning |
 | `on` | The partial answer. Only now do the prompts gain the `essential` mark | An extra with no data is left out and said first |
 
 In mode `off` or `observe`, a question on an ontology with data is refused or answered exactly as before this feature.

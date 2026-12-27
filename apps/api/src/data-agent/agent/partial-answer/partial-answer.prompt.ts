@@ -12,9 +12,11 @@ Set \`essential\` on every entry of \`requiredConcepts\`:
 - \`false\` only when the question still has a useful, true answer without it: one more column to show, or one more filter.
 - When you are not sure, \`true\`.
 
-A filter names its attribute in \`phrase\` when the question does ("high risk level", kind "filter_value").
+A filter on a property gets two entries: the property (kind "attribute", for example "risk level") and the value (kind "filter_value", for example "high").
 
-When an entry with \`mappedTo\` null is not essential, plan and write the rest of the question without it. Do not select it, filter on it, group by it, put a placeholder or a NULL column for it, or use another column in its place, and make no assumption about it. Code tells the user what was left out.
+When an entry of kind "attribute" has \`mappedTo\` null and is not essential, plan and write the rest of the question without it and without the filter on it. Do not select it, filter on it, group by it, put a placeholder or a NULL column for it, or use another column in its place, and make no assumption about it. Code tells the user what was left out.
+
+This holds for those entries only. Never leave out anything else because it has no data: a value alone ("gold clients"), a measure, an entity and an essential entry follow the rules above.
 `;
 }
 
