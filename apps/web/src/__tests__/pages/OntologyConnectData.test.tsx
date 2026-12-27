@@ -1,6 +1,6 @@
 /** "Connect data" on the page of an ontology (#1237): the model, the build, the way to the matches and the banner. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
@@ -209,6 +209,8 @@ describe('Connect data', () => {
     await user.click(screen.getByRole('link', { name: 'Go' }));
     const banner = (await screen.findByText('19 items now have data: 4 concepts, 12 attributes and 3 relationships')).closest('[role="status"]') as HTMLElement;
     expect(banner).toHaveTextContent('Still without data: Invoice and Risk assessment.');
+    // The button that connected them is on another page
+    expect(banner).toHaveFocus();
     expect(within(banner).getByRole('link', { name: 'See the change in the history' }).getAttribute('href')).toMatch(/\/ontologies\/o-b\/.*12/);
     await user.click(within(banner).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(/19 items now have data/)).not.toBeInTheDocument();
@@ -230,6 +232,34 @@ describe('Connect data', () => {
       gaps();
       await user.click(await (await panel()).findByRole('button', { name: 'Connect data' }));
       expect(await screen.findByRole('dialog', { name: 'Connect data' })).toBeInTheDocument();
+    });
+
+    it('chooses a model with the keyboard alone, and Escape goes back to the button', async () => {
+      const user = userEvent.setup();
+      gaps();
+      const opener = await (await panel()).findByRole('button', { name: 'Connect data' });
+      act(() => opener.focus());
+      await user.keyboard('{Enter}');
+      const dialog = await screen.findByRole('dialog', { name: 'Connect data' });
+      await within(dialog).findByRole('radio', { name: /Procurement/ });
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(opener).toHaveFocus());
+
+      await user.keyboard('{Enter}');
+      const radio = await within(await screen.findByRole('dialog', { name: 'Connect data' })).findByRole('radio', { name: /Procurement/ });
+      await user.tab();
+      await user.tab();
+      expect(radio).toHaveFocus();
+      await user.keyboard(' ');
+      expect(radio).toBeChecked();
+      await user.tab();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Find matches' })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(sent).toEqual(['m-1']));
+      // The build, which comes next
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(/build/i));
+      expect(document.body).not.toHaveFocus();
     });
 
     it('leads to the matches of an ontology with a model', async () => {

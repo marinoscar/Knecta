@@ -1,5 +1,5 @@
 /** One concept and the data it comes from (BF.10): its table, a field per attribute, a join per relationship. */
-import { useEffect, useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { Check as CheckIcon, ArrowForward as NextIcon } from '@mui/icons-material';
 import { Alert, Box, Button, Chip, Paper, Skeleton, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 
@@ -90,6 +90,20 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [concept, dataset, waiting]);
 
+  // A button that was pressed gives way to others, or is disabled: the focus goes to what comes next.
+  const matchRef = useRef<HTMLElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!answered.current) return;
+    answered.current = false;
+    const next = state === 'confirmed' ? '[data-focus="confirmed"]' : dataset === null ? '[data-focus="table"] input' : '[data-focus="confirm"]';
+    matchRef.current?.querySelector<HTMLElement>(next)?.focus();
+  }, [state, dataset]);
+  const answer = (change: () => void) => () => {
+    answered.current = true;
+    change();
+  };
+
   const item = data?.items[concept];
   const tables = useMemo((): DataOption[] => {
     const first = item?.suggestion ? [item.suggestion, ...item.alternatives] : (item?.alternatives ?? []);
@@ -149,13 +163,13 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
   });
 
   return (
-    <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
+    <Paper ref={matchRef} component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 1 }}>
         <Typography id={headingId} variant="h6" component="h2" tabIndex={-1} data-testid="match-heading" sx={{ overflowWrap: 'anywhere', '&:focus': { outline: 'none' } }}>
           {view.label}
         </Typography>
         <Typography color="text.secondary">comes from</Typography>
-        <Box sx={{ width: { xs: '100%', sm: 320 }, minWidth: 0 }}>
+        <Box data-focus="table" sx={{ width: { xs: '100%', sm: 320 }, minWidth: 0 }}>
           <DataPicker label={`Table for ${view.label}`} value={dataset} options={tables} disabled={busy} onChange={(value) => connect.setDataset(concept, value)} />
         </Box>
         {!waiting && <StrengthChip strength={view.strength} own={view.ownDataset} />}
@@ -221,28 +235,28 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
 
       <Box sx={{ mt: 3, display: 'flex', flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, justifyContent: 'space-between', '& .MuiButton-root': { minHeight: 44 } }}>
         {state === 'confirmed' ? (
-          <Button disabled={busy} onClick={() => connect.takeBack(concept)}>
+          <Button disabled={busy} onClick={answer(() => connect.takeBack(concept))}>
             Take back
           </Button>
         ) : (
-          <Button disabled={busy || dataset === null} onClick={() => connect.setDataset(concept, null)}>
+          <Button disabled={busy || dataset === null} onClick={answer(() => connect.setDataset(concept, null))}>
             Not this table
           </Button>
         )}
         {state === 'confirmed' ? (
           <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1.5 }}>
-            <Typography role="status" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography role="status" tabIndex={-1} data-focus={next ? undefined : 'confirmed'} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, outline: 'none' }}>
               <CheckIcon color="success" fontSize="small" aria-hidden />
               {view.label} is confirmed
             </Typography>
             {next && (
-              <Button variant="outlined" endIcon={<NextIcon />} fullWidth={isPhone} onClick={next.open}>
+              <Button data-focus="confirmed" variant="outlined" endIcon={<NextIcon />} fullWidth={isPhone} onClick={next.open}>
                 Next: {next.label}
               </Button>
             )}
           </Box>
         ) : (
-          <Button variant="outlined" startIcon={<CheckIcon />} disabled={busy || dataset === null || waiting} onClick={() => connect.confirm(concept)}>
+          <Button data-focus="confirm" variant="outlined" startIcon={<CheckIcon />} disabled={busy || dataset === null || waiting} onClick={answer(() => connect.confirm(concept))}>
             Confirm {view.label}
           </Button>
         )}

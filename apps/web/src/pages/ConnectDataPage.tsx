@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LinkOutlined as ConnectIcon, TaskAltOutlined as DoneIcon } from '@mui/icons-material';
 import { Alert, Box, Button, Typography } from '@mui/material';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 
 import { ConceptList } from '../components/ontologies/connect/ConceptList';
 import { ConceptMatch } from '../components/ontologies/connect/ConceptMatch';
@@ -102,6 +102,23 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     shown.current = selected ?? (isDesktop ? shown.current : '');
   }, [selected, isDesktop]);
 
+  // Opened from another page, whose button or build card had the focus. A load by address keeps the browser's own.
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const opened = useRef(useNavigationType() === 'PUSH');
+  useEffect(() => {
+    if (opened.current) titleRef.current?.focus();
+  }, []);
+
+  // Nothing was connected: the button was disabled meanwhile, and the notice says why.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const refused = useRef(false);
+  const { applying } = connect;
+  useEffect(() => {
+    if (applying || !refused.current) return;
+    refused.current = false;
+    noticeRef.current?.focus();
+  }, [applying]);
+
   const nextOf = (concept: string) => {
     const at = views.findIndex((v) => v.concept === concept);
     const rest = [...views.slice(at + 1), ...views.slice(0, at)];
@@ -110,6 +127,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   };
 
   const handleApply = async () => {
+    refused.current = true;
     const result = await connect.apply();
     if (result) navigate(`/ontologies/${id}`, { state: { connectedData: result } });
   };
@@ -133,7 +151,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   ) : (
     <>
       {connect.notice && (
-        <Alert severity={connect.notice.severity} role="alert" onClose={connect.clearNotice} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+        <Alert ref={noticeRef} tabIndex={-1} severity={connect.notice.severity} role="alert" onClose={connect.clearNotice} sx={{ mb: 2, outline: 'none', overflowWrap: 'anywhere' }}>
           {connect.notice.text}
         </Alert>
       )}
@@ -186,7 +204,11 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     <PageContainer width="wide">
       <PageHeader
         back={back}
-        title={TITLE}
+        title={
+          <Box component="span" ref={titleRef} tabIndex={-1} sx={{ outline: 'none' }}>
+            {TITLE}
+          </Box>
+        }
         subtitle={ontology?.semanticModel ? `From the semantic model ${ontology.semanticModel.name}. Check the suggestions, change what is wrong, then connect.` : undefined}
         primary={{
           key: 'connect',

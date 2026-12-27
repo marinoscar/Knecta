@@ -1619,6 +1619,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Kept.** Choices stay in this browser, for this person and ontology, until they are applied: names only, never a value. A confirmed concept whose suggestion or relationships changed since asks to be looked at again.
 - **Someone else.** A 409 loads the latest state, keeps the choices that still hold and says that nothing was connected. The problems of a 422 are shown at their concept.
 - **Phone.** First the list, then one concept per screen, with the fields stacked. Back leads to the list.
+- **Focus.** A button that disappears hands the focus on. The matching screen opens at its title; **Confirm** leads to **Next**, or to "is confirmed" when nothing is left; **Take back** to **Confirm**; **Not this table** to the choice of a table; a refused write to its notice; the last button to the green `Alert`.
 - **Afterwards.** The ontology page shows a green `Alert`: how many items now have data, which concepts still have none, and a link to the version in the history. It stays over a reload until it is closed. Screens: `ontology-connect-*`, `ontology-connected`.
 
 **YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).

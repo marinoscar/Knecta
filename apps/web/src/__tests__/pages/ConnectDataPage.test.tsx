@@ -1,9 +1,9 @@
 /** "Connect concepts to data" (#1237) against a small API with a layer version of its own. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
 
 const { permissions } = vi.hoisted(() => ({ permissions: { write: true } }));
 vi.mock('../../hooks/usePermissions', () => ({ usePermissions: () => ({ hasPermission: (p: string) => p !== 'ontologies:write' || permissions.write, isAdmin: false }) }));
@@ -73,7 +73,12 @@ function screenOf(phone: boolean) {
 }
 
 function OntologyPage() {
-  return <pre data-testid="after">{JSON.stringify(useLocation().state)}</pre>;
+  return (
+    <>
+      <pre data-testid="after">{JSON.stringify(useLocation().state)}</pre>
+      <Link to="connect">Connect data</Link>
+    </>
+  );
 }
 const open = (route = '/ontologies/o-1/connect') =>
   render(
@@ -199,6 +204,59 @@ describe('Connect concepts to data', () => {
     expect(await screen.findByText('Nothing was connected. Look again at Supplier.')).toBeInTheDocument();
     expect(screen.getByText(/Country:.*The table has no field cntry_cd/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+    expect(screen.getByText('Nothing was connected. Look again at Supplier.').closest('[role="alert"]')).toHaveFocus();
+  });
+
+  it('takes the focus when it is opened from the ontology', async () => {
+    const user = userEvent.setup();
+    open('/ontologies/o-1');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Connect concepts to data')).toHaveFocus();
+    await list();
+    expect(screen.getByText('Connect concepts to data')).toHaveFocus();
+  });
+
+  it('leaves the focus alone when it is loaded by its address', async () => {
+    open();
+    await list();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('keeps the focus at the concept when its buttons change, so it works with the keyboard alone', async () => {
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Contract');
+    const button = await screen.findByRole('button', { name: 'Confirm Contract' });
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('button', { name: 'Next: Supplier' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { name: 'Supplier' })).toHaveFocus();
+    // The table comes next, and a field is chosen without a mouse
+    await user.tab();
+    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveFocus();
+    const country = screen.getByRole('combobox', { name: 'Field for Country' });
+    for (let i = 0; i < 5 && document.activeElement !== country; i += 1) await user.tab();
+    expect(country).toHaveFocus();
+    // A browser selects the text when Tab enters the field
+    await user.clear(country);
+    await user.keyboard('tax_cd');
+    await screen.findByRole('option', { name: 'tax_cd' });
+    await user.keyboard('{Enter}');
+    expect(country).toHaveFocus();
+    expect(country).toHaveValue('tax_cd');
+
+    act(() => screen.getByRole('button', { name: 'Confirm Supplier' }).focus());
+    await user.keyboard(' ');
+    // No concept is left to look at
+    expect(await screen.findByText('Supplier is confirmed')).toHaveFocus();
+    act(() => screen.getByRole('button', { name: 'Take back' }).focus());
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('button', { name: 'Confirm Supplier' })).toHaveFocus();
+    act(() => screen.getByRole('button', { name: 'Not this table' }).focus());
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Not this table' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveFocus();
   });
 
   it('reads more concepts on request', async () => {

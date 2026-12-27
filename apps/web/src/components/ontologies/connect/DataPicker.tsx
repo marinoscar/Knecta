@@ -3,6 +3,7 @@
  * A model can have thousands: the list is searched by typing and shows the
  * first ones only.
  */
+import { useMemo } from 'react';
 import { Autocomplete, TextField, Typography, createFilterOptions } from '@mui/material';
 
 import { MONO_FONT } from '../business/businessGraphStyle';
@@ -35,6 +36,8 @@ export interface DataPickerProps {
 }
 
 export function DataPicker({ label, value, options, onChange, onOpen, loading = false, error, disabled }: DataPickerProps) {
+  // The same object between renders: a new one puts the chosen name back over what is being typed.
+  const chosen = useMemo((): DataOption => ({ value }), [value]);
   return (
     <Autocomplete<DataOption, false, true>
       size="small"
@@ -44,7 +47,7 @@ export function DataPicker({ label, value, options, onChange, onOpen, loading = 
       disabled={disabled}
       // The chosen one is always in the list, also before the list is here.
       options={[NONE, ...(value !== null && !options.some((o) => o.value === value) ? [{ value }] : []), ...options]}
-      value={{ value }}
+      value={chosen}
       isOptionEqualToValue={(a, b) => a.value === b.value}
       getOptionLabel={(o) => o.value ?? NO_DATA_YET}
       filterOptions={filter}
