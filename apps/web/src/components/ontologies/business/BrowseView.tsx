@@ -165,6 +165,8 @@ export interface BrowseViewProps {
   onShowGraph?: () => void;
   /** `ontologies:write`: rows can be selected and given a domain (SMQ.21). */
   canWrite?: boolean;
+  /** No semantic model (#1229): no concept can have data, so "Needs attention" would be all of them and is not offered. */
+  businessOnly?: boolean;
   /** Bump to read the page again (a domain changed elsewhere). */
   reloadKey?: number;
   /** After "Assign domain…" saved: refresh the other slices on screen. */
@@ -174,7 +176,7 @@ export interface BrowseViewProps {
 /** "3 concepts" */
 const conceptsText = (n: number) => `${nf.format(n)} ${n === 1 ? 'concept' : 'concepts'}`;
 
-export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps, onShowGraph, canWrite = false, reloadKey = 0, onDomainsChanged }: BrowseViewProps) {
+export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps, onShowGraph, canWrite = false, businessOnly = false, reloadKey = 0, onDomainsChanged }: BrowseViewProps) {
   const { isPhone, isDesktop } = useBreakpoint();
   const [page, setPage] = useState<ConceptListPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -349,7 +351,7 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
             {(summary?.domains ?? []).map((d) =>
               chip(`d:${d.name}`, d.name, domain === d.name, () => onChange({ domain: domain === d.name ? null : d.name, page: 1 })),
             )}
-            {BROWSE_FLAGS.map((f) => {
+            {BROWSE_FLAGS.filter((f) => f !== 'attention' || !businessOnly || flag === f).map((f) => {
               const n = flagCount(f, summary);
               return chip(`f:${f}`, n === null ? FLAG_LABELS[f] : `${FLAG_LABELS[f]} \u00b7 ${nf.format(n)}`, flag === f, () =>
                 onChange({ flag: flag === f ? null : f, page: 1 }),

@@ -107,7 +107,7 @@ export function ChatView({
   // A research report links to the ontology's business view only for a user who can open it (#508)
   const canOpenOntology = hasPermission('ontologies:read');
   // An unconfirmed relationship is checked in the semantic model by someone who may write there (#649)
-  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? chat?.ontology?.semanticModelId : undefined;
+  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? (chat?.ontology?.semanticModelId ?? undefined) : undefined;
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);

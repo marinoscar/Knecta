@@ -45,6 +45,7 @@ import {
   AutoAwesomeOutlined as SeedIcon,
   HubOutlined as ConceptIcon,
   ScatterPlotOutlined as OverviewIcon,
+  UploadFileOutlined as ImportIcon,
 } from '@mui/icons-material';
 import {
   UNASSIGNED_DOMAIN,
@@ -84,6 +85,8 @@ import { download, type DownloadChoice } from './downloads';
 import { LayerNotice, neighbourhoodLinksCut, overviewLinksCut } from './LayerNotice';
 import { GraphFullscreenFrame } from './GraphFullscreenFrame';
 import { useGraphFullscreenContext } from './graphFullscreen';
+import { NoDataNotice, WaitsForData } from '../businessOnly';
+import { GraphToolbar } from './GraphToolbar';
 import { UnmappedConceptsNotice } from './UnmappedConceptsNotice';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
@@ -123,6 +126,10 @@ export interface OntologyGraphPanelProps {
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
   semanticModelId?: string | null;
+  /** "Import business model", offered while an ontology without data has no concepts (#1229). */
+  onImport?: () => void;
+  /** Told after a write here that can change the concepts or their links. */
+  onConceptsChanged?: () => void;
   /** Shown first in the full-screen toolbar. */
   ontologyName?: string;
   /** Told the overview of the dataset graph when a view has loaded it. */
@@ -156,12 +163,16 @@ function GraphPanelBody({
   canWrite,
   semanticModelName,
   semanticModelId,
+  onImport,
+  onConceptsChanged,
   onDatasetOverview,
   onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
   const { isPhone } = useBreakpoint();
   const view = parseView(params.get('view'));
+  // No semantic model (#1229): nothing is asked about data, and the views of data say that they wait.
+  const businessOnly = semanticModelId === null;
   const selected = params.get('concept');
   const conceptTab = parseConceptTab(params.get('tab'));
 
@@ -194,6 +205,11 @@ function GraphPanelBody({
   const [slicesKey, setSlicesKey] = useState(0);
   const summaryKey = useRef(0);
   const overviewKey = useRef(0);
+  const conceptsChanged = useRef(onConceptsChanged);
+  conceptsChanged.current = onConceptsChanged;
+  useEffect(() => {
+    if (slicesKey > 0) conceptsChanged.current?.();
+  }, [slicesKey]);
   // Bumped after a domain write outside the drawer: the open drawer loads its concept again.
   const [drawerKey, setDrawerKey] = useState(0);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -257,7 +273,7 @@ function GraphPanelBody({
   const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
   const exploring = businessView && hasConcepts && entry === 'explore';
   // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
-  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView });
+  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring && !businessOnly, physical: !businessView && !businessOnly });
   const datasetOverview = physical.overview;
   useEffect(() => {
     if (datasetOverview) onDatasetOverview?.(datasetOverview);
@@ -547,6 +563,17 @@ function GraphPanelBody({
     </Centered>
   );
 
+  /** A view of an ontology without data that is not drawn yet, under the view switch. */
+  const waiting = (content: ReactNode) => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <GraphToolbar view={view} onViewChange={handleViewChange} views={VIEWS} search={null} />
+      <Box sx={{ flex: '1 1 0', minHeight: 0, overflow: 'auto' }}>
+        <Centered>{content}</Centered>
+      </Box>
+    </Box>
+  );
+  if (businessOnly && view !== 'business') return waiting(<WaitsForData area={view} />);
+
   if (view === 'physical') {
     return (
       <Suspense fallback={spinner}>
@@ -564,7 +591,7 @@ function GraphPanelBody({
     );
   }
 
-  const physicalButton = (
+  const physicalButton = businessOnly ? null : (
     <Button onClick={() => handleViewChange('physical')} sx={{ mt: 1 }}>
       Show the Physical view
     </Button>
@@ -579,6 +606,17 @@ function GraphPanelBody({
     );
   }
   if (!model) return spinner;
+
+  if (!hasConcepts && businessOnly) {
+    return waiting(
+      <EmptyState
+        Icon={ConceptIcon}
+        title="No concepts yet"
+        body={canWrite ? 'Import a business model to start. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
+        action={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
+      />,
+    );
+  }
 
   if (!hasConcepts) {
     return (
@@ -620,7 +658,9 @@ function GraphPanelBody({
 
   // Concepts without a mapping (#508): the notice sits above the view, which keeps the rest of the height.
   // The frame is the same with and without a notice, so the view below never remounts.
-  const unmapped = canWrite && !fullscreen ? (summary?.status.none ?? 0) : 0;
+  // Without a semantic model every concept is without data: that is no reason to mark a domain (#1229).
+  const domainsSummary = businessOnly && summary ? { ...summary, domains: summary.domains.map((d) => ({ ...d, attention: { ...d.attention, none: 0 } })) } : summary;
+  const unmapped = canWrite && !businessOnly && !fullscreen ? (summary?.status.none ?? 0) : 0;
   // Every slice says whether the layer was cut (#699): the one on screen, or another until it is here.
   const slice = (entry === 'explore' ? hood : entry === 'overview' ? overview : null) ?? summary ?? hood ?? overview;
   const linksCut = entry === 'explore' ? neighbourhoodLinksCut(hood) : entry === 'overview' ? overviewLinksCut(overview) : null;
@@ -631,8 +671,9 @@ function GraphPanelBody({
         data-testid="graph-notice-slot"
         sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } }, '& > * + *': { mt: 1 } }}
       >
+        {businessOnly && <NoDataNotice />}
         <LayerNotice slice={slice} linksCut={linksCut} />
-        {canWrite && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
+        {canWrite && !businessOnly && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>
       <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
         <Box sx={{ position: 'absolute', inset: 0 }}>{content}</Box>
@@ -653,10 +694,11 @@ function GraphPanelBody({
       kpis={selectedKpis}
       mappingName={model.exists ? mappingDocumentName(model.name) : null}
       semanticModelName={semanticModelName}
-      onOpenPhysical={handleOpenPhysical}
+      onOpenPhysical={businessOnly ? undefined : handleOpenPhysical}
       onDownload={handleDownload}
       modelName={model.exists ? model.name : null}
       hasSemanticModel={!!semanticModelId}
+      businessOnly={businessOnly}
       onConceptSaved={handleConceptSaved}
       onDirtyChange={handleDirtyChange}
       onDomainChanged={handleDrawerDomainChanged}
@@ -681,9 +723,9 @@ function GraphPanelBody({
       return (
         <>
           <Suspense fallback={spinner}>
-            {summary ? (
+            {domainsSummary ? (
               <DomainsView
-                summary={summary}
+                summary={domainsSummary}
                 onOpenDomain={handleOpenDomain}
                 toolbarProps={toolbarProps}
                 ontologyId={ontologyId}
@@ -735,6 +777,7 @@ function GraphPanelBody({
               onChange={handleBrowseChange}
               onOpenConcept={(name) => handleSelect(name)}
               toolbarProps={{ ...toolbarProps, actions: [] }}
+              businessOnly={businessOnly}
               onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
               canWrite={canWrite}
               reloadKey={slicesKey}

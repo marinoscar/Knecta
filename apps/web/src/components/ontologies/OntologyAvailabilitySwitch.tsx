@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useState, type MouseEvent } from 'react';
 import { Box, Switch, Typography } from '@mui/material';
 import { updateOntology } from '../../services/api';
 import { useConfirm } from '../../ui';
@@ -12,8 +12,11 @@ export function isAvailableInDataAgent(ontology: Pick<Ontology, 'dataAgentEnable
   return ontology.dataAgentEnabled !== false;
 }
 
+/** The API refuses to switch on an ontology without data until #1232, which removes `waitsForData` and this sentence. */
+export const NOT_WITHOUT_DATA = 'Not available without data yet.';
+
 export interface OntologyAvailabilitySwitchProps {
-  ontology: Pick<Ontology, 'id' | 'name' | 'dataAgentEnabled'>;
+  ontology: Pick<Ontology, 'id' | 'name' | 'dataAgentEnabled'> & Partial<Pick<Ontology, 'semanticModelId'>>;
   /** `ontologies:write`. Without it the switch shows the state but is disabled. */
   canWrite: boolean;
   /** The ontology as the API returned it after the change. */
@@ -30,6 +33,8 @@ export function OntologyAvailabilitySwitch({ ontology, canWrite, onChanged, onEr
   const confirm = useConfirm();
   const [enabled, setEnabled] = useState(isAvailableInDataAgent(ontology));
   const [saving, setSaving] = useState(false);
+  const waitsForData = ontology.semanticModelId === null;
+  const reasonId = useId();
 
   useEffect(() => {
     setEnabled(isAvailableInDataAgent(ontology));
@@ -67,17 +72,22 @@ export function OntologyAvailabilitySwitch({ ontology, canWrite, onChanged, onEr
     <Box
       component="label"
       onClick={stop}
-      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 44, cursor: canWrite ? 'pointer' : 'default' }}
+      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 44, flexWrap: 'wrap', cursor: canWrite && !waitsForData ? 'pointer' : 'default' }}
     >
       <Switch
         checked={enabled}
-        disabled={!canWrite || saving}
+        disabled={!canWrite || saving || waitsForData}
         onChange={(e) => void handleChange(e.target.checked)}
-        inputProps={{ role: 'switch', 'aria-label': `${AVAILABILITY_LABEL}: ${ontology.name}` }}
+        inputProps={{ role: 'switch', 'aria-label': `${AVAILABILITY_LABEL}: ${ontology.name}`, 'aria-describedby': waitsForData ? reasonId : undefined }}
       />
       <Typography variant="body2" component="span" color={enabled ? 'text.primary' : 'text.secondary'}>
         {enabled ? 'On' : 'Off'}
       </Typography>
+      {waitsForData && (
+        <Typography id={reasonId} variant="caption" component="span" color="text.secondary" sx={{ whiteSpace: 'normal', ml: 1 }}>
+          {NOT_WITHOUT_DATA}
+        </Typography>
+      )}
     </Box>
   );
 }
