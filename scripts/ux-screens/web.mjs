@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
+import { confirmThree, connectAll, connectDataFixtures } from './connect-data-fixtures.mjs';
 import { businessFirstFixtures } from './business-first-fixtures.mjs';
 import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
@@ -1387,6 +1388,7 @@ const BUILDS = {
 };
 // #1229: an ontology with concepts and no semantic model, and one with no concept yet.
 const BUSINESS_FIRST = businessFirstFixtures({ ago, modelOntology: ontologies[0] });
+const CONNECT_DATA = connectDataFixtures({ ago, business: BUSINESS_FIRST.respond, build: BUILDS });
 const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
 // The two whose pages show a graph are about sales, as the mocked graph is. A rebuild makes the ontology `creating` (#696).
 const BUILD_ONTOLOGIES = [
@@ -3923,6 +3925,18 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download', exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  // BF.10 (#1237): connecting data to an ontology that started from the business.
+  { name: 'ontology-connect-data', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('business'), action: async (p, vp) => { await headerAction(p, vp, 'Connect data'); await p.getByRole('radio', { name: /Procurement/ }).check(); await p.waitForTimeout(500); } },
+  { name: 'ontology-connect-building', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('building') },
+  { name: 'ontology-connect-failed', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONNECT_DATA.respond('failed') },
+  { name: 'ontology-connect-concepts', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('ready'), action: confirmThree },
+  { name: 'ontology-connect-concept', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['phone'], modes: ['dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('ready') },
+  { name: 'ontology-connect-field', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: async (p) => { await p.getByRole('combobox', { name: 'Field for Country' }).click(); await p.waitForTimeout(700); } },
+  {
+    name: 'ontology-connect-changed', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll,
+    mock: (method, p) => (method === 'POST' && /mappings\/apply$/.test(p) ? { status: 409, json: { code: 'CONFLICT', message: 'The business model changed', details: { reason: 'stale' } } } : undefined),
+  },
+  { name: 'ontology-connected', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll },
   // BF.4 (#1231): the concept form, opened from the toolbar and from the drawer.
   { name: 'ontology-concept-form', path: '/ontologies/o-supply?entry=explore&centre=Contract', phonePath: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: CONCEPT_FORM.respond(false), action: async (p, vp) => { await writeSupplier(p, vp); } },
   {

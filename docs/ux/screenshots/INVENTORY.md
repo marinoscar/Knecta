@@ -88,6 +88,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-ontology-concept-unconnected` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-ontology-concept-yaml` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
 | `web-ontology-concept-yaml-edit` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-ontology-connect-concepts` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-connect-data` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ontology-connected` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
 | `web-ontology-delete-confirm` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-ontology-delete-running` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-ontology-delete-stopped` | screenshot (ux-screens) | desktop dark | yes | unchanged |
@@ -446,6 +449,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 |---|---|---|---|---|
 | `web-ontology-browse-assign` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-ontology-build-running` | screenshot (ux-screens) | desktop dark | yes | unchanged |
+| `web-ontology-connect-concepts` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-ontology-delete-confirm` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-ontology-domains-menu` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-ontology-domains-suggest` | screenshot (ux-screens) | desktop dark | no | regenerated |

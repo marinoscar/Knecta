@@ -756,6 +756,10 @@ An ontology without a semantic model gets its data in three steps (#1236; routes
 
 **Afterwards.** The status of each concept is derived as always. What stays without data is refused with `no_data_yet`. Run `mode: "add_missing"` of the seed after applying, not before: it skips a dataset that a mapping names. The two routes also work on an ontology that always had a semantic model, for concepts without data.
 
+**Screens** (BF.10, #1237). "Connect data" on the ontology page opens the dialog that chooses the semantic model, or, when there is one, `/ontologies/:id/connect` with the concepts without data. The screen reads the layer version first and the suggestions after it, 50 concepts per request, asks again for one concept when the person chooses another table, and sends every confirmed concept in one `mappings/apply`. Nothing is confirmed beforehand. The choices are kept in the person's browser until they are applied. On a 409 the screen reads both again and keeps the choices that still hold. A relationship whose other concept has no data is left out of the write and the screen says so; because a mapping is never replaced, it is added later in the Data tab of the concept. Behaviour: [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md), "Connect data".
+
+![Connecting concepts to data: the concepts at the left, the table, fields and reasons of the chosen one at the right](../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png)
+
 ---
 
 ### 4. Delete Ontology

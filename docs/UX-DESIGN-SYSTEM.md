@@ -1606,6 +1606,19 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Removing.** The data mapping stays as it is, except that a removed attribute or relationship takes its link to data with it. The form names what the save removes and has **Put back**; when the data is found by it, the API refuses and the reason is shown there.
 - **Saved.** A confirmation links to the new version in the history, or says that nothing changed. "Save and add another" keeps the form open for the next concept, in the same domain. Screens: `ontology-concept-form`, `-relationships`, `-edit`, `-remove`, `-problems`, `-saved`.
 
+**Connect data** (BF.10 #1237; `connect/`, `ConnectDataPage`). How business concepts get their data: choose a semantic model once, then confirm one concept after the other.
+
+- **Opener.** "Connect data" is the first action of the ontology page, with `ontologies:write` and `semantic_models:read`, while the ontology is ready. Without a semantic model it opens the dialog; with one it leads to the matching screen, for the concepts that still have no data.
+- **Dialog.** Radio cards of the ready models with their datasets, fields and age. **Reviewed** is shown only when no element of the model is left to review. A box says what happens to the work, and that the model stays for good: it cannot be changed, or deleted while the ontology exists. A model is chosen beforehand only when there is just one.
+- **Progress.** The usual build card on the ontology page. A failed build offers **Try again**, never a second connection. When it ends, the person who started it is taken to the matches.
+- **Matching screen** (`/ontologies/:id/connect?concept=Supplier`). The concepts without data at the left, each with a state in words and an icon: confirmed, look again, to check, no table found. At the right, the chosen one: its table with the strength and the reasons, a field for each attribute, a join for each relationship. Everything can be changed, or left as "no data yet". The strength chips are "Strong match", "Check this one", "No match" and "Your choice"; the table's own chip comes first, because a field can be sure while the table is not.
+- **Reasons** are sentences in `connectText.ts`. A code that is not in it shows nothing: it must not look like an explained match. A join whose key is in the other table says that questions can then also bring in the other concept.
+- **Nothing is confirmed beforehand.** Each concept has its own **Confirm**; one button connects all the confirmed ones in one write. A relationship is sent only when the other concept has data or is confirmed too, and the row says so.
+- **Kept.** Choices stay in this browser, for this person and ontology, until they are applied: names only, never a value. A confirmed concept whose suggestion or relationships changed since asks to be looked at again.
+- **Someone else.** A 409 loads the latest state, keeps the choices that still hold and says that nothing was connected. The problems of a 422 are shown at their concept.
+- **Phone.** First the list, then one concept per screen, with the fields stacked. Back leads to the list.
+- **Afterwards.** The ontology page shows a green `Alert`: how many items now have data, which concepts still have none, and a link to the version in the history. It stays over a reload until it is closed. Screens: `ontology-connect-*`, `ontology-connected`.
+
 **YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).
 
 - **One editor.** Every YAML in the app uses `ui/YamlCodeEditor` (CodeMirror, YAML highlighting, theme mode, line marks in the gutter with the line tinted `error`/`warning` at low alpha). Never add a second editor library.
@@ -2660,6 +2673,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-business-only-mapping` | `/ontologies/o-supply?view=mapping` (waits for data) | desktop, phone | dark |
 | `ontology-business-only-verified` | `/ontologies/o-supply?section=verified` (waits for data) | desktop, phone | dark |
 | `ontology-business-only-concept` | `/ontologies/o-supply?entry=explore&concept=Contract&tab=data` (the Data tab of a concept) | desktop, phone | dark |
+| `ontology-connect-data` | `/ontologies/o-supply` ("Connect data" opened) | desktop, phone | dark |
+| `ontology-connect-building` | `/ontologies/o-supply` (the graph is built after connecting) | desktop, phone | dark |
+| `ontology-connect-failed` | `/ontologies/o-supply` (that build failed) | desktop, phone | dark |
+| `ontology-connect-concepts` | `/ontologies/o-supply/connect` (three concepts confirmed; a phone shows the list) | desktop, phone | dark |
+| `ontology-connect-concept` | `/ontologies/o-supply/connect?concept=Supplier` | phone | dark |
+| `ontology-connect-field` | `/ontologies/o-supply/connect?concept=Supplier` (choosing a field) | desktop, phone | dark |
+| `ontology-connect-changed` | `/ontologies/o-supply/connect` (someone else changed the ontology) | desktop, phone | dark |
+| `ontology-connected` | `/ontologies/o-supply/connect` (the ontology page after connecting four concepts) | desktop, phone | dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
 | `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |
