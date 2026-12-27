@@ -34,6 +34,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Add as AddIcon, Search as SearchIcon, Functions as MetricIcon } from '@mui/icons-material';
+import { ElementHistoryLink } from '../../history/ElementHistoryLink';
 import {
   bulkElements,
   isStaleVersion,
@@ -342,6 +343,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       onRecheck={() => void recheck(selected)}
       onViewYaml={() => openEditor(selected, 'yaml')}
       onClose={() => setSelected(null)}
+      historySlot={<ElementHistoryLink modelId={modelId} element={selected} />}
       proposalSlot={
         <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
       }

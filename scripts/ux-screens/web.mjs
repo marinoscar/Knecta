@@ -27,6 +27,7 @@ const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
@@ -949,6 +950,31 @@ const SM_VALIDATION = {
     sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'ANALYTICS.SALES.ORDERS', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
   },
 };
+/** Open the preview of a restore and wait until it is there. */
+async function openRestore(p, name = 'Restore this one, version 44') {
+  await p.getByRole('button', { name, exact: true }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Restore as version 49' }).waitFor();
+  await p.waitForTimeout(500);
+}
+async function confirmRestore(p) {
+  await p.getByRole('button', { name: 'Restore as version 49' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await p.waitForTimeout(500);
+}
+const restoreShot = (name, over = {}) => ({
+  name, path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.restoring(), action: (p) => openRestore(p), ...over,
+});
+
+/** #1176: a page of the business ontology's history. */
+const historyShot = (name, over = {}) => ({
+  name, path: '/ontologies/o-1?section=history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: BUSINESS_HISTORY, ...over,
+});
+async function openConceptRestore(p) {
+  await p.getByRole('button', { name: 'Restore this concept from version 111' }).click();
+  await p.getByRole('button', { name: 'Restore as version 113' }).waitFor();
+  await p.waitForTimeout(500);
+}
+
 /** Open a header action: a button from sm up, an item of the More menu on a phone. */
 async function headerAction(p, vp, name) {
   if (vp === 'phone') {
@@ -1237,6 +1263,10 @@ const sm650Respond = (method, path) => (method === 'GET' && /\/semantic-models$/
 const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
+
+// #1173: the change history of the model m-1
+const HISTORY = historyFixtures({ ago, me, model: () => smModel(models[0]) });
+const BUSINESS_HISTORY = businessHistoryFixtures({ ago, me });
 
 // #624: the relationship editor (mocks 05 and 06, docs/ux/mocks/semantic-model-authoring). A document with the fields of
 // four datasets, a check result per shot and three AI candidates.
@@ -1984,6 +2014,8 @@ const systemSettings = {
   apiDocs: { enabled: true },
   // Token budgets (#995): as the API starts, with no default cap.
   aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
+  // Change history (#1172): as the API starts.
+  changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -3042,6 +3074,7 @@ function respond(method, path) {
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
+    [/^\/change-history\/stats$/, () => ({ versions: 1284, semanticModels: 6, ontologies: 4, bytes: 38 * 1024 * 1024, pinnedVersions: 17 })],
     [/^\/ontology-doctor\/schedule$/, () => doctorGlobalSchedule()],
     [/^\/ontology-doctor\/schedule\/preview$/, () => doctorPreview(q.get('time'), q.get('timeZone'), q.has('weekday') ? Number(q.get('weekday')) : undefined)],
     [/^\/api-docs\/status$/, () => ({ enabled: true })],
@@ -3337,6 +3370,32 @@ const SHOTS = [
     action: async (p) => { await sma6Fill(p); await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
   },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // #1173: the History tab (mock 01, docs/ux/mocks/change-history), its filters on a phone, and a filter that matches nothing
+  { name: 'semantic-model-history', path: '/semantic-models/m-1/history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  {
+    name: 'semantic-model-history-filters', path: '/semantic-models/m-1/history?who=u-maria', viewports: ['phone'], modes: ['light', 'dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p) => { await p.getByRole('button', { name: 'Filters (1)' }).click(); await p.waitForTimeout(500); },
+  },
+  { name: 'semantic-model-history-empty', path: '/semantic-models/m-1/history?change=check', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  // #1174: one version (mock 02) with its list of elements and the pin dialog, two versions compared, and one element through time (mock 03)
+  { name: 'semantic-model-version', path: '/semantic-models/m-1/history/48', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  {
+    name: 'semantic-model-version-elements', path: '/semantic-models/m-1/history/48', viewports: ['phone'], modes: ['dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p) => { await p.getByRole('button', { name: 'All 2 elements' }).click(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'semantic-model-version-pin', path: '/semantic-models/m-1/history/44', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: HISTORY.respond,
+    action: async (p, vp) => { await headerAction(p, vp, 'Rename the pin'); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); },
+  },
+  { name: 'semantic-model-compare', path: '/semantic-models/m-1/history/compare?from=44&to=48', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  { name: 'semantic-model-element-history', path: '/semantic-models/m-1/history/elements/l-net', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: HISTORY.respond },
+  { name: 'semantic-model-element-history-compare', path: '/semantic-models/m-1/history/elements/l-net?version=44', viewports: ['phone'], modes: ['light', 'dark'], settle: 1200, respond: HISTORY.respond },
+  // #1175: what a restore would do (mock 04), one that cannot be done, what follows it (mock 05), and the whole model (mock 06)
+  restoreShot('semantic-model-restore-element'),
+  restoreShot('semantic-model-restore-refused', { modes: ['dark'], respond: HISTORY.restoring({ refuse: true }) }),
+  restoreShot('semantic-model-restored', { action: async (p) => { await openRestore(p); await confirmRestore(p); } }),
+  restoreShot('semantic-model-restored-validated', { modes: ['dark'], action: async (p) => { await openRestore(p); await confirmRestore(p); await p.getByRole('button', { name: 'Validate now' }).click(); await p.getByText('1 of 2 passed.').waitFor(); } }),
+  restoreShot('semantic-model-restore-whole', { path: '/semantic-models/m-1/history', tall: 'desktop', action: async (p) => { await openRestore(p, 'Restore version 46'); } }),
   // SMQ.14: the run report (mock 4), the Runs list, the wizard's table step with its search.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
@@ -3953,6 +4012,14 @@ const SHOTS = [
   { name: 'ontology-doctor-full-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Full examination' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
   { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.failed },
   // OD.11 (#579, mock 3): the check-ups kept, one of them opened, and acknowledged findings.
+  // #1176: the history of the business ontology (mock 07): the list, a deleted concept, an edited one, what restoring brings back, and after it
+  historyShot('ontology-history'),
+  historyShot('ontology-history-deleted', { path: '/ontologies/o-1?section=history&version=112' }),
+  historyShot('ontology-history-changed', { path: '/ontologies/o-1?section=history&version=109', tall: false }),
+  historyShot('ontology-history-restore', { path: '/ontologies/o-1?section=history&version=112', action: openConceptRestore }),
+  historyShot('ontology-history-restored', { path: '/ontologies/o-1?section=history&version=112', action: async (p) => { await openConceptRestore(p); await p.getByRole('button', { name: 'Restore as version 113' }).click(); await p.getByRole('region', { name: 'Restored' }).waitFor(); await p.waitForTimeout(500); } }),
+  historyShot('ontology-history-version', { path: '/ontologies/o-1/history/109' }),
+  historyShot('ontology-history-concept', { path: '/ontologies/o-1/history/elements/l-tier' }),
   { name: 'ontology-doctor-history', path: '/ontologies/o-1?section=doctor&view=history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-past-run', path: '/ontologies/o-1?section=doctor&run=dr-past', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-acknowledged', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.acknowledged, action: async (p) => { await p.getByRole('button', { name: /^Acknowledged/ }).click(); await p.waitForTimeout(500); } },
@@ -4077,6 +4144,9 @@ const SHOTS = [
   { name: 'admin-answers-off', path: '/admin/settings/answers?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], diagnostics: false },
   // ANS.9: feedback switched off: no buttons, and the rating given before stays as text.
   { name: 'agent-feedback-off', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['dark'], feedback: false, respond: (method, path) => (method === 'GET' && /\/chats\/ch-2$/.test(path) ? { ...feedbackChatDetail, messages: feedbackChatDetail.messages.map((m) => (m.role === 'assistant' ? { ...m, feedback: { rating: 'down', reason: 'wrong_number', reviewRequested: true } } : m)) } : undefined), action: async (p) => { await p.getByTestId('given-feedback').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // Change history (#1172, mock 08 of docs/ux/mocks/change-history), and the question before a shorter one.
+  { name: 'admin-change-history', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, action: async (p) => { await p.mouse.move(0, 0); await p.waitForTimeout(300); } },
+  { name: 'admin-change-history-shorten', path: '/admin/settings/change-history', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByLabel('Keep history for (days)').fill('90'); await p.getByRole('button', { name: 'Save Changes' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(400); } },
   // The API reference switch (#808), on and off, and the tokens page that links to the reference.
   { name: 'admin-api-reference', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-api-reference-off', path: '/admin/settings/api-reference', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (/\/system-settings$/.test(path) ? { ...systemSettings, apiDocs: { enabled: false } } : undefined) },
@@ -4222,7 +4292,7 @@ try {
             return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
           }
           // A shot can answer some requests itself (e.g. a different home summary).
-          let body = shot.respond?.(req.method(), path);
+          let body = shot.respond?.(req.method(), path, req.postData());
           // Nobody asked for bulk synonyms (#827)
           if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           // Nobody rebuilt the question usage (#1059)
@@ -4271,7 +4341,7 @@ try {
           if (audit.overflow > 0) for (const w of audit.wide) console.log(`  overflows: ${w}`);
           for (const v of audit.violations) console.log(`  ${v}`);
         }
-        if (shot.tall) {
+        if (shot.tall === true || shot.tall === vp) {
           // The whole page in one window: grow the window to the page's height, so a
           // fixed bar (the phone's bottom navigation) sits at the bottom, not mid-page.
           const height = await p.evaluate(() => document.documentElement.scrollHeight);

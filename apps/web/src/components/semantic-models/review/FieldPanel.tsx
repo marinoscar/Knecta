@@ -37,6 +37,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Close as CloseIcon, SwapHoriz as RemapIcon } from '@mui/icons-material';
+import { ElementHistoryLink } from '../../history/ElementHistoryLink';
 import { ApiError, getSemanticModel, updateSemanticModel, validateSemanticModel } from '../../../services/api';
 import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../services/semanticModelElements';
 import { YamlCodeEditor, useConfirm } from '../../../ui';
@@ -563,6 +564,8 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
           )}
         </Box>
       )}
+      {/* It leaves the page: not over unsaved changes */}
+      <ElementHistoryLink modelId={modelId} element={field} disabled={formDirty || yamlDirty} />
     </Stack>
   );
 }

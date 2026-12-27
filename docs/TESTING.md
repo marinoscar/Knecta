@@ -620,6 +620,8 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Ontology Doctor End to End (1/3 to 3/3) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 3 shards |
 | Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
+
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
@@ -1223,6 +1225,15 @@ Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
 | 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
 | 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
 
+**With change history (#1165)**, measured on 2026-12-26 with `--extra-checks` and no embedding delay, on the same 4 cores with other work running. The seed also stores version 1 of the layer:
+
+| Tables | Seed transaction, before / after | Longest block of create, before / after | Peak process memory of create, before / after |
+|---|---|---|---|
+| 500 | not measured / 3.5 s | not measured / 184 ms | not measured / 556 MB |
+| 2,000 | 6.6 s / 14.5 s | 357 / 353 ms | 939 / 996 MB |
+
+The rebuild of 2,000 tables, which stores no version, blocked the main thread for 1,312 ms before the change (a miss) and 921 ms after it: under load that figure is close to its limit.
+
 **Deletion in the background (epic #744)**, measured on 2026-12-24 with `--extra-checks --chats <n>` and no embedding delay. Other work ran on the same 4 cores, so the times are rough:
 
 | Tables, chats | Answer (202) | Preview, first read | Graph | Glossary | Chats | Rest | Delete, total | Longest block | Peak process memory, delete / whole run | Rows and nodes left |
@@ -1488,7 +1499,7 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
-**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change. Each part builds both apps and takes less time than the whole.
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change, then the change history test. Each part builds both apps and takes less time than the whole.
 
 ### In the browser: question usage (#1060, epic #1051)
 
@@ -1513,6 +1524,20 @@ Only a word-for-word re-ask can match a verified query here, because the stand-i
 
 **CI:** part 1 of the `long-running-e2e` job, step "Question usage in the browser (same stack, scripted stand-in model)".
 
+### In the browser: change history (#1178)
+
+`tests/e2e/specs/change-history.spec.ts` (#1178) uses the same stack and its sample semantic model and ontology, with the real routes and no model call:
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite change-history
+```
+
+It edits a metric and reads the new version on the History tab and on its page; restores the metric through the preview, sees the ontology out of date and rebuilds it; imports a document in replace mode and undoes it by restoring the whole model, comparing the document, element rows, context and domains; and checks that a person without `semantic_models:write` reads the history and is offered no restore. The tests of each part change their subject, in order, so they need a fresh stack.
+
+For the business layer it edits a concept and reads who, when and what in the ontology's History tab and the version panel; deletes a mapped concept that other concepts name (through the API, since the web app has no delete: first the other concepts' relationships and their link mappings), restores it from the version that deleted it, and compares definition, mapping and relationships of all three concepts through the API (the other concepts' relationships and their links in the mappings come back with it; a relationship that the sample's import had replaced earlier does not); and checks that a person without `ontologies:write` is offered no restore. Times are compared by the `datetime` attribute, so neither the hour nor the time zone matters.
+
+Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
+
 **PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
 ```bash
@@ -1521,6 +1546,72 @@ POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=answer_usage npm run pris
 ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
 ```
+
+## Change History Tests (epic #1146)
+
+The library that turns a semantic model into a state, compares two states and rebuilds one runs without a database (`src/change-history/__tests__/`). `history-chain.spec.ts` makes random writes from fixed seeds and rebuilds every version to its hash, document and rows; a failure names its seed. `business-history.spec.ts` there does the same for the state of a business layer. `test/change-history.pg.integration.spec.ts` records and rebuilds versions on a real PostgreSQL: full copies, lineage of removed elements, tampered rows, a change above the listing limit, context texts and deletions of persons and models. `test/model-history.pg.integration.spec.ts` starts the application on it, calls every route that writes a semantic model, and the writers no route reaches (generation, regeneration, benchmark suite, maintenance): one version for each raise of `modelVersion`, each rebuilt and compared with what is stored; also the baseline, a write outside the helper, refused writes and a merge that is tried again. `test/business-history.pg.integration.spec.ts` (#1165) runs every write of a business layer (routes, imports, seed modes, backfills, creation of an ontology) and checks that each stores one version that rebuilds to the layer as it was, and that a dry run stores none. They run only when `CHANGE_HISTORY_IT_DATABASE` names a throwaway database with all migrations applied. `test/architecture/change-history.spec.ts` lists every writer of a model and fails for one that records nothing; `test/architecture/business-history.spec.ts` does so for a business layer. Mock-based specs take the history tables from `test/helpers/change-history-tables.ts`. `test/change-history-reads.pg.integration.spec.ts` (#1166) reads the history of a model and of a business layer through the services of the read routes: filters, pages, comparison, one element through time, what uses an element, and limits on time for 5,500 changed elements, 10,000 versions and the first read of a model with 5,000 fields or a layer with 5,000 concepts. The first read of a subject without history stores one baseline, also when several come at once. Its last part starts the application, writes a model and a business layer over HTTP and reads what was recorded, against the documented schemas. It runs only with `CHANGE_HISTORY_READS_IT_DATABASE`, which may name the same database. CI runs the PostgreSQL specs in part 1 of the "Semantic Model and Ontology Integration" job.
+
+`test/change-history-pins.pg.integration.spec.ts` (#1170) pins, renames and unpins a version of both layers, with the locks of the writers, and builds ontologies: the model version that is stored and marked, also when the model is edited during the build or a build is retried. It needs `CHANGE_HISTORY_PINS_IT_DATABASE`.
+
+`test/business-restore.pg.integration.spec.ts` (#1169) restores a deleted, a renamed and a seeded concept, single elements and the whole layer, on PostgreSQL and Neo4j; after each restore the rows, the history and the graph must agree. It runs with `CHANGE_HISTORY_IT_DATABASE` and needs Neo4j (`NEO4J_HOST`, `NEO4J_PORT`, `NEO4J_USER`, `NEO4J_PASSWORD`).
+
+The routes themselves (permissions, statuses, limits, what is logged) are tested without a database in `test/change-history-api.integration.spec.ts`, and those that restore a business layer, with every refusal, in `test/business-restore.integration.spec.ts`.
+
+The restore of one element (#1167) is tested over HTTP on a real PostgreSQL that is also the data source: `test/model-history-restore.pg.integration.spec.ts` has a case for every row of the decision, check and refusal tables of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#restore-of-one-element), and compares everything stored before and after each dry run and refusal. `restore-refusals.spec.ts` tests the refusals without a database.
+
+The restore of a whole model (#1168) is tested over HTTP in `test/model-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`): an import in replace mode, a bulk reject and a regeneration are undone to the exact hash, document and rows; each refusal writes nothing; the dry run gives the counts and the impact of the restore. Its last case restores a model of 500 datasets, prints the time it took, and lets one restore run out of time. `model-restore-plan.spec.ts` tests which rows are written without a database.
+
+`test/change-history-retention.pg.integration.spec.ts` (#1171) runs the daily job over random chains of both layers, from fixed seeds. After each run every version left must rebuild to its hash, and any two compare as before. It also covers the protected versions, UTC days, limits, damaged versions, and writes and pins at the same moment. It deletes across the whole tables, so it makes, migrates and drops its own database, with the `AUTH_E2E_*` variables; CI runs it in the job **Password Sign-in End to End**:
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
+```
+
+The other specs on PostgreSQL:
+
+```bash
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
+CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
+  POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
+```
+
+### Change history scale check
+
+`scripts/change-history-scale-check.mjs` (#1209) measures change history on a large semantic model against the limits of [`CHANGE-HISTORY.md`](specs/CHANGE-HISTORY.md#limits). Run it after a change to `apps/api/src/change-history/`.
+
+It drives the API's own services from `apps/api/dist`, so a time is that of the service call, without HTTP. It calls no model. It needs:
+
+- `apps/api` built (`cd apps/api && npm run build`).
+- A **throwaway** PostgreSQL database with the migrations applied (`POSTGRES_HOST` and `POSTGRES_DB` must be set; there is no default). No Neo4j.
+
+```bash
+export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale
+node scripts/change-history-scale-check.mjs --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--datasets N` | Datasets of the generated semantic model (default 500) |
+| `--fields N` | Fields per dataset (default 10). At most 5,000 fields in all: a version with more lists none, which is quicker |
+| `--versions N` | Versions of the model whose list is read (default 10,000) |
+| `--repeats N` | Times each bulk write and each read is measured (default 5) |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+| Measured, at the median | Limit |
+|---|---|
+| Extra time of accepting every field in one write, just after a full copy; each version is checked to list them all | 1.5 s |
+| Extra time of reviewing one element, at every distance from a full copy; also with a bulk accept since the full copy | 1.5 s |
+| Rebuild of the version farthest from its full copy (24 change sets, no full copy between), checked against its hash; also with a bulk accept on the way | 2 s |
+| Version list: first and last page, by kind of change, by element name | 500 ms |
+
+The extra time is the difference between the same write on two equal models that take turns. For one of them the recorder only takes the lock and runs the write. The report gives the median and the range of each measure, and says when PostgreSQL runs with `fsync` off.
+
+Exit codes: 0 every target met, 1 a target missed or not measured, 2 not run or not cleaned up, 130 interrupted. The script removes the rows it created, also after a failure or Ctrl-C. It takes about two minutes.
+
+It is **not run in CI**: a time measured on a shared runner proves nothing. The pure parts are in `scripts/lib/change-history-scale.mjs`, tested by `npm run test:scripts`, which CI runs. That a version stores the same rows as Prisma would is a test of `test/change-history.pg.integration.spec.ts`. The last results are in the spec.
 
 ### In the browser: time zones (TZ.12 #1162, epic #1145)
 

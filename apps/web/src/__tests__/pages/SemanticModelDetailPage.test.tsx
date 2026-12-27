@@ -8,6 +8,7 @@ import { mockViewportWidth } from '../utils/viewport';
 import SemanticModelDetailPage from '../../pages/SemanticModelDetailPage';
 import { ConfirmProvider } from '../../ui';
 import { POLL_MS } from '../../hooks/usePolling';
+import { historyPage, historyVersion } from '../helpers/history';
 import { modelDeletion, stoppedModelDeletion } from '../helpers/modelDeletion';
 
 // The YAML tab runs the real CodeMirror (its accessible name comes from an
@@ -514,6 +515,30 @@ describe('SemanticModelDetailPage', () => {
       const domains = screen.getByRole('tab', { name: /domains/i });
       expect(domains).toHaveAttribute('href', '/semantic-models/model-1/domains');
       await waitFor(() => expect(domains).toHaveTextContent('Domains2'));
+    });
+
+    it('shows the History tab after Metrics, and its list without write permission (#1173)', async () => {
+      mockCanWrite = false;
+      mockCanDelete = false;
+      mockCanGenerate = false;
+      mockParams = { id: 'model-1', tab: 'history' };
+      serveModel({});
+      server.use(
+        http.get('*/api/semantic-models/model-1/history/authors', () => HttpResponse.json({ data: { items: [] } })),
+        http.get('*/api/semantic-models/model-1/history', () => HttpResponse.json({ data: historyPage([historyVersion({ current: true })]) })),
+      );
+      renderPage();
+      const tabs = await screen.findAllByRole('tab');
+      const names = tabs.map((t) => (t.textContent ?? '').replace(/\d+$/, ''));
+      expect(names.indexOf('History')).toBe(names.indexOf('Metrics') + 1);
+      const history = screen.getByRole('tab', { name: 'History' });
+      expect(history).toHaveAttribute('href', '/semantic-models/model-1/history');
+      expect(history).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByText('v48')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /restore|compare|pin/i })).not.toBeInTheDocument();
+      // #1174: reading a version and comparing two need no write permission
+      expect(screen.getByRole('link', { name: 'View version 48' })).toHaveAttribute('href', '/semantic-models/model-1/history/48');
+      expect(screen.getByRole('link', { name: 'Compare two versions' })).toHaveAttribute('href', '/semantic-models/model-1/history/compare');
     });
 
     it('opens the Domains tab its address names and loads the domains (SMQ.21)', async () => {

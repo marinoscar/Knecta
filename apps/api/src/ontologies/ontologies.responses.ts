@@ -55,6 +55,7 @@ export const OntologySchema = component(
     nodeCount: z.number(),
     relationshipCount: z.number(),
     errorMessage: z.string().nullable(),
+    sourceModelVersion: z.number().nullable().describe('Version of the semantic model that the graph was last built from; null when it was never built, or before versions were recorded.'),
     build: OntologyBuildSchema.nullable().describe('Progress and outcome of the latest build; null for an ontology built before builds were recorded'),
     deletion: OntologyDeletionSchema.nullable().describe('Progress of the deletion; null unless the status is "deleting"'),
     createdByUserId: z.string().nullable(),

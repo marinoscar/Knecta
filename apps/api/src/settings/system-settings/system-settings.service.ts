@@ -21,6 +21,7 @@ import {
   resolveOntologyDoctorSettings,
   resolveApiDocsSettings,
   resolveAiUsageSettings,
+  resolveChangeHistorySettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
@@ -28,6 +29,7 @@ import {
   withDoctorUtcTimes,
   doctorScheduleInputSchema,
   type AiUsageSettings,
+  type ChangeHistorySettings,
   type DoctorScheduleWriter,
 } from '../../common/schemas/settings.schema';
 import { isValidTimeZone } from '../../common/time/time-zone';
@@ -134,6 +136,7 @@ export class SystemSettingsService {
       ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -164,6 +167,11 @@ export class SystemSettingsService {
   /** `aiUsage.retentionDays` as stored (#994), unresolved for the same reason. */
   async getStoredAiUsageRetentionDays(): Promise<unknown> {
     return ((await this.readStoredValue()) as any)?.aiUsage?.retentionDays;
+  }
+
+  /** `changeHistory.retentionDays` as stored (#1171), unresolved for the same reason. */
+  async getStoredHistoryRetentionDays(): Promise<unknown> {
+    return ((await this.readStoredValue()) as any)?.changeHistory?.retentionDays;
   }
 
   /**
@@ -241,6 +249,7 @@ export class SystemSettingsService {
       ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -416,6 +425,9 @@ export class SystemSettingsService {
     // AI usage block (#991): shallow merge over the current (resolved) values
     merged.aiUsage = { ...current.aiUsage, ...(dto.aiUsage ?? {}) };
 
+    // Change history block (#1171): the same
+    merged.changeHistory = { ...current.changeHistory, ...(dto.changeHistory ?? {}) };
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -459,6 +471,7 @@ export class SystemSettingsService {
       ontologyDoctor: presentOntologyDoctor(value.ontologyDoctor),
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
+      changeHistory: resolveChangeHistorySettings(value.changeHistory),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -488,6 +501,12 @@ export class SystemSettingsService {
   async getAiUsageSettings(): Promise<AiUsageSettings> {
     const value = await this.readStoredValue();
     return resolveAiUsageSettings(value?.aiUsage);
+  }
+
+  /** The stored `changeHistory` block (#1171), with its defaults. */
+  async getChangeHistorySettings(): Promise<ChangeHistorySettings> {
+    const value = await this.readStoredValue();
+    return resolveChangeHistorySettings(value?.changeHistory);
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */

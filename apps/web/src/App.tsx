@@ -40,9 +40,17 @@ const NewConnectionPage = lazy(() => import('./pages/NewConnectionPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
 const SemanticModelDetailPage = lazy(() => import('./pages/SemanticModelDetailPage'));
+const SemanticModelVersionPage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelVersionPage })));
+const SemanticModelComparePage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelComparePage })));
+const SemanticModelElementHistoryPage = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelElementHistoryPage })));
+const SemanticModelElementHistoryRedirect = lazy(() => import('./pages/SemanticModelHistoryPages').then((m) => ({ default: m.SemanticModelElementHistoryRedirect })));
 const SemanticModelRunPage = lazy(() => import('./pages/SemanticModelRunPage'));
 const OntologiesPage = lazy(() => import('./pages/OntologiesPage'));
 const OntologyDetailPage = lazy(() => import('./pages/OntologyDetailPage'));
+const OntologyVersionPage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyVersionPage })));
+const OntologyComparePage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyComparePage })));
+const OntologyElementHistoryPage = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.OntologyElementHistoryPage })));
+const ConceptHistoryRedirect = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.ConceptHistoryRedirect })));
 const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
 const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
 const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
@@ -70,6 +78,7 @@ const AnswersPage = lazy(() => import('./pages/admin/AnswersPage'));
 const AiUsagePage = lazy(() => import('./pages/admin/AiUsagePage'));
 const AiUsagePersonPage = lazy(() => import('./pages/admin/AiUsagePersonPage'));
 const TokenBudgetsPage = lazy(() => import('./pages/admin/TokenBudgetsPage'));
+const ChangeHistoryPage = lazy(() => import('./pages/admin/ChangeHistoryPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SampleDataPage = lazy(() => import('./pages/admin/SampleDataPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -142,9 +151,17 @@ function AppRoutes() {
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
                 <Route path="/semantic-models/runs/:runId" element={<SemanticModelRunPage />} />
                 <Route path="/semantic-models/:id" element={<SemanticModelDetailPage />} />
+                <Route path="/semantic-models/:id/history/compare" element={<SemanticModelComparePage />} />
+                <Route path="/semantic-models/:id/history/elements/:lineageId" element={<SemanticModelElementHistoryPage />} />
+                <Route path="/semantic-models/:id/history/:version" element={<SemanticModelVersionPage />} />
+                <Route path="/semantic-models/:id/elements/:elementId/history" element={<SemanticModelElementHistoryRedirect />} />
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+                <Route path="/ontologies/:id/history/compare" element={<OntologyComparePage />} />
+                <Route path="/ontologies/:id/history/elements/:lineageId" element={<OntologyElementHistoryPage />} />
+                <Route path="/ontologies/:id/history/:version" element={<OntologyVersionPage />} />
+                <Route path="/ontologies/:id/concepts/:name/history" element={<ConceptHistoryRedirect />} />
                 <Route path="/ontologies/:id/answers/:messageId" element={<OntologyAnswerPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />
                 <Route path="/agent/:chatId" element={<DataAgentPage />} />
@@ -182,6 +199,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/token-budgets" element={<TokenBudgetsPage />} />
                   <Route path="/admin/settings/api-reference" element={<ApiReferenceSettingsPage />} />
                   <Route path="/admin/settings/sample-data" element={<SampleDataPage />} />
+                  <Route path="/admin/settings/change-history" element={<ChangeHistoryPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}

@@ -2,9 +2,10 @@
  * Deletes the PostgreSQL rows of an ontology that is being deleted, in batches
  * (#747). The one place besides the owning services that removes concepts,
  * verified queries, value index rows, Doctor history, usage records,
- * suggestion dismissals and chats:
+ * suggestion dismissals, change history and chats:
  * it deletes, and creates or changes nothing (test/architecture/ontology-deletion.spec.ts).
  */
+import { BUSINESS_HISTORY_ROWS } from '../../change-history/history-rows';
 import { countRows, DELETE_BATCH_ROWS, deleteRows, type DeleteHooks, type RowTable } from '../../common/jobs/row-batches';
 import type { PrismaService } from '../../prisma/prisma.service';
 
@@ -80,6 +81,7 @@ const REST: readonly RowTable[] = [
     ids: (p, ontologyId) => p.ontologyDoctorRun.findMany(page(ontologyId)),
     remove: (p, id) => p.ontologyDoctorRun.deleteMany({ where: { id } }),
   },
+  ...BUSINESS_HISTORY_ROWS,
 ];
 
 export const countGlossaryRows = (prisma: PrismaService, ontologyId: string) => countRows(GLOSSARY, prisma, ontologyId);

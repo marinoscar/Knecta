@@ -808,6 +808,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Token budgets | Daily token caps and how long usage is kept. | `SpeedOutlined` | `/admin/settings/token-budgets` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Sample data | Install Adventure Works to try Knecta, and remove it again. | `DatasetOutlined` | `/admin/settings/sample-data` | `system_settings:read` (installing and removing need the write and delete permissions of the routes) |
+| Platform | Change history | How long Knecta keeps the versions of semantic models and business ontologies. | `HistoryOutlined` | `/admin/settings/change-history` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | API reference | Show or hide the documentation of the API. | `ApiOutlined` | `/admin/settings/api-reference` | `system_settings:read` (saving needs `system_settings:write`) |
 | Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
@@ -864,7 +865,7 @@ Frames that wrap it (all in `pages/`):
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
 | `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
-| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface, API reference, Change history | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper` (`panel={false}` for a page with cards of its own: Change history); passes `{ settings, disabled, save, saveAgentConfig }` |
 
 A card page is tiny:
 
@@ -999,6 +1000,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/token-budgets` | `TokenBudgetsPage` | `RequireSettingsCard` | The default daily token cap, the warning level and how long usage is kept (`docs/specs/AI-USAGE.md`) |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/sample-data` | `SampleDataPage` | `RequireSettingsCard` | §9.7m |
+| `/admin/settings/change-history` | `ChangeHistoryPage` | `RequireSettingsCard` | How long versions are kept, what is always kept and what is stored (§9.7p; `docs/specs/CHANGE-HISTORY.md`) |
 | `/admin/settings/api-reference` | `ApiReferenceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/about` | `AboutPage` | `RequireSettingsCard` | §9.7d |
 | `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
@@ -1355,7 +1357,89 @@ Screenshots (`web-<name>-<desktop|phone>-<light|dark>.png`): `ontology-delete-co
 <tr><td align="center"><b>Semantic model in use, dark</b><br><img src="ux/screenshots/web-semantic-model-in-use-desktop-dark.png" width="420" alt="A semantic model that ontologies use is not deleted, dark"></td><td align="center"><b>Stopped deletion, dark</b><br><img src="ux/screenshots/web-ontology-delete-stopped-desktop-dark.png" width="420" alt="A stopped deletion, dark"></td></tr>
 </table>
 
-**Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
+**History tab** (semantic model, #1173; `components/history/`; see `docs/specs/CHANGE-HISTORY.md`, "The screens"). `HistoryList` shows the recorded versions, newest first, and needs only the read permission. It takes the layer (`{ layer: 'model' | 'business', id }`), so a business ontology shows the same list. Top to bottom: the filters Person, Kind of change, Period (last 90 days unless changed) and an element search, all kept in the address; `TimeZoneNote`; the list; the pager; and one line that says where history starts and what is kept. "What changed" is one sentence built from codes and counts (`versionSentence.ts`): a new action needs its sentence there. Chips are outlined words: "Current", "Before import", "Before restore", "Ontology built", "Pinned: name". Below `md` the versions are cards; below `sm` the three selects move into a **Filters** sheet and the search stays on the page.
+
+![The History tab of a semantic model with filters, the time zone line and eight versions with what changed, who, when and how many elements, dark](ux/screenshots/web-semantic-model-history-desktop-dark.png)
+*The version list, with the current version highlighted.*
+
+<table>
+<tr>
+<td align="center"><b>Versions as cards, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-history-phone-dark.png" width="200" alt="Versions as cards on a phone, dark"></td>
+<td align="center"><b>Filters sheet, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-history-filters-phone-dark.png" width="200" alt="Filters of the version list in a sheet on a phone, dark"></td>
+</tr>
+</table>
+
+Each row has **View**, and the header **Compare two versions**; both only read, so everyone who sees the list has them.
+
+**Version, comparison and element history** (#1174; the same folder). Three pages under the History tab, each with a back link to it. Every view takes the layer and its addresses (`HistoryPaths`), so a business ontology mounts the same ones.
+
+- **One version** (`VersionView`): who and when, with UTC beside it; the sentence and the chips of the list; **Pin this version** with a name (write permission only; **Unpin** asks first). Left, the elements in two groups, "Changed in this version" and "Affected, not changed"; right, the open element with its diff, **History of this metric** and "Used by, today". A count that is not known says so and is never shown as none.
+- **Two versions compared** (`CompareView`): two version selects with a swap button, a sentence with the counts, and the same list and element.
+- **One element** (`ElementHistoryView`): its versions as a timeline, beside a comparison of one of them with the current version. The panels of the Datasets, Relationships and Metrics tabs link here.
+
+**Diff view** (`DiffView`): one element before and after, field by field. Use it wherever two states of an element are compared.
+
+- Texts, formulas, queries and lists are compared line by line, in two panes headed "Formula · version 47" and "Formula · version 48". Below `sm` they are stacked, before first. `layout="single"` puts both sides in one pane.
+- A removed line has the error tint, "−" and the hidden word "Removed"; an added one the success tint, "+" and "Added". Never colour alone.
+- Review status and check are their usual chips, before and after with an arrow; when they did not change they are shown once.
+- More than 10 lines in a row without a change are folded, with **Show every line**. At most 400 lines are drawn at once, with **Show more lines**. When more than a million pairs of lines would have to be compared, the changed part is shown whole and a sentence says so (`lineDiff.ts`).
+- When nothing that can be shown differs, a sentence says so: "This metric reads the same in both."
+
+Below `md` the list of elements opens from **All N elements**, and the comparison of an element from **Compare with current**; below `sm` both are full-screen sheets.
+
+![One version of a semantic model: the changed metric with its formula and description before and after, the metric whose check went back, and what uses it, dark](ux/screenshots/web-semantic-model-version-desktop-dark.png)
+*One version, with the diff view.*
+
+![The timeline of one metric beside the comparison of version 47 with the current version, dark](ux/screenshots/web-semantic-model-element-history-desktop-dark.png)
+*One element through time.*
+
+<table>
+<tr>
+<td align="center"><b>Two versions compared, dark</b><br><img src="ux/screenshots/web-semantic-model-compare-desktop-dark.png" width="420" alt="Two versions compared, with a dataset query and its folded lines, dark"></td>
+<td align="center"><b>One version, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-version-phone-dark.png" width="200" alt="One version on a phone, before above after, dark"></td>
+<td align="center"><b>Comparison sheet, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-element-history-compare-phone-dark.png" width="200" alt="A version of a metric compared with the current one in a sheet on a phone, dark"></td>
+</tr>
+</table>
+
+**Restore** (#1175; the same folder). Everything that restores opens a preview first (`RestoreElementDialog`, `RestoreModelDialog`; full screen below `sm`), and nothing is written before its button is pressed. `useRestore` holds the open preview and what the last restore did; a page places its `dialog` and `notice`. Needs the write permission: without it no restore is shown.
+
+- **Where it starts:** "Restore this metric" on the page of a version (as it was before or after that change), "Restore this one" in the history of an element, "Restore the whole model to version N" on the page of a version, and **Restore** on a row marked "Before import". None is offered for how the element is now, or from a version where it was not there.
+- **Preview:** the version it comes from, "What will change" (`DiffView`, now against then) or "Changes that will be undone" with the counts per kind, "What else it touches", a reason, and "Restore as version N". A whole restore has a warning button, and **Open version N** for a person who wants single elements only.
+- **What else it touches:** one row each, an outlined word and a sentence (`restoreText.ts`). A check that did not run or did not finish says so. Verified queries are never called valid here: a restore does not validate them.
+- **Refused:** the reason in plain words, with what to do first, and the button off. **Changed meanwhile:** the preview is made again and says so; nothing is restored without a new click. **No answer:** it says that it is not known whether it was stored, with **Look again**.
+- **After it** (`RestoredNotice`, above the page, takes the focus): the new version with **Undo**, a warning per ontology that is out of date with **Rebuild ontology** (asks first), and the verified queries with **Validate now**, each then "Passed", "Disabled" or "Not validated". Rebuilding and validating need `ontologies:write`; others read who can do it. Undo opens a preview of the version before. An element that was not there before has no Undo, because no version can bring back its absence: the notice names what a person can do in the web app: reject it, clear the context, remove a relationship in the YAML of its concept, or, for a concept or a mapping, restore the whole business ontology to the version before.
+
+![The preview of restoring a metric: the formula, description and synonyms now and then, and what else it touches, dark](ux/screenshots/web-semantic-model-restore-element-desktop-dark.png)
+*What a restore would do.*
+
+![After a restore: the new version with Undo, an ontology to rebuild and two verified queries, one passed and one disabled, dark](ux/screenshots/web-semantic-model-restored-validated-desktop-dark.png)
+*After it, with the verified queries validated.*
+
+<table>
+<tr>
+<td align="center"><b>The whole model, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-whole-desktop-dark.png" width="420" alt="The preview of restoring a whole model, with the versions it undoes and the counts per kind, dark"></td>
+<td align="center"><b>Preview, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-element-phone-dark.png" width="200" alt="The preview of a restore on a phone, full screen, dark"></td>
+<td align="center"><b>Refused, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-restore-refused-phone-dark.png" width="200" alt="A restore that cannot be done, with the reason, on a phone, dark"></td>
+</tr>
+</table>
+
+**History tab of an ontology** (#1176; `components/ontologies/business/BusinessHistoryPanel.tsx`, `VersionPanel.tsx`). The same list, pages and restore, for the business layer. **View** opens a drawer from the right (640 px, full width below `sm`) that groups the version by concept: the name with "Added", "Changed" or "Deleted", the restore and history buttons, then Definition, Mapping and Relationships in `DiffView layout="single"`. When several concepts changed, they are listed first. The preview of a deleted concept has a switch for the relationships of other concepts; turning it makes the preview again.
+
+![The History tab of an ontology with six versions of the business layer, dark](ux/screenshots/web-ontology-history-desktop-dark.png)
+*The versions of the business layer.*
+
+<table>
+<tr>
+<td align="center"><b>A deleted concept, dark</b><br><img src="ux/screenshots/web-ontology-history-deleted-desktop-dark.png" width="420" alt="The panel of a deleted concept over the version list, dark"></td>
+<td align="center"><b>A changed concept, dark</b><br><img src="ux/screenshots/web-ontology-history-changed-desktop-dark.png" width="420" alt="The panel of a concept whose description changed, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Restore preview, dark</b><br><img src="ux/screenshots/web-ontology-history-restore-desktop-dark.png" width="420" alt="The preview of restoring a deleted concept, with the switch for the relationships of other concepts, dark"></td>
+<td align="center"><b>After it, dark</b><br><img src="ux/screenshots/web-ontology-history-restored-desktop-dark.png" width="420" alt="The list after a concept was restored as a new version, dark"></td>
+</tr>
+</table>
+
+**Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). The last tab, after History, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. A running check-up of either tier shows the step card (`DoctorProgressCard`, words in `doctorProgressText.ts`), whose counted steps are relationships, metrics and verified queries; **Stop the check-up** asks first. A failed or cancelled one opened from History shows the step it stopped at. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model. A failed poll: [§9.9](#99-long-running-work).
 
@@ -1431,6 +1515,13 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | `/semantic-models/:id?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases | The dialog that adds tables (`semantic_models:generate`); "Schema changes" when the source or database cannot be told |
 | `/semantic-models/:id?changes=1` | The "Schema changes" dialog (used instead of `addTables` for more than 20 tables) |
 | `/semantic-models/:id/metrics?element=<key>`, `.../relationships?element=<key>` | That element's detail panel |
+| `/semantic-models/:id/history/:version`, with `?element=<lineageId>` and `&page=` | One version, with that element open |
+| `/semantic-models/:id/history/compare?from=&to=` | Two versions compared; without `to` the current version, without both the last two |
+| `/semantic-models/:id/history/elements/:lineageId`, with `?version=` and `&page=` | One element through time, with that version compared with the current one |
+| `/semantic-models/:id/elements/:elementId/history` | Goes on to the address above, from the id a panel knows |
+| `/ontologies/:id?section=history`, with `&version=<n>` and `&lineage=<id>` | The History tab, with the panel of that version and concept open |
+| `/ontologies/:id/history/:version`, `.../history/compare`, `.../history/elements/:lineageId` | The three history pages of the business layer, as for a semantic model |
+| `/ontologies/:id/concepts/:name/history` | Goes on to the page of that concept through time |
 
 `regenerate`, `addTables` (with its `source` and `database`), `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
 
@@ -2013,6 +2104,17 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 ![A person's own AI usage near the daily cap: today, the last 30 days, tokens per day and where the tokens went, dark](ux/screenshots/web-settings-ai-usage-desktop-dark.png)
 *A person's own AI usage (sample data).*
 
+### 9.7p Change history (admin card page)
+
+`/admin/settings/change-history` (`pages/admin/ChangeHistoryPage.tsx`, `components/admin/ChangeHistoryForm.tsx`; settings in `docs/specs/SETTINGS.md`, design in `docs/specs/CHANGE-HISTORY.md`). Five cards in one column:
+
+- **Retention:** two `WholeNumberField`s and **Save Changes**. At 0 the text under the field says that everything is kept. A shorter history is confirmed first (`useConfirm`, destructive): older versions are deleted at the next daily run and this cannot be undone. A longer one is saved at once.
+- **Always kept, whatever the age:** what retention never deletes.
+- **Stored today:** five `StatTile`s from `GET /api/change-history/stats` (two per row on a phone). When they cannot be read, a warning with **Try again** takes their place, and the settings still work.
+- **Dates and times** and **Who can do what:** one short text each.
+
+![The Change history page with the retention fields, what is always kept and what is stored, dark](ux/screenshots/web-admin-change-history-desktop-dark.png)
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -2421,6 +2523,18 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-relationships` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationships-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
 | `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
+| `semantic-model-history` | `/semantic-models/m-1/history` | desktop, phone | light, dark |
+| `semantic-model-history-filters` | `/semantic-models/m-1/history?who=u-maria` | phone | light, dark |
+| `semantic-model-history-empty` | `/semantic-models/m-1/history?change=check` | desktop, phone | dark |
+| `semantic-model-version` | `/semantic-models/m-1/history/48` | desktop, phone | light, dark |
+| `semantic-model-version-elements` | `/semantic-models/m-1/history/48` | phone | dark |
+| `semantic-model-version-pin` | `/semantic-models/m-1/history/44` | desktop, phone | dark |
+| `semantic-model-compare` | `/semantic-models/m-1/history/compare?from=44&to=48` | desktop, phone | light, dark |
+| `semantic-model-element-history` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | light, dark |
+| `semantic-model-element-history-compare` | `/semantic-models/m-1/history/elements/l-net?version=44` | phone | light, dark |
+| `semantic-model-restore-element`, `semantic-model-restored` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | light, dark |
+| `semantic-model-restore-refused`, `semantic-model-restored-validated` | `/semantic-models/m-1/history/elements/l-net` | desktop, phone | dark |
+| `semantic-model-restore-whole` | `/semantic-models/m-1/history` | desktop, phone | light, dark |
 | `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
 | `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
 | `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
@@ -2589,6 +2703,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-doctor-run-failed` | `/ontologies/o-1?section=doctor&run=dr-failed` (the step a check-up failed at) | desktop, phone | light, dark |
 | `ontology-doctor-run-cancelled` | `/ontologies/o-1?section=doctor&run=dr-h7` (a check-up that was cancelled) | desktop, phone | light, dark |
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
+| `ontology-history` | `/ontologies/o-1?section=history` | desktop, phone | dark |
+| `ontology-history-deleted` | `/ontologies/o-1?section=history&version=112` | desktop, phone | dark |
+| `ontology-history-changed` | `/ontologies/o-1?section=history&version=109` | desktop, phone | dark |
+| `ontology-history-restore`, `ontology-history-restored` | `/ontologies/o-1?section=history&version=112` | desktop, phone | dark |
+| `ontology-history-version` | `/ontologies/o-1/history/109` | desktop, phone | dark |
+| `ontology-history-concept` | `/ontologies/o-1/history/elements/l-tier` | desktop, phone | dark |
 | `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | light, dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
 | `ontology-doctor-history` | `/ontologies/o-1?section=doctor&view=history` (the check-ups kept) | desktop, phone | light, dark |
@@ -2651,6 +2771,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-ai-usage-export` | `/admin/settings/ai-usage` (Export menu open) | desktop, phone | dark |
 | `admin-ai-usage-person` | `/admin/settings/ai-usage/users/u-6` (full page, cap reached) | desktop, phone | light, dark |
 | `admin-token-budgets` | `/admin/settings/token-budgets` (full page) | desktop, phone | light, dark |
+| `admin-change-history` | `/admin/settings/change-history` (tall) | desktop, phone | dark |
+| `admin-change-history-shorten` | `/admin/settings/change-history` (90 days, then the confirmation) | desktop, phone | dark |
 | `admin-api-reference` | `/admin/settings/api-reference` (tall) | desktop, phone | light, dark |
 | `admin-api-reference-off` | `/admin/settings/api-reference` (the reference switched off, tall) | desktop, phone | dark |
 | `settings-access-tokens` | `/settings/tokens` (tall) | desktop, phone | light, dark |
@@ -2975,7 +3097,7 @@ Reference implementation paths (all verified to exist).
 | Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
 | Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,AiUsageSettingsPage,ConnectedAppsPage}.tsx` |
-| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,ChangeHistoryPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
@@ -2983,6 +3105,7 @@ Reference implementation paths (all verified to exist).
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
 | Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |
+| Change history | `apps/web/src/components/history/`, `apps/web/src/pages/historyPages.tsx`, `apps/web/src/services/changeHistory.ts` |
 | Chats and chat frame | `apps/web/src/pages/ChatsPage.tsx`, `apps/web/src/components/data-agent/{ChatHeader,ChatSidebar,ChatInput}.tsx`, `apps/web/src/utils/chatOutcome.ts` |
 | Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
 | Web tests | `apps/web/src/__tests__/components/shell/*`, `apps/web/src/__tests__/components/settings/*`, `apps/web/src/__tests__/ui/*`, `apps/web/src/__tests__/utils/viewport.ts` (`mockViewportWidth`), `apps/web/src/__tests__/AppSettingsRoutes.test.tsx` |

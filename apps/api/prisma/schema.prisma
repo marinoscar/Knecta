@@ -91,6 +91,8 @@ model User {
   aiUsageEvents               AiUsageEvent[]                @relation("UserAiUsageEvents")
   startedUsageRebuilds        DataAgentUsageRebuild[]       @relation("UserUsageRebuilds")
   dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
+  changeVersions              ChangeVersion[]               @relation("UserChangeVersions")
+  pinnedChangeVersions        ChangeVersion[]               @relation("UserPinnedChangeVersions")
 
   @@map("users")
 }
@@ -697,6 +699,8 @@ model SemanticModel {
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
+  changeVersions ChangeVersion[] @relation("SemanticModelChangeVersions")
+  changeBlobs    ChangeBlob[]    @relation("SemanticModelChangeBlobs")
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -939,6 +943,9 @@ model Ontology {
   // from (create or rebuild). Differs from the model's hash when the model
   // was edited after the build ("ontology out of date"); null = not recorded.
   sourceModelHash   String?        @map("source_model_hash") @db.VarChar(100)
+  // CH.2: the model version (`semantic_models.model_version`) of that build;
+  // null = built before change history
+  sourceModelVersion Int?          @map("source_model_version")
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -969,6 +976,7 @@ model Ontology {
   build                  OntologyBuild?                  @relation("OntologyBuild")
   deletion               OntologyDeletion?               @relation("OntologyDeletion")
   valueRefresh           OntologyValueRefresh?           @relation("OntologyValueRefresh")
+  changeVersions         ChangeVersion[]                 @relation("OntologyChangeVersions")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -2281,4 +2289,120 @@ model AiUsageEvent {
   @@index([usageDate])
   @@index([occurredAt])
   @@map("ai_usage_events")
+}
+
+// =============================================================================
+// Change history (CH.2, #1163; docs/specs/CHANGE-HISTORY.md)
+// =============================================================================
+// Who changed a semantic model or the business layer of an ontology, when, and
+// what each element was before and after. Rows hold descriptions, expressions,
+// query text and context: never logged, audited or copied elsewhere. Written
+// only by src/change-history, inside the transaction of the write they record.
+
+/// One recorded write of a semantic model or of an ontology's business layer.
+/// CHECK in the migration: exactly one of semantic_model_id and ontology_id is set.
+model ChangeVersion {
+  id                  String    @id @default(uuid()) @db.Uuid
+  semanticModelId     String?   @map("semantic_model_id") @db.Uuid
+  ontologyId          String?   @map("ontology_id") @db.Uuid
+  /// The model's `model_version`, or the business layer's `version`
+  version             Int
+  /// A code of CHANGE_ACTIONS (src/change-history/change-types.ts)
+  action              String    @db.VarChar(40)
+  actorUserId         String?   @map("actor_user_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  /// Counts per kind and at most 3 element keys; never a description or an expression
+  summary             Json      @default("{}")
+  itemCount           Int       @default(0) @map("item_count")
+  /// sha256 of the stable JSON of the whole state after this version
+  stateHash           String    @map("state_hash") @db.VarChar(80)
+  /// Order of each list whose members or order changed (lineage ids only; null: the list is gone)
+  listOrder           Json?     @map("list_order")
+  restoredFromVersion Int?      @map("restored_from_version")
+  reason              String?   @db.VarChar(500)
+  fileName            String?   @map("file_name") @db.VarChar(200)
+  /// Not a foreign key: the version stays when its run is deleted
+  runId               String?   @map("run_id") @db.Uuid
+  /// The state before this write was not the state the previous version recorded
+  untrackedBefore     Boolean   @default(false) @map("untracked_before")
+  /// Too many elements to list them: the two full copies hold the change
+  detailOmitted       Boolean   @default(false) @map("detail_omitted")
+  beforeImport        Boolean   @default(false) @map("before_import")
+  beforeRestore       Boolean   @default(false) @map("before_restore")
+  builtOntology       Boolean   @default(false) @map("built_ontology")
+  pinName             String?   @map("pin_name") @db.VarChar(120)
+  pinnedByUserId      String?   @map("pinned_by_user_id") @db.Uuid
+  pinnedAt            DateTime? @map("pinned_at") @db.Timestamptz
+  /// Hashes of the change_blobs that items and the full copy of this version name
+  blobHashes          String[]  @default([]) @map("blob_hashes")
+
+  // Relations
+  semanticModel SemanticModel?  @relation("SemanticModelChangeVersions", fields: [semanticModelId], references: [id], onDelete: Cascade)
+  ontology      Ontology?       @relation("OntologyChangeVersions", fields: [ontologyId], references: [id], onDelete: Cascade)
+  actorUser     User?           @relation("UserChangeVersions", fields: [actorUserId], references: [id], onDelete: SetNull)
+  pinnedByUser  User?           @relation("UserPinnedChangeVersions", fields: [pinnedByUserId], references: [id], onDelete: SetNull)
+  items         ChangeItem[]    @relation("ChangeVersionItems")
+  snapshot      ChangeSnapshot? @relation("ChangeVersionSnapshot")
+
+  @@unique([semanticModelId, version])
+  @@unique([ontologyId, version])
+  @@index([semanticModelId, createdAt(sort: Desc)])
+  @@index([ontologyId, createdAt(sort: Desc)])
+  @@index([actorUserId])
+  @@index([pinnedByUserId])
+  @@index([createdAt])
+  @@map("change_versions")
+}
+
+/// One element touched by a version, with its state before and after.
+model ChangeItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  versionId       String   @map("version_id") @db.Uuid
+  /// dataset, field, relationship, metric, model, domains, context; or root, concept, concept_relationship, mapping
+  kind            String   @db.VarChar(30)
+  /// Follows one element through renames, and through removal and return
+  lineageId       String   @map("lineage_id") @db.Uuid
+  parentLineageId String?  @map("parent_lineage_id") @db.Uuid
+  /// Row id of the element at that time; not a foreign key
+  elementId       String?  @map("element_id") @db.Uuid
+  key             String   @db.VarChar(500)
+  previousKey     String?  @map("previous_key") @db.VarChar(500)
+  /// added, removed or changed
+  change          String   @db.VarChar(10)
+  /// Names of what differs, never a value
+  fields          String[] @default([])
+  before          Json?
+  after           Json?
+
+  version ChangeVersion @relation("ChangeVersionItems", fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([versionId, kind])
+  @@index([lineageId])
+  @@index([key])
+  @@map("change_items")
+}
+
+/// The whole state of a subject after one version (a full copy).
+model ChangeSnapshot {
+  versionId String @id @map("version_id") @db.Uuid
+  /// gzip of the state JSON
+  data      Bytes
+  rawBytes  Int    @map("raw_bytes")
+
+  version ChangeVersion @relation("ChangeVersionSnapshot", fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@map("change_snapshots")
+}
+
+/// Generation context texts, stored once per content.
+model ChangeBlob {
+  id              String @id @default(uuid()) @db.Uuid
+  semanticModelId String @map("semantic_model_id") @db.Uuid
+  sha256          String @db.VarChar(64)
+  text            String @db.Text
+
+  semanticModel SemanticModel @relation("SemanticModelChangeBlobs", fields: [semanticModelId], references: [id], onDelete: Cascade)
+
+  @@unique([semanticModelId, sha256])
+  @@map("change_blobs")
 }

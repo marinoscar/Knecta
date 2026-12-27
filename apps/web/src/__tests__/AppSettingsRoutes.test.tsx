@@ -66,6 +66,7 @@ vi.mock('../pages/admin/WebSearchSettingsPage', () => stub('web-search'));
 vi.mock('../pages/admin/TokenBudgetsPage', () => stub('token-budgets'));
 vi.mock('../pages/admin/AiUsagePage', () => stub('ai-usage'));
 vi.mock('../pages/admin/AiUsagePersonPage', () => stub('ai-usage-person'));
+vi.mock('../pages/admin/ChangeHistoryPage', () => stub('change-history'));
 vi.mock('../pages/admin/ApiReferenceSettingsPage', () => stub('api-reference'));
 vi.mock('../pages/admin/AnswersPage', () => stub('answers'));
 vi.mock('../pages/admin/AnswerPage', () => stub('answer'));
@@ -140,6 +141,7 @@ describe('settings routes', () => {
     ['/admin/settings/web-search', 'web-search'],
     ['/admin/settings/token-budgets', 'token-budgets'],
     ['/admin/settings/api-reference', 'api-reference'],
+    ['/admin/settings/change-history', 'change-history'],
   ])('routes %s for an admin', async (route, name) => {
     await visit(route, fullAdmin);
     expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
@@ -193,6 +195,7 @@ describe('settings routes', () => {
     '/admin/settings/users',
     '/admin/settings/web-search',
     '/admin/settings/token-budgets',
+    '/admin/settings/change-history',
     '/admin/settings/feature-flags',
     '/admin/settings/advanced',
     '/admin/users',

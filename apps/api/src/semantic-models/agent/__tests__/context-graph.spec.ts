@@ -73,7 +73,7 @@ interface Options {
 
 async function generate(opts: Options = {}) {
   const prisma = stubPrisma();
-  prisma.semanticModelContextPart = { createMany: jest.fn(async () => ({ count: 1 })) };
+  prisma.semanticModelContextPart = { ...prisma.semanticModelContextPart, createMany: jest.fn(async () => ({ count: 1 })) };
   const discovery: any = stubDiscovery();
   // The warehouse refuses the metric once proposed: the one repair call follows
   discovery.validateQuery = jest.fn(async (_c: string, sql: string) => ({

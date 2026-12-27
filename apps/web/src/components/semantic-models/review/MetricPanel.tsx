@@ -35,6 +35,8 @@ export interface MetricPanelProps {
   headingId?: string;
   /** SMQ.16: the "New version available" notice, when a regenerated version waits. */
   proposalSlot?: React.ReactNode;
+  /** #1174: "History of this metric". */
+  historySlot?: React.ReactNode;
 }
 
 /** Why Accept, and Reopen of a rejected metric, are disabled. */
@@ -77,7 +79,7 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
+export function MetricPanel({ metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot, historySlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
@@ -217,6 +219,7 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
             </Button>
           </span>
         </Tooltip>
+        {historySlot}
       </Box>
     </Stack>
   );

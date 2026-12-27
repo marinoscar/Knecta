@@ -366,6 +366,26 @@ describe('SystemSettingsService', () => {
       await expect(service.getStoredAiUsageRetentionDays()).resolves.toBeUndefined();
     });
 
+    it('should patch one change history key and keep the other, and give the retention as stored (#1171)', async () => {
+      const stored = (changeHistory: unknown) =>
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, changeHistory } } as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...mockSystemSettings, value: data.value }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      stored(undefined);
+      expect((await service.getSettings()).changeHistory).toEqual({ retentionDays: 365, fullCopyEvery: 25 });
+      await expect(service.getStoredHistoryRetentionDays()).resolves.toBeUndefined();
+
+      stored({ retentionDays: 0, fullCopyEvery: 25 });
+      const result = await service.patchSettings({ changeHistory: { fullCopyEvery: 50 } } as any, mockUserId);
+      expect(result.changeHistory).toEqual({ retentionDays: 0, fullCopyEvery: 50 });
+      expect((await service.patchSettings({ ui: {} } as any, mockUserId)).changeHistory).toEqual({ retentionDays: 0, fullCopyEvery: 25 });
+
+      // Stored as it is, not resolved: an invalid sibling must not turn 0 into 365
+      stored({ retentionDays: 0, fullCopyEvery: 1 });
+      await expect(service.getStoredHistoryRetentionDays()).resolves.toBe(0);
+    });
+
     it('should accept a patch holding the removed businessOntology key and not store it (#538)', async () => {
       // A row saved before #538 still holds the key
       mockPrisma.systemSettings.findUnique.mockResolvedValue({

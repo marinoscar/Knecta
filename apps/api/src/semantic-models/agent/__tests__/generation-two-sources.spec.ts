@@ -206,7 +206,7 @@ describe('generation over two connections', () => {
     await prisma.semanticModel.create({ data: { id: 'm1', model: result.stored.model, modelVersion: 1, sources } });
     // The keys of the run are those of the rows
     expect(result.stored.model.semantic_model[0].datasets.map(statedSourceKey)).toEqual(['ventas', 'ventas', 'ops', 'ops']);
-    prisma.elements.push({ ...row, id: 'e1', semanticModelId: 'm1', editedByUser: false } as never);
+    prisma.elements.push({ ...row, id: 'e1', semanticModelId: 'm1', editedByUser: false, decidedByUserId: null, decidedAt: null } as never);
     const discovery = { validateQuery: jest.fn(), executeQuery: jest.fn() };
     const settings = { getSettings: async () => ({}) };
 

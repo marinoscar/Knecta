@@ -12,7 +12,36 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { load } from 'js-yaml';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
+import {
+  businessStateOf,
+  conceptIds,
+  firstLayerVersion,
+  recordBusinessWrite,
+  type BusinessWrite,
+  type BusinessWriteHistory,
+} from '../../change-history/business-history';
+import { readReferenceHistory } from '../../change-history/business-references';
+import { hasElement, versionsAfter } from '../../change-history/change-reads';
+import { loadState } from '../../change-history/change-store';
+import type { ChangeItemData } from '../../change-history/change-types';
+import { answered, elementNotFound } from '../../change-history/history-read.service';
+import { versionViewOf, type HistoryVersionView, type RestoreChange } from '../../change-history/history-view';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isRunning, ONTOLOGY_BUILDING } from '../build/ontology-build.service';
+import {
+  changesOf,
+  countsOf,
+  impactOf,
+  planElementRestore,
+  planLayerRestore,
+  RestoreRefused,
+  type RestoreCounts,
+  type RestoredRow,
+  type RestoreImpact,
+  type RestorePlan,
+  type RestoreRefusal,
+} from './business-restore';
 import type {
   ConceptDocument,
   ConceptMapping,
@@ -44,7 +73,7 @@ import {
   type BusinessLayer,
   type ConceptDetail,
 } from './business-ontology-read.service';
-import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
+import { assertNotDeleting, lockUnlessDeleting, ONTOLOGY_DELETING } from '../deletion/deletion-guard';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   MAX_DOMAIN_ASSIGN_CONCEPTS,
@@ -79,10 +108,17 @@ interface Mutation {
    * the hash is stored as their seed record.
    */
   descriptionOnly?: Map<string, string>;
+  /**
+   * A restore (#1169): the row of every concept, with the origin and review
+   * status it had, and the concepts to write. `renames` is not used then.
+   */
+  restored?: { rows: Map<string, RestoredRow>; diff: LayerDiff };
 }
 
 interface WriteOptions {
   userId: string | null;
+  /** What change history says about this write (#1165); not used in a dry run. */
+  history: BusinessWriteHistory;
   /** Origin of concepts this write adds. */
   origin: Origin;
   /** Review status of concepts this write adds. */
@@ -98,7 +134,104 @@ interface WriteOptions {
   confirm?: ConfirmWrite;
   /** The deterministic seed adds these concepts: the hash of each description is stored with it (#1139). */
   recordSeedDescriptions?: boolean;
+  /** The error for a result that is not valid; a 422 with `problems` when absent. */
+  invalid?: (problems: BusinessProblem[]) => Error;
 }
+
+/** `POST /history/:version/restore` and `.../elements/:lineageId/restore`. */
+export interface RestoreRequest {
+  dryRun?: boolean;
+  reason?: string;
+}
+
+export interface ElementRestoreRequest extends RestoreRequest {
+  /** Bring back the relationships of other concepts that named a deleted concept (default). */
+  includeReferences?: boolean;
+}
+
+interface RestorePreview {
+  canRestore: boolean;
+  refusals: RestoreRefusal[];
+  fromVersion: number;
+  nextVersion: number;
+  impact: RestoreImpact;
+}
+
+export interface ElementRestorePreview extends RestorePreview {
+  changes: RestoreChange[];
+  changesTotal: number;
+}
+
+export interface LayerRestorePreview extends RestorePreview {
+  /** The versions after the chosen one, newest first. */
+  undone: HistoryVersionView[];
+  undoneTotal: number;
+  counts: RestoreCounts;
+}
+
+export interface ElementRestored {
+  version: number;
+  element: Pick<ChangeItemData, 'lineageId' | 'kind' | 'key'>;
+  impact: RestoreImpact;
+}
+
+export interface LayerRestored {
+  version: number;
+  counts: RestoreCounts;
+  impact: RestoreImpact;
+}
+
+/** Most versions a dry run lists as undone. */
+const MAX_UNDONE = 50;
+
+/** Most concept names in the audit row of a restore; `counts` has all of them. */
+const MAX_AUDITED_NAMES = 100;
+
+/**
+ * The row version of a concept that a restore adds again. It has no seed
+ * record, and at version 1 `refresh_descriptions` with `includeUnrecorded`
+ * would take it for an untouched one and write over its text.
+ */
+const RESTORED_CONCEPT_VERSION = 2;
+
+const BUILD_SELECT = { status: true, build: { select: { kind: true, status: true } } } satisfies Prisma.OntologySelect;
+
+/** What a restore did, or in a dry run (`preview`) would do; `plan` is null when it was refused before it was worked out. */
+type RestoreOutcome = { impact: RestoreImpact; layerVersion: number } & (
+  | { preview: Omit<RestorePreview, 'impact'>; plan: RestorePlan | null }
+  | { preview: null; plan: RestorePlan }
+);
+
+const NO_IMPACT: RestoreImpact = { check: null, dependents: [], verifiedQueries: [], concepts: [], ontologiesOutOfDate: [], warnings: [] };
+
+const refused = ({ code, message, details }: RestoreRefusal): HttpException =>
+  new HttpException({ code, message, ...(details ? { details } : {}) }, code === 'RESTORE_INVALID' ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.CONFLICT);
+
+const invalidRefusal = (problems: BusinessProblem[]): RestoreRefusal => {
+  const errors = problems.filter((p) => p.severity === 'error');
+  return {
+    code: 'RESTORE_INVALID',
+    message: `The business model would not be valid: ${errors.length} error${errors.length === 1 ? '' : 's'}`,
+    details: { problems: errors },
+  };
+};
+
+function assertNotBuilding(ontology: Prisma.OntologyGetPayload<{ select: typeof BUILD_SELECT }> | null): void {
+  if (ontology && isRunning(ontology)) {
+    throw new RestoreRefused({ code: ONTOLOGY_BUILDING, message: 'The ontology is being built. Restore when the build has ended.' });
+  }
+}
+
+const staleLayer = (currentVersion: number) =>
+  new ConflictException({ message: 'The business model changed since it was read', details: { reason: 'stale', currentVersion } });
+
+/** The refusal an error of a restore stands for; null for one that a dry run answers as an error too. */
+function refusalOf(error: unknown): RestoreRefusal | null {
+  if (error instanceof RestoreRefused) return error.refusal;
+  const body = error instanceof HttpException ? (error.getResponse() as Partial<RestoreRefusal>) : null;
+  return body && (body.code === ONTOLOGY_DELETING || body.code === 'HISTORY_UNREADABLE') ? refusal(body as RestoreRefusal) : null;
+}
+const refusal = ({ code, message, details }: RestoreRefusal): RestoreRefusal => ({ code, message, ...(details ? { details } : {}) });
 
 /** A layer as a write left it, for the answer to that write. */
 type WrittenLayer = Pick<BusinessLayer, 'ontology' | 'model' | 'document' | 'mappings'>;
@@ -184,10 +317,18 @@ function json(v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
 // Prisma field names. A new column with a default needs no change here.
 // ---------------------------------------------------------------------------
 
+interface InsertedConcept extends ConceptRowData, Partial<Pick<WriteOptions, 'origin' | 'reviewStatus'>> {
+  id: string;
+  position: number;
+  seedDescriptionHash: string | null;
+  version?: number;
+}
+
+/** `by` gives the origin and review status of the rows that have none of their own: only those of a restore do. */
 function insertConceptsSql(
   ontologyId: string,
   by: Pick<WriteOptions, 'userId' | 'origin' | 'reviewStatus'>,
-  rows: Array<ConceptRowData & { id: string; position: number; seedDescriptionHash: string | null }>,
+  rows: InsertedConcept[],
 ): Prisma.Sql {
   return Prisma.sql`
     INSERT INTO ontology_concepts (
@@ -196,12 +337,13 @@ function insertConceptsSql(
     SELECT
       r.id, ${ontologyId}::uuid, r.name, r.type, r.description, r.extends, r."identifyBy", r."derivedBy", r.requires, r.iri, r.annotations,
       r.domain, r."displayName", r.synonyms, r.position, r."seedDescriptionHash",
-      ${by.origin}::"BusinessConceptOrigin", ${by.reviewStatus}::"BusinessReviewStatus", 1,
+      COALESCE(r.origin, ${by.origin})::"BusinessConceptOrigin", COALESCE(r."reviewStatus", ${by.reviewStatus})::"BusinessReviewStatus",
+      COALESCE(r.version, 1),
       ${by.userId}::uuid, ${by.userId}::uuid, now()
     FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS r(
       id uuid, name text, type "BusinessConceptType", description text, extends text[], "identifyBy" text[], "derivedBy" text[],
       requires text[], iri text, annotations jsonb, domain text, "displayName" text, synonyms text[], position int,
-      "seedDescriptionHash" text)`;
+      "seedDescriptionHash" text, origin text, "reviewStatus" text, version int)`;
 }
 
 function insertRelationshipsSql(
@@ -260,7 +402,8 @@ export function parseIfMatch(header: string | undefined): number | undefined {
  * 2. builds the resulting ontology and mapping documents,
  * 3. validates the whole result (422 with `problems` on any error),
  * 4. writes only the concepts that changed, bumps their version and the
- *    layer version (optimistic: a concurrent write gives 409),
+ *    layer version (optimistic: a concurrent write gives 409), and stores
+ *    the version in change history (#1165),
  * 5. after commit, audits (ids, names and counts only) and refreshes the
  *    graph projection.
  */
@@ -282,7 +425,7 @@ export class BusinessOntologyService {
   async createConcept(ontologyId: string, body: unknown, userId: string): Promise<ConceptWriteResult> {
     const name = isObject(body) && typeof body.name === 'string' ? body.name : undefined;
     const written: { layer?: WrittenLayer } = {};
-    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
+    const result = await this.write(ontologyId, { userId, history: { action: 'concept_added' }, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       if (name !== undefined && layer.concepts.some((c) => c.name === name)) {
         throw new ConflictException({ message: `A concept named "${name}" already exists`, details: { reason: 'exists', concept: name } });
       }
@@ -323,7 +466,7 @@ export class BusinessOntologyService {
     const newName = isObject(body) && typeof body.name === 'string' ? body.name : name;
     let rewritten: string[] = [];
     const written: { layer?: WrittenLayer } = {};
-    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
+    const result = await this.write(ontologyId, { userId, history: { action: 'concept_edited' }, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       const stored = findConcept(layer, name);
       this.checkVersion(stored.name, stored.version, expectedVersion);
       let ontology: OntologyDocument = {
@@ -364,7 +507,7 @@ export class BusinessOntologyService {
 
   /** `DELETE /concepts/:name`. 409 with the references while another concept names it. */
   async deleteConcept(ontologyId: string, name: string, expectedVersion: number | undefined, userId: string): Promise<void> {
-    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
+    const result = await this.write(ontologyId, { userId, history: { action: 'concept_deleted' }, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       const stored = findConcept(layer, name);
       if (expectedVersion !== undefined) this.checkVersion(stored.name, stored.version, expectedVersion);
       const references = conceptReferences(layer.document, layer.mappings, name);
@@ -408,7 +551,7 @@ export class BusinessOntologyService {
     }
     const remove = body.object_mappings === undefined && body.link_mappings === undefined;
     const mapping = { ...body, concept: name } as ConceptMapping;
-    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
+    const result = await this.write(ontologyId, { userId, history: { action: 'mapping_edited' }, origin: 'user', reviewStatus: 'reviewed' }, (layer) => {
       const stored = findConcept(layer, name);
       if (expectedVersion !== undefined) this.checkVersion(stored.name, stored.version, expectedVersion);
       const others = layer.mappings.filter((m) => m.concept !== name);
@@ -453,7 +596,15 @@ export class BusinessOntologyService {
     const mapping = request.mapping === undefined || request.mapping === null ? undefined : this.parseDocument(request.mapping, 'mapping');
     const result = await this.write(
       ontologyId,
-      { userId, origin: 'import', reviewStatus: 'reviewed', dryRun: request.dryRun === true, expectedLayerVersion, givenVersion: givenVersionOf(ontology) },
+      {
+        userId,
+        history: { action: 'imported' },
+        origin: 'import',
+        reviewStatus: 'reviewed',
+        dryRun: request.dryRun === true,
+        expectedLayerVersion,
+        givenVersion: givenVersionOf(ontology),
+      },
       (layer) => {
         // Copies: `importMutation` edits them, and a retry starts from the request again.
         const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
@@ -521,6 +672,7 @@ export class BusinessOntologyService {
   ): Promise<WriteResult> {
     const options: WriteOptions = {
       userId,
+      history: { action: 'seeded' },
       origin: 'seeded',
       reviewStatus: 'draft',
       semanticModel: documents.semanticModel,
@@ -623,7 +775,7 @@ export class BusinessOntologyService {
     }
     const wanted = request.domain === null ? null : this.domainName(request.domain);
     let domain = wanted;
-    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+    const result = await this.writeDomains(ontologyId, 'domain_assigned', expectedLayerVersion, userId, (layer) => {
       const known = new Set(layer.concepts.map((c) => c.name));
       const unknown = names.filter((n) => !known.has(n));
       if (unknown.length > 0) {
@@ -666,7 +818,7 @@ export class BusinessOntologyService {
     }
     let to = wanted;
     let merged = false;
-    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+    const result = await this.writeDomains(ontologyId, 'domain_renamed', expectedLayerVersion, userId, (layer) => {
       this.requireDomain(layer, from);
       to = existingSpelling(layer.document.concepts, wanted, from);
       merged = layer.document.concepts.some((c) => conceptDomain(c) === to);
@@ -694,7 +846,7 @@ export class BusinessOntologyService {
     userId: string,
   ): Promise<DomainWriteResult> {
     const name = typeof request.domain === 'string' ? request.domain.trim() : '';
-    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+    const result = await this.writeDomains(ontologyId, 'domain_removed', expectedLayerVersion, userId, (layer) => {
       this.requireDomain(layer, name);
       return (c) => (conceptDomain(c) === name ? null : undefined);
     });
@@ -716,6 +868,7 @@ export class BusinessOntologyService {
   async seedDomains(ontologyId: string, assign: Record<string, string>, userId: string | null): Promise<DomainWriteResult> {
     const result = await this.writeDomains(
       ontologyId,
+      'domains_filled',
       undefined,
       userId,
       () => (c) => (conceptDomain(c) === null && Object.prototype.hasOwnProperty.call(assign, c.name) ? assign[c.name] : undefined),
@@ -738,6 +891,7 @@ export class BusinessOntologyService {
    */
   private async writeDomains(
     ontologyId: string,
+    action: BusinessWriteHistory['action'],
     expectedLayerVersion: number | undefined,
     userId: string | null,
     plan: (layer: BusinessLayer) => (concept: ConceptDocument) => string | null | undefined,
@@ -750,7 +904,7 @@ export class BusinessOntologyService {
       );
     }
     let domains: DomainCount[] = [];
-    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion }, (layer) => {
+    const result = await this.write(ontologyId, { userId, history: { action }, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion }, (layer) => {
       const domainFor = plan(layer);
       const concepts = layer.document.concepts.map((c) => {
         const next = domainFor(c);
@@ -863,11 +1017,175 @@ export class BusinessOntologyService {
     return { ontology, mappings, mappingDocument };
   }
 
+  // -------------------------------------------------------------------------
+  // Restore (CH.8, #1169)
+  // -------------------------------------------------------------------------
+
+  private readonly elementRestores = new InMemoryRateLimiter(30, 60_000);
+  private readonly layerRestores = new InMemoryRateLimiter(10, 60_000);
+
+  /**
+   * `POST /history/:version/elements/:lineageId/restore`: one concept (with
+   * its mapping, its relationships and, when it was deleted, those of other
+   * concepts that named it), one relationship, one mapping or the root record,
+   * as after `version`. Needs the layer version (`If-Match`).
+   */
+  async restoreElement(
+    ontologyId: string,
+    version: number,
+    lineageId: string,
+    request: ElementRestoreRequest,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<ElementRestorePreview | ElementRestored> {
+    this.limitRestores(this.elementRestores, userId);
+    const outcome = await this.restore(ontologyId, version, request, expectedLayerVersion, userId, async () => {
+      const state = await answered(loadState(this.prisma, { ontologyId }, version));
+      const known = await hasElement(this.prisma, { ontologyId }, lineageId);
+      const withReferences = request.includeReferences !== false && state.items.get(lineageId)?.kind === 'concept';
+      const references = withReferences ? await readReferenceHistory(this.prisma, ontologyId, lineageId) : undefined;
+      return async (layer) => {
+        if (!known && !state.items.has(lineageId) && !businessStateOf(layer).items.has(lineageId)) throw elementNotFound();
+        return planElementRestore({
+          layer,
+          state,
+          lineageId,
+          references,
+          validate: async (ontology, mappings) =>
+            (
+              await validateBusinessModel(
+                { ontology, mapping: mappingDocumentOf({ ...layer, document: ontology }, mappings), semanticModel: layer.ontology.semanticModel ?? undefined },
+                'yielding',
+              )
+            ).problems,
+        });
+      };
+    });
+    const { plan, preview, impact, layerVersion } = outcome;
+    if (preview) {
+      return { ...preview, changes: plan ? changesOf(plan, lineageId) : [], changesTotal: plan?.diff.items.length ?? 0, impact };
+    }
+    const { kind, key } = plan.after.items.get(lineageId) ?? [...plan.after.items.values()].find((i) => i.kind === 'root')!;
+    return { version: layerVersion, element: { lineageId, kind, key }, impact };
+  }
+
+  /** `POST /history/:version/restore`: the whole layer as after `version`. Needs the layer version (`If-Match`). */
+  async restoreLayer(
+    ontologyId: string,
+    version: number,
+    request: RestoreRequest,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<LayerRestorePreview | LayerRestored> {
+    this.limitRestores(this.layerRestores, userId);
+    const outcome = await this.restore(ontologyId, version, request, expectedLayerVersion, userId, async () => {
+      const state = await answered(loadState(this.prisma, { ontologyId }, version));
+      return (layer) => planLayerRestore(layer, state);
+    });
+    const { plan, preview, impact, layerVersion } = outcome;
+    const counts = plan ? countsOf(plan.diff) : {};
+    if (!preview) return { version: layerVersion, counts, impact };
+    const undone = await versionsAfter(this.prisma, { ontologyId }, version, MAX_UNDONE);
+    return { ...preview, undone: undone.rows.map((v) => versionViewOf(v, layerVersion)), undoneTotal: undone.total, counts, impact };
+  }
+
+  private limitRestores(limiter: InMemoryRateLimiter, userId: string): void {
+    const { allowed, retryAfterSeconds } = limiter.hit(userId);
+    if (allowed) return;
+    throw new HttpException(
+      { code: 'TOO_MANY_REQUESTS', message: `Too many restores. Try again in ${retryAfterSeconds} seconds.`, details: { retryAfterSeconds } },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  /**
+   * A dry run (`preview`), which writes nothing and answers a refusal as a
+   * part of its result, or the write, which throws it. `prepare` reads what
+   * the plan needs of the history, which no write changes.
+   */
+  private async restore(
+    ontologyId: string,
+    fromVersion: number,
+    { dryRun = false, reason }: RestoreRequest,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+    prepare: () => Promise<(layer: BusinessLayer) => Promise<RestorePlan>>,
+  ): Promise<RestoreOutcome> {
+    if (expectedLayerVersion === undefined && !dryRun) {
+      throw new HttpException(
+        { message: 'If-Match with the layer version (from GET /business) is required to restore' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    const [ontology, model] = await Promise.all([
+      this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: BUILD_SELECT }),
+      this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } }),
+    ]);
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    const current = model?.version ?? 0;
+    if (expectedLayerVersion !== undefined && expectedLayerVersion !== current) throw staleLayer(current);
+
+    let plan: RestorePlan | undefined;
+    try {
+      assertNotDeleting(ontology);
+      assertNotBuilding(ontology);
+      const planOf = await prepare();
+      const result = await this.write(
+        ontologyId,
+        {
+          userId,
+          history: { action: 'restored', restoredFromVersion: fromVersion, reason: reason || null },
+          origin: 'user',
+          reviewStatus: 'reviewed',
+          dryRun,
+          expectedLayerVersion,
+          invalid: (problems) => new RestoreRefused(invalidRefusal(problems)),
+          confirm: async (tx) => assertNotBuilding(await tx.ontology.findUnique({ where: { id: ontologyId }, select: BUILD_SELECT })),
+        },
+        async (layer) => {
+          plan = await answered(planOf(layer));
+          return { ontology: plan.ontology, mappings: plan.mappings, restored: { rows: plan.rows, diff: plan.layerDiff } };
+        },
+      );
+      const done = plan!;
+      const impact = impactOf(ontologyId, done, result.problems);
+      if (dryRun) {
+        const refusals = result.valid ? [] : [invalidRefusal(result.problems)];
+        return {
+          plan: done,
+          impact,
+          layerVersion: result.layerVersion,
+          preview: { canRestore: result.valid, refusals, fromVersion, nextVersion: result.layerVersion + 1 },
+        };
+      }
+      const names = [...done.layerDiff.added, ...done.layerDiff.changed, ...done.layerDiff.removed];
+      await this.audit(userId, 'ontology.business_restored', ontologyId, {
+        ontologyId,
+        fromVersion,
+        layerVersion: result.layerVersion,
+        concepts: names.slice(0, MAX_AUDITED_NAMES),
+        counts: countsOf(done.diff),
+      });
+      await this.refresh(ontologyId, result.diff, done.oldNames);
+      return { plan: done, impact, layerVersion: result.layerVersion, preview: null };
+    } catch (error) {
+      const why = refusalOf(error);
+      if (!why) throw error;
+      if (!dryRun) throw refused(why);
+      return {
+        plan: null,
+        impact: NO_IMPACT,
+        layerVersion: current,
+        preview: { canRestore: false, refusals: [why], fromVersion, nextVersion: current + 1 },
+      };
+    }
+  }
+
   /**
    * Load, mutate, validate and write in one transaction. Retries once when
    * another write changed the layer in between; 409 after that.
    */
-  private async write(ontologyId: string, options: WriteOptions, mutate: (layer: BusinessLayer) => Mutation): Promise<WriteResult> {
+  private async write(ontologyId: string, options: WriteOptions, mutate: (layer: BusinessLayer) => Mutation | Promise<Mutation>): Promise<WriteResult> {
     for (let attempt = 0; ; attempt++) {
       try {
         // Also a dry run, whose work is as long: from here on the request is answered with its own result (#828)
@@ -877,14 +1195,11 @@ export class BusinessOntologyService {
           const semanticModel = options.semanticModel ?? layer.ontology.semanticModel ?? undefined;
           const layerVersion = layer.model?.version ?? 0;
           if (options.expectedLayerVersion !== undefined && options.expectedLayerVersion !== layerVersion) {
-            throw new ConflictException({
-              message: 'The business model changed since it was read',
-              details: { reason: 'stale', currentVersion: layerVersion },
-            });
+            throw staleLayer(layerVersion);
           }
           // The steps below are slow on a large layer: requests are answered between them and, in the long ones, within.
           await yieldToEventLoop();
-          const m = mutate(layer);
+          const m = await mutate(layer);
           const mappingDocument = m.mappingDocument ?? mappingDocumentOf({ ...layer, document: m.ontology }, m.mappings);
           const { problems } = await validateBusinessModel(
             { ontology: m.ontology, givenVersion: options.givenVersion, mapping: mappingDocument, semanticModel },
@@ -897,20 +1212,21 @@ export class BusinessOntologyService {
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });
           if (options.dryRun) {
-            return { dryRun: true, diff: await this.safeDiff(layer, m), problems: annotated, valid, layerVersion };
+            return { dryRun: true, diff: m.restored?.diff ?? (await this.safeDiff(layer, m)), problems: annotated, valid, layerVersion };
           }
-          if (!valid) throw this.unprocessable(annotated);
-          const diff = await diffLayersYielding(
+          if (!valid) throw (options.invalid ?? ((p) => this.unprocessable(p)))(annotated);
+          const diff = m.restored?.diff ?? await diffLayersYielding(
             { concepts: layer.document.concepts, mappings: layer.mappings },
             { concepts: m.ontology.concepts, mappings: m.mappings },
             m.renames,
           );
           await yieldToEventLoop();
-          const nextVersion = await this.apply(tx, ontologyId, layer, m, diff, options);
+          const written = await this.apply(tx, ontologyId, layer, m, diff, options);
+          await recordBusinessWrite(tx, this.reader, { ontologyId, layer, ...written, meta: { ...options.history, actorUserId: options.userId } });
           // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
           await lockUnlessDeleting(tx, ontologyId);
           await options.confirm?.(tx);
-          return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
+          return { dryRun: false, diff, problems: annotated, valid, layerVersion: written.version };
         }, transactionLimits(TX_OPTIONS)));
       } catch (error) {
         // Rolled back because it ran out of time
@@ -951,7 +1267,7 @@ export class BusinessOntologyService {
     }
   }
 
-  /** Write the diff; returns the new layer version. */
+  /** Write the diff; returns the new layer version and, for change history, the concept rows. */
   private async apply(
     tx: Prisma.TransactionClient,
     ontologyId: string,
@@ -959,7 +1275,7 @@ export class BusinessOntologyService {
     m: Mutation,
     diff: LayerDiff,
     options: WriteOptions,
-  ): Promise<number> {
+  ): Promise<Pick<BusinessWrite, 'version' | 'conceptIds' | 'touchedIds'>> {
     const userId = options.userId;
     const root = ontologyToBusinessModelRow(m.ontology);
     const rootData = {
@@ -974,8 +1290,8 @@ export class BusinessOntologyService {
     };
     let version: number;
     if (!layer.model) {
-      await tx.ontologyBusinessModel.create({ data: { ontologyId, ...rootData, version: 1, createdByUserId: userId } });
-      version = 1;
+      version = await firstLayerVersion(tx, ontologyId);
+      await tx.ontologyBusinessModel.create({ data: { ontologyId, ...rootData, version, createdByUserId: userId } });
     } else {
       const updated = await tx.ontologyBusinessModel.updateMany({
         where: { id: layer.model.id, version: layer.model.version },
@@ -987,6 +1303,8 @@ export class BusinessOntologyService {
 
     const oldNameOf = new Map(Object.entries(m.renames ?? {}).map(([from, to]) => [to, from]));
     const storedByName = new Map(layer.concepts.map((c) => [c.name, c]));
+    const restored = m.restored?.rows;
+    const storedOf = (name: string) => (restored ? restored.get(name)?.stored : storedByName.get(oldNameOf.get(name) ?? name)) ?? undefined;
     const mappingByConcept = new Map(m.mappings.map((cm) => [cm.concept, cm]));
     const changed = new Set(diff.changed);
     const added = new Set(diff.added);
@@ -997,18 +1315,27 @@ export class BusinessOntologyService {
       await tx.ontologyConcept.deleteMany({ where: { id: { in: removedIds.slice(i, i + WRITE_BATCH_ROWS) } } });
     }
 
+    // A restore can give a name back that another concept has until its own turn comes: names are unique
+    for (const [name, { stored }] of restored ?? []) {
+      if (stored && stored.name !== name) await tx.ontologyConcept.update({ where: { id: stored.id }, data: { name: `restoring:${stored.id}` } });
+    }
+
     // Positions: keep stored ones and append new concepts when that keeps the
     // document order; otherwise number every concept by its index.
     const maxPosition = layer.concepts.reduce((max, c) => Math.max(max, c.position), -1);
     let next = maxPosition + 1;
     const candidate = m.ontology.concepts.map((c) => {
-      const stored = storedByName.get(oldNameOf.get(c.name) ?? c.name);
+      const stored = storedOf(c.name);
       return stored && !added.has(c.name) ? stored.position : next++;
     });
     const ordered = candidate.every((p, i) => i === 0 || candidate[i - 1] < p);
     const positionOf = (i: number) => (ordered ? candidate[i] : i);
 
-    let conceptRows: Array<ConceptRowData & { id: string; position: number; seedDescriptionHash: string | null }> = [];
+    const idOf = restored ? (name: string) => restored.get(name)!.id : await conceptIds(tx, ontologyId, layer, diff.added);
+    const written: string[] = [];
+    const touchedIds: string[] = [];
+
+    let conceptRows: InsertedConcept[] = [];
     let relationshipRows: Array<RelationshipRowData & { id: string; conceptId: string }> = [];
     let mappingRows: Array<ConceptMappingRowData & { id: string; conceptId: string }> = [];
     /** Changed concepts whose stored relationships and mapping make way for the rows above. */
@@ -1041,26 +1368,34 @@ export class BusinessOntologyService {
       const doc = m.ontology.concepts[i];
       const position = positionOf(i);
       if (!added.has(doc.name) && !changed.has(doc.name)) {
-        const unchanged = storedByName.get(oldNameOf.get(doc.name) ?? doc.name);
+        const unchanged = storedOf(doc.name);
+        if (unchanged) written.push(unchanged.id);
         if (unchanged && unchanged.position !== position) {
           await tx.ontologyConcept.update({ where: { id: unchanged.id }, data: { position } });
         }
         continue;
       }
       const { concept, relationships } = conceptToRow(doc);
+      const was = restored?.get(doc.name);
+      const status = was && { origin: was.origin, reviewStatus: was.reviewStatus };
       if (added.has(doc.name)) {
-        const id = randomUUID();
+        const id = idOf(doc.name);
+        written.push(id);
+        touchedIds.push(id);
         conceptRows.push({
           id,
           position,
           ...concept,
           seedDescriptionHash: options.recordSeedDescriptions ? seedDescriptionHash(concept.description) : null,
+          ...(status && { ...status, version: RESTORED_CONCEPT_VERSION }),
         });
         addChildren(id, doc, relationships);
         continue;
       }
-      const stored = storedByName.get(oldNameOf.get(doc.name) ?? doc.name);
+      const stored = storedOf(doc.name);
       if (!stored) continue;
+      written.push(stored.id);
+      touchedIds.push(stored.id);
       const recordedHash = m.descriptionOnly?.get(doc.name);
       if (recordedHash !== undefined) {
         // Nothing but the text changed: the relationships and the mapping stay as stored.
@@ -1072,13 +1407,13 @@ export class BusinessOntologyService {
       }
       await tx.ontologyConcept.update({
         where: { id: stored.id },
-        data: { ...concept, annotations: json(concept.annotations), position, updatedByUserId: userId, version: { increment: 1 } },
+        data: { ...concept, ...status, annotations: json(concept.annotations), position, updatedByUserId: userId, version: { increment: 1 } },
       });
       rewriteIds.push(stored.id);
       addChildren(stored.id, doc, relationships);
     }
     await flush();
-    return version;
+    return { version, conceptIds: written, touchedIds };
   }
 
   // -------------------------------------------------------------------------

@@ -119,6 +119,8 @@ export interface SystemSettings {
   apiDocs?: ApiDocsSystemSettings;
   /** Token budgets and the retention of AI usage (epic #984); the API fills defaults. */
   aiUsage?: AiUsageSystemSettings;
+  /** How long change history is kept (epic #1146); the API fills defaults. */
+  changeHistory?: ChangeHistorySystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -137,6 +139,14 @@ export interface AiUsageSystemSettings {
   warnAtPercent: number;
   /** Days usage is kept; 0 keeps everything. */
   retentionDays: number;
+}
+
+/** Change history of semantic models and business ontologies (epic #1146). */
+export interface ChangeHistorySystemSettings {
+  /** Days a version is kept; 0 keeps everything. */
+  retentionDays: number;
+  /** A full copy every this many versions. */
+  fullCopyEvery: number;
 }
 
 /** The value index (DA2.14): distinct values of low-cardinality text columns. */
@@ -925,6 +935,8 @@ export interface Ontology {
   errorMessage: string | null;
   /** Offered in the Data Agent (chat picker, new messages, MCP). Absent on older APIs: treat as on. */
   dataAgentEnabled?: boolean;
+  /** Version of the semantic model the graph was last built from; null when not recorded. Absent on older APIs. */
+  sourceModelVersion?: number | null;
   /**
    * Key of the benchmark suite that owns the ontology (its gold ontology or its
    * generated variant; BM.29, #300); null when none does. Absent on older APIs.

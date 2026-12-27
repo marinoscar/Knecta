@@ -10,6 +10,7 @@
  * the profile summary and describe counters; a deny-pattern column's values
  * reach no prompt and no value reaches the logs.
  */
+import { changeHistoryTables } from '../../../../test/helpers/change-history-tables';
 import { NO_PROGRESS } from '../run-progress';
 import { oneSource } from './helpers/generation-stubs';
 import { ConsoleLogger, Logger, LoggerService } from '@nestjs/common';
@@ -165,7 +166,11 @@ function fakePrisma() {
         models.push(row);
         return row;
       }),
+      // Read back for the change history
+      findUnique: jest.fn(async ({ where }: any) => models.filter((m) => m.id === where.id).map((m) => ({ model: m.model, modelVersion: 1 }))[0] ?? null),
     },
+    semanticModelContextPart: { findMany: jest.fn(async () => []) },
+    ...changeHistoryTables(),
     semanticModelRun: {
       findUnique: jest.fn(async ({ where }: any) => runs.get(where.id) ?? null),
       update: jest.fn(async ({ where, data }: any) => {

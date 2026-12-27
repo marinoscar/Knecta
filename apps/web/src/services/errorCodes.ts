@@ -24,6 +24,21 @@ export const RUN_ENDED = 'RUN_ENDED';
 /** 429 on work that needs an AI model, and the code of a job that stopped: the person reached the daily token cap (#998). */
 export const TOKEN_BUDGET_EXCEEDED = 'TOKEN_BUDGET_EXCEEDED';
 
+/** 404 on a version that was never recorded or was deleted because of its age (#1166). */
+export const HISTORY_VERSION_NOT_FOUND = 'HISTORY_VERSION_NOT_FOUND';
+
+/** 404 on an element no recorded version names (#1166). */
+export const HISTORY_ELEMENT_NOT_FOUND = 'HISTORY_ELEMENT_NOT_FOUND';
+
+/** 409 on a version whose stored copy does not match what was recorded (#1166). */
+export const HISTORY_UNREADABLE = 'HISTORY_UNREADABLE';
+
+/** 422 on the name of a pinned version (#1170). */
+export const PIN_NAME_INVALID = 'PIN_NAME_INVALID';
+
+/** 409 on a write or preview of a semantic model over a version that is not the current one. */
+export const MODEL_VERSION_STALE = 'MODEL_VERSION_STALE';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

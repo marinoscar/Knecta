@@ -1,11 +1,13 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from '../elements/element-batch';
+import type { PreparedWrite } from '../elements/prepared-write';
 import { ContextPartContent, joinContextParts, readableParts, sameParts, textAsParts } from './context-parts';
-import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** A user as the context response shows them. */
 export interface ContextUser {
@@ -40,7 +42,7 @@ export interface GenerationContextView {
 }
 
 /** Where a context write came from (audit meta). */
-export type ContextWriteSource = 'context_route' | 'regeneration_run';
+export type ContextWriteSource = 'context_route' | 'regeneration_run' | 'restore';
 
 const CONTEXT_SELECT = {
   id: true,
@@ -126,13 +128,27 @@ export class GenerationContextService {
     return changed ? row.modelVersion + 1 : row.modelVersion;
   }
 
+  /**
+   * CH.6 (#1167): the parts of an older version, written as a restore records
+   * itself. A part that is still stored keeps who added it. False when the
+   * context is that one already.
+   */
+  async restore(modelId: string, parts: ContextPartInput[], expectedVersion: number, userId: string, recorded: Pick<PreparedWrite, 'history' | 'audit'>): Promise<boolean> {
+    const row = await this.load(modelId);
+    assertModelNotDeleting(row);
+    if (row.modelVersion !== expectedVersion) this.stale(row.modelVersion);
+    const changed = await this.write(row, { parts }, userId, 'restore', { expectedVersion, recorded });
+    if (changed) announceModelChange(this.events, modelId, userId);
+    return changed;
+  }
+
   /** Write the context when it differs; false when nothing changed. */
   private async write(
     row: ContextRow,
     input: ContextInput,
     userId: string,
     source: ContextWriteSource,
-    opts: { expectedVersion: number; runId?: string },
+    opts: { expectedVersion: number; runId?: string; recorded?: Pick<PreparedWrite, 'history' | 'audit'> },
   ): Promise<boolean> {
     const parts: ContextPartInput[] = input.parts ? readableParts(input.parts) : textAsParts(input.context);
     const next = joinContextParts(parts);
@@ -155,8 +171,8 @@ export class GenerationContextService {
         addedAt: stored ? stored.addedAt : now,
       };
     });
-    await runBulkTransaction(this.prisma, async (tx) => {
-      await lockModelUnlessDeleting(tx, row.id);
+    const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId } as const);
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, row.id, meta, async () => {
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },
         data: {
@@ -175,10 +191,10 @@ export class GenerationContextService {
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
-          action: 'semantic_model.context_updated',
+          action: opts.recorded?.audit.action ?? 'semantic_model.context_updated',
           targetType: 'semantic_model',
           targetId: row.id,
-          meta: {
+          meta: (opts.recorded?.audit.meta(null) ?? {
             semanticModelId: row.id,
             source,
             parts: rows.length,
@@ -187,10 +203,10 @@ export class GenerationContextService {
             cleared: next === null,
             modelVersion: opts.expectedVersion + 1,
             ...(opts.runId ? { runId: opts.runId } : {}),
-          } as Prisma.InputJsonValue,
+          }) as Prisma.InputJsonValue,
         },
       });
-    });
+    }));
     this.logger.log(
       `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${rows.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );

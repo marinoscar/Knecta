@@ -17,6 +17,8 @@ import {
   apiDocsSettingsPatchSchema,
   aiUsageSettingsSchema,
   aiUsageSettingsPatchSchema,
+  changeHistorySettingsSchema,
+  changeHistorySettingsPatchSchema,
   agentPhasesSchema,
   semanticModelAgentConfigSchema,
 } from '../../common/schemas/settings.schema';
@@ -61,6 +63,7 @@ export const updateSystemSettingsSchema = z.object({
   ontologyDoctor: ontologyDoctorSettingsInputSchema.optional(),
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
+  changeHistory: changeHistorySettingsSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -95,6 +98,7 @@ export const patchSystemSettingsSchema = z.object({
   ontologyDoctor: ontologyDoctorSettingsPatchSchema.optional(),
   apiDocs: apiDocsSettingsPatchSchema.optional(),
   aiUsage: aiUsageSettingsPatchSchema.optional(),
+  changeHistory: changeHistorySettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(
