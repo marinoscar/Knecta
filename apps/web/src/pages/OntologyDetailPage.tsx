@@ -102,6 +102,7 @@ export default function OntologyDetailPage() {
   const canDelete = hasPermission('ontologies:delete');
   const canWrite = hasPermission('ontologies:write');
   const canRead = hasPermission('ontologies:read');
+  const canConnect = canWrite && hasPermission('semantic_models:read');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [loading, setLoading] = useState(true);
@@ -545,7 +546,7 @@ export default function OntologyDetailPage() {
       label: CONNECT_DATA,
       Icon: ConnectIcon,
       ...(businessOnly ? { onClick: () => setConnectOpen(true) } : { to: `/ontologies/${ontology.id}/connect` }),
-      hidden: !canWrite || !hasPermission('semantic_models:read') || ontology.status !== 'ready',
+      hidden: !canConnect || ontology.status !== 'ready',
     },
     {
       key: 'export',
@@ -553,6 +554,7 @@ export default function OntologyDetailPage() {
       Icon: DownloadIcon,
       onClick: () => void handleExportRdf(),
       disabled: exporting,
+      lesser: true,
       // The RDF file holds the graph of the data, not the concepts.
       hidden: ontology.status !== 'ready' || businessOnly,
     },
@@ -561,6 +563,7 @@ export default function OntologyDetailPage() {
       label: 'Import business model',
       Icon: ImportIcon,
       onClick: () => setImportOpen(true),
+      lesser: true,
       hidden: !canWrite || ontology.status !== 'ready',
     },
     {
@@ -781,6 +784,7 @@ export default function OntologyDetailPage() {
                   ontologyId={ontology.id}
                   semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
+                  canConnect={canConnect}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
                   onImport={canWrite ? () => setImportOpen(true) : undefined}

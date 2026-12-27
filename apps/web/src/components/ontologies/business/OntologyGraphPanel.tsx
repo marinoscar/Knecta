@@ -129,6 +129,8 @@ export function parseView(value: string | null): GraphViewMode {
 export interface OntologyGraphPanelProps {
   ontologyId: string;
   canWrite: boolean;
+  /** The person may also read semantic models: concepts without data lead to the matching screen (#1237). */
+  canConnect?: boolean;
   /** Name of the semantic model, for the concept drawer's Data tab. */
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
@@ -170,6 +172,7 @@ export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props 
 function GraphPanelBody({
   ontologyId,
   canWrite,
+  canConnect,
   semanticModelName,
   semanticModelId,
   onImport,
@@ -702,7 +705,7 @@ function GraphPanelBody({
       >
         {businessOnly && <NoDataNotice />}
         <LayerNotice slice={slice} linksCut={linksCut} />
-        {canWrite && !businessOnly && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
+        {canWrite && !businessOnly && <UnmappedConceptsNotice ontologyId={ontologyId} canConnect={canConnect} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>
       <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
         <Box sx={{ position: 'absolute', inset: 0 }}>{content}</Box>

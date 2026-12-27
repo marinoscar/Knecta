@@ -99,6 +99,9 @@ describe('joins', () => {
     expect(readsOtherText('Supplier', view('Supplier', {}, own).relationships[0])).toBe('');
     const open = { ...holds, waits: false };
     expect(relationshipReason({ ...open, reasons: ['declared', 'shared_declared'] })).toMatch(/uses the same join/);
+    expect(relationshipReason({ ...open, waits: true, strength: 'check', reasons: ['declared', 'shared_declared'] })).toBe(
+      'Another relationship of this concept uses the same join. Check which one it is. Joined only when Contract is confirmed too',
+    );
     expect(relationshipReason({ ...open, reasons: ['declared', 'to_itself'] })).toMatch(/joined to itself/);
     expect(relationshipReason({ ...open, reasons: ['declared', 'brand_new'] })).toBe('');
     // A person chose the join of another relationship: neither is sure.

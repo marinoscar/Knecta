@@ -16,7 +16,7 @@ import { render } from '../utils/test-utils';
 
 const business = {
   id: 'o-b', name: 'Supplier management', description: null, semanticModelId: null, semanticModel: null, sourceModelVersion: null, status: 'ready', nodeCount: 0, relationshipCount: 0,
-  errorMessage: null, dataAgentEnabled: false, build: null, deletion: null, createdByUserId: 'u-1', createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z',
+  errorMessage: null, dataAgentEnabled: true, build: null, deletion: null, createdByUserId: 'u-1', createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z',
 };
 const steps = (states: string[]) => ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'].map((key, i) => ({ key, state: states[i] ?? 'waiting', done: 0, total: 10, errorCode: states[i] === 'failed' ? 'internal' : null }));
 const build = (status: string, states: string[]) => ({ kind: 'rebuild', status, percent: 20, stepIndex: 1, stepCount: 5, startedAt: '2026-12-20T10:00:00Z', finishedAt: status === 'running' ? null : '2026-12-20T10:01:00Z', report: null, steps: steps(states) });
@@ -63,14 +63,14 @@ beforeEach(() => {
 
 /** What the browser would give back after a reload. */
 const Kept = () => <output data-testid="kept">{JSON.stringify(useLocation().state)}</output>;
-const app = (state?: unknown) =>
+const app = (state?: unknown, route = '/ontologies/o-b') =>
   render(
     <Routes>
       <Route path="/" element={<Link to="/ontologies/o-b" state={state}>Go</Link>} />
       <Route path="/ontologies/:id" element={<><OntologyDetailPage /><Kept /></>} />
       <Route path="/ontologies/:id/connect" element={<p>The matches</p>} />
     </Routes>,
-    { wrapperOptions: { route: state === undefined ? '/ontologies/o-b' : '/' } },
+    { wrapperOptions: { route: state === undefined ? route : '/' } },
   );
 const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: 'Connect data' }));
@@ -88,7 +88,11 @@ describe('Connect data', () => {
     expect(within(dialog).getByRole('button', { name: 'Find matches' })).toBeDisabled();
     expect(await within(dialog).findAllByText('Reviewed')).toHaveLength(1);
     expect(within(dialog).getByText('Your 6 concepts, their definitions and relationships stay as they are.')).toBeInTheDocument();
-    expect(within(dialog).getByText('The semantic model stays connected for good: it cannot be changed later, or deleted while this ontology exists.')).toBeInTheDocument();
+    // A limit, not one more reassurance: it stands apart from the ticks.
+    const warning = within(dialog).getByRole('note');
+    expect(warning).toHaveTextContent('This choice is for goodThe semantic model cannot be changed later, or deleted while this ontology exists.');
+    expect(within(warning).getByTestId('WarningAmberIcon')).toBeInTheDocument();
+    expect(within(dialog).getByRole('list')).not.toHaveTextContent(/cannot be changed/);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(sent).toEqual([]);
   });
@@ -165,6 +169,36 @@ describe('Connect data', () => {
     app();
     await screen.findByText('Business only');
     expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the main actions in the header and the lesser ones in "More"', async () => {
+    permissions.add('ontologies:delete');
+    now = ready;
+    const user = userEvent.setup();
+    app();
+    const more = await screen.findByRole('button', { name: 'More' });
+    const header = more.closest('header') as HTMLElement;
+    expect(within(header).getByRole('link', { name: 'Connect data' })).toBeInTheDocument();
+    for (const name of ['Rebuild', 'Delete']) expect(within(header).getByRole('button', { name })).toBeInTheDocument();
+    await user.click(more);
+    expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Export to RDF', 'Import business model']);
+    await user.click(screen.getByRole('menuitem', { name: 'Import business model' }));
+    expect(await screen.findByRole('dialog', { name: 'Import business model' })).toBeInTheDocument();
+  });
+
+  it.each([true, false])('leads from the notice about concepts without a mapping to the matches: may read semantic models %s', async (may) => {
+    if (!may) permissions.delete('semantic_models:read');
+    now = ready;
+    server.use(
+      http.get('*/api/ontologies/o-b/business', () => data({ ontologyId: 'o-b', exists: true, name: 'Supplier management', description: null, specVersion: '0.3.0.dev0', version: 1, counts: { concepts, entityTypes: concepts, valueTypes: 0, relationships: 0, mappings: 0 }, updatedAt: null })),
+      http.get('*/api/ontologies/o-b/business/concepts', () => data({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, layerVersion: 1 })),
+    );
+    app(undefined, '/ontologies/o-b?entry=browse');
+    const notice = await screen.findByTestId('unmapped-concepts-notice');
+    expect(within(notice).getByRole('button', { name: 'Map from the semantic model' })).toBeEnabled();
+    const link = within(notice).queryByRole('link', { name: 'Choose the data' });
+    if (may) expect(link).toHaveAttribute('href', '/ontologies/o-b/connect');
+    else expect(link).not.toBeInTheDocument();
   });
 
   it('says once what was connected, with the version in the history', async () => {

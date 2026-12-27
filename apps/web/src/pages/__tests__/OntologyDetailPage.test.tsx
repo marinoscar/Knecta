@@ -955,7 +955,10 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByText('Retrying')).toBeInTheDocument();
       expect(button('Retrying…')).toBeDisabled();
       expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
-      expect(button('Export to RDF')).toBeEnabled();
+      fireEvent.click(button('More')!);
+      expect(screen.getByRole('menuitem', { name: 'Export to RDF' })).not.toHaveAttribute('aria-disabled');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
       expect(button('Delete')).toBeDisabled();
       expect(button('Retry from step 4')).not.toBeInTheDocument();
 

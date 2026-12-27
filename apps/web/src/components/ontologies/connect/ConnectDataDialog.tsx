@@ -4,8 +4,8 @@
  * unless there is only one, and the dialog says what happens to the concepts.
  */
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Check as CheckIcon, Close as CloseIcon } from '@mui/icons-material';
-import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Radio, RadioGroup, Skeleton, TextField, Typography, alpha, type Theme } from '@mui/material';
+import { Check as CheckIcon, Close as CloseIcon, WarningAmber as WarningIcon } from '@mui/icons-material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Radio, RadioGroup, Skeleton, TextField, Typography, alpha, type Theme } from '@mui/material';
 
 import { getSemanticModels } from '../../../services/api';
 import { connectSemanticModel } from '../../../services/connectData';
@@ -101,7 +101,6 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
       ? 'You have no concepts yet, so Knecta drafts them from the semantic model.'
       : `Your ${concepts === null ? 'concepts' : countOf(concepts, 'concept')}, ${concepts === 1 ? 'its definition' : 'their definitions'} and relationships stay as they are.`,
     ...(concepts === 0 ? [] : ['Nothing is matched until a person confirms it.', 'Items without a match stay without data.']),
-    'The semantic model stays connected for good: it cannot be changed later, or deleted while this ontology exists.',
   ];
 
   return (
@@ -153,6 +152,14 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
               ))}
             </Box>
           </Paper>
+        )}
+        {models && models.length > 0 && (
+          <Alert severity="warning" role="note" icon={<WarningIcon fontSize="inherit" aria-hidden />} sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
+            <Box component="strong" sx={{ display: 'block' }}>
+              This choice is for good
+            </Box>
+            The semantic model cannot be changed later, or deleted while this ontology exists.
+          </Alert>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2, '& .MuiButton-root': { minHeight: 44 } }}>

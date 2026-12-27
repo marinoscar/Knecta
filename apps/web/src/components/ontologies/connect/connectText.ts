@@ -81,9 +81,15 @@ export function attributeReason(a: Pick<AttributeView, 'own' | 'field' | 'reason
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** An unknown reason says nothing: it must not read as an explained match. */
+/** A join that waits for the other concept still says why it is to be checked. */
 export function relationshipReason(r: RelationshipView): string {
-  if (r.waits) return `Joined only when ${r.conceptLabel} is confirmed too`;
+  if (!r.waits) return joinReason(r);
+  const doubt = r.strength === 'check' && !(r.own && !r.reasons.includes('shared_declared')) ? joinReason(r) : '';
+  return [doubt, `Joined only when ${r.conceptLabel} is confirmed too`].filter(Boolean).join('. ');
+}
+
+/** An unknown reason says nothing: it must not read as an explained match. */
+function joinReason(r: RelationshipView): string {
   const why = (code: string) => r.reasons.includes(code);
   if (why('shared_declared')) return 'Another relationship of this concept uses the same join. Check which one it is';
   if (r.own) return r.value === null ? 'You left it without data' : 'You chose this join';
