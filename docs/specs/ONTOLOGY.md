@@ -65,7 +65,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 │                                                               │
 │  OntologiesPage (list view)                                 │
 │         ↓                                                    │
-│  CreateOntologyDialog (select semantic model)               │
+│  CreateOntologyDialog (semantic model, or the business)     │
 │         ↓                                                    │
 │  OntologyDetailPage (graph visualization)                   │
 │         ↓                                                    │
@@ -109,7 +109,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 
 #### Frontend
 - **OntologiesPage**: List page with table view
-- **CreateOntologyDialog**: Modal for selecting semantic model and creating ontology
+- **CreateOntologyDialog**: Dialog to start an ontology from a semantic model or from the business
 - **OntologyDetailPage**: Main visualization page with graph and inspector
 - **OntologyGraph**: Interactive graph component (Cytoscape cards, layered layout)
 - **NodeInspector**: Side panel showing YAML details for selected node
@@ -1838,6 +1838,8 @@ async list(
 
 ### Creating an Ontology
 
+From a semantic model. An ontology that starts from the business sends no `semanticModelId`, is `ready` at once and has no build (see [CreateOntologyDialog](#2-createontologydialog)).
+
 ```
 1. User selects "ready" semantic model
    ↓
@@ -1919,6 +1921,7 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 
 **Key Features:**
 - Table with columns: Name, Semantic Model, Status, Nodes, Relationships, Available in the Data Agent, Created, Actions (cards on a phone)
+- An ontology without a semantic model says "Business only" where the model's name stands, and "–" for nodes and relationships
 - Search by name/description
 - Filter by status (Creating, Ready, Failed, Deleting)
 - Pagination
@@ -1950,26 +1953,22 @@ const {
 
 File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 
-**Purpose:** Modal dialog for creating new ontology
+**Purpose:** Dialog "New ontology" (full screen on a phone)
 
 **Key Features:**
-- Dropdown to select semantic model (only shows "ready" models)
-- Name input (required)
-- Description input (optional)
-- Validation:
-  - Name required, max 255 chars
-  - Description max 1000 chars
-  - Semantic model must be selected
+- **Where do you want to start?** Two choices: **From a semantic model** (the default while a ready model exists) and **From the business** (#1229)
+- Name (required, at most 255 characters) and description (optional, at most 1,000)
+- From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
+- From the business: no `semanticModelId` is sent; the new ontology opens at once
 - Submit button disabled until valid
 - Error display
 
 **Form State:**
 ```typescript
-const [formData, setFormData] = useState({
-  name: '',
-  description: '',
-  semanticModelId: '',
-});
+const [name, setName] = useState('');
+const [description, setDescription] = useState('');
+const [semanticModelId, setSemanticModelId] = useState('');
+const [chosen, setChosen] = useState<Start | null>(null); // null: the default start
 ```
 
 ---
@@ -1979,6 +1978,19 @@ const [formData, setFormData] = useState({
 File: `apps/web/src/pages/OntologyDetailPage.tsx`
 
 **Purpose:** Main page of one ontology. Tabs: Graph, Glossary, Verified queries, Review (`ontologies:write`) and Doctor (`ontologies:read`; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)). The layout below is the Physical view of the Graph tab.
+
+**Business only** (#1229). An ontology whose `semanticModelId` is `null` has no data. `components/ontologies/businessOnly.tsx` holds the rule (`isBusinessOnly`) and the texts.
+
+| Place | What it shows |
+|---|---|
+| Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
+| "Available in the Data Agent" | Off and disabled, with "Not available without data yet." |
+| Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
+| Graph, Business with no concepts | "No concepts yet" with **Import business model** (`ontologies:write`) |
+| Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
+| Glossary, Review, History | As for any ontology |
+
+The page asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
 
 **Layout:**
 ```
@@ -2155,7 +2167,8 @@ apps/web/
 └── src/
     ├── components/
     │   └── ontologies/
-    │       ├── CreateOntologyDialog.tsx        # Creation modal
+    │       ├── CreateOntologyDialog.tsx        # Creation dialog, two starts
+    │       ├── businessOnly.tsx                # Business-only rule, texts and empty states
     │       ├── OntologyGraph.tsx               # Cytoscape graph component
     │       └── NodeInspector.tsx               # YAML detail panel
     ├── hooks/

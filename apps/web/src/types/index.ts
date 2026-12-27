@@ -921,7 +921,8 @@ export interface OntologyDeletionPreview {
   /** Null when the graph could not be counted; that is not zero. */
   graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
   checkups: number;
-  semanticModel: { id: string; name: string };
+  /** Null for a business-only ontology. */
+  semanticModel: { id: string; name: string } | null;
   /** Why the deletion would be refused now. */
   blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
 }
@@ -935,8 +936,9 @@ export interface Ontology {
   id: string;
   name: string;
   description: string | null;
-  semanticModelId: string;
-  semanticModel?: { name: string; status: string };
+  /** Null for a business-only ontology (#1229): it has concepts and no data. */
+  semanticModelId: string | null;
+  semanticModel?: { name: string; status: string } | null;
   status: OntologyStatus;
   nodeCount: number;
   relationshipCount: number;
@@ -1031,7 +1033,8 @@ export interface OntologiesResponse {
 export interface CreateOntologyPayload {
   name: string;
   description?: string;
-  semanticModelId: string;
+  /** Left out for an ontology that starts from the business. */
+  semanticModelId?: string;
 }
 
 export interface GraphNode {
@@ -1235,7 +1238,7 @@ export interface DataChat {
     name: string;
     status: string;
     datasetCount: number;
-    semanticModelId: string;
+    semanticModelId: string | null;
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };

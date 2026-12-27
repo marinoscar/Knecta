@@ -10,6 +10,7 @@ import { dump } from 'js-yaml';
 import { Box, Button, Paper, Typography } from '@mui/material';
 import type { ConceptDetail, ConceptMappingResponse, ConceptRelationshipView, MappingStatus, MappingStatusReason } from '../../../services/businessOntology';
 import { ErrorBanner, ResponsiveList, YamlCodeEditor, type Column } from '../../../ui';
+import { WaitsForData } from '../businessOnly';
 import {
   attributeLabel,
   conceptLabel,
@@ -124,6 +125,8 @@ export interface ConceptDataTabProps {
   mappingEditor?: ReactNode;
   /** On a phone the mapping is read-only: "Edit on a larger screen" replaces "Edit mapping" (BO.15). */
   readOnlyOnPhone?: boolean;
+  /** The ontology has no data connected: nothing to show or to map. */
+  businessOnly?: boolean;
 }
 
 export function ConceptDataTab({
@@ -138,10 +141,13 @@ export function ConceptDataTab({
   onOpenPhysical,
   mappingEditor,
   readOnlyOnPhone = false,
+  businessOnly = false,
 }: ConceptDataTabProps) {
   const rows = useMemo(() => dataRows(detail, mapping, valueTypes), [detail, mapping, valueTypes]);
   const yamlText = useMemo(() => (mapping?.mapping ? dump(mapping.mapping, { noRefs: true, lineWidth: -1 }) : ''), [mapping]);
   const editing = !!mappingEditor;
+
+  if (businessOnly) return <WaitsForData area="concept" />;
 
   return (
     <Box>

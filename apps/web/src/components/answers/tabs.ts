@@ -11,7 +11,7 @@ export interface AnswersTabProps {
   ontologyId: string;
   ontologyName: string;
   /** The semantic model behind the ontology; absent when the ontology is not in the list read. */
-  semanticModelId?: string;
+  semanticModelId?: string | null;
   /** A switch that the tab bar depends on was saved here, or turned out to have changed elsewhere. */
   onSwitchesChanged?: () => void;
 }

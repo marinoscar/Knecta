@@ -81,7 +81,7 @@ export interface GraphToolbarProps {
   onEntryChange?: (entry: GraphEntry) => void;
   /** Entries that are built; the others show disabled. Without `entry`, no entry switch. */
   availableEntries?: GraphEntry[];
-  /** The search control; default an inert field (BO.12 wires search by meaning). */
+  /** The search control; default an inert field (BO.12 wires search by meaning), null for none. */
   search?: ReactNode;
   /** Camera buttons; left out (a list view such as Browse) when absent. */
   onFit?: () => void;
@@ -204,13 +204,15 @@ export function GraphToolbar({
     </ToggleButtonGroup>
   );
 
+  /** Only the view switch (a view that waits for data, #1229): nothing to see larger. */
+  const switchOnly = search === null && !fit && actions.length === 0;
   if (fullscreen?.active) {
     const isZoom = (a: ToolbarAction) => a.key === 'relayout';
     return (
       <FullscreenToolbar
         isPhone={isPhone}
         entrySwitch={entrySwitch}
-        search={search ?? <InertSearch />}
+        search={search === undefined ? <InertSearch /> : search}
         viewSwitch={viewSwitch}
         actions={actions.filter((a) => !isZoom(a))}
         choices={choices}
@@ -245,23 +247,25 @@ export function GraphToolbar({
       <Box role="toolbar" aria-label="Graph tools" sx={frame}>
         {entrySwitch}
         {viewSwitch}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, width: '100%' }}>
-          {search ?? <InertSearch />}
-          {fit && <ToolButton action={fit} />}
-          {overflow.length > 0 && (
-          <Tooltip title="More tools">
-            <IconButton
-              aria-label="More graph tools"
-              aria-haspopup="menu"
-              onClick={(e) => setMenuAnchor(e.currentTarget)}
-              sx={{ minWidth: 44, minHeight: 44 }}
-            >
-              <MoreIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          )}
-          <EnterFullscreenButton />
-        </Box>
+        {!switchOnly && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, width: '100%' }}>
+            {search === undefined ? <InertSearch /> : search}
+            {fit && <ToolButton action={fit} />}
+            {overflow.length > 0 && (
+            <Tooltip title="More tools">
+              <IconButton
+                aria-label="More graph tools"
+                aria-haspopup="menu"
+                onClick={(e) => setMenuAnchor(e.currentTarget)}
+                sx={{ minWidth: 44, minHeight: 44 }}
+              >
+                <MoreIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            )}
+            <EnterFullscreenButton />
+          </Box>
+        )}
         <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
           {overflow.map((a) => (
             <MenuItem
@@ -294,7 +298,7 @@ export function GraphToolbar({
   return (
     <Box role="toolbar" aria-label="Graph tools" sx={frame}>
       {entrySwitch}
-      {search ?? <InertSearch />}
+      {search === undefined ? <InertSearch /> : search}
       {viewSwitch}
       {(fit || zoomIn || zoomOut || actions.length > 0) && <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />}
       {fit && <ToolButton action={fit} />}
@@ -318,7 +322,7 @@ export function GraphToolbar({
           {countText}
         </Typography>
       )}
-      {fullscreen && (
+      {fullscreen && !switchOnly && (
         <>
           {!countText && <Box sx={{ ml: 'auto' }} />}
           <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />

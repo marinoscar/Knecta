@@ -184,7 +184,7 @@ const ontologyBuild: Process = {
     const name = unique('Ontología de ventas');
     await page.goto('/ontologies');
     await page.getByRole('button', { name: 'New ontology' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Create New Ontology' });
+    const dialog = page.getByRole('dialog', { name: 'New ontology' });
     await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
     await dialog.getByRole('combobox').click();
     await page.getByRole('option', { name: env('E2E_SEMANTIC_MODEL_NAME') }).click();

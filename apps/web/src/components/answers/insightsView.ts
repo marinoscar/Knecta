@@ -127,7 +127,7 @@ function verifiedClause(queries: number | null): string {
 }
 
 /** At most four lines, most useful first. A line whose number is zero is left out. */
-export function nextSteps(insights: AnswerInsights, at: { params: URLSearchParams; ontologyId: string; semanticModelId?: string }): NextStep[] {
+export function nextSteps(insights: AnswerInsights, at: { params: URLSearchParams; ontologyId: string; semanticModelId?: string | null }): NextStep[] {
   const { toVerify, openReviews } = insights.totals;
   const ontology = `/ontologies/${encodeURIComponent(at.ontologyId)}`;
   const steps: NextStep[] = [];

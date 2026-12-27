@@ -13,11 +13,12 @@ interface Deletable {
 
 /**
  * Calls `onFinished` once with the names of the rows whose deletion ended since
- * the last list; `read` asks the API for one by its id. Returns true while the answer about one is outstanding
- * (the request failed): the list should be read again.
+ * the last list, and the rows as they were last seen; `read` asks the API for
+ * one by its id. Returns true while the answer about one is outstanding (the
+ * request failed): the list should be read again.
  */
-export function useFinishedDeletions(rows: Deletable[], read: (id: string) => Promise<unknown>, onFinished: (names: string[]) => void): boolean {
-  const following = useRef(new Map<string, string>());
+export function useFinishedDeletions<T extends Deletable>(rows: T[], read: (id: string) => Promise<unknown>, onFinished: (names: string[], ended: T[]) => void): boolean {
+  const following = useRef(new Map<string, T>());
   const callback = useRef(onFinished);
   callback.current = onFinished;
   const readOne = useRef(read);
@@ -35,28 +36,28 @@ export function useFinishedDeletions(rows: Deletable[], read: (id: string) => Pr
     const listed = new Set(rows.map((r) => r.id));
     const missing = [...following.current].filter(([id]) => !listed.has(id));
     // Taken off here, so the next list does not ask for the same one twice.
-    following.current = new Map(rows.filter((r) => r.status === 'deleting').map((r) => [r.id, r.name]));
+    following.current = new Map(rows.filter((r) => r.status === 'deleting').map((r) => [r.id, r]));
     if (missing.length === 0) {
       setUnsure(false);
       return;
     }
     void Promise.all(
-      missing.map(async ([id, name]) => {
+      missing.map(async ([id, row]) => {
         try {
           await readOne.current(id);
           return null;
         } catch (err) {
-          if (hasErrorStatus(err, 404)) return name;
+          if (hasErrorStatus(err, 404)) return row;
           // Not known yet: asked again with the next list.
-          following.current.set(id, name);
+          following.current.set(id, row);
           return undefined;
         }
       }),
     ).then((answers) => {
       if (!mounted.current) return;
       setUnsure(answers.includes(undefined));
-      const finished = answers.filter((name): name is string => typeof name === 'string');
-      if (finished.length > 0) callback.current(finished);
+      const finished = answers.filter((row): row is Awaited<T> => row !== null && row !== undefined);
+      if (finished.length > 0) callback.current(finished.map((r) => r.name), finished);
     });
   }, [rows]);
 
