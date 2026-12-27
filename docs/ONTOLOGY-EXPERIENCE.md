@@ -140,7 +140,7 @@ Editing says what the form does not show and links to the YAML tab. Saving keeps
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
 </table>
 
-**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data** asks for the semantic model once and says what happens to the work. Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
+**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data** asks for the semantic model once and says what happens to the work. How to use it: [the guide](guides/BUSINESS-FIRST-ONTOLOGY.md). Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
 
 <table>
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-desktop-dark.png" width="420" alt="The Connect data dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-phone-dark.png" width="200" alt="The Connect data dialog, phone, dark"></td></tr>
