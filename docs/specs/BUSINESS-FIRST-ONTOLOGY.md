@@ -208,7 +208,7 @@ Built in the web app. It reads the routes and the answer metadata of BF.6 and BF
 | Every item has data | "Every item has data" |
 | No concepts | "No concepts yet" |
 
-**In a chat**, a refusal lists "What this question needs" and a partial answer lists "What this answer leaves out". Each item has its definition and opens the concept.
+**In a chat**, a refusal lists "What this question needs" and a partial answer lists "What this answer leaves out". Each item opens the concept. A refusal shows its name and kind, because the text above has the definition; a partial answer shows the definition.
 
 | Metadata of the answer | What shows |
 |---|---|
