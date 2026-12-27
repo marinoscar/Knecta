@@ -35,6 +35,8 @@ export const CHANGE_ACTIONS = [
   'domain_renamed',
   'domain_removed',
   'domains_filled',
+  'data_connected',
+  'mappings_connected',
   'restored',
 ] as const;
 export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
@@ -138,11 +140,19 @@ export interface ChangeCounts {
   affected: number;
 }
 
-/** `change_versions.summary`: names and counts only. */
+/** The semantic model an ontology was connected to, with the name it had then. */
+export interface ConnectedModel {
+  id: string;
+  name: string;
+}
+
+/** `change_versions.summary`: names, counts and one id only. */
 export interface ChangeSummary {
   counts: Partial<Record<HistoryItemKind, ChangeCounts>>;
   /** At most 3 elements. */
   labels: { kind: HistoryItemKind; key: string; fields: ChangedField[] }[];
+  /** Of `data_connected` only, which changes no element. */
+  semanticModel?: ConnectedModel;
 }
 
 export interface StateDiff {
@@ -159,6 +169,8 @@ export interface ChangeMeta {
   fileName?: string | null;
   restoredFromVersion?: number | null;
   reason?: string | null;
+  /** Of `data_connected`. */
+  semanticModel?: ConnectedModel;
   /**
    * Not stored: elements that come back in this write and the lineage each had,
    * by `lineageKey`. A restore knows it also when the element was renamed before

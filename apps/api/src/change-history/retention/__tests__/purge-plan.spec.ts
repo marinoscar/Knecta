@@ -5,7 +5,7 @@ import { coverChains, expiredVersions, firstOf, type RecordedVersion } from '../
 const DAY = (day: number) => new Date(Date.UTC(2026, 0, day, 12));
 const CUTOFF = new Date(Date.UTC(2026, 0, 10));
 const v = (version: number, day: number, extra: Partial<RecordedVersion> = {}): RecordedVersion => ({
-  id: `v${version}`, version, createdAt: DAY(day), pinnedAt: null, builtOntology: false, beforeImport: false, beforeRestore: false, detailOmitted: false, itemCount: 1, hasCopy: false, ...extra,
+  id: `v${version}`, version, action: 'concept_edited', createdAt: DAY(day), pinnedAt: null, builtOntology: false, beforeImport: false, beforeRestore: false, detailOmitted: false, itemCount: 1, hasCopy: false, ...extra,
 });
 const numbers = (versions: readonly RecordedVersion[]) => versions.map((x) => x.version);
 const expired = (versions: RecordedVersion[]) => numbers(expiredVersions(versions, CUTOFF));
@@ -21,7 +21,7 @@ describe('expiredVersions', () => {
     expect(expired([])).toEqual([]);
   });
 
-  it.each([[{ pinnedAt: DAY(1) }], [{ builtOntology: true }], [{ beforeImport: true }], [{ beforeRestore: true }]])('keeps one with %p', (mark) => {
+  it.each([[{ pinnedAt: DAY(1) }], [{ builtOntology: true }], [{ beforeImport: true }], [{ beforeRestore: true }], [{ action: 'data_connected' }]])('keeps one with %p', (mark) => {
     expect(expired([v(1, 1), v(2, 2, mark), v(3, 3), v(4, 11)])).toEqual([1, 3]);
   });
 
