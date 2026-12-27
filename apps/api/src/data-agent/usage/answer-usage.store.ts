@@ -45,7 +45,7 @@ async function write(tx: Prisma.TransactionClient, ids: AnswerUsageIds, usage: A
   const { ontologyId, messageId, chatId, userId, answeredAt } = ids;
   await lockUnlessDeleting(tx, ontologyId);
 
-  const { elements, pattern, ...columns } = usage;
+  const { elements, missing = [], pattern, ...columns } = usage;
   const data = {
     ...columns,
     pattern: pattern === null ? Prisma.DbNull : (pattern as unknown as Prisma.InputJsonValue),
@@ -61,8 +61,9 @@ async function write(tx: Prisma.TransactionClient, ids: AnswerUsageIds, usage: A
     select: { id: true },
   });
   await tx.dataAgentAnswerUsageElement.deleteMany({ where: { usageId } });
-  if (elements.length > 0) {
-    await tx.dataAgentAnswerUsageElement.createMany({ data: elements.map((e) => ({ ...e, usageId, ontologyId, answeredAt })) });
+  const rows = [...elements, ...missing];
+  if (rows.length > 0) {
+    await tx.dataAgentAnswerUsageElement.createMany({ data: rows.map((e) => ({ ...e, usageId, ontologyId, answeredAt })) });
   }
 }
 

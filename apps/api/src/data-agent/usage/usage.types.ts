@@ -1,6 +1,6 @@
 import type { DatasetTableRef } from '../agent/sql/sql-analysis';
 import type { DiagnosticMode, DiagnosticOutcome } from '../diagnostics/outcome';
-import type { ElementKind, ElementRole, EvidenceSource, PatternStatus, PeriodKind, UsageGap } from './usage-codes';
+import type { ElementKind, ElementRole, EvidenceSource, MISSING_ROLE, MissingKind, PatternStatus, PeriodKind, UsageGap } from './usage-codes';
 
 /** The semantic model as a derivation reads it (docs/specs/QUESTION-USAGE.md, "Deriving it"). */
 export interface UsageModelFacts {
@@ -26,6 +26,8 @@ export interface DeriveInput {
   question: string | null;
   /** Null when the model could not be read. */
   model: UsageModelFacts | null;
+  /** The elements of the business model by name; absent when they were not or could not be read, and then nothing is recorded as missing. */
+  businessItems?: ReadonlyMap<string, Pick<MissingElement, 'kind' | 'name'>> | null;
 }
 
 /** What an answer computed, in business terms (v1). Arrays are sorted, without duplicates. */
@@ -51,6 +53,13 @@ export interface UsageElement {
   role: ElementRole;
 }
 
+/** What the question needed of the business model and no data is mapped to; an attribute and a relationship as `Concept.name`. */
+export interface MissingElement {
+  kind: MissingKind;
+  name: string;
+  role: typeof MISSING_ROLE;
+}
+
 /** The usage record of one answer without its ids: names of model elements, codes, hashes, counts and ids of verified queries only. */
 export interface AnswerUsage {
   mode: DiagnosticMode;
@@ -73,4 +82,6 @@ export interface AnswerUsage {
   nearestVerifiedScore: number | null;
   deriveVersion: number;
   elements: UsageElement[];
+  /** What the question needed and has no data; absent when nothing. */
+  missing?: MissingElement[];
 }
