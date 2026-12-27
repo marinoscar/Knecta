@@ -1,5 +1,6 @@
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { isLlmTimeoutError } from '../utils/activity';
+import { buildLeftOutSqlSection } from '../partial-answer/partial-answer.prompt';
 import { DataAgentStateType } from '../state';
 import { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
@@ -263,7 +264,7 @@ export function createValidateNode(
           conversationContext: state.conversationContext,
           today: state.today,
           todayKind: state.todayKind,
-        });
+        }) + buildLeftOutSqlSection(state.partialAnswer);
         // DA3.5: closest real names for an unknown table or column in the dry run error (context pack only)
         const named = outcome.warehouseError
           ? suggestRepairNames({

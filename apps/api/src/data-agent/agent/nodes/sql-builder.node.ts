@@ -1,6 +1,7 @@
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
 import { z } from 'zod';
+import { buildLeftOutSqlSection } from '../partial-answer/partial-answer.prompt';
 import { DataAgentStateType } from '../state';
 import { QuerySpec } from '../types';
 import { EmitFn } from '../graph';
@@ -180,7 +181,8 @@ export function createSqlBuilderNode(
         state.today,
         state.todayKind,
       ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
-        + (dependencyContext ? `\n\n${dependencyContext}` : '');
+        + (dependencyContext ? `\n\n${dependencyContext}` : '')
+        + buildLeftOutSqlSection(state.partialAnswer);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and

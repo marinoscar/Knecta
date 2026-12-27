@@ -168,9 +168,10 @@ export function noDataYetSentence(concept: Pick<CannotAnswerConcept, 'displayNam
  * yet (BO.13): the concept exists in the business model, so the refusal is
  * not "nothing like this exists". None otherwise.
  */
-export function noDataYetCaveats(cannotAnswer: Pick<CannotAnswerArtifact, 'concepts'> | null | undefined): string[] {
+export function noDataYetCaveats(cannotAnswer: Pick<CannotAnswerArtifact, 'concepts' | 'queriesRan'> | null | undefined): string[] {
+  const ran = cannotAnswer?.queriesRan ? 'the result of the query was not used' : 'no query was run';
   return (cannotAnswer?.concepts ?? []).map(
-    (c) => `The business model defines ${c.displayName}, but no data is mapped to it yet; no query was run.`,
+    (c) => `The business model defines ${c.displayName}, but no data is mapped to it yet; ${ran}.`,
   );
 }
 

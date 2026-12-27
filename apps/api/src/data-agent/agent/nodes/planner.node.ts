@@ -13,7 +13,8 @@ import { DataAgentTracer, emitInvalidOutputRetry, traceStructured } from '../uti
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
-import { OutputSchemaGuards, RequiredConceptsSchema } from './router.node';
+import { buildEssentialSection } from '../partial-answer/partial-answer.prompt';
+import { OutputSchemaGuards, RequiredConceptsSchema, RequiredConceptsWithEssentialSchema } from './router.node';
 import { noMatchingDataArtifact, type CoveredConcept } from '../utils/concept-coverage';
 import { skippedDateOutcome } from '../utils/ambiguous-date';
 import { checkPlanDates } from '../utils/plan-date';
@@ -97,10 +98,11 @@ const ComplexityWithInformationSchema = z
  * All off is the plan schema as before.
  */
 export function planOutputSchemaFor(guards: OutputSchemaGuards = {}): z.AnyZodObject {
-  const { conceptCoverage = false, requirementsCheck = false, information = false } = guards;
+  const { conceptCoverage = false, requirementsCheck = false, information = false, essential = false } = guards;
   let schema: z.AnyZodObject = conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema;
   if (information) schema = schema.extend({ complexity: ComplexityWithInformationSchema });
   if (requirementsCheck) schema = schema.extend({ requirements: QuestionRequirementsSchema });
+  if (conceptCoverage && essential) schema = schema.extend({ requiredConcepts: RequiredConceptsWithEssentialSchema });
   return schema;
 }
 
@@ -155,6 +157,8 @@ export function createPlannerNode(
   /** The second look for a missing concept (#852); null when it is off. */
   coverageRetry: CoverageRetry | null = null,
   ambiguityGuards: PlannerAmbiguityGuards = { ambiguousDate: false },
+  /** Mode `on` of `dataAgent.guards.partialAnswer` (BF.6); false keeps the Planner as before. */
+  essential = false,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -264,6 +268,7 @@ export function createPlannerNode(
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + buildPlannerEscalationSection(state.routing)
         + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')
+        + (essential ? buildEssentialSection() : '')
         + (requirementsCheck ? buildRequirementsSection() : '')
         + (ambiguityGuards.ambiguousDate ? PLANNER_AMBIGUOUS_DATE_RULE : '')
         + (information ? buildPlannerInformationSection() : '')
@@ -273,7 +278,7 @@ export function createPlannerNode(
       // interfere with withStructuredOutput, causing response.parsed to be null and
       // returning no plan. Web search is available in other phases (Python
       // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
-      const structuredLlm = llm.withStructuredOutput(planOutputSchemaFor({ conceptCoverage, requirementsCheck, information }), {
+      const structuredLlm = llm.withStructuredOutput(planOutputSchemaFor({ conceptCoverage, requirementsCheck, information, essential }), {
         name: 'create_plan',
         includeRaw: true,
       });
