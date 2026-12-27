@@ -318,6 +318,59 @@ describe('Connect concepts to data', () => {
       await waitFor(() => expect(two.getByRole('button', { name: /^Supplier/ })).toHaveTextContent(/Confirmed/));
       expect(two.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
     });
+
+    /** What a tab stores when Supplier is confirmed with the table supplier_old, to be written again later. */
+    const confirmedElsewhere = async () => {
+      const user = userEvent.setup();
+      const other = open('/ontologies/o-1/connect?concept=Supplier');
+      await user.click(await screen.findByRole('combobox', { name: 'Table for Supplier' }));
+      await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+      await screen.findByText(/Few of its fields fit/);
+      await user.click(screen.getByRole('button', { name: 'Confirm Supplier' }));
+      const choices = window.localStorage.getItem(KEY) as string;
+      other.unmount();
+      window.localStorage.clear();
+      return () => window.localStorage.setItem(KEY, choices);
+    };
+    /** The table supplier_gone is not in the semantic model; `meanwhile` runs while that is found out. */
+    const withoutTable = (meanwhile?: () => void) => {
+      window.localStorage.setItem(KEY, JSON.stringify({ Supplier: { dataset: 'supplier_gone' } }));
+      api.suggest = (query) => {
+        if (!query.choices?.some((c) => c.dataset === 'supplier_gone')) return undefined;
+        meanwhile?.();
+        return error(422, 'CHOICES_NOT_FOUND', { concepts: [], datasets: ['supplier_gone'] }) as unknown as Response;
+      };
+    };
+
+    it('drops a chosen table that is gone, and says so', async () => {
+      withoutTable();
+      open();
+      expect(await screen.findByRole('alert')).toHaveTextContent('The table chosen for Supplier is no longer in the semantic model.');
+      expect(stored()).toEqual({});
+    });
+
+    it.each([['told', true], ['not told yet', false]])('keeps the table the other one chose while this one found the old one gone (%s)', async (_, told) => {
+      const choose = await confirmedElsewhere();
+      withoutTable(() => {
+        choose();
+        if (told) see();
+      });
+      open();
+      expect(await screen.findByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+      expect(stored()).toMatchObject({ Supplier: { dataset: 'supplier_old', confirmed: true } });
+      expect(screen.queryByText(/no longer in the semantic model/)).not.toBeInTheDocument();
+    });
+
+    it('reads the table the other one chose for a concept further down the list', async () => {
+      const choose = await confirmedElsewhere();
+      api.pageSize = 1;
+      open();
+      await list();
+      choose();
+      see();
+      expect(await screen.findByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+      expect(within(await list()).getByRole('button', { name: /^Supplier/ })).toHaveTextContent('Confirmed');
+    });
   });
 
   it('stays at the concept that was open first when it loses its table', async () => {

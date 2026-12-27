@@ -144,13 +144,15 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       for (const concept of concepts) {
         if (!dataRef.current) return;
         if (dataRef.current.items[concept]) void readTable(concept);
-        else openNamed(concept).catch(() => undefined);
+        else openNamed(concept).then((found) => (found ? readTable(concept) : undefined)).catch(() => undefined);
       }
     },
     [openNamed, readTable],
   );
   /** False once the browser refused to store: the choices of this visit are then all there is. */
   const stores = useRef(true);
+  /** The choices as they are now, also those of a tab this one was not told about yet. */
+  const held = useCallback((): Choices => (stores.current ? readChoices(userId, ontologyId) : choicesRef.current), [userId, ontologyId]);
   const adopt = useCallback(
     (next: Choices, own: string[] = []) => {
       const before = choicesRef.current;
@@ -163,7 +165,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
   /** Changes these concepts only (null: no choice any more), in what the browser holds now: another tab may have written. */
   const keep = useCallback(
     (changes: Record<string, Choice | null>) => {
-      const next = { ...(stores.current ? readChoices(userId, ontologyId) : choicesRef.current) };
+      const next = { ...held() };
       for (const [concept, choice] of Object.entries(changes)) {
         if (choice) next[concept] = choice;
         else delete next[concept];
@@ -171,7 +173,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       stores.current = writeChoices(userId, ontologyId, next);
       adopt(next, Object.keys(changes));
     },
-    [userId, ontologyId, adopt],
+    [userId, ontologyId, adopt, held],
   );
   // The browser tells the other tabs of a change, never the one that made it.
   useEffect(() => {
@@ -184,7 +186,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
   /** Raised by every load, so a late answer never replaces a newer one. */
   const round = useRef(0);
 
-  /** The suggestions for the tables a person chose; choices of a table that is gone are returned. */
+  /** The suggestions for the tables a person chose; the pairs (`suggestionKey`) whose table is gone are returned. */
   const readChosen = useCallback(
     async (pairs: Array<{ concept: string; dataset: string }>): Promise<{ found: Record<string, DatasetSuggestion>; gone: Set<string> }> => {
       const found: Record<string, DatasetSuggestion> = {};
@@ -202,7 +204,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
             const tables = new Set(detail(err, 'datasets'));
             const rest = ask.filter((c) => !names.has(c.concept) && !tables.has(c.dataset));
             if (rest.length === ask.length) throw err;
-            for (const c of ask) if (!rest.includes(c)) gone.add(c.concept);
+            for (const c of ask) if (!rest.includes(c)) gone.add(suggestionKey(c.concept, c.dataset));
             ask = rest;
           }
         }
@@ -238,11 +240,13 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
 
       const drop: Record<string, null> = {};
       const lost: Record<'data' | 'gone' | 'table', string[]> = { data: [], gone: [], table: [] };
+      // Another tab may have chosen another table while this was read: that one was not asked about.
+      const now = held();
       for (const concept of kept) {
-        const choice = choicesRef.current[concept];
+        const choice = now[concept];
         if (!choice) continue;
         const label = items[concept] ? labelOf(items[concept], concept) : (choice.label ?? concept);
-        const why = !items[concept] ? (connected.has(concept) ? 'data' : 'gone') : gone.has(concept) ? 'table' : null;
+        const why = !items[concept] ? (connected.has(concept) ? 'data' : 'gone') : choice.dataset && gone.has(suggestionKey(concept, choice.dataset)) ? 'table' : null;
         if (!why) continue;
         drop[concept] = null;
         lost[why].push(label);
@@ -270,7 +274,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       setTableErrors({});
       keep(drop);
       // Chosen in another tab while this was read.
-      catchUp(Object.keys(choicesRef.current).filter((c) => !kept.includes(c)));
+      catchUp(Object.keys(choicesRef.current));
       const dropped = [
         ...(lost.data.length > 0 ? [`${listOf(lost.data)} ${lost.data.length === 1 ? 'has' : 'have'} data already.`] : []),
         ...(lost.gone.length > 0 ? [`${listOf(lost.gone)} ${lost.gone.length === 1 ? 'is' : 'are'} no longer in the ontology.`] : []),
@@ -280,7 +284,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       setNotice(text ? { severity: 'warning', text, refused: after !== undefined } : null);
       return true;
     },
-    [ontologyId, keep, catchUp, readChosen],
+    [ontologyId, held, keep, catchUp, readChosen],
   );
 
   const reload = useCallback(async () => {
