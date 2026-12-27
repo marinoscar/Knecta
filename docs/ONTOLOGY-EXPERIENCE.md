@@ -101,6 +101,13 @@ And three ways in, because a large ontology cannot be shown at once:
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **Import business model**.
+
+<table>
+<tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
+<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers the import, phone, dark"></td></tr>
+</table>
+
 ### 4.2 Open a concept
 
 **Built.** Selecting a concept lights its neighbours and opens the details drawer (640 px on a desktop, full screen on a phone). Design intent: [03-open-a-concept.png](ux/mocks/ontology/03-open-a-concept.png).
@@ -394,6 +401,8 @@ A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the t
 | **Deleting** | A highlighted row: Deleting chip, percentage, bar, "Step 3 of 5 · Delete the business glossary"; Delete is blocked | No tabs: who started it and when, and the progress card with the five steps and their counts. A person can leave |
 | **Deletion stopped** | Deletion stopped chip, percentage, "Stopped at step 2 of 5 · ..." | The card with the reason in plain words, **Continue deleting** (`ontologies:delete`; others are told to ask) and **Back to Ontologies** |
 | **Done** | The row is gone; a message says it was deleted and the semantic model is still there | The page returns to the list, with the same message |
+
+A business-only ontology has no semantic model or data graph, so the dialog and the messages do not name them.
 
 No remaining time is shown. A semantic model that has ontologies is not deleted: the message lists them as links.
 

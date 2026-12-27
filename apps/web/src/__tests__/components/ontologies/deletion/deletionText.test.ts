@@ -94,6 +94,11 @@ describe('deletion state in words', () => {
     expect(deletedText(['Ventas', 'Pozos'])).toBe('“Ventas”, “Pozos” were deleted. Their semantic models are still there.');
   });
 
+  it('names no semantic model at the end when there was none (#1229)', () => {
+    expect(deletedText(['Proveedores'], false)).toBe('“Proveedores” was deleted.');
+    expect(deletedText(['Proveedores', 'Pozos'], false)).toBe('“Proveedores”, “Pozos” were deleted.');
+  });
+
   it('says why a deletion did not start', () => {
     const refusal = (code: string | undefined, status: number) => Object.assign(new Error('Conflict'), { code, status });
     expect(deleteStartError(refusal('ONTOLOGY_BUILDING', 409))).toEqual({ message: 'A build of this ontology is running. You can delete it when the build ends.', outOfDate: true });

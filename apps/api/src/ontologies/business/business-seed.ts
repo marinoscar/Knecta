@@ -163,7 +163,7 @@ function synonymsOf(aiContext: unknown): string[] {
   return isObject(aiContext) ? strings(aiContext.synonyms) : [];
 }
 
-function capitalize(word: string): string {
+export function capitalize(word: string): string {
   const flat = word === word.toUpperCase() || word === word.toLowerCase();
   const rest = flat ? word.slice(1).toLowerCase() : word.slice(1);
   return word.charAt(0).toUpperCase() + rest;

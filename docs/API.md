@@ -4016,6 +4016,9 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name` | `ontologies:read` | `{ name, type, version, origin, reviewStatus, displayName, domain, synonyms, calculated, document, attributes, links, flags, rules, kindOf, subtypes, inherited, referencedBy, hasMapping, status, statusReason, statusReasons, sources, updatedAt }`; every entry of `attributes`, `links`, `flags` and `inherited` also has `status` and `statusReason`. `ETag` = version |
 | PUT | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | Replace; `If-Match: "<version>"` required (428 without, 409 when stale). A body `name` different from the path renames and rewrites references. 200 `{ concept, warnings, layerVersion, renamedFrom?, rewritten }` |
 | DELETE | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | 204; 409 `details: { reason: "referenced", concepts, references }` while referenced; `If-Match` optional |
+| POST | `/ontologies/:id/business/concepts/compose` | `ontologies:write` | A concept from a form, with its attributes and relationships, in one write. `If-Match` = the **layer** version. 201; [A concept as a form](#a-concept-as-a-form-bf3) |
+| GET | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:read` | The concept as that form, with `notShown` and `layerVersion`; `ETag` = layer version |
+| PUT | `/ontologies/:id/business/concepts/:name/compose` | `ontologies:write` | Change the concept from that form; what the form does not show stays. `If-Match` = the layer version |
 | GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
 | PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version. A mapping on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) is 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing. A given `ontology` document needs `version: "0.3.0.dev0"` (`shape` problem) |
@@ -4101,6 +4104,82 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`; a domain write without the layer version
+
+#### A concept as a form (BF.3)
+
+Three routes read and write a concept the way a person describes it, without the Ossie shape: `POST /ontologies/:id/business/concepts/compose`, and `GET` and `PUT /ontologies/:id/business/concepts/:name/compose`. One request is one write and one version of the [change history](#business-layer-change-history).
+
+```json
+{
+  "displayName": "Service contract",
+  "domain": "Sales",
+  "description": "An agreement with a client.",
+  "synonyms": ["Agreement"],
+  "attributes": [
+    { "displayName": "Contract number", "valueKind": "text", "identifier": true },
+    { "displayName": "Start date", "valueKind": "date" }
+  ],
+  "relationships": [{ "verb": "is signed by", "concept": "Client", "createIfMissing": true }]
+}
+```
+
+- `valueKind` is `text`, `integer`, `decimal`, `boolean`, `date` or `datetime`.
+- `name` of an attribute or a relationship is the technical name the `GET` gave. With it, the entry is that attribute or relationship; without it, a new one. A stored one that is left out is removed, with its link to data.
+- `concept` is the technical name of the other concept. With `createIfMissing` it can be a name for people: the concept with that name is used, or created by name only and listed in `createdConcepts`.
+- There is no `dryRun`: a field the body does not have is 400.
+
+The three routes answer the same data. `createdConcepts` is only in the answer to `POST` and `PUT`:
+
+```json
+{
+  "data": {
+    "name": "ServiceContract",
+    "displayName": "Service contract",
+    "domain": "Sales",
+    "description": "An agreement with a client.",
+    "synonyms": ["Agreement"],
+    "attributes": [
+      { "name": "contract_number", "displayName": "Contract number", "valueKind": "text", "description": null, "identifier": true, "mapped": false },
+      { "name": "start_date", "displayName": "Start date", "valueKind": "date", "description": null, "identifier": false, "mapped": false }
+    ],
+    "relationships": [
+      { "name": "is_signed_by_client", "verb": "is signed by", "concept": "Client", "conceptDisplayName": "Client", "description": null }
+    ],
+    "notShown": [],
+    "layerVersion": 8,
+    "createdConcepts": ["Client"]
+  }
+}
+```
+
+`mapped` says that the data mapping of the concept gives the attribute a value. `notShown` has a code for each thing the concept has that the form does not show. An edit keeps all of it:
+
+| Code | What the concept has |
+|---|---|
+| `rules` | Rules, of the concept, an attribute or a relationship |
+| `hierarchy` | It is a kind of another concept |
+| `derived_concept`, `derived_attributes`, `derived_relationships` | Something calculated |
+| `multi_role_relationships` | A relationship of more than two concepts |
+| `flags` | A relationship of the concept alone (yes or no) |
+| `custom_value_types` | An attribute of a built-in or shared value type, or of one that is none of the six kinds |
+| `identifiers` | An identifier that is not an attribute of the form |
+| `multiplicity` | A relationship that is not "many to one", or a sole identifier that is not "one to one" |
+| `wording` | Other sentences than the one the form writes, or a second description |
+| `attribute_synonyms` | Other names of an attribute. Seeded concepts often have them |
+| `annotations` | Annotations Knecta does not use here, or an `iri` |
+
+A new `displayName` can give the concept a new technical name; every reference follows it, and the answer has the new name. A `PUT` that changes nothing writes nothing and answers the same `layerVersion`.
+
+| Status | When |
+|---|---|
+| 404 | Unknown ontology, or unknown concept in the path |
+| 409 | The layer changed since it was read (`details: { reason: "stale", currentVersion }`), or `ONTOLOGY_DELETING` |
+| 422 | The concept cannot be saved, and nothing was written: `details.problems`, each with `code`, `message`, a `path` into the body such as `attributes[2].displayName` (`""` when it cannot be told) and sometimes a `suggestion`. A name another concept has is `duplicate_name` at `displayName`. A value type in the path is 422 too, also for the `GET` |
+| 428 | No `If-Match` on `POST` or `PUT`. Before the first concept, the layer version is `"0"` |
+
+An attribute that the data mapping uses to find the objects of the concept cannot be removed here (`unknown_mapping_target`): change the mapping first. A rule that names a removed attribute is not checked, as in `PUT /concepts/:name`.
+
+Audited as `ontology.concept_created` or `ontology.concept_updated`: names and counts, never a description.
 
 #### Business layer change history
 
