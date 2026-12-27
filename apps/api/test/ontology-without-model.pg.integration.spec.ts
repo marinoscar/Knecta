@@ -55,10 +55,10 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies': {
     status: 201,
     body: { name: 'Compras' },
-    holds: (d) => expect(d).toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null, dataAgentEnabled: false, nodeCount: 0, relationshipCount: 0, sourceModelVersion: null }),
+    holds: (d) => expect(d).toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null, dataAgentEnabled: true, nodeCount: 0, relationshipCount: 0, sourceModelVersion: null }),
   },
   'GET /ontologies/:id': ok({ holds: (d) => expect(d).toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null, deletion: null }) }),
-  'PATCH /ontologies/:id': refused({ body: { dataAgentEnabled: true } }),
+  'PATCH /ontologies/:id': ok({ body: { dataAgentEnabled: true }, holds: (d) => expect(d.dataAgentEnabled).toBe(true) }),
   'DELETE /ontologies/:id': { status: 202, holds: (d) => expect(d.status).toBe('deleting') },
   'POST /ontologies/:id/deletion/continue': unknown(),
   'GET /ontologies/:id/deletion/preview': ok({
@@ -133,7 +133,7 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies/:id/business/history/:version/elements/:lineageId/restore': { status: 409, code: 'RESTORE_NOTHING_TO_CHANGE', params: (f) => ({ lineageId: f.lineage }), ifMatch: '"2"', body: {} },
   'POST /ontologies/:id/business/history/:version/restore': ok({ ifMatch: '"2"', body: {} }),
 
-  'GET /data-agent/ontologies/:id/starter-questions': { status: 409, code: 'ONTOLOGY_NOT_AVAILABLE' },
+  'GET /data-agent/ontologies/:id/starter-questions': ok({ holds: (d) => expect(d.questions).toEqual([{ text: 'What is a Cliente?', source: 'template' }]) }),
   'GET /ontologies/:id/answers': ok({ holds: isEmptyPage }),
   'GET /ontologies/:id/answers/summary': ok(),
   'GET /ontologies/:id/answers/insights': ok(),
@@ -321,7 +321,7 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       expect(await db.ontology.findUnique({ where: { id }, include: { build: true, businessModel: true } })).toMatchObject({
         status: 'ready',
         semanticModelId: null,
-        dataAgentEnabled: false,
+        dataAgentEnabled: true,
         nodeCount: 0,
         relationshipCount: 0,
         createdByUserId: userId,
@@ -339,11 +339,12 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       for (const semanticModelId of [null, 'x']) await answered(400, 'POST', '/ontologies', { body: { name: 'Ventas', semanticModelId } });
     });
 
-    it('stays closed to the Data Agent, and can be switched off again', async () => {
+    it('is open to the Data Agent, and can be switched off and on again', async () => {
       const id = await newOntology();
-      expect((await answered(200, 'PATCH', `/ontologies/${id}`, { body: { dataAgentEnabled: false } })).dataAgentEnabled).toBe(false);
-      expect((await send('PATCH', `/ontologies/${id}`, { body: { dataAgentEnabled: true } })).body.code).toBe(NO_MODEL);
-      expect((await db.ontology.findUniqueOrThrow({ where: { id } })).dataAgentEnabled).toBe(false);
+      for (const dataAgentEnabled of [false, true]) {
+        expect((await answered(200, 'PATCH', `/ontologies/${id}`, { body: { dataAgentEnabled } })).dataAgentEnabled).toBe(dataAgentEnabled);
+        expect((await db.ontology.findUniqueOrThrow({ where: { id } })).dataAgentEnabled).toBe(dataAgentEnabled);
+      }
     });
 
     it('a mapping is refused in an import too, dry run included; one without mappings is not', async () => {
@@ -369,8 +370,13 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
   });
 
   describe('what reads every ontology', () => {
-    it('chats: a new chat, a message and the stream are refused as not available', async () => {
-      const id = await newOntology();
+    const closed = async (id: string) => {
+      await answered(200, 'PATCH', `/ontologies/${id}`, { body: { dataAgentEnabled: false } });
+      return id;
+    };
+
+    it('chats: a new chat, a message and the stream are refused while it is switched off', async () => {
+      const id = await closed(await newOntology());
       expect((await send('POST', '/data-agent/chats', { body: { name: 'Ventas', ontologyId: id } })).body.code).toBe('ONTOLOGY_NOT_AVAILABLE');
       const chat = await db.dataChat.create({ data: { name: 'Ventas', ontologyId: id, ownerId: userId } });
       expect((await send('POST', `/data-agent/chats/${chat.id}/messages`, { body: { content: '¿Cuánto vendimos?' } })).body.code).toBe('ONTOLOGY_NOT_AVAILABLE');
@@ -378,31 +384,32 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       expect((await send('POST', `/data-agent/chats/${chat.id}/messages/${pending.id}/stream`)).body.code).toBe('ONTOLOGY_NOT_AVAILABLE');
     });
 
-    it('starter questions: none, were it open to the Data Agent', async () => {
+    it('starter questions: none before the first concept', async () => {
       const id = await newOntology();
-      await db.ontology.update({ where: { id }, data: { dataAgentEnabled: true } });
       expect((await answered(200, 'GET', `/data-agent/ontologies/${id}/starter-questions`)).questions).toEqual([]);
     });
 
-    it('home: not offered, and nothing says it is out of date', async () => {
+    it('home: offered for asking, and nothing says it is out of date', async () => {
       const { id } = await fixture();
+      // Home shows 20 ontologies at most: those of the other tests are taken out
+      await db.ontology.updateMany({ where: { id: { in: created, not: id } }, data: { dataAgentEnabled: false } });
       const summary = await answered(200, 'GET', '/home/summary');
       expect(summary.sectionErrors).toEqual([]);
-      expect(summary.ontologies.map((o: any) => o.id)).not.toContain(id);
+      expect(summary.state).toBe('ready');
+      expect(summary.ontologies.find((o: any) => o.id === id)).toMatchObject({ datasetCount: 0, conceptCount: 2, verifiedAnswerCount: 0, outOfDate: false });
+      expect(summary.ontologies.map((o: any) => o.id)).toContain(summary.defaultOntologyId);
       const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(() => true);
       expect(kinds.filter((i: any) => i.entityId === id && i.kind !== 'draft_concepts')).toEqual([]);
     });
 
-    it('home: one that were offered shows no dataset', async () => {
-      const { id } = await fixture();
-      await db.ontology.update({ where: { id }, data: { dataAgentEnabled: true } });
-      const offered = await provider('../src/home/home.service', 'HomeService').computeOntologies(userId);
-      expect(offered.find((o: any) => o.id === id)).toMatchObject({ datasetCount: 0, conceptCount: 2, verifiedAnswerCount: 0, outOfDate: false });
+    it('home: not offered while it is switched off', async () => {
+      const id = await closed((await fixture()).id);
+      expect((await answered(200, 'GET', '/home/summary')).ontologies.map((o: any) => o.id)).not.toContain(id);
     });
 
-    it('MCP: unknown while it is closed; its lists, counts and concepts can be read when it is not', async () => {
+    it('MCP: unknown while it is switched off; its lists, counts and concepts can be read when it is on', async () => {
       const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-      const { id } = await fixture();
+      const id = await closed((await fixture()).id);
       const listed = async () => (await mcp.listOntologies({ includeAll: true })).result.structuredContent.ontologies.find((o: any) => o.id === id);
       expect(await listed()).toBeUndefined();
       await expect(mcp.getOntology({ ontologyId: id })).rejects.toMatchObject({ code: 'not_found' });
