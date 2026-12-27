@@ -55,26 +55,27 @@ export function businessFirstFixtures({ ago, modelOntology }) {
   };
 
   // #1235: the Data gaps tab, and what a chat says when data is missing.
-  const gap = (kind, concept, displayName, questions, people, last, domain = 'Purchasing') => ({
-    kind, name: displayName.includes(' · ') ? `${concept}.${displayName.split(' · ')[1].toLowerCase().replaceAll(' ', '_')}` : concept, concept, displayName,
-    conceptDisplayName: displayName.split(' · ')[0], domain, questions, people, lastAskedAt: last === null ? null : ago(last),
+  const gap = (kind, name, displayName, questions, people, last, domain = 'Purchasing') => ({
+    kind, name, concept: name.split('.')[0], displayName, conceptDisplayName: ALL.find((c) => c.name === name.split('.')[0]).displayName, domain, questions, people, lastAskedAt: last === null ? null : ago(last),
   });
   const GAPS = [
     gap('concept', 'Supplier', 'Supplier', 14, 6, 120),
-    gap('attribute', 'Contract', 'Contract · End date', 9, 5, 120),
-    gap('attribute', 'Supplier', 'Supplier · Risk level', 8, 4, 120),
-    gap('relationship', 'Supplier', 'Supplier · Holds', 5, 3, 60 * 26),
+    gap('attribute', 'Contract.end_date', 'Contract · End date', 9, 5, 120),
+    gap('attribute', 'Supplier.risk_level', 'Supplier · Risk level', 8, 4, 120),
+    gap('relationship', 'Supplier.holds', 'Supplier holds Contract', 5, 3, 60 * 26),
     gap('concept', 'PurchaseRequest', 'Purchase request', 3, 2, 60 * 24 * 3),
     gap('concept', 'Invoice', 'Invoice', 1, 1, 60 * 24 * 9, 'Finance'),
     gap('concept', 'Site', 'Site', 0, 0, null, 'Operations'),
-    gap('attribute', 'RiskAssessment', 'Risk assessment · Date of the last yearly review of the supplier and its insurance', 0, 0, null, null),
+    gap('attribute', 'RiskAssessment.last_review_date', 'Risk assessment · Date of the last yearly review of the supplier and its insurance', 0, 0, null, null),
   ];
   const gapsPage = (items, total, summary, over = {}) => ({
-    items, total, page: 1, pageSize: 25, totalPages: Math.ceil(total / 25), summary, domains: ['Finance', 'Operations', 'Purchasing'],
+    items, total, page: 1, pageSize: 25, totalPages: Math.ceil(total / 25), summary: { olderAnswersNotCounted: false, ...summary }, domains: ['Finance', 'Operations', 'Purchasing'],
     countsRecorded: true, countsReason: null, from: ago(60 * 24 * 30), to: ago(0), ...over,
   });
   const isGaps = (method, path) => method === 'GET' && /\/ontologies\/[^/]+\/data-gaps(\?|$)/.test(path);
   const gaps = (method, path) => (isGaps(method, path) ? gapsPage(GAPS, 32, { withoutData: 32, allItems: 32, questions: 18, people: 7 }) : respond(method, path));
+  /** Part of the answers of the period are from before gaps were recorded. */
+  const gapsOlder = (method, path) => (isGaps(method, path) ? gapsPage(GAPS, 32, { withoutData: 32, allItems: 32, questions: 18, people: 7, olderAnswersNotCounted: true }) : respond(method, path));
   /** Question usage is switched off: the items, without counts. */
   const gapsNotRecorded = (method, path) =>
     isGaps(method, path)
@@ -153,5 +154,5 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     if (one[2] === '/neighbourhood') return { center: c.name, truncated: false, groups: [], ...(c === ALONE ? { concepts: [ALONE], relationships: [] } : { concepts: CONCEPTS, relationships: LINKS }) };
     return detail(c);
   };
-  return { respond, gaps, gapsNotRecorded, gapsWithData, chats };
+  return { respond, gaps, gapsOlder, gapsNotRecorded, gapsWithData, chats };
 }

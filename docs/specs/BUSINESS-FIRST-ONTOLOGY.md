@@ -205,6 +205,7 @@ Built in the web app. It reads the routes and the answer metadata of BF.6 and BF
 | State | What it says |
 |---|---|
 | Counts are not recorded | The items without counts, and the reason: recording is switched off, or no question was recorded yet |
+| The period has answers from before gaps were recorded (`summary.olderAnswersNotCounted`) | "Answers from before data gaps were recorded are not counted." A person with `data_agent:diagnostics` also gets a link to **Rebuild usage** (Administration, Answers, Settings) for this ontology. The rebuild adds the concepts those answers needed, not the attributes or relationships. Not shown while recording is switched off |
 | Every item has data | "Every item has data" |
 | No concepts | "No concepts yet" |
 

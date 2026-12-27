@@ -3840,6 +3840,7 @@ const SHOTS = [
   { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
   // #1235: what the business needs and the data does not have, and the same in a chat.
   { name: 'ontology-data-gaps', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gaps, tall: 'phone' },
+  { name: 'ontology-data-gaps-older-answers', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsOlder, tall: 'phone' },
   { name: 'ontology-data-gaps-not-recorded', path: '/ontologies/o-supply?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsNotRecorded, tall: 'phone' },
   { name: 'ontology-data-gaps-with-data', path: '/ontologies/o-1?section=gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.gapsWithData, tall: 'phone' },
   { name: 'agent-missing-data', path: '/agent/ch-gaps', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.chats, action: (p, vp) => (vp === 'phone' ? scrollAnswerTo : centreOn)(p, 'missing-items') },

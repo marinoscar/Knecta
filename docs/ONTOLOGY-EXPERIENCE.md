@@ -271,6 +271,7 @@ The ontology page has a **Glossary** tab beside Graph and Verified queries (`?se
 - A tap on an item opens it in the concept drawer.
 - It shows counts only, never who asked or the text of a question.
 - Without recorded counts, the items stay and a notice says why.
+- A line under the totals says when answers from before data gaps were recorded are not counted. An administrator gets a link to rebuild the usage records.
 
 ### 4.9 Long descriptions and concepts with no relationships
 
