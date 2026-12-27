@@ -432,7 +432,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 - **Slot.** A tier's slot is the latest time of its schedule that has passed: the daily time for `quick`, the weekly day and time for `full`, each a clock time in its own zone, one slot per calendar day or matching weekday of that zone ([TIME-ZONES.md](TIME-ZONES.md#schedules)). A clock time that a clock change skips runs later by the length of the gap; one that occurs twice runs once, at the first. A check-up missed while the API was down is therefore caught up at the next tick. Turning a switch on after the slot has passed also starts one at the next tick.
 - **Due.** The ontology is `ready`, the switch is on, and no run of that tier created since the slot is live or completed, whoever started it.
 - **After a failure** the slot gets one more scheduled run, at a later tick. When that one fails too, the ontology waits for its next slot. A scheduled run that a person cancels is not started again in its slot. Failed manual and triggered runs do not count.
-- **Not scheduled:** the ontologies of a benchmark suite, built-in or generated.
+- **Not scheduled:** the ontologies of a benchmark suite, built-in or generated, and an ontology without a semantic model.
 - **Limits.** At most 2 scheduled runs at a time per API process, quick ones first. A tick ends when its runs have ended, and a tick that comes meanwhile does nothing.
 - **One run per slot.** A start takes a database lock on the ontology, looks again whether the run is still due, and only then starts it, so two ticks or two API processes start one run.
 - An error is logged and does not stop the next tick.
@@ -446,7 +446,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction, in the same file. One file is an exception: `regeneration/persist-regeneration.ts` raises the version and calls the `onMerged` callback that `agent/agent.service.ts` passes it, which announces the change.
 
-A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a recent run holds it back (in any process). The run records the person who made the change as `startedBy`.
+A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite, has no semantic model or is being built, a run is live, or a recent run holds it back (in any process). The run records the person who made the change as `startedBy`.
 
 | Request | Held back by a run created less than 5 minutes ago with trigger |
 |---------|------------------------------------------------------------------|
@@ -505,7 +505,7 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | Route | Permission |
 |-------|------------|
 | `GET /doctor` | `ontologies:read` |
-| `POST /doctor/runs` | `ontologies:write` |
+| `POST /doctor/runs` (409 `ONTOLOGY_NO_SEMANTIC_MODEL` without a semantic model) | `ontologies:write` |
 | `GET /doctor/runs` | `ontologies:read` |
 | `GET /doctor/runs/:runId` | `ontologies:read` |
 | `POST /doctor/runs/:runId/cancel` | `ontologies:write` |

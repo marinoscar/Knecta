@@ -1568,6 +1568,8 @@ cd apps/api
 AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\.pg' -w 1
 ```
 
+`test/ontology-without-model.pg.integration.spec.ts` (#1228, `CHANGE_HISTORY_IT_DATABASE`) calls every route of an ontology on one without a semantic model, with the list of routes taken from the controllers, and tests the change history of its business layer. Without `NEO4J_HOST` it runs over an empty graph.
+
 The other specs on PostgreSQL:
 
 ```bash
@@ -1575,7 +1577,7 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
   POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model)\.pg'
 ```
 
 ### Change history scale check
