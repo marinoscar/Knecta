@@ -1738,6 +1738,7 @@ The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`,
 | Explore (BO.12) | `search`, `neighbourhood` | Results grouped by concepts, relationships, KPIs and rules; never more than 150 cards |
 | Browse, Glossary (BO.12) | `hierarchy`, `concepts` | A "kind of" tree beside a filterable, paged list (50); A to Z glossary with a print layout |
 | Concept drawer (BO.10, BO.11) | `GET /concepts/:name`, `/mapping`, the export endpoints | Tabs Overview, Attributes, Relationships, Rules, Data, YAML; edit with `POST /validate` as you type, `PUT` with `If-Match`; full screen on a phone |
+| Concept form (BF.4, #1231) | `GET`, `POST` and `PUT .../compose`, `domains`, `concepts` (search for the other end of a relationship) | "New concept" in the toolbar and "Edit" in the drawer, `ontologies:write`; `If-Match` with the layer version; the mapping stays, except the links of what is removed; on a phone too ([`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md), "The concept form") |
 | Import (BO.11) | `POST /import` (dry run, then write) | Page action, `ontologies:write` |
 
 **Overview ("Show every concept", #512).** Every entity concept at once, from the `overview` payload. A click on a concept opens Explore on it.
@@ -1753,7 +1754,7 @@ The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`,
 
 *The overview of every concept, arranged by domain (sample data).*
 
-On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
+On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML is read-only with download and its editing says "Edit on a larger screen" (the concept form works on a phone), touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
 
 ### Picture download (#537)
 
@@ -2007,7 +2008,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
 | "Available in the Data Agent" | On from the start, and can be switched: the Data Agent explains the concepts and says what has no data yet |
 | Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
-| Graph, Business with no concepts | "No concepts yet" with **Import business model** (`ontologies:write`) |
+| Graph, Business with no concepts | "No concepts yet" with **New concept** and, second, **Import business model** (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
 | Glossary, Review, History | As for any ontology |
 

@@ -117,6 +117,9 @@ function fieldsOf(label: HistoryLabel): string {
 function edited(v: HistoryVersion): SentencePart[] {
   const [first] = v.labels;
   if (!first) return ['Edited an element'];
+  // An edit of a concept can only add or only remove a relationship or an attribute.
+  if (sum(v, (c) => c.removed) === v.elementCount && v.elementCount > 0) return about(v, 'Removed', '');
+  if (sum(v, (c) => c.added) === v.elementCount && v.elementCount > 0) return about(v, 'Added', '');
   // A rename also changes what names the element: the renamed one leads.
   const renamed = v.labels.filter((l) => l.fields.includes('name'));
   if (renamed.length === 1) {
