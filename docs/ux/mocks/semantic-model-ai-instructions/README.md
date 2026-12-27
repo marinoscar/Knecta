@@ -1,6 +1,6 @@
 # Instructions for AI design mocks
 
-Design mocks for issue [#1223](https://github.com/marinoscar/knecta/issues/1223): an **Instructions for AI** card, first on the Overview tab of a semantic model, that edits the instructions and examples of the model's own Ossie `ai_context`. **The feature is not built yet.** These are mocks, not product screenshots. The names, connections and figures are invented sample data.
+Design mocks for issue [#1223](https://github.com/marinoscar/knecta/issues/1223): an **Instructions for AI** card, first on the Overview tab of a semantic model, that edits the instructions and examples of the model's own Ossie `ai_context`. The feature is built; these are the design mocks, not product screenshots, and the product is right where they differ. The blue border in the mocks only marked what is new. The names, connections and figures are invented sample data.
 
 | Mock | Shows |
 |---|---|
