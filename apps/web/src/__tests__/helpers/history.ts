@@ -14,6 +14,7 @@ export const historyVersion = (over: Partial<HistoryVersion> = {}): HistoryVersi
   reason: null,
   fileName: null,
   restoredFromVersion: null,
+  semanticModel: null,
   current: false,
   pin: null,
   marks: [],

@@ -449,6 +449,9 @@ describe('Real responses match the API reference', () => {
         '/api/ontologies/{id}/business/concepts/{name}/history',
         { id: ID, name: 'Client' },
       ]);
+
+      await tables.record(state('Who buys a lot'), state('Who buys a lot'), { action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' } }, { actorUser: person });
+      expect((await matches('get', '/api/ontologies/{id}/business/history/{version}', 200, { params: { id: ID, version: '3' } })).data).toMatchObject({ action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' }, items: [] });
     });
 
     it('restores of a business layer, dry runs and done', async () => {
@@ -480,6 +483,25 @@ describe('Real responses match the API reference', () => {
       expect((await post(whole, '1', 8, { dryRun: true })).undone).toHaveLength(7);
       expect((await post(whole, '1', 8)).version).toBe(9);
       expect((await post(whole, '1', 9, { dryRun: true })).refusals).toHaveLength(1);
+    });
+
+    it('matches for concepts without data, and applying them', async () => {
+      const store = installBusinessStore(db);
+      const datasets = [{ name: 'clients', source: 'shop.public.clients', primary_key: ['client_id'], fields: [{ name: 'client_id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'client_id' }] } }] }];
+      store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModelId: ID, semanticModel: { name: 'ventas', model: { semantic_model: [{ name: 'ventas', datasets }] } } });
+      const at = `/api/ontologies/${ID}/business/concepts`;
+      const send = (body: object) => request(context.app.getHttpServer()).post(at).set(authHeader(admin.accessToken)).send(body).expect(201);
+      await send({ name: 'ClientId', type: 'ValueType', extends: ['Integer'] });
+      await send({ name: 'Client', type: 'EntityType', identify_by: ['client_id'], relationships: [{ name: 'client_id', roles: [{ concept: 'ClientId' }], multiplicity: 'OneToOne', verbalizes: ['{Client} has {ClientId}'] }] });
+
+      const page = (await matches('post', '/api/ontologies/{id}/business/mapping-suggestions', 200, { params: { id: ID }, body: {} })).data;
+      expect(page).toMatchObject({ total: 1, items: [{ concept: 'Client', status: 'none', suggestion: { dataset: 'clients', strength: 'strong' } }] });
+      const items = [{ concept: 'Client', dataset: 'clients', fields: [{ attribute: 'client_id', field: 'client_id' }], relationships: [] }];
+      const apply = '/api/ontologies/{id}/business/mappings/apply';
+      await matches('post', apply, 428, { params: { id: ID }, body: { items } });
+      const credential = { ...authHeader(admin.accessToken), 'If-Match': '"2"' };
+      expect((await matches('post', apply, 200, { params: { id: ID }, body: { items }, credential })).data).toEqual({ layerVersion: 3, connected: 1, concepts: [{ name: 'Client', status: 'mapped' }] });
+      await matches('post', apply, 409, { params: { id: ID }, body: { items }, credential: { ...credential, 'If-Match': '"3"' } });
     });
   });
 

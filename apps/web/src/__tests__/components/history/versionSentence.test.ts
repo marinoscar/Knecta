@@ -39,6 +39,12 @@ const EVERY_ACTION: Record<ChangeAction, [Partial<HistoryVersion>, string, Histo
   concept_edited: [one('concept', 'Customer', 'changed', ['description', 'synonyms']), 'Edited the description and synonyms of the concept Customer', 'business'],
   concept_deleted: [one('concept', 'Loyalty tier', 'removed'), 'Deleted the concept Loyalty tier', 'business'],
   mapping_edited: [one('mapping', 'Customer'), 'Edited the mapping of Customer', 'business'],
+  data_connected: [{ ...nothing, semanticModel: { id: 'm-1', name: 'Procurement' } }, 'Connected the semantic model Procurement', 'business'],
+  mappings_connected: [
+    { labels: [label('mapping', 'Supplier'), label('mapping', 'Contract')], counts: { concept: counts({ changed: 1 }), mapping: counts({ added: 2 }) }, elementCount: 3 },
+    'Connected Supplier and Contract to data',
+    'business',
+  ],
   seeded: [{ labels: [], counts: { concept: counts({ added: 40 }) }, elementCount: 40 }, 'Filled in from the semantic model: 40 elements added', 'business'],
   domain_assigned: [{ labels: [label('concept', 'Customer'), label('concept', 'Store')], counts: { concept: counts({ changed: 2 }) }, elementCount: 2 }, 'Changed the domain of Customer and Store', 'business'],
   domain_renamed: [one('concept', 'Customer'), 'Renamed the domain of the concept Customer', 'business'],
@@ -67,6 +73,11 @@ describe('versionSentence', () => {
       'Restored gross_margin and the model properties from v4',
     );
     expect(say({ action: 'restored', restoredFromVersion: 4, ...one('model', 'model') })).toBe('Restored the model properties from v4');
+  });
+
+  it('names the first concepts that got data and counts the others', () => {
+    const labels = [label('concept', 'Site', ['content']), label('mapping', 'Supplier'), label('mapping', 'Site')];
+    expect(say({ action: 'mappings_connected', labels, counts: { concept: counts({ changed: 1 }), mapping: counts({ added: 12 }) }, elementCount: 13 }, 'business')).toBe('Connected Site, Supplier and 10 more to data');
   });
 
   it('writes "a document" as words, not as the name of a file, for an import without one', () => {

@@ -256,3 +256,51 @@ describe('business layer: only a user action writes it (architecture)', () => {
     expect(exportsBlock).not.toMatch(/\bBusinessOntologyService\b/);
   });
 });
+
+/** BF.9 (#1236): a person connects data and confirms the matches; nothing else reaches these services. */
+export function findConnectOffenders(list: SourceFile[]): string[] {
+  return list
+    .filter((f) => RESTRICTED.test(f.path) && /mapping-suggestions\/|\bMappingSuggestionService\b|\bapplyMappings\b|\bconnectSemanticModel\b|\bclaimConnection\b/.test(f.text))
+    .map((f) => f.path);
+}
+
+describe('Data for an ontology is a person\'s action (architecture, BF.9, #1236)', () => {
+  const SUGGESTIONS = `${DIR}mapping-suggestions/`;
+  const usersOf = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.path).sort();
+
+  it('no MCP tool, agent code, OAuth code or job connects a model, suggests matches or applies them', () => {
+    expect(findConnectOffenders(files)).toEqual([]);
+    const names = [...new Set([...Object.keys(MCP_TOOL_DEFINITIONS), ...Object.keys(MCP_TOOL_SCOPES)])];
+    expect(names.filter((n) => /mapping|^(connect|apply|suggest)_/.test(n))).toEqual([]);
+    const jobs = files.filter((f) => /\.task\.ts$|^common\/jobs\//.test(f.path));
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.filter((f) => /\bconnectSemanticModel\b|\bapplyMappings\b|\bMappingSuggestionService\b/.test(f.text))).toEqual([]);
+  });
+
+  it('the rule fails when one does (self-test)', () => {
+    const planted: SourceFile[] = [
+      { path: 'mcp/mcp-tools.service.ts', text: 'await this.ontologies.connectSemanticModel(id, modelId, userId);' },
+      { path: 'data-agent/agent/graph.ts', text: "import { MappingSuggestionService } from '../../ontologies/business/mapping-suggestions/mapping-suggestion.service';" },
+      { path: 'jobs/connect.ts', text: 'this.business.applyMappings(id, items, 1, userId)' },
+      { path: 'ontologies/ontologies.controller.ts', text: 'this.ontologies.connectSemanticModel(id, modelId, userId)' },
+    ];
+    expect(findConnectOffenders(planted)).toEqual(['mcp/mcp-tools.service.ts', 'data-agent/agent/graph.ts', 'jobs/connect.ts']);
+  });
+
+  it('each step has one caller', () => {
+    expect(usersOf(/\.applyMappings\(/)).toEqual([CONTROLLER]);
+    expect(usersOf(/\bMappingSuggestionService\b/)).toEqual([CONTROLLER, `${SUGGESTIONS}mapping-suggestion.service.ts`, MODULE].sort());
+    expect(usersOf(/\.connectSemanticModel\(/)).toEqual([SEED, 'ontologies/ontologies.controller.ts', 'ontologies/ontologies.service.ts'].sort());
+    expect(usersOf(/\.claimConnection\(/)).toEqual(['ontologies/ontologies.service.ts']);
+  });
+
+  it('the suggestions write nothing, and call no model and no data source', () => {
+    const own = files.filter((f) => f.path.startsWith(SUGGESTIONS));
+    expect(own.length).toBeGreaterThan(2);
+    for (const f of own) {
+      expect({ file: f.path, service: importsWriteService(f.text) }).toEqual({ file: f.path, service: false });
+      expect({ file: f.path, writes: TABLES.some((t) => new RegExp(`\\.${t}\\b`).test(f.text)) || /\bwriteTransaction\b|\$executeRaw/.test(f.text) }).toEqual({ file: f.path, writes: false });
+      expect({ file: f.path, reaches: /from '[^']*(\/llm\/|\/embedding\/|\/connections\/|\/discovery\/|data-agent)/.test(f.text) }).toEqual({ file: f.path, reaches: false });
+    }
+  });
+});
