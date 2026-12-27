@@ -36,7 +36,7 @@ import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-e
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
 import type { EmbeddingOutcome } from './build/embedding-outcome';
 import { assertNotDeleting } from './deletion/deletion-guard';
-import { assertHasSemanticModel } from './no-semantic-model';
+import { assertHasNoSemanticModel, assertHasSemanticModel } from './no-semantic-model';
 import { toDeletionView } from './deletion/deletion-steps';
 import { OntologyDeletionService } from './deletion/ontology-deletion.service';
 import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from './build/ontology-build-recorder';
@@ -105,6 +105,7 @@ type GraphLoad = { nodeCount: number; relationshipCount: number } | { error: unk
 /** What a graph is built from: the document of the semantic model and its connections. */
 interface ModelToBuild {
   semanticModelId: string;
+  modelName: string;
   model: unknown;
   /** The version of the model that has this document, read with it: a later edit of the model does not change it. */
   modelVersion: number;
@@ -406,7 +407,7 @@ export class OntologiesService {
     assertModelNotDeleting(semanticModel);
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
-    return { semanticModelId, model: semanticModel.model, modelVersion: semanticModel.modelVersion, sources: toModelSources(semanticModel.sources) };
+    return { semanticModelId, modelName: semanticModel.name, model: semanticModel.model, modelVersion: semanticModel.modelVersion, sources: toModelSources(semanticModel.sources) };
   }
 
   /**
@@ -768,6 +769,34 @@ export class OntologiesService {
     await assertAiBudget(buildUsage(id, userId));
     const job = await this.claimBuild(id, userId, 'retry');
     return this.startJob(job);
+  }
+
+  /**
+   * Connect a semantic model to an ontology that has business concepts only
+   * (BF.9, #1236), and build its graph in the background as a rebuild does. One
+   * transaction sets the model, starts the build and records who did it in
+   * change history; the build then changes no concept, and one that fails is
+   * retried with `retryBuild`. The model stays: it cannot be changed or taken
+   * away. The ontology stays as available in the Data Agent as it was.
+   */
+  async connectSemanticModel(id: string, semanticModelId: string, userId: string) {
+    await assertAiBudget(buildUsage(id, userId));
+    const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    assertNotDeleting(ontology);
+    assertHasNoSemanticModel(ontology);
+    const toBuild = await this.modelToBuild(semanticModelId, () => new NotFoundException(`Semantic model with ID ${semanticModelId} not found`));
+    const { builds, businessSeedService: layer } = this;
+    if (!builds || !layer) throw new Error('OntologiesService was built without OntologyBuildService or BusinessSeedService');
+    const model = { id: semanticModelId, name: toBuild.modelName };
+    const claim = await builds.claimConnection(id, semanticModelId, userId, (confirm) => layer.connectSemanticModel(id, model, userId, confirm));
+    this.logger.log(`Ontology ${id} connected to semantic model ${semanticModelId} by user ${userId}`);
+    return this.startJob({
+      ...claim,
+      ...toBuild,
+      ontology: { ...ontology, semanticModelId, semanticModel: { name: model.name, status: 'ready' } } as BuildJob['ontology'],
+      userId,
+    });
   }
 
   private startJob(job: BuildJob) {

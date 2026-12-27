@@ -62,10 +62,11 @@ export class NeoGraphService implements OnModuleInit, OnModuleDestroy {
   async readTransaction<T>(
     work: (tx: ManagedTransaction) => Promise<T>,
     database?: string,
+    config?: { timeout: number },
   ): Promise<T> {
     const session = this.getSession(database);
     try {
-      return await session.executeRead(work);
+      return await (config ? session.executeRead(work, config) : session.executeRead(work));
     } finally {
       await session.close();
     }
