@@ -30,6 +30,8 @@ export interface ConceptAttributes {
   title: string;
   names: string[];
   attributes: AttributeNames[];
+  /** Names of every field of the datasets the concept is mapped to, also those a context pack left out. */
+  fields: string[];
 }
 
 const text = (value: string | null | undefined): string | null => value?.replace(/\s+/g, ' ').trim() || null;
@@ -52,11 +54,16 @@ export function attributeWords(value: string): string[] {
   return [...questionTerms(value).tokens].map((w) => (w.length > 4 && w.endsWith('y') ? w.slice(0, -1) : w)).slice(0, 50);
 }
 
-/** `documents`: the concepts that play a role; `shared`: value types more than one relationship uses, whose name is not an attribute's. */
+/** The datasets the mapping of a concept reads, in lower case. */
+export const mappedDatasets = (concept: StoredConcept): string[] =>
+  deriveStatus(concept.document, concept.mapping, null).sources.map((s) => s.dataset.toLowerCase());
+
+/** `documents`: the concepts that play a role; `shared`: value types more than one relationship uses, whose name is not an attribute's; `fields`: of the datasets it is mapped to. */
 export function conceptTerms(
   concept: StoredConcept,
   documents: ReadonlyMap<string, ConceptDocument>,
   shared: ReadonlySet<string>,
+  fields: string[] = [],
 ): ConceptAttributes {
   const doc = concept.document;
   // Whether a relationship is mapped at all does not depend on the semantic model
@@ -66,6 +73,7 @@ export function conceptTerms(
     key: concept.name,
     title,
     names: unique([title, concept.name, ...knectaAnnotations(doc).synonyms]),
+    fields,
     attributes: (doc.relationships ?? []).map((rel) => {
       const link = classifyRelationship(rel, documents) === 'link';
       const role = rel.roles?.[0]?.concept;

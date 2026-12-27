@@ -69,7 +69,7 @@ import {
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
 import { DataGapsService, neededConcepts } from './partial-answer/data-gaps.service';
-import type { NeededConcepts } from './partial-answer/partial-answer';
+import type { UnresolvedConcepts } from './partial-answer/partial-answer';
 import type { PhaseModelInfoMap, ToolModelMap } from './phase-models';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
@@ -657,7 +657,7 @@ export class DataAgentAgentService {
       coverageRetry,
       measureCatalog,
       ...(partialAnswerMode === 'on' && this.dataGaps
-        ? { partialAnswer: { gapsFor: (needed: NeededConcepts) => this.dataGaps!.gapsFor(ontology.id, messageId, needed) } }
+        ? { partialAnswer: { gapsFor: (asked: UnresolvedConcepts) => this.dataGaps!.gapsFor(ontology.id, messageId, asked) } }
         : {}),
       // #649: results of several connections are complete or refused
       ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
@@ -906,7 +906,7 @@ export class DataAgentAgentService {
       // BF.6: what the question needed and has no data is looked up after the answer is stored, beside this run
       const needed = partialAnswerMode === 'off' || chat.benchmarkId
         ? null
-        : neededConcepts(finalState.plan?.requiredConcepts ?? finalState.routerConcepts, finalPack, resolved.question);
+        : neededConcepts(finalState, finalPack, resolved.question);
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,

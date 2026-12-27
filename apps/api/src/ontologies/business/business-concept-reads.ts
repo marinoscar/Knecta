@@ -7,7 +7,7 @@
  * counts as a reference, how a name compares) stay in the pure functions the
  * whole-layer path uses, so both give the same answer.
  */
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { sharedValueTypes } from './business-compose';
 import { conceptReferences } from './business-edit';
 import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
@@ -156,11 +156,19 @@ export async function readSharedValueTypes(db: BusinessDbClient, ontologyId: str
   if (names.size === 0) return new Set();
   const wanted = [...names];
   const [relationships, extending] = await Promise.all([
+    // The names are joined as a set: there can be thousands of both
     db.$queryRaw<Array<Pick<RelationshipDocument, 'roles'>>>`
       SELECT r.roles
       FROM ontology_concept_relationships r
-      WHERE r.ontology_id = ${ontologyId}::uuid
-        AND EXISTS (SELECT 1 FROM jsonb_path_query(r.roles, '$[*].concept') AS role(concept) WHERE role.concept #>> '{}' = ANY(${wanted}::text[]))`,
+      WHERE r.id IN (
+        SELECT role.id
+        FROM (
+          SELECT s.id, jsonb_path_query(s.roles, '$[*].concept') #>> '{}' AS concept
+          FROM ontology_concept_relationships s
+          WHERE s.ontology_id = ${ontologyId}::uuid
+        ) role
+        JOIN unnest(${wanted}::text[]) AS w(name) ON w.name = role.concept
+      )`,
     db.ontologyConcept.findMany({ where: { ontologyId, extends: { hasSome: wanted } }, select: { extends: true } }),
   ]);
   return sharedValueTypes([{ relationships: relationships as RelationshipDocument[] }, ...extending], names);
@@ -382,39 +390,86 @@ const NAMED_OWNERS = 20;
 
 /**
  * The entity concepts with an attribute or link whose names hold words of a
- * phrase (#1233): those with the most of its words first, then those whose own
- * name is in the question, then layer order. `words` and `question` are
- * lower case; a word also finds longer forms of itself.
+ * phrase (#1233), at most 20 for each phrase: those with the most of its words
+ * first, then those whose own name is in the question, then layer order.
+ * `phrases` (the words of each) and `question` are lower case; a word also
+ * finds longer forms of itself.
+ *
+ * One statement for all phrases. Value types are joined once, as a set; the
+ * caller keeps the planner off nested loops, because
+ * without statistics it takes the set for one row.
  */
 export async function readAttributeOwners(
   db: BusinessDbClient,
   ontologyId: string,
-  words: readonly string[],
+  phrases: ReadonlyArray<readonly string[]>,
   question: readonly string[],
 ): Promise<string[]> {
-  if (words.length === 0) return [];
+  const looked = phrases.map((words) => [...new Set(words)]).filter((words) => words.length > 0);
+  if (looked.length === 0) return [];
+  /** Words of one phrase that the names of an attribute hold. */
+  const heldOf = (words: string[]) => Prisma.join(words.map((word) => Prisma.sql`(strpos(names, ${word}::text) > 0)::int`), ' + ');
   const rows = await db.$queryRaw<Array<{ name: string }>>`
-    WITH named AS (
-      SELECT c.name, c.position,
-        lower(concat_ws(' ', c.name, c.display_name, array_to_string(c.synonyms, ' '))) AS concept_names,
-        lower(concat_ws(' ', r.name, r.annotations ->> 'knecta:display_name', r.annotations ->> 'knecta:synonyms', v.names)) AS names
+    WITH played AS (
+      SELECT role.id, string_agg(concat_ws(' ', t.name, t.display_name, array_to_string(t.synonyms, ' ')), ' ') AS names
+      FROM (
+        SELECT r.id, jsonb_path_query(r.roles, '$[*].concept') #>> '{}' AS concept
+        FROM ontology_concept_relationships r
+        WHERE r.ontology_id = ${ontologyId}::uuid
+      ) role
+      JOIN ontology_concepts t ON t.name = role.concept
+      WHERE t.ontology_id = ${ontologyId}::uuid AND t.type = 'value'
+      GROUP BY role.id
+    ), named AS MATERIALIZED (
+      SELECT r.concept_id,
+        lower(concat_ws(' ', r.name, r.annotations ->> 'knecta:display_name', r.annotations ->> 'knecta:synonyms', p.names)) AS names
       FROM ontology_concept_relationships r
-      JOIN ontology_concepts c ON c.id = r.concept_id
-      LEFT JOIN LATERAL (
-        SELECT string_agg(concat_ws(' ', t.name, t.display_name, array_to_string(t.synonyms, ' ')), ' ') AS names
-        FROM jsonb_path_query(r.roles, '$[*].concept') AS role(concept)
-        JOIN ontology_concepts t ON t.ontology_id = r.ontology_id AND t.type = 'value' AND t.name = role.concept #>> '{}'
-      ) v ON true
-      WHERE r.ontology_id = ${ontologyId}::uuid AND c.type = 'entity'
-    ), scored AS (
-      SELECT name, position,
-        (SELECT count(*) FROM unnest(${[...words]}::text[]) AS w(word) WHERE strpos(names, word) > 0) AS found,
-        (SELECT count(*) FROM unnest(${[...question]}::text[]) AS w(word) WHERE strpos(concept_names, word) > 0) AS asked
-      FROM named
+      LEFT JOIN played p ON p.id = r.id
+      WHERE r.ontology_id = ${ontologyId}::uuid
+    ), held AS (
+      -- Many attributes of a concept hold the same words: each case once
+      SELECT DISTINCT concept_id, ARRAY[${Prisma.join(looked.map(heldOf))}] AS counts FROM named
+    ), found AS (
+      SELECT h.concept_id, f.phrase, max(f.found) AS found
+      FROM held h CROSS JOIN LATERAL unnest(h.counts) WITH ORDINALITY AS f(found, phrase)
+      WHERE f.found > 0
+      GROUP BY h.concept_id, f.phrase
+    ), owners AS MATERIALIZED (
+      SELECT c.id, c.name, c.position,
+        (SELECT count(*) FROM unnest(${[...question]}::text[]) AS q(word)
+         WHERE strpos(lower(concat_ws(' ', c.name, c.display_name, array_to_string(c.synonyms, ' '))), q.word) > 0) AS asked
+      FROM ontology_concepts c
+      WHERE c.ontology_id = ${ontologyId}::uuid AND c.type = 'entity' AND c.id IN (SELECT concept_id FROM found)
+    ), ranked AS (
+      SELECT o.name, o.position, row_number() OVER (PARTITION BY f.phrase ORDER BY f.found DESC, o.asked DESC, o.position, o.name) AS place
+      FROM found f JOIN owners o ON o.id = f.concept_id
     )
-    SELECT name FROM scored WHERE found > 0
-    GROUP BY name, position
-    ORDER BY max(found) DESC, max(asked) DESC, position, name
-    LIMIT ${NAMED_OWNERS}`;
+    SELECT name FROM ranked WHERE place <= ${NAMED_OWNERS} GROUP BY name, position ORDER BY position, name`;
   return rows.map((r) => r.name);
+}
+
+/**
+ * Names and other names of the fields of these datasets of the ontology's
+ * semantic model (#1233), by dataset in lower case. The context pack may hold
+ * only some fields of a dataset; this reads all of them.
+ */
+export async function readFieldTerms(db: BusinessDbClient, ontologyId: string, datasets: ReadonlySet<string>): Promise<Map<string, string[]>> {
+  if (datasets.size === 0) return new Map();
+  const rows = await db.$queryRaw<Array<{ dataset: string; terms: string[] }>>`
+    SELECT lower(ds.value ->> 'name') AS dataset,
+      ARRAY(
+        SELECT term #>> '{}'
+        FROM jsonb_path_query(ds.value, '$.fields[*].name') AS term
+        UNION ALL SELECT term #>> '{}' FROM jsonb_path_query(ds.value, '$.fields[*].label') AS term
+        UNION ALL SELECT term #>> '{}' FROM jsonb_path_query(ds.value, '$.fields[*].ai_context.synonyms[*]') AS term
+      ) AS terms
+    FROM ontologies o
+    JOIN semantic_models s ON s.id = o.semantic_model_id
+    CROSS JOIN LATERAL (
+      SELECT jsonb_path_query(s.model, '$.semantic_model[*].datasets[*]') UNION ALL SELECT jsonb_path_query(s.model, '$.datasets[*]')
+    ) AS ds(value)
+    WHERE o.id = ${ontologyId}::uuid AND lower(ds.value ->> 'name') = ANY(${[...datasets]}::text[])`;
+  const fields = new Map<string, string[]>();
+  for (const row of rows) fields.set(row.dataset, [...(fields.get(row.dataset) ?? []), ...row.terms]);
+  return fields;
 }

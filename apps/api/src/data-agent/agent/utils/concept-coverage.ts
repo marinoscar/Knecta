@@ -510,7 +510,9 @@ export function buildNoMatchingDataAnswer(
   const lead =
     cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
       ? `I cannot answer this question yet. ${concepts.map(noDataYetSentence).join(' ')} ${ran}`
-      : quoted.length
+      : cannotAnswer.unmatched
+        ? `I cannot answer this question as it was asked: I could not match ${quoted.join(', ')} to the data available to me. No query was run.`
+        : quoted.length
         ? `I cannot answer this question: the data available to me has nothing for ${quoted.join(', ')}. No query was run.`
         : 'I cannot answer this question: the data available to me does not hold what it asks about. No query was run.';
   // Business definitions of the concepts that have no data yet (BO.13)
@@ -534,7 +536,9 @@ export function buildNoMatchingDataAnswer(
   const suggestion =
     cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
       ? `\n\n**Suggestion**: Ask about the data above, or map ${concepts.map((c) => c.displayName).join(', ')} to a dataset in the business model.`
-      : `\n\n**Suggestion**: Ask about the data above, or add a dataset that holds ${quoted.length ? quoted.join(', ') : 'this data'} to the semantic model.`;
+      : cannotAnswer.unmatched
+        ? `\n\n**Suggestion**: Ask again without ${quoted.join(', ')}, or name the data that holds it.`
+        : `\n\n**Suggestion**: Ask about the data above, or add a dataset that holds ${quoted.length ? quoted.join(', ') : 'this data'} to the semantic model.`;
 
   return {
     narrative: `${lead}${definitions}${relatedSection}${suggestion}`,
@@ -542,7 +546,9 @@ export function buildNoMatchingDataAnswer(
       cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
         ? noDataYetCaveats(cannotAnswer)
         : [
-            quoted.length
+            cannotAnswer.unmatched
+              ? `${quoted.join(', ')} could not be matched to the data; no query was run.`
+              : quoted.length
               ? `The ontology has no data for ${quoted.join(', ')}; no query was run.`
               : 'The ontology has no data for this question; no query was run.',
             ...noDataYetCaveats(cannotAnswer),

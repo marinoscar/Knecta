@@ -14,7 +14,7 @@ const MODES: Array<{ mode: Mode; label: string; text: string }> = [
   {
     mode: 'on',
     label: 'Answer the rest (not measured)',
-    text: 'The agent answers without an extra column or filter that has no data, and says first what it left out. It still refuses when the main thing asked has no data.',
+    text: 'The agent answers without an extra column or filter that has no data, and says first what it left out. It refuses when the main thing asked has no data, or when it cannot name what is missing.',
   },
 ];
 

@@ -1,13 +1,28 @@
 import type { ConceptCoverageResult } from '../utils/concept-coverage';
 import type { RequiredConcept } from '../types';
 import { attribute, CLIENT_NAMES, SUPPLIER_NAMES } from './partial-answer.fixture';
-import { dataGapsOf, decidePartialAnswer, gapRefusal, gapsOf, leftOutSentences, type NeededGap, type PartialAnswer, usesLeftOut } from './partial-answer';
+import {
+  askedText,
+  dataGapsOf,
+  decidePartialAnswer,
+  gapRefusal,
+  leftOutSentences,
+  matchAttributes,
+  mergedConcepts,
+  mergedCoverage,
+  type NeededGap,
+  type PartialAnswer,
+  unmatchedRefusal,
+  usesLeftOut,
+  wantsData,
+} from './partial-answer';
 
 const item = (phrase: string, kind: RequiredConcept['kind'] = 'attribute', over: Partial<RequiredConcept> = {}): RequiredConcept => ({ phrase, kind, mappedTo: null, ...over });
+const gapsOf = (...args: Parameters<typeof matchAttributes>) => matchAttributes(...args).gaps;
 const names = (phrase: string, kind: RequiredConcept['kind'], question: string, concepts = [CLIENT_NAMES, SUPPLIER_NAMES]) =>
   gapsOf([item(phrase, kind)], question, concepts).map((g) => g.gap.name);
 
-describe('gapsOf (BF.6, #1233)', () => {
+describe('matchAttributes (BF.6, #1233)', () => {
   it('names the attribute, with its title and definition', () => {
     expect(dataGapsOf(gapsOf([item('risk level')], 'List the suppliers with their risk level', [SUPPLIER_NAMES]))).toEqual([
       { kind: 'attribute', name: 'Supplier.risk_level', displayName: 'Supplier · Risk level', definition: 'How likely a supplier is to fail.' },
@@ -46,9 +61,42 @@ describe('gapsOf (BF.6, #1233)', () => {
   });
 
   it('is silent when more than three concepts have the attribute and the question names none', () => {
-    const many = ['A1', 'B1', 'C1', 'D1'].map((key) => ({ key, title: key, names: [key], attributes: [attribute(`${key}.grade`, 'Grade')] }));
+    const many = ['A1', 'B1', 'C1', 'D1'].map((key) => ({ key, title: key, names: [key], fields: [], attributes: [attribute(`${key}.grade`, 'Grade')] }));
     expect(names('grade', 'attribute', 'Show the grade', many)).toEqual([]);
     expect(names('grade', 'attribute', 'Show the grade', many.slice(0, 3))).toHaveLength(3);
+  });
+
+  describe('a filter names an attribute only with its whole name', () => {
+    const supplier = (...titles: string[]) => [{ ...SUPPLIER_NAMES, attributes: titles.map((t) => attribute(`Supplier.${t}`, t)) }];
+    const ask = (phrase: string, question: string, ...titles: string[]) => names(phrase, 'filter_value', question, supplier(...titles));
+
+    it.each([
+      ['active', 'List active suppliers', 'Active since'],
+      ['preferred', 'List preferred suppliers', 'Preferred currency'],
+      ['contract', 'Suppliers with a contract', 'Contract end date'],
+      ['level', 'Suppliers on a level', 'Risk level'],
+    ])('"%s" in "%s" is not "%s"', (phrase, question, title) => expect(ask(phrase, question, title)).toEqual([]));
+
+    it.each([
+      ['high risk', 'Which suppliers are high risk?', 'Risk level'],
+      ['active', 'List active suppliers', 'Active status'],
+      ['riesgo alto', 'List the supplier list with riesgo alto', 'Nivel de riesgo'],
+      ['entrega urgente', 'supplier con entrega urgente', 'Tipo de entrega'],
+      ['pago preferente', 'supplier con pago preferente', 'Clasificación de pago'],
+    ])('but its generic word may be missing: "%s" in "%s" is "%s"', (phrase, question, title) =>
+      expect(ask(phrase, question, title)).toEqual([`Supplier.${title}`]));
+
+    it('not when two attributes fit, the question names no concept, or the rest is the concept itself', () => {
+      expect(ask('high risk', 'Which suppliers are high risk?', 'Risk level', 'Risk category')).toEqual([]);
+      expect(ask('high risk', 'Which are high risk?', 'Risk level')).toEqual([]);
+      expect(ask('supplier', 'Which clients have a supplier?', 'Supplier type')).toEqual([]);
+      expect(matchAttributes([item('high risk', 'filter_value')], 'Which suppliers are high risk?', supplier('Risk level', 'Risk category')).uncertain).toEqual(['high risk']);
+    });
+  });
+
+  it('is not sure of an attribute whose field only the context pack left out', () => {
+    const withField = { ...SUPPLIER_NAMES, fields: ['id', 'Risk Level'] };
+    expect(matchAttributes([item('risk level')], 'risk level of suppliers', [withField])).toEqual({ gaps: [], uncertain: ['risk level'] });
   });
 
   it('is silent without a business model', () => {
@@ -67,6 +115,7 @@ const RISK: NeededGap = {
   gap: { kind: 'attribute', name: 'Supplier.risk_level', displayName: 'Supplier · Risk level', definition: null },
 };
 type Coverage = Pick<ConceptCoverageResult, 'covered' | 'missing' | 'unresolved'>;
+const matched = (...gaps: NeededGap[]) => ({ gaps, uncertain: [] as string[] });
 const coverage = (over: Partial<Coverage> = {}): Coverage => ({
   covered: [{ phrase: 'suppliers', kind: 'entity', object: 'suppliers' }] as unknown as Coverage['covered'],
   missing: [],
@@ -78,27 +127,27 @@ const extra = [item('risk level', 'attribute', { essential: false })];
 
 describe('decidePartialAnswer: the one decision of mode on', () => {
   it('leaves a question without gaps as it is', () => {
-    expect(decidePartialAnswer(extra, coverage(), [], QUESTION)).toEqual({ kind: 'as_today' });
+    expect(decidePartialAnswer([], coverage({ unresolved: [] }), matched(), QUESTION)).toEqual({ kind: 'as_today' });
   });
 
   it('answers the rest without an extra column', () => {
-    expect(decidePartialAnswer(extra, coverage(), [RISK], QUESTION)).toEqual({
+    expect(decidePartialAnswer(extra, coverage(), matched(RISK), QUESTION)).toEqual({
       kind: 'answer_the_rest',
-      partial: { gaps: [{ ...RISK.gap, leftOut: 'column' }], phrases: ['risk level'], known: ['suppliers'] },
+      partial: { gaps: [{ ...RISK.gap, leftOut: 'column' }], phrases: ['risk level'], known: ['suppliers'], things: ['suppliers'], asked: QUESTION },
     });
   });
 
   it('knows a filter: by its kind, or by a value said beside the attribute', () => {
     const filter = { ...RISK, phrase: 'high risk level', kind: 'filter_value' as const };
-    expect(decidePartialAnswer([item('high risk level', 'filter_value', { essential: false })], coverage(), [filter], 'Suppliers with a high risk level')).toMatchObject({
+    expect(decidePartialAnswer([item('high risk level', 'filter_value', { essential: false })], coverage(), matched(filter), 'Suppliers with a high risk level')).toMatchObject({
       partial: { gaps: [{ leftOut: 'filter' }] },
     });
     const beside = coverage({ unresolved: [item('risk level'), item('high', 'filter_value')] as Coverage['unresolved'] });
-    expect(decidePartialAnswer(extra, beside, [RISK], 'Suppliers whose risk level is high')).toMatchObject({
+    expect(decidePartialAnswer(extra, beside, matched(RISK), 'Suppliers whose risk level is high')).toMatchObject({
       partial: { gaps: [{ leftOut: 'filter' }], phrases: ['risk level', 'high'] },
     });
     const elsewhere = coverage({ unresolved: [item('risk level'), item('Cartago', 'filter_value')] as Coverage['unresolved'] });
-    expect(decidePartialAnswer(extra, elsewhere, [RISK], 'Suppliers from the city of Cartago, with their name, phone and risk level')).toMatchObject({
+    expect(decidePartialAnswer(extra, elsewhere, matched(RISK), 'Suppliers from the city of Cartago, with their name, phone and risk level')).toMatchObject({
       partial: { gaps: [{ leftOut: 'column' }], phrases: ['risk level'] },
     });
   });
@@ -114,19 +163,122 @@ describe('decidePartialAnswer: the one decision of mode on', () => {
     ['only an attribute has data', extra, coverage({ covered: [{ phrase: 'city', kind: 'attribute', object: 'suppliers.city' }] as unknown as Coverage['covered'] })],
     ['what has data was only taken for granted', extra, coverage({ covered: [{ phrase: 'suppliers', kind: 'entity', object: null }] as unknown as Coverage['covered'] })],
   ])('refuses the whole question when %s', (_why, list, c) => {
-    expect(decidePartialAnswer(list, c, [RISK], QUESTION)).toEqual({ kind: 'refuse', gaps: [RISK.gap] });
+    expect(decidePartialAnswer(list, c, matched(RISK), QUESTION)).toEqual({ kind: 'refuse', gaps: [RISK.gap] });
   });
 
   it('refuses when one of two gaps is essential', () => {
     const tier = { ...RISK, phrase: 'tier', gap: { ...RISK.gap, name: 'Supplier.tier', displayName: 'Supplier · Tier' } };
-    expect(decidePartialAnswer([...extra, item('tier', 'attribute', { essential: true })], coverage(), [RISK, tier], QUESTION).kind).toBe('refuse');
+    expect(decidePartialAnswer([...extra, item('tier', 'attribute', { essential: true })], coverage(), matched(RISK, tier), QUESTION).kind).toBe('refuse');
   });
+});
+
+describe('nothing is left out without a word', () => {
+  const colour = item('favourite colour', 'attribute', { essential: false } as object);
+  const decide = (c: RequiredConcept, read: Parameters<typeof decidePartialAnswer>[2], covered: Partial<Coverage> = {}) =>
+    decidePartialAnswer([c], coverage({ unresolved: [c] as Coverage['unresolved'], ...covered }), read, QUESTION);
+  const refused = (...phrases: string[]) => ({ kind: 'refuse_unmatched', phrases });
+
+  it('refuses an extra that code cannot name: not in the business model, not certain, or not read', () => {
+    expect(decide(colour, matched())).toEqual(refused('favourite colour'));
+    expect(decide(colour, { gaps: [], uncertain: ['favourite colour'] })).toEqual(refused('favourite colour'));
+    expect(decide(colour, null)).toEqual(refused('favourite colour'));
+  });
+
+  it('refuses one the model found no data for, although the data has it', () => {
+    const covered = [...coverage().covered, { ...colour, coveredBy: 'term', object: 'suppliers.colour' }] as Coverage['covered'];
+    expect(decide(colour, matched(), { unresolved: [], covered })).toEqual(refused('favourite colour'));
+    const mapped = { ...colour, mappedTo: 'suppliers.colour' };
+    expect(decide(mapped, matched(), { unresolved: [], covered })).toEqual({ kind: 'as_today' });
+  });
+
+  it('treats an essential one, and one without a mark, as today: the models do not leave it out', () => {
+    for (const essential of [true, undefined]) expect(decide({ ...colour, essential } as RequiredConcept, matched())).toEqual({ kind: 'as_today' });
+  });
+
+  it('treats a value alone as today, also unread; a filter that says an attribute is refused', () => {
+    const gold = item('gold', 'filter_value', { essential: false } as object);
+    for (const read of [matched(), null]) expect(decide(gold, read)).toEqual({ kind: 'as_today' });
+    const high = item('high risk', 'filter_value', { essential: false } as object);
+    expect(decide(high, matched())).toEqual({ kind: 'as_today' });
+    expect(decide(high, { gaps: [], uncertain: ['high risk'] })).toEqual(refused('high risk'));
+    expect(decide(high, null)).toEqual(refused('high risk'));
+  });
+
+  it('refuses one in words that are not the question\'s: the coverage check passes over it', () => {
+    const list = [colour] as RequiredConcept[];
+    const passedOver = mergedCoverage([list, undefined], null, QUESTION);
+    expect(passedOver.unresolved).toEqual([]);
+    expect(decidePartialAnswer(list, passedOver, matched(), QUESTION)).toEqual(refused('favourite colour'));
+  });
+
+  it('says "not filtered" when a value without data is somewhere else in the question', () => {
+    const c = coverage({ unresolved: [item('risk level'), item('high')] as Coverage['unresolved'] });
+    c.unresolved[1].kind = 'filter_value';
+    const asked = 'List the suppliers with a city and a risk level that must for now be high';
+    expect(decidePartialAnswer([...extra, item('high', 'filter_value', { essential: false } as object)], c, matched(RISK), asked)).toMatchObject({ kind: 'answer_the_rest', partial: { gaps: [{ leftOut: 'filter' }] } });
+  });
+
+  it('names what has no data too when another extra cannot be matched', () => {
+    const both = coverage({ unresolved: [item('risk level'), colour] as Coverage['unresolved'] });
+    expect(decidePartialAnswer([...extra, colour], both, matched(RISK), QUESTION)).toEqual(refused('favourite colour', 'risk level'));
+  });
+
+  it('says that it was not matched, not that there is no data', () => {
+    expect(unmatchedRefusal(['favourite colour'], null)).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['favourite colour'], unmatched: true });
+  });
+});
+
+describe('the lists of the Router and the Planner', () => {
+  const pack = { datasets: [{ name: 'suppliers', yaml: 'name: suppliers\nfields:\n  - name: city', description: '' }], metrics: [], relationships: [], valueMatches: [], retrieval: [] } as any;
+  const main = item('suppliers', 'entity', { mappedTo: 'suppliers' });
+  const mark = (phrase: string, essential: boolean) => item(phrase, 'attribute', { essential } as object);
+  const over = (router: unknown, planner: unknown) => {
+    const lists = [router, planner];
+    const c = mergedCoverage(lists, pack, 'List the suppliers with their risk level and grade');
+    const grade = { ...RISK, phrase: 'grade', gap: { ...RISK.gap, name: 'Supplier.grade', displayName: 'Supplier · Grade' } };
+    const gaps = [RISK, grade].filter((g) => c.unresolved.some((u) => u.phrase === g.phrase));
+    return decidePartialAnswer(mergedConcepts(...lists), c, matched(...gaps), QUESTION);
+  };
+
+  it('keeps an item only one of them lists', () => {
+    const both = over([main, mark('risk level', false)], [main, mark('grade', false)]);
+    expect(both).toMatchObject({ kind: 'answer_the_rest', partial: { phrases: ['risk level', 'grade'], gaps: [{ name: 'Supplier.risk_level' }, { name: 'Supplier.grade' }] } });
+    expect(over([main, mark('risk level', false)], undefined).kind).toBe('answer_the_rest');
+    expect(over(null, [main, mark('risk level', false)]).kind).toBe('answer_the_rest');
+  });
+
+  it('refuses when one of them says that it is essential', () => {
+    expect(over([main, mark('risk level', false)], [main, mark('risk level', true)]).kind).toBe('refuse');
+    expect(over([main, mark('risk level', true)], [main, mark('grade', false)]).kind).toBe('refuse');
+  });
+
+  it('looks in the turns before only for an item whose words are not in the question', () => {
+    expect(askedText([mark('risk level', false)], 'and for 2025?', 'Question: List the risk level\nResult: 5 rows\n\nUser: List the risk level\n\nAssistant: VIP')).toBe('and for 2025?\nList the risk level');
+    expect(askedText([mark('risk level', false)], 'the risk level', 'User: before')).toBe('the risk level');
+    expect(askedText([mark('risk level', false)], 'and for 2025?', '')).toBe('and for 2025?');
+  });
+});
+
+describe('wantsData: the same rule for the record and for mode on', () => {
+  it.each<[string, Parameters<typeof wantsData>[0], boolean]>([
+    ['a simple question', { plan: { complexity: 'simple' }, routing: { tier: 'simple' } }, true],
+    ['a question on its way to the Planner', { plan: null, routing: { tier: 'analytical' } }, true],
+    ['a plan without a Router', { plan: { complexity: 'analytical' }, routing: null }, true],
+    ['a definition', { plan: { complexity: 'information' }, routing: { tier: 'information' } }, false],
+    ['a definition that is refused', { plan: { complexity: 'simple' }, routing: { tier: 'information' } }, false],
+    ['a definition the Planner sees', { plan: { complexity: 'information' }, routing: { tier: 'analytical' } }, false],
+    ['a talk', { plan: { complexity: 'conversational' }, routing: { tier: 'conversational' } }, false],
+    ['a question back', { plan: { complexity: 'simple', shouldClarify: true }, routing: null }, false],
+    ['nothing known', { plan: null, routing: null }, false],
+  ])('%s: %#', (_what, state, expected) => expect(wantsData(state)).toBe(expected));
 });
 
 const partial = (over: Partial<PartialAnswer> = {}): PartialAnswer => ({
   gaps: [{ ...RISK.gap, leftOut: 'column' }],
   phrases: ['risk level'],
   known: ['suppliers', 'city', 'credit rating'],
+  things: ['suppliers', 'city'],
+  asked: QUESTION,
   ...over,
 });
 
@@ -161,7 +313,7 @@ describe('what the answer says', () => {
 
 describe('usesLeftOut: nothing stands for what was left out', () => {
   const check = (over: Partial<Parameters<typeof usesLeftOut>[0]>, p = partial(), question = QUESTION) =>
-    usesLeftOut({ statements: [], columns: [], assumptions: [], ...over }, p, question);
+    usesLeftOut({ statements: [], columns: [], assumptions: [], ...over }, { ...p, asked: question });
   const filter = partial({ gaps: [{ ...RISK.gap, leftOut: 'filter' }], phrases: ['high risk level'] });
 
   it.each([

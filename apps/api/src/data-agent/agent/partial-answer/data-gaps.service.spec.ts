@@ -16,12 +16,19 @@ const NEEDED: NeededConcepts = {
 const GAP = { kind: 'attribute', name: 'Supplier.risk_level', displayName: 'Supplier · Risk level', definition: 'How likely a supplier is to fail.' };
 const never = () => new Promise<never>(() => undefined);
 
+/** What the service gives `neededConcepts` of a question that asks for data. */
+const run = (requiredConcepts?: unknown) => ({ plan: { complexity: 'simple' as const, ...(requiredConcepts ? { requiredConcepts: requiredConcepts as any } : {}) }, routing: { tier: 'simple' as const } });
+const ASKED = { unresolved: [{ phrase: 'risk level', kind: 'attribute' as const, mappedTo: null, derivedFrom: [] }], pack: PACK, question: QUESTION };
+
 function setup(read: () => Promise<unknown> = async () => [SUPPLIER_NAMES], write: () => Promise<number> = async () => 1) {
-  const prisma = { $executeRaw: jest.fn(write) };
+  /** The statements of the write; the time limit of its transaction is not one. */
+  const prisma: any = { $executeRaw: jest.fn(async (sql: TemplateStringsArray) => (/UPDATE/.test(sql.join('')) ? write() : 0)) };
+  prisma.$transaction = jest.fn((work: (tx: any) => Promise<unknown>) => work(prisma));
+  const writes = () => prisma.$executeRaw.mock.calls.filter(([sql]: [TemplateStringsArray]) => /UPDATE/.test(sql.join('')));
   const business = { attributesNamed: jest.fn(read) };
   const service = new DataGapsService(prisma as any, business as any);
   service.limitMs = 30;
-  return { service, prisma, business };
+  return { service, prisma, business, writes };
 }
 
 describe('DataGapsService (BF.6, #1233)', () => {
@@ -30,14 +37,16 @@ describe('DataGapsService (BF.6, #1233)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('records the gap in one statement that adds one key to an answer that has ended', async () => {
-    const { service, prisma, business } = setup();
+    const { service, prisma, business, writes } = setup();
     await expect(service.record('ont-1', 'msg-1', NEEDED)).resolves.toEqual([GAP]);
     expect(business.attributesNamed).toHaveBeenCalledWith('ont-1', ['risk level'], QUESTION);
-    const [sql, ...values] = prisma.$executeRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    const [sql, ...values] = writes()[0] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(sql.join('?').replace(/\s+/g, ' ')).toContain(
       "SET metadata = metadata || jsonb_build_object('dataGaps', ?::jsonb) WHERE id = ?::uuid AND status = 'complete' AND jsonb_typeof(metadata) = 'object'",
     );
     expect(values).toEqual([JSON.stringify([GAP]), 'msg-1']);
+    // In one transaction with a limit the database keeps
+    expect(prisma.$transaction.mock.calls).toEqual([[expect.any(Function), { maxWait: 300, timeout: 800 }]]);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -58,7 +67,7 @@ describe('DataGapsService (BF.6, #1233)', () => {
   it.each(['business_terms_failed', 'business_terms_unavailable'])('reads and writes nothing after a failed business read (%s)', async (warning) => {
     const { service, prisma, business } = setup();
     const needed = { ...NEEDED, pack: { ...PACK, warnings: [warning] } };
-    expect(neededConcepts(needed.requiredConcepts, needed.pack, QUESTION)).toBeNull();
+    expect(neededConcepts(run(needed.requiredConcepts), needed.pack, QUESTION)).toBeNull();
     await expect(service.record('ont-1', 'msg-1', needed)).resolves.toEqual([]);
     expect(business.attributesNamed).not.toHaveBeenCalled();
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
@@ -84,19 +93,52 @@ describe('DataGapsService (BF.6, #1233)', () => {
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it('gives mode on no gaps when they cannot be read', async () => {
-    await expect(setup().service.gapsFor('ont-1', 'msg-1', NEEDED)).resolves.toMatchObject([{ phrase: 'risk level', gap: GAP }]);
-    await expect(setup(never).service.gapsFor('ont-1', 'msg-1', NEEDED)).resolves.toEqual([]);
+  it('tells mode on when they cannot be read, which is not the same as none', async () => {
+    await expect(setup().service.gapsFor('ont-1', 'msg-1', ASKED)).resolves.toMatchObject({ gaps: [{ phrase: 'risk level', gap: GAP }], uncertain: [] });
+    await expect(setup(never).service.gapsFor('ont-1', 'msg-1', ASKED)).resolves.toBeNull();
     expect(warn.mock.calls).toEqual([['Data gaps of answer msg-1 not read (time limit)']]);
+    await expect(setup().service.gapsFor('ont-1', 'msg-1', { ...ASKED, pack: { ...PACK, warnings: ['business_terms_failed'] } })).resolves.toBeNull();
   });
 
   it('has a time limit of two seconds', () => expect(DATA_GAPS_LIMIT_MS).toBe(2000));
 
-  it('needs a list with something unresolved', () => {
-    expect(neededConcepts(NEEDED.requiredConcepts, PACK, QUESTION)).toEqual(NEEDED);
-    expect(neededConcepts(undefined, PACK, QUESTION)).toBeNull();
-    expect(neededConcepts([], PACK, QUESTION)).toBeNull();
-    expect(neededConcepts((NEEDED.requiredConcepts as unknown[]).slice(0, 1), PACK, QUESTION)).toBeNull();
-    expect(neededConcepts([{ get phrase() { throw new Error('x'); } }], PACK, QUESTION)).toBeNull();
+  it('looks up one answer at a time, and does not wait for the one before: also when that one is not waited for any more', async () => {
+    let end!: (v: unknown) => void;
+    const { service, business } = setup(() => new Promise((resolve) => (end = resolve)));
+    const first = service.record('ont-1', 'msg-1', NEEDED);
+    await expect(service.record('ont-1', 'msg-2', NEEDED)).resolves.toEqual([]);
+    await first;
+    await service.record('ont-1', 'msg-3', NEEDED);
+    expect(business.attributesNamed).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.map(([line]) => line)).toEqual([
+      'Data gaps of answer msg-2 not recorded (busy)',
+      'Data gaps of answer msg-1 not recorded (time limit)',
+      'Data gaps of answer msg-3 not recorded (busy)',
+    ]);
+    // The read has ended: the next answer is looked up again
+    end([SUPPLIER_NAMES]);
+    await new Promise((r) => setTimeout(r, 5));
+    business.attributesNamed.mockResolvedValue([SUPPLIER_NAMES]);
+    await expect(service.record('ont-1', 'msg-4', NEEDED)).resolves.toEqual([GAP]);
+  });
+
+  it('needs a question for data with an attribute or a filter; what of it has data is told after the answer', async () => {
+    const needed = (list: unknown, over: object = {}) => neededConcepts({ ...run(list), ...over }, PACK, QUESTION);
+    const list = NEEDED.requiredConcepts as unknown[];
+    expect(needed(list)).toEqual(NEEDED);
+    expect(neededConcepts({ ...run(), routerConcepts: list }, PACK, QUESTION)).toEqual(NEEDED);
+    for (const none of [undefined, [], list.slice(0, 1), 'text', [null]]) expect(needed(none)).toBeNull();
+    for (const tier of ['information', 'conversational'] as const) expect(needed(list, { routing: { tier } })).toBeNull();
+
+    const mapped = { requiredConcepts: [{ ...(list[1] as object), mappedTo: 'suppliers' }], pack: PACK, question: QUESTION };
+    const { service, business, prisma } = setup();
+    await expect(service.record('ont-1', 'msg-1', mapped)).resolves.toEqual([]);
+    expect(business.attributesNamed).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not read the pack before the answer is stored', () => {
+    const pack = { ...PACK, get datasets(): never { throw new Error('read'); } };
+    expect(neededConcepts(run(NEEDED.requiredConcepts), pack, QUESTION)).toMatchObject({ question: QUESTION });
   });
 });

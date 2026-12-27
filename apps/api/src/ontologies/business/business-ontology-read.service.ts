@@ -3,6 +3,7 @@ import type { OntologyBusinessModel, Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
+import { joinSets, shortTransaction } from '../../prisma/short-transaction';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { semanticModelExportFileName } from '../../semantic-models/export-file-name';
 import {
@@ -23,7 +24,7 @@ import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToCo
 import { classifyRelationship } from './business-validator';
 import { composedConcept, ComposeInvalid, rolesOf, type ComposedConcept } from './business-compose';
 import { conceptReferences } from './business-edit';
-import { attributeWords, conceptTerms, type ConceptAttributes } from './business-attribute-terms';
+import { attributeWords, conceptTerms, mappedDatasets, type ConceptAttributes } from './business-attribute-terms';
 import { listDomains, type DomainList } from './business-domains';
 import type { SemanticModelIndex } from './business-expressions';
 import {
@@ -36,6 +37,7 @@ import {
   readRoleTypes,
   readSemanticModelIndex,
   readSharedValueTypes,
+  readFieldTerms,
   readSubtypes,
   readSupertypes,
   readValueTypeUsers,
@@ -537,22 +539,29 @@ export class BusinessOntologyReadService {
   /**
    * The entity concepts with an attribute or link that one of these phrases may
    * name, each with all its attributes and links, their names, definition and
-   * mapping status (#1233). At most 20 concepts per phrase; never the layer.
-   * The caller decides which one a phrase names.
+   * mapping status, and the fields of the datasets it is mapped to (#1233). At
+   * most 20 concepts per phrase; never the layer. The caller decides which one
+   * a phrase names.
+   *
+   * It runs beside answers, so the database itself ends it (`SHORT_TRANSACTION`):
+   * `TimeLimitError` past the time, `PoolBusyError` with no free connection.
    */
   async attributesNamed(ontologyId: string, phrases: readonly string[], question: string): Promise<ConceptAttributes[]> {
-    const db = this.prisma;
-    const asked = attributeWords(question);
-    const owners = new Set<string>();
-    for (const phrase of phrases) for (const name of await readAttributeOwners(db, ontologyId, attributeWords(phrase), asked)) owners.add(name);
-    if (owners.size === 0) return [];
-    const stored = await readConceptsByName(db, ontologyId, [...owners]);
-    const roles = new Set(stored.flatMap((c) => [...rolesOf(c.document)]));
-    const played = await readConceptsByName(db, ontologyId, [...roles].filter((r) => !owners.has(r)));
-    const valueTypes = new Set(played.filter((c) => c.document.type === 'ValueType').map((c) => c.name));
-    const shared = await readSharedValueTypes(db, ontologyId, valueTypes);
-    const documents = new Map([...stored, ...played].map((c) => [c.name, c.document]));
-    return stored.map((c) => conceptTerms(c, documents, shared));
+    return shortTransaction(this.prisma, async (db, limited) => {
+      await joinSets(db);
+      const owners = await limited(() => readAttributeOwners(db, ontologyId, phrases.map(attributeWords), attributeWords(question)));
+      if (owners.length === 0) return [];
+      const known = new Set(owners);
+      const stored = await limited(() => readConceptsByName(db, ontologyId, owners));
+      const roles = new Set(stored.flatMap((c) => [...rolesOf(c.document)]));
+      const played = await limited(() => readConceptsByName(db, ontologyId, [...roles].filter((r) => !known.has(r))));
+      const valueTypes = new Set(played.filter((c) => c.document.type === 'ValueType').map((c) => c.name));
+      const shared = await limited(() => readSharedValueTypes(db, ontologyId, valueTypes));
+      const documents = new Map([...stored, ...played].map((c) => [c.name, c.document]));
+      const mapped = new Map(stored.map((c) => [c.name, mappedDatasets(c)]));
+      const fields = await limited(() => readFieldTerms(db, ontologyId, new Set([...mapped.values()].flat())));
+      return stored.map((c) => conceptTerms(c, documents, shared, mapped.get(c.name)!.flatMap((d) => fields.get(d) ?? [])));
+    });
   }
 
   /** The names of every concept of the ontology, in layer order. Reads names only, never the layer. */
