@@ -1,7 +1,7 @@
 import type { DataAgentStateType } from '../state';
-import { dialectOfStep } from '../utils/step-engine';
+import { databaseTypeOfStep } from '../utils/step-engine';
 import { sqlDialectOf } from '../sql/sql-analysis';
-import { conditionsOf, filtersOnlyWhatIsKnown } from './left-out-filter';
+import { conditionsOf, filtersOnlyWhatIsKnown, namedExpressions, shownFields } from './left-out-filter';
 import {
   askedText,
   decidePartialAnswer,
@@ -43,7 +43,7 @@ function decided(node: Node, reader: PartialAnswerReader): Node {
     const question = askedText(requiredConcepts, now.userQuestion, state.conversationContext);
     const coverage = mergedCoverage(lists, pack, question);
     const attributes = coverage.unresolved.length > 0 ? await reader.gapsFor({ unresolved: coverage.unresolved, pack, question }) : { gaps: [], uncertain: [] };
-    const decision = decidePartialAnswer(requiredConcepts, coverage, attributes, question);
+    const decision = decidePartialAnswer(requiredConcepts, coverage, attributes, question, shownFields(now.routerQuery, pack));
     switch (decision.kind) {
       case 'refuse':
         return { ...update, partialAnswer: null, cannotAnswer: gapRefusal(decision.gaps, [...new Set(attributes?.gaps.map((g) => g.phrase))], pack) };
@@ -64,12 +64,11 @@ function substituteRefusal(state: DataAgentStateType): Partial<DataAgentStateTyp
   const { partialAnswer, routerQuery, querySpecs, stepResults, plan } = state;
   if (!partialAnswer) return null;
   const specs = querySpecs ?? [];
-  const own = sqlDialectOf(state.databaseType);
   const statements = [
-    ...(routerQuery ? [{ sql: routerQuery.sql, dialect: own }, { sql: routerQuery.reconcileSql, dialect: own }] : []),
-    ...specs.flatMap((q) => [q.fullSql, q.reconcileSql].map((sql) => ({ sql, dialect: dialectOfStep(state, q.stepId) }))),
-    ...(stepResults ?? []).map((r) => ({ sql: r.repairedSql, dialect: dialectOfStep(state, r.stepId) })),
-  ].flatMap(({ sql, dialect }) => (sql ? [{ sql, dialect }] : []));
+    ...(routerQuery ? [routerQuery.sql, routerQuery.reconcileSql].map((sql) => ({ sql, databaseType: state.databaseType })) : []),
+    ...specs.flatMap((q) => [q.fullSql, q.reconcileSql].map((sql) => ({ sql, databaseType: databaseTypeOfStep(state, q.stepId) }))),
+    ...(stepResults ?? []).map((r) => ({ sql: r.repairedSql, databaseType: databaseTypeOfStep(state, r.stepId) })),
+  ].flatMap(({ sql, databaseType }) => (sql ? [{ sql, databaseType }] : []));
   const generated = {
     statements: statements.map((s) => s.sql),
     columns: [...(routerQuery?.expectedColumns ?? []), ...specs.flatMap((q) => q.expectedColumns ?? []), ...Object.values(state.resultData ?? {}).flatMap((r) => r.columns ?? [])],
@@ -81,14 +80,16 @@ function substituteRefusal(state: DataAgentStateType): Partial<DataAgentStateTyp
     values: state.contextPack?.valueMatches ?? [],
     planFilters: [...(plan?.filters ?? []), ...(routerQuery?.filters ?? [])],
     timeWindow: [plan?.timeWindow, routerQuery?.timeWindow].filter(Boolean).join(' ') || null,
+    today: state.today,
   };
+  const using = { today: state.today, datasets: state.contextPack?.datasets ?? [], expressions: namedExpressions(state.contextPack, partialAnswer) };
+  // For a left-out column too: the question may ask for a value of it that no list has
   const filtersAnother = () =>
-    partialAnswer.gaps.some((g) => g.leftOut === 'filter') &&
-    (inPython ||
-      statements.some(({ sql, dialect }) => {
-        const conditions = conditionsOf(sql, dialect);
-        return conditions === null || !filtersOnlyWhatIsKnown(conditions, partialAnswer, filters);
-      }));
+    inPython ||
+    statements.some(({ sql, databaseType }) => {
+      const conditions = conditionsOf(sql, sqlDialectOf(databaseType), { ...using, databaseType });
+      return conditions === null || !filtersOnlyWhatIsKnown(conditions, partialAnswer, filters);
+    });
   if (!usesLeftOut(generated, partialAnswer) && !filtersAnother()) return null;
   return {
     partialAnswer: null,

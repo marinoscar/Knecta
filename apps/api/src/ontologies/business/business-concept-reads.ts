@@ -152,23 +152,33 @@ export async function readValueTypeOwners(db: BusinessDbClient, ontologyId: stri
 }
 
 /** Which of these value types more than one relationship uses, or a concept extends (#1230). */
-export async function readSharedValueTypes(db: BusinessDbClient, ontologyId: string, names: ReadonlySet<string>): Promise<Set<string>> {
+export async function readSharedValueTypes(
+  db: BusinessDbClient,
+  ontologyId: string,
+  names: ReadonlySet<string>,
+  { joined = false }: { joined?: boolean } = {},
+): Promise<Set<string>> {
   if (names.size === 0) return new Set();
   const wanted = [...names];
   const [relationships, extending] = await Promise.all([
-    // The names are joined as a set: there can be thousands of both
-    db.$queryRaw<Array<Pick<RelationshipDocument, 'roles'>>>`
-      SELECT r.roles
-      FROM ontology_concept_relationships r
-      WHERE r.id IN (
-        SELECT role.id
-        FROM (
-          SELECT s.id, jsonb_path_query(s.roles, '$[*].concept') #>> '{}' AS concept
-          FROM ontology_concept_relationships s
-          WHERE s.ontology_id = ${ontologyId}::uuid
-        ) role
-        JOIN unnest(${wanted}::text[]) AS w(name) ON w.name = role.concept
-      )`,
+    joined
+      ? db.$queryRaw<Array<Pick<RelationshipDocument, 'roles'>>>`
+          SELECT r.roles
+          FROM ontology_concept_relationships r
+          WHERE r.id IN (
+            SELECT role.id
+            FROM (
+              SELECT s.id, jsonb_path_query(s.roles, '$[*].concept') #>> '{}' AS concept
+              FROM ontology_concept_relationships s
+              WHERE s.ontology_id = ${ontologyId}::uuid
+            ) role
+            JOIN unnest(${wanted}::text[]) AS w(name) ON w.name = role.concept
+          )`
+      : db.$queryRaw<Array<Pick<RelationshipDocument, 'roles'>>>`
+          SELECT r.roles
+          FROM ontology_concept_relationships r
+          WHERE r.ontology_id = ${ontologyId}::uuid
+            AND EXISTS (SELECT 1 FROM jsonb_path_query(r.roles, '$[*].concept') AS role(concept) WHERE role.concept #>> '{}' = ANY(${wanted}::text[]))`,
     db.ontologyConcept.findMany({ where: { ontologyId, extends: { hasSome: wanted } }, select: { extends: true } }),
   ]);
   return sharedValueTypes([{ relationships: relationships as RelationshipDocument[] }, ...extending], names);

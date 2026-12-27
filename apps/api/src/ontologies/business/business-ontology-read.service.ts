@@ -556,7 +556,7 @@ export class BusinessOntologyReadService {
       const roles = new Set(stored.flatMap((c) => [...rolesOf(c.document)]));
       const played = await limited(() => readConceptsByName(db, ontologyId, [...roles].filter((r) => !known.has(r))));
       const valueTypes = new Set(played.filter((c) => c.document.type === 'ValueType').map((c) => c.name));
-      const shared = await limited(() => readSharedValueTypes(db, ontologyId, valueTypes));
+      const shared = await limited(() => readSharedValueTypes(db, ontologyId, valueTypes, { joined: true }));
       const documents = new Map([...stored, ...played].map((c) => [c.name, c.document]));
       const mapped = new Map(stored.map((c) => [c.name, mappedDatasets(c)]));
       const fields = await limited(() => readFieldTerms(db, ontologyId, new Set([...mapped.values()].flat())));

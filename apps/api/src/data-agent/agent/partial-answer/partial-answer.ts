@@ -73,6 +73,8 @@ export interface PartialAnswer {
   phrases: string[];
   /** The words of the question that name what has data. */
   known: string[];
+  /** Values and words that may say a left-out attribute: a filter on one of them is not known. Absent when there is none. */
+  doubtful?: string[];
   /** Of `known`, those that name a measure, an entity or an attribute, not a value. */
   things: string[];
   /** The question; for a follow-up with the turns before it. */
@@ -92,6 +94,18 @@ const OPTIONAL_LAST = new Set(words('level status state type category rating sco
 const OPTIONAL_SPANISH = new Set(words('nivel estado estatus tipo categoría categoria clasificación clasificacion calificación calificacion clase puntaje puntuación puntuacion grado rango'));
 const JOINING = new Set(['de', 'del', 'la', 'el', 'las', 'los']);
 
+/**
+ * Words that say a level of an attribute: "high" beside "risk" is a risk level.
+ * Any other word may make another thing of it: a "credit card" is no credit rating.
+ */
+const LEVELS = new Set(
+  tokenize(
+    'high higher highest low lower lowest medium moderate intermediate critical severe extreme elevated minor major top good better best bad worse worst poor strong weak ' +
+      'alto alta altos altas bajo baja bajos bajas medio media medios medias mediano mediana moderado moderada crítico crítica críticos críticas grave graves severo severa ' +
+      'extremo extrema elevado elevada mayor menor máximo máxima mínimo mínima bueno buena malo mala mejor peor fuerte débil',
+  ),
+);
+
 /** The words of a name without its generic word, or null when it has none or nothing else is left. */
 function withoutGeneric(name: string[]): string[] | null {
   const last = name.length - 1;
@@ -101,12 +115,14 @@ function withoutGeneric(name: string[]): string[] | null {
   return rest.length > 0 && !rest.every((w) => GENERIC_WORDS.has(w)) ? rest : null;
 }
 
+const isLevel = (word: string): boolean => LEVELS.has(word);
+
 /** How surely a phrase names an attribute. */
 const enum Fit {
   None = 0,
-  /** A filter with the name but for its generic word: "high risk". Counts only when nothing else fits. */
+  /** A level with the name but for its generic word: "high risk". Counts only when nothing else fits. */
   WithoutGeneric = 1,
-  /** An attribute by some of its words, or a filter with the whole name and a value: "high risk level". */
+  /** An attribute by some of its words, or the whole name with a value: "high risk level". */
   Part = 2,
   Exact = 3,
   /** "supplier risk level" */
@@ -124,13 +140,20 @@ function fitOf(item: RequiredConcept, concept: ConceptAttributes, attribute: Att
   });
   if (withConcept) return Fit.WithConcept;
   if (names.some((n) => sameWords(p, n))) return Fit.Exact;
-  if (item.kind !== 'filter_value') return attribute.names.some((n) => phraseMatchesTerm(item.phrase, n)) ? Fit.Part : Fit.None;
+  const isFilter = item.kind === 'filter_value';
+  const ofConcept = new Set(conceptNames.flat());
+  // "top supplier" is about the supplier itself, not its rank
+  if (p.every((w) => ofConcept.has(w))) return Fit.None;
+  if (!isFilter && attribute.names.some((n) => phraseMatchesTerm(item.phrase, n))) return Fit.Part;
   // A filter names an attribute only with all of its name: "active" is not "Active since"
-  if (names.some((n) => within(n, p) && !n.every((w) => GENERIC_WORDS.has(w)))) return Fit.Part;
-  // "with a contract" is about the contract itself, not its type
+  const besideALevel = (name: string[]) => {
+    const rest = p.filter((w) => !name.includes(w));
+    return rest.some(isLevel) && rest.every((w) => isLevel(w) || ofConcept.has(w));
+  };
+  if (names.some((n) => within(n, p) && !n.every((w) => GENERIC_WORDS.has(w)) && (isFilter || besideALevel(n)))) return Fit.Part;
   const short = names.some((n) => {
     const rest = withoutGeneric(n);
-    return rest !== null && within(rest, p) && !conceptNames.some((c) => sameWords(c, rest));
+    return rest !== null && within(rest, p) && !rest.every((w) => ofConcept.has(w)) && besideALevel(rest);
   });
   return short ? Fit.WithoutGeneric : Fit.None;
 }
@@ -237,15 +260,108 @@ function isLeftOut(requiredConcepts: unknown, item: RequiredConcept, hasData: bo
   return last?.essential === false && (!last.mappedTo?.trim() || !hasData);
 }
 
-/** True when the question says the value beside the attribute: "risk level is high", "high risk level". */
-function saidTogether(question: string, attribute: string, value: string): boolean {
+/** Words that name a time: a unit, a month, a day counted from today. */
+const TIMES = new Set(
+  tokenize(
+    'day week month quarter semester year today yesterday tomorrow january february march april may june july august september october november december ' +
+      'día semana mes trimestre semestre año hoy ayer mañana enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre',
+  ).filter((w) => w.length > 1),
+);
+const AROUND_A_TIME = new Set(
+  tokenize('last previous prior past this current next first second third fourth half ago to date in of the during since until from del de el la en desde hasta último última últimos últimas pasado pasada este esta primer primero segundo tercer cuarto'),
+);
+const isTime = (word: string): boolean => TIMES.has(word) || /^(?:(?:19|20)\d\d|q[1-4])$/.test(word);
+/** True when a phrase is a period and nothing else: "last month", "Q2 2025". */
+const isPeriod = (phrase: string): boolean => {
+  const p = tokenize(phrase);
+  return p.some(isTime) && p.every((w) => isTime(w) || AROUND_A_TIME.has(w) || /^\d+$/.test(w));
+};
+
+/** Words that may stand between an attribute and its value: "the risk level is high", "nivel de riesgo es alto". */
+const BETWEEN = new Set([...JOINING, ...tokenize('is are was were be equal equals to of the a an or es son sea ser igual o')]);
+/** Words beside an attribute that only ask for it: "including the current risk level". */
+const ASKING = new Set(tokenize('including include includes plus also alongside along together compare display see current own full respective incluyendo incluye también junto además actual muestra mostrar con y'));
+/** An attribute that is a date: a period of the question may be its value. */
+const DATE_WORDS = new Set(
+  tokenize('date day month year time period since until start end begin beginning expiry expiration expires renewal deadline due birthday birth anniversary fecha día mes periodo desde hasta inicio fin vence vencimiento renovación plazo nacimiento'),
+);
+const titleOf = (gap: Pick<GapItem, 'displayName'>): string => gap.displayName.split(' · ').pop()!;
+const isDate = (g: NeededGap): boolean => tokenize(`${titleOf(g.gap)} ${g.phrase}`).some((w) => DATE_WORDS.has(w));
+
+/** The words of an attribute without the generic one: "risk" of "risk level". */
+const coreOf = (g: NeededGap): string[] =>
+  [g.phrase, titleOf(g.gap)].flatMap((name) => {
+    const w = words(name);
+    return (withoutGeneric(w) ?? w).filter((x) => !isLevel(x));
+  });
+
+/** What the question says right beside the words of an attribute, in each direction, up to the next word that is not the attribute's. */
+function besideOf(question: string, g: NeededGap): number[] {
   const sequence = tokenize(question);
-  const at = (phrase: string): number[] => {
-    const p = tokenize(phrase);
-    return p.length === 0 ? [] : sequence.flatMap((_, i) => (p.every((w, j) => sequence[i + j] === w) ? [i, i + p.length - 1] : []));
+  const core = new Set(coreOf(g));
+  const own = new Set([...core, ...words(g.phrase), ...words(titleOf(g.gap)), ...OPTIONAL_LAST, ...OPTIONAL_SPANISH].filter((w) => !isLevel(w)));
+  const next = (from: number, step: 1 | -1): number => {
+    let i = from + step;
+    while (i >= 0 && i < sequence.length && (own.has(sequence[i]) || BETWEEN.has(sequence[i]))) i += step;
+    return i;
   };
-  return at(attribute).some((a) => at(value).some((v) => Math.abs(a - v) <= 2));
+  return [...new Set(sequence.flatMap((w, i) => (core.has(w) ? [next(i, -1), next(i, 1)] : [])))].filter((i) => i >= 0 && i < sequence.length);
 }
+
+/** Where the question says a phrase, whole and in order; empty when it does not. */
+function placesOf(question: string, phrase: string): number[] {
+  const sequence = tokenize(question);
+  const p = tokenize(phrase);
+  return p.length === 0 ? [] : [...new Set(sequence.flatMap((_, i) => (p.every((w, j) => sequence[i + j] === w) ? p.map((_w, j) => i + j) : [])))];
+}
+
+/**
+ * The values of the question, by what they may be about. A value is about
+ * something else only when its own words say so: they name an attribute that
+ * has data ("region North"), or a period while no left-out attribute is a date.
+ */
+function readValues(items: readonly RequiredConcept[], covered: Coverage['covered'], gaps: readonly NeededGap[], question: string) {
+  const beside = new Set(gaps.flatMap((g) => besideOf(question, g)));
+  const ofGap = new Set(gaps.flatMap(coreOf));
+  const attributes = covered.filter((c) => c.kind === 'attribute' && c.object !== null).map((c) => words(c.phrase).filter((w) => !GENERIC_WORDS.has(w)));
+  const matched = new Set(gaps.map((g) => normalizeText(g.phrase)));
+  const hasData = new Set(covered.map(keyOf));
+  /** Said right beside a left-out attribute: its value. */
+  const attached: string[] = [];
+  /** Nothing tells what they are about. */
+  const doubtful: string[] = [];
+  let refused = false;
+  for (const item of items) {
+    if (item.kind !== 'filter_value' || matched.has(normalizeText(item.phrase))) continue;
+    const own = words(item.phrase);
+    const places = placesOf(question, item.phrase);
+    const isBeside = places.some((i) => beside.has(i));
+    if (isPeriod(item.phrase)) {
+      // "last year's loyalty tier": whose year it is cannot be told
+      if (isBeside) refused = true;
+      continue;
+    }
+    if (places.length > 0 && !own.some((w) => ofGap.has(w)) && attributes.some((a) => within(a, own) && a.length < own.length)) continue;
+    if (isBeside) attached.push(item.phrase);
+    else if (hasData.has(keyOf(item))) refused = true;
+    else doubtful.push(item.phrase);
+  }
+  return { attached, doubtful, refused };
+}
+
+/** Words right beside a left-out attribute that no entry of the lists has: "high" when only "risk level" is listed. */
+function unlistedBeside(items: readonly RequiredConcept[], gaps: readonly NeededGap[], question: string): string[] {
+  const sequence = tokenize(question);
+  const listed = new Set([...items.flatMap((c) => tokenize(c.phrase)), ...gaps.flatMap((g) => tokenize(g.gap.displayName))].filter((w) => !isLevel(w)));
+  const levelsListed = new Set(items.filter((c) => c.kind === 'filter_value').flatMap((c) => tokenize(c.phrase)));
+  const content = new Set(words(question));
+  return gaps
+    .flatMap((g) => besideOf(question, g))
+    .map((i) => sequence[i])
+    .filter((w) => !levelsListed.has(w) && (isLevel(w) || (content.has(w) && !listed.has(w) && !ASKING.has(w))));
+}
+
+type Coverage = Pick<ConceptCoverageResult, 'covered' | 'missing' | 'unresolved'>;
 
 /**
  * Whether the rest of the question is answered without the attributes that
@@ -257,13 +373,20 @@ function saidTogether(question: string, attribute: string, value: string): boole
  * not essential. One that is not among the gaps would be missing without a
  * word, so the question is refused. A value alone ("gold") is never left out.
  *
+ * A value of the question may be one of a left-out attribute ("high" of "risk
+ * level"), also when the data has the same word for something else. Unless its
+ * own words say what it is about, the attribute counts as a filter, and a
+ * value with data that is not said beside it refuses the question.
+ *
  * `matched` null: the business model could not be read.
  */
 export function decidePartialAnswer(
   requiredConcepts: unknown,
-  coverage: Pick<ConceptCoverageResult, 'covered' | 'missing' | 'unresolved'>,
+  coverage: Coverage,
   attributes: MatchedAttributes | null,
   question: string,
+  /** The fields of the data the query returns under their own names, when it is written already. */
+  shown: readonly string[] = [],
 ): PartialDecision {
   const gaps = attributes?.gaps ?? [];
   const mainHasData =
@@ -276,28 +399,42 @@ export function decidePartialAnswer(
   const saysAttribute = (c: RequiredConcept) => (attributes ? attributes.uncertain.includes(c.phrase) : words(c.phrase).length > 1);
   // Every attribute of the lists, also one in words that are not the question's, which the coverage check passes over
   const items = [...coverage.unresolved, ...listOf(requiredConcepts).filter((c) => c.kind === 'attribute' && !c.mappedTo?.trim())];
+  // The query returns the field itself, or the attribute is a period: nothing is left out
+  const isThere = (c: RequiredConcept) => isPeriod(c.phrase) || shown.some((column) => sameWords(words(c.phrase), words(column)));
   const unmatched = items.filter(
-    (c) => !named.has(keyOf(c)) && isLeftOut(requiredConcepts, c, hasData.has(keyOf(c))) && (c.kind === 'attribute' || saysAttribute(c)),
+    (c) => !named.has(keyOf(c)) && isLeftOut(requiredConcepts, c, hasData.has(keyOf(c))) && (c.kind === 'attribute' || saysAttribute(c)) && !isThere(c),
   );
   if (unmatched.length > 0) return { kind: 'refuse_unmatched', phrases: [...new Set([...unmatched, ...gaps].map((c) => c.phrase))] };
   if (gaps.length === 0) return { kind: 'as_today' };
 
-  const matched = new Set(gaps.map((g) => normalizeText(g.phrase)));
-  const values = coverage.unresolved.filter((c) => c.kind === 'filter_value' && !matched.has(normalizeText(c.phrase)));
-  const valuesOf = (g: NeededGap) => values.filter((v) => saidTogether(question, g.phrase, v.phrase)).map((v) => v.phrase);
-  // An extra value the question says further away may belong to any of them: then "not filtered by" is said, which is true either way
-  const loose = values.some((v) => isExtra(requiredConcepts, v) && !gaps.some((g) => saidTogether(question, g.phrase, v.phrase)));
-  const filtered = (g: NeededGap) => g.kind === 'filter_value' || valuesOf(g).length > 0 || loose;
+  const ofDates = new Set(gaps.filter(isDate).flatMap((g) => tokenize(`${g.phrase} ${titleOf(g.gap)}`)));
+  if (ofDates.size > 0 && tokenize(question).some((w) => isTime(w) && !ofDates.has(w))) return { kind: 'refuse', gaps: dataGapsOf(gaps) };
+  const listed = [...new Map([...coverage.covered, ...coverage.unresolved, ...listOf(requiredConcepts)].map((c) => [keyOf(c), c])).values()];
+  const values = readValues(listed, coverage.covered, gaps, question);
+  if (values.refused) return { kind: 'refuse', gaps: dataGapsOf(gaps) };
+  const unlisted = unlistedBeside(listed, gaps, question);
+  const doubtful = [...new Set([...values.doubtful, ...unlisted])];
+  const said = new Set(tokenize(question));
+  // "high risk" says a value, whatever the model calls it, and so may "clients at risk" for a "Risk level"
+  const saysValue = (g: NeededGap) =>
+    g.kind === 'filter_value' ||
+    (withoutGeneric(words(titleOf(g.gap))) !== null && !words(titleOf(g.gap)).some((w) => said.has(w) && (OPTIONAL_LAST.has(w) || OPTIONAL_SPANISH.has(w)))) ||
+    words(g.phrase).some((w) => isLevel(w) && !words(titleOf(g.gap)).includes(w));
+  // Which of several left-out attributes a value belongs to is not told: "not filtered by" is true of each
+  const filtered = values.attached.length > 0 || doubtful.length > 0;
+  const unsure = new Set([...values.attached, ...doubtful].map(normalizeText));
+  const known = coverage.covered.filter((c) => c.kind !== 'filter_value' || !unsure.has(normalizeText(c.phrase)));
   return {
     kind: 'answer_the_rest',
     partial: {
       gaps: dataGapsOf(gaps).map((gap) => ({
         ...gap,
-        leftOut: gaps.some((g) => g.gap.name === gap.name && filtered(g)) ? 'filter' : 'column',
+        leftOut: filtered || gaps.some((g) => g.gap.name === gap.name && saysValue(g)) ? 'filter' : 'column',
       })),
-      phrases: [...new Set(gaps.flatMap((g) => [g.phrase, ...valuesOf(g)]))],
-      known: coverage.covered.map((c) => c.phrase),
-      things: coverage.covered.filter((c) => c.kind !== 'filter_value').map((c) => c.phrase),
+      phrases: [...new Set([...gaps.map((g) => g.phrase), ...values.attached])],
+      known: known.map((c) => c.phrase),
+      ...(doubtful.length > 0 ? { doubtful } : {}),
+      things: known.filter((c) => c.kind !== 'filter_value').map((c) => c.phrase),
       asked: question,
     },
   };
@@ -328,7 +465,6 @@ export function unmatchedRefusal(phrases: string[], pack: ContextPack | null | u
 
 // ─── What the answer says ───
 
-const titleOf = (gap: GapItem): string => gap.displayName.split(' · ').pop()!;
 /** "Risk level" -> "risk level"; "VAT rate" stays. */
 const inSentence = (title: string): string => (/^[A-Z][a-z]/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title);
 

@@ -3,7 +3,7 @@
  * through the real agent service, grounding, graph and nodes on the shop of
  * the business-first safety net. Models, warehouse and databases are fakes.
  */
-import { CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
+import { attribute, CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
 import { DataGapsService } from '../partial-answer/data-gaps.service';
 import { type Case, HAS_TIER, shop, shopWithoutConcepts, silenceAndFix, wire } from './business-first-unchanged.fixture';
 
@@ -285,6 +285,120 @@ describe('mode on', () => {
       const answered = await run(simple(list));
       expect(answered.reason).toBeUndefined();
       expect(answered.content).toMatch(/^This list is not filtered by loyalty tier: it has no data yet\.\n\n/);
+    });
+  });
+
+  describe('a value of the question may say the attribute without data: a filter is left out', () => {
+    const RISK = { ...CLIENT_NAMES, attributes: [attribute('Client.risk_level', 'Risk level')] };
+    const question = 'What is the revenue by region of clients who are high risk?';
+    const level = concept('risk level', 'attribute', null, false);
+    const high = (mappedTo: string | null = null, essential = false) => concept('high', 'filter_value', mappedTo, essential);
+    const stored = { matches: [{ phrase: 'high', value: 'High', dataset: 'orders', field: 'priority', matchType: 'exact', score: 1 }], lists: [], ranges: [] };
+    const world = () => shop({ valueIndex: stored } as any);
+    const run = async (script: Record<string, unknown[]>, over: Parameters<typeof ask>[2] = {}) => {
+      const on = await ask('on', script, { question, read: async () => [RISK], ...over });
+      return { reason: on.answer.metadata.cannotAnswer?.reason, warehouse: on.warehouse, content: on.answer.content as string, gaps: on.answer.metadata.partialGaps };
+    };
+    const refusal = { reason: 'no_data_yet', warehouse: [] };
+    const NOT_FILTERED = /^This list is not filtered by risk level: it has no data yet\.\n\n/;
+
+    it.each<[string, unknown[], Parameters<typeof ask>[2]]>([
+      ['the value is an extra without data', [level, high()], {}],
+      ['the value is essential', [level, high(null, true)], {}],
+      ['the value index has the value for another field', [level, high()], { world }],
+      ['the value is mapped to a real column', [level, high('orders.amount')], {}],
+      ['only the attribute is listed', [level], {}],
+      ['the filter is listed as an attribute', [concept('high risk', 'attribute', null, false)], {}],
+    ])('%s: it says "not filtered by"', async (_what, extra, over) => {
+      const answered = await run(simple([...KNOWN, ...extra]), over);
+      expect(answered).toMatchObject({ reason: undefined, gaps: [{ name: 'Client.risk_level', leftOut: 'filter' }] });
+      expect(answered.content).toMatch(NOT_FILTERED);
+    });
+
+    it.each<[string, unknown[], string, Parameters<typeof ask>[2]]>([
+      ['the value index gives a stand-in', [level, high()], "o.priority = 'High'", { world }],
+      ['the value index gives one, and only the attribute is listed', [level], "o.priority = 'High'", { world }],
+      ['the value is mapped to a real column', [level, high('orders.amount')], 'o.amount > 1000', {}],
+      ['the value is essential', [level, high(null, true)], "o.priority = 'High'", {}],
+    ])('refused before the statement is sent: %s', async (_what, extra, condition, over) => {
+      await expect(run(simple([...KNOWN, ...extra], { sql: where(condition) }), over)).resolves.toMatchObject(refusal);
+      await expect(run({ ...analytical([...KNOWN, ...extra], where(condition)), route_question: [route([...KNOWN, ...extra], {}, 'analytical')] }, over)).resolves.toMatchObject(refusal);
+    });
+
+    it('refuses when a value that has data may be about something else, but does not say so', async () => {
+      const asked = 'What is the revenue by region of high value clients, with their risk level?';
+      await expect(run(simple([...KNOWN, level, high('orders.amount')]), { question: asked })).resolves.toMatchObject(refusal);
+      const says = 'What is the revenue by region of clients in the region North, with their risk level?';
+      const answered = await run(simple([...KNOWN, level, concept('region North', 'filter_value', 'regions.region_name', true)], { sql: where("r.region_name = 'North'") }), { question: says });
+      expect(answered).toMatchObject({ reason: undefined, gaps: [{ leftOut: 'column' }] });
+    });
+
+    it.each([
+      'o.amount > (SELECT AVG(amount) FROM public.orders)',
+      'o.amount >= (SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY amount) FROM public.orders)',
+      'o.amount > c.region_id',
+      'c.region_id IS NOT NULL',
+      'c.id IN (SELECT customer_id FROM public.orders)',
+    ])('refuses a stand-in without a value: %s', async (condition) => {
+      await expect(run(simple([...KNOWN, level, high()], { sql: where(condition) }))).resolves.toMatchObject(refusal);
+      // Also when only a column is left out
+      const column = await ask('on', simple([...KNOWN, TIER], { sql: where(condition) }));
+      expect(refused(column)).toMatchObject({ reason: 'no_data_yet' });
+      expect(column.warehouse).toEqual([]);
+    });
+
+    it.each([
+      ['a cut nobody asked for', `${SQL} ORDER BY revenue DESC LIMIT 10`],
+      ['a value of a CTE', `WITH p AS (SELECT 1000 AS lim) ${SQL.replace(' GROUP BY', ' CROSS JOIN p WHERE o.amount > p.lim GROUP BY')}`],
+    ])('refuses %s', async (_what, sql) => {
+      await expect(run(simple([...KNOWN, level, high()], { sql }))).resolves.toMatchObject(refusal);
+      expect(refused(await ask('on', simple([...KNOWN, TIER], { sql })))).toMatchObject({ reason: 'no_data_yet' });
+    });
+
+    it('answers with a cut the question asks for', async () => {
+      const asked = 'What are the top 10 regions by revenue of clients who are high risk?';
+      const sql = `${SQL} ORDER BY revenue DESC LIMIT 10`;
+      expect((await run(simple([...KNOWN, level, high()], { sql }), { question: asked })).content).toMatch(NOT_FILTERED);
+    });
+  });
+
+  it('refuses a step in Python for a left-out column too', async () => {
+    const python = analytical([...KNOWN, TIER]);
+    const step = (python.create_plan[0] as any).steps[0];
+    python.create_plan = [plan([...KNOWN, TIER], { steps: [step, { ...step, id: 2, strategy: 'python', dependsOn: [1] }] })];
+    const run = await ask('on', python);
+    expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+    expect(run.warehouse).toEqual([]);
+  });
+
+  describe('nothing is refused without need', () => {
+    it('for a period the model lists as an attribute', async () => {
+      const question = 'What is the revenue of clients by region last month?';
+      const script = simple([...KNOWN, concept('last month', 'attribute', null, false)]);
+      const [on, observe] = [await ask('on', script, { question }), await ask('observe', script, { question })];
+      expect(on.answer.content).toBe(observe.answer.content);
+      expect(on.answer.metadata.cannotAnswer).toBeUndefined();
+    });
+
+    it('for an attribute that has data and that the query shows, although the model found none', async () => {
+      const question = 'What is the revenue of clients by region, with their names?';
+      const list = [...KNOWN, concept('names', 'attribute', null, false)];
+      const shown = await ask('on', simple(list, { sql: SQL.replace('SELECT', 'SELECT c.name,').replace('GROUP BY', 'GROUP BY c.name,'), expectedColumns: ['name', 'region_name', 'revenue'] }), { question });
+      expect(shown.answer.metadata.cannotAnswer).toBeUndefined();
+      // Another column under its name
+      const other = { sql: SQL.replace('SELECT', 'SELECT c.state AS name,').replace('GROUP BY', 'GROUP BY c.state,'), expectedColumns: ['name', 'region_name', 'revenue'] };
+      expect(refused(await ask('on', simple(list, other), { question }))).toMatchObject({ unmatched: true });
+      // Not shown: nothing would say so
+      expect(refused(await ask('on', simple(list), { question }))).toMatchObject({ unmatched: true });
+    });
+
+    it('for the condition of a metric of the semantic model', async () => {
+      const expression = "SUM(CASE WHEN orders.status <> 'cancelled' THEN orders.amount END)";
+      const world = () => { const w = shop(); return { ...w, metrics: w.metrics.map((m) => (m.name === 'revenue' ? { ...m, expression } : m)) }; };
+      const sql = (status: string) => SQL.replace('SUM(o.amount)', `SUM(CASE WHEN o.status <> '${status}' THEN o.amount END)`);
+      const run = (status: string) => ask('on', simple([...KNOWN, TIER], { sql: sql(status) }), { world });
+      expect((await run('cancelled')).answer.metadata.cannotAnswer).toBeUndefined();
+      expect(refused(await run('returned'))).toMatchObject({ reason: 'no_data_yet' });
     });
   });
 

@@ -35,7 +35,10 @@ describe('matchAttributes (BF.6, #1233)', () => {
 
   it('finds the attribute inside a filter that says its value', () => {
     expect(names('high risk level', 'filter_value', 'Suppliers with a high risk level')).toEqual(['Supplier.risk_level']);
-    expect(names('high risk level', 'attribute', 'Suppliers with a high risk level')).toEqual([]);
+    // Listed as an attribute it says the same
+    expect(names('high risk level', 'attribute', 'Suppliers with a high risk level')).toEqual(['Supplier.risk_level']);
+    expect(names('high risk', 'attribute', 'Suppliers with high risk')).toEqual(['Supplier.risk_level']);
+    expect(names('advisor phone', 'attribute', 'Clients with their advisor phone')).toEqual([]);
   });
 
   it('takes the attribute of the concept the question names', () => {
@@ -79,12 +82,25 @@ describe('matchAttributes (BF.6, #1233)', () => {
 
     it.each([
       ['high risk', 'Which suppliers are high risk?', 'Risk level'],
-      ['active', 'List active suppliers', 'Active status'],
       ['riesgo alto', 'List the supplier list with riesgo alto', 'Nivel de riesgo'],
-      ['entrega urgente', 'supplier con entrega urgente', 'Tipo de entrega'],
-      ['pago preferente', 'supplier con pago preferente', 'Clasificación de pago'],
+      ['riesgo crítico', 'supplier con riesgo crítico', 'Clasificación de riesgo'],
+      ['severe risk', 'suppliers at severe risk', 'Risk category'],
     ])('but its generic word may be missing: "%s" in "%s" is "%s"', (phrase, question, title) =>
       expect(ask(phrase, question, title)).toEqual([`Supplier.${title}`]));
+
+    it.each([
+      ['credit card', 'Suppliers that pay by credit card', 'Credit rating'],
+      ['cancelled orders', 'Suppliers with cancelled orders', 'Order type'],
+      ['annual contract', 'Suppliers with an annual contract', 'Contract type'],
+      ['delayed shipping', 'Suppliers with delayed shipping', 'Shipping class'],
+      ['active', 'List active suppliers', 'Active status'],
+      ['top supplier', 'Revenue of the top supplier', 'Supplier rank'],
+      ['high risk country', 'Suppliers in a high risk country', 'Risk level'],
+    ])('only beside a word for a level: "%s" in "%s" is not "%s"', (phrase, question, title) => {
+      expect(ask(phrase, question, title)).toEqual([]);
+      // One word of a name is enough for an attribute that the question asks to see
+      if (phrase !== 'active') expect(names(phrase, 'attribute', question, supplier(title))).toEqual([]);
+    });
 
     it('not when two attributes fit, the question names no concept, or the rest is the concept itself', () => {
       expect(ask('high risk', 'Which suppliers are high risk?', 'Risk level', 'Risk category')).toEqual([]);
@@ -146,10 +162,38 @@ describe('decidePartialAnswer: the one decision of mode on', () => {
     expect(decidePartialAnswer(extra, beside, matched(RISK), 'Suppliers whose risk level is high')).toMatchObject({
       partial: { gaps: [{ leftOut: 'filter' }], phrases: ['risk level', 'high'] },
     });
-    const elsewhere = coverage({ unresolved: [item('risk level'), item('Cartago', 'filter_value')] as Coverage['unresolved'] });
-    expect(decidePartialAnswer(extra, elsewhere, matched(RISK), 'Suppliers from the city of Cartago, with their name, phone and risk level')).toMatchObject({
-      partial: { gaps: [{ leftOut: 'column' }], phrases: ['risk level'] },
-    });
+  });
+
+  it('a value is about something else only when its own words say so', () => {
+    const asked = 'Suppliers in Cartago city, with their name, phone and risk level';
+    const city = { phrase: 'city', kind: 'attribute', object: 'suppliers.city' };
+    const own = coverage({ covered: [...coverage().covered, city, { phrase: 'Cartago city', kind: 'filter_value', object: 'suppliers.city' }] as unknown as Coverage['covered'] });
+    expect(decidePartialAnswer(extra, own, matched(RISK), asked)).toMatchObject({ partial: { gaps: [{ leftOut: 'column' }], phrases: ['risk level'], known: ['suppliers', 'city', 'Cartago city'] } });
+    // Alone, without data: it may be a value of the attribute that is left out
+    const alone = coverage({ unresolved: [item('risk level'), item('Cartago', 'filter_value')] as Coverage['unresolved'] });
+    expect(decidePartialAnswer(extra, alone, matched(RISK), asked)).toMatchObject({ partial: { gaps: [{ leftOut: 'filter' }], phrases: ['risk level'], doubtful: ['Cartago'] } });
+    // Alone, with data: refused
+    const stored = coverage({ covered: [...coverage().covered, { phrase: 'Cartago', kind: 'filter_value', object: 'suppliers.city' }] as unknown as Coverage['covered'] });
+    expect(decidePartialAnswer(extra, stored, matched(RISK), asked)).toEqual({ kind: 'refuse', gaps: [RISK.gap] });
+  });
+
+  it('is a filter when the question does not say the name as an attribute has it', () => {
+    for (const phrase of ['risk', 'risk level']) {
+      const list = [item(phrase, 'attribute', { essential: false })];
+      const c = coverage({ unresolved: [item(phrase)] as Coverage['unresolved'] });
+      expect(decidePartialAnswer(list, c, matched({ ...RISK, phrase }), 'Spend of suppliers at risk')).toMatchObject({ partial: { gaps: [{ leftOut: 'filter' }] } });
+    }
+  });
+
+  it('a period is about the time of the data, unless the attribute is a date itself', () => {
+    const asked = 'Spend of suppliers in 2025, with their risk level';
+    const year = coverage({ unresolved: [item('risk level'), item('2025', 'filter_value')] as Coverage['unresolved'] });
+    expect(decidePartialAnswer(extra, year, matched(RISK), asked)).toMatchObject({ partial: { gaps: [{ leftOut: 'column' }] } });
+    const end: NeededGap = { ...RISK, phrase: 'contract end date', gap: { ...RISK.gap, name: 'Supplier.end', displayName: 'Supplier · Contract end date' } };
+    const list = [item('contract end date', 'attribute', { essential: false })];
+    const c = coverage({ unresolved: [item('contract end date')] as Coverage['unresolved'] });
+    expect(decidePartialAnswer(list, c, matched(end), 'Suppliers whose contract end date is in 2025').kind).toBe('refuse');
+    expect(decidePartialAnswer(list, c, matched(end), 'Suppliers with their contract end date').kind).toBe('answer_the_rest');
   });
 
   it.each<[string, unknown, Coverage]>([

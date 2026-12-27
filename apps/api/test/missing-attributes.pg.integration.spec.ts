@@ -13,6 +13,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { DataGapsService } from '../src/data-agent/agent/partial-answer/data-gaps.service';
 import type { NeededConcepts } from '../src/data-agent/agent/partial-answer/partial-answer';
 import type { ConceptDocument, ConceptMappingDocument } from '../src/ontologies/business/business.types';
+import { readSharedValueTypes } from '../src/ontologies/business/business-concept-reads';
 import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { layerRows } from './helpers/business-concept-reads.fake';
@@ -265,6 +266,27 @@ describeIfDb('data gaps in a large business model (integration, #1233)', () => {
     expect(found.length).toBeLessThanOrEqual(20 * PHRASES.length);
     expect(took).toBeLessThan(1000);
     expect(longest).toBeLessThan(250);
+  });
+
+  it('the form of a concept (#1230) reads which value types are shared as before, in one pass over the relationships', async () => {
+    const names = new Set(Array.from({ length: PER_CONCEPT }, (_, i) => `Value${i}`));
+    const [plain, joined] = [await readSharedValueTypes(prisma, ontologyId, names), await readSharedValueTypes(prisma, ontologyId, names, { joined: true })];
+    expect([...plain].sort()).toEqual([...joined].sort());
+    const best = async (options?: { joined: boolean }) => {
+      const times: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const from = performance.now();
+        await readSharedValueTypes(prisma, ontologyId, names, options);
+        times.push(performance.now() - from);
+      }
+      return times.sort((a, b) => a - b)[2];
+    };
+    const [form, set] = [await best(), await best({ joined: true })];
+    process.stdout.write(`readSharedValueTypes: ${names.size} value types, ${CONCEPT_COUNT * PER_CONCEPT} relationships: ${Math.round(form)} ms; joined as a set ${Math.round(set)} ms\n`);
+    const statements: string[] = [];
+    const db = { $queryRaw: async (text: TemplateStringsArray) => (statements.push(text.join('?')), []), ontologyConcept: { findMany: async () => [] } } as any;
+    await readSharedValueTypes(db, ontologyId, names);
+    expect(statements[0]).not.toMatch(/unnest|JOIN/);
   });
 
   it('ends a lookup that is too slow in the database: ten answers that end together take one connection, and give it back', async () => {
