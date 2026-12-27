@@ -299,8 +299,8 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 **Partial answer in Standard mode, only in mode `on`.** When the missing item is only an extra (another column, a filter or a classification) and the main thing asked has data, the agent will answer the rest. It will say first what it left out. When the missing item is the measure or the main entity, or when that is not certain, the whole question is refused.
 
 - Code decides, from an `essential` mark in the router's and planner's `requiredConcepts`. Unclear counts as essential. The prompts and schemas gain the mark only in mode `on`.
-- Never a substitute column or filter. Whatever is left out, a condition, a comparison or a cut in the query that does not come from the question or the plan refuses it. A value that may belong to the left-out attribute ("high" beside "risk") makes it a filter, also when the data has that value for something else. [What is accepted, refused and not checked](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
-- An attribute that code cannot name as one without data is refused, never left out silently.
+- Never a substitute column or filter. Whatever is left out, a condition, a comparison, a calculation, a cut or the order of a cut in the query that does not come from the question, the plan or the measure asked for refuses it. A value that may belong to the left-out attribute ("high" beside "risk") makes it a filter, also when the data has that value for something else. [What is accepted, refused and not checked](DATA_AGENT.md#partial-answers-and-data-gaps) is listed there.
+- An attribute that code cannot name as one without data is refused, never left out silently. So is a period that the query does not keep to.
 - **Leaving out a filter changes which rows come back.** The sentence must say that the list is **not** filtered by it.
 - `metadata.partialGaps` records it, and a caveat is always stored.
 - Follow-up buttons only ask what can be answered now.
@@ -317,6 +317,7 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 | With data: an attribute has no data | `observe` | As today, and record the gap | Unchanged |
 | An extra column has no data | `on` | Answer the rest | "The risk level is not shown: it has no data yet." |
 | A filter or classification has no data | `on` | Answer the rest, say it is not applied | "This list is not filtered by risk level: it has no data yet." |
+| Both, or which of the two cannot be told | `on` | Answer the rest, say both | "The risk level is not shown, and this list is not filtered by it: it has no data yet." |
 | The missing item is the measure or main entity, or that is not certain | `on` | Refuse the whole question | As a refusal |
 | Item matches nothing in the business model | Any | As today | Unchanged |
 

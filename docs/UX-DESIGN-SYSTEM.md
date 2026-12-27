@@ -1720,7 +1720,7 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 </tr>
 </table>
 
-**Missing items** (#1235; `MissingItemsCard.tsx`): under a refusal "What this question needs", under a partial answer "What this answer leaves out". One bordered row per item: its name as a link to the concept, and "No data yet" with the hollow dot of the Business view. A refusal adds only the kind, beside the name (below it on a phone), because its text already defines the items. A partial answer adds the definition and what was left out ("This answer is not filtered by it."). Below, "Added to data gaps" with a link, only while usage is recorded. A shared chat has no links. No item, no card. When it shows: `docs/specs/BUSINESS-FIRST-ONTOLOGY.md`, "Data gaps and missing items in a chat".
+**Missing items** (#1235; `MissingItemsCard.tsx`): under a refusal "What this question needs", under a partial answer "What this answer leaves out". One bordered row per item: its name as a link to the concept, and "No data yet" with the hollow dot of the Business view. A refusal adds only the kind, beside the name (below it on a phone), because its text already defines the items. A partial answer adds the definition and what was left out ("This answer is not filtered by it.", or "This answer does not show it, and is not filtered by it."). Below, "Added to data gaps" with a link, only while usage is recorded. A shared chat has no links. No item, no card. When it shows: `docs/specs/BUSINESS-FIRST-ONTOLOGY.md`, "Data gaps and missing items in a chat".
 
 <table>
 <tr>
