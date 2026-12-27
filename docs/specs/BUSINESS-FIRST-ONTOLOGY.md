@@ -191,6 +191,46 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 
 *The page of a business-only ontology.*
 
+#### Data gaps and missing items in a chat (BF.8)
+
+Built in the web app. It reads the routes and the answer metadata of BF.6 and BF.7.
+
+**The Data gaps tab** (`?section=gaps`) is on the page of every ontology, with or without data, for everyone with `ontologies:read`.
+
+- Three totals, then the items: a table on a wide screen, cards below `md`. Period, domain, kind and order are in the address. The download has the same filters, as Excel or CSV.
+- A row opens the item in the concept drawer. Back returns to the list as it was.
+- The period starts at the person's midnight and includes today.
+- Every number comes from the API. The page says "This page shows counts only, never who asked or the text of a question."
+
+| State | What it says |
+|---|---|
+| Counts are not recorded | The items without counts, and the reason: recording is switched off, or no question was recorded yet |
+| The period has answers from before gaps were recorded (`summary.olderAnswersNotCounted`) | "Answers from before data gaps were recorded are not counted." A person with `data_agent:diagnostics` also gets a link to **Rebuild usage** (Administration, Answers, Settings) for this ontology. The rebuild adds the concepts those answers needed, not the attributes or relationships. Not shown while recording is switched off |
+| Every item has data | "Every item has data" |
+| No concepts | "No concepts yet" |
+
+**In a chat**, a refusal lists "What this question needs" and a partial answer lists "What this answer leaves out". Each item opens the concept. A refusal shows its name and kind, because the text above has the definition; a partial answer shows the definition.
+
+| Metadata of the answer | What shows |
+|---|---|
+| `cannotAnswer.concepts`, with `businessOnly` or `dataGaps` | The missing items |
+| `cannotAnswer.concepts` alone: a refusal stored before this change | As before, no list |
+| `partialGaps` | What the answer leaves out |
+| `dataGaps` alone (mode `observe`) | As before, no list |
+
+- "Added to data gaps" shows only while question usage is recorded, and never in a benchmark chat.
+- A shared chat shows the items without links.
+
+**For BF.10:** the panel has a slot for the "Connect data" button, the `connectData` property of [`DataGapsPanel.tsx`](../../apps/web/src/components/ontologies/data-gaps/DataGapsPanel.tsx). Nothing shows until the page fills it.
+
+<img src="../ux/screenshots/web-ontology-data-gaps-desktop-dark.png" alt="The Data gaps tab of the Supplier management ontology with three totals and the items by number of questions" width="900">
+
+*The Data gaps tab. The items most asked for come first.*
+
+<img src="../ux/screenshots/web-agent-missing-data-desktop-dark.png" alt="A chat answer that says no data is mapped and lists Supplier, Contract End date and Supplier Risk level, each with No data yet" width="900">
+
+*A question that needs data nobody has connected.*
+
 ### The concept form
 
 | Field | Stored as |

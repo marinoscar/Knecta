@@ -2288,6 +2288,13 @@ flowchart LR
 | The first call fails, times out or gives an invalid reply | Code matches the words of the question and refuses, with a caveat. Never an error | 1 |
 | The second call fails | The definitions as stored, with a caveat | 2 |
 
+**When a question names an attribute.** Only when a word its name has beyond the name of its concept is in the question: "contracts" names Contract, never "Contract · Contract number". Every word of a name counts, also "number" or "total".
+
+- A word that counts is no name: number, count, total, sum, average, top, most, least, more, less, fewer, list, and in Spanish número, cantidad, conteo, recuento, total, suma, promedio, media, lista, listado. It counts when it stands directly before a plural thing, with only "of", an article, a number or another such word between: "number of contracts", "total contracts", "top 10 contracts", "número de contratos". So do these words before a singular thing in English without an article ("number of staff").
+- It is a name after the thing ("contract number"), of one thing ("number of each contract", "número de contrato"), before another word ("total contract value"), in the plural ("numbers of the contracts"), or inside a longer name ("phone number of the suppliers").
+- An attribute whose own name counts ("Number of contracts") is matched by the words as they were written.
+- In a definition, a count is no name of a term. When the first call takes a count for such an attribute, its concept is used instead, in a data question and as the closest term.
+
 **What a prompt holds.** Names, definitions, attributes and links of terms, never the whole business model of a large ontology:
 
 - At most 20 concepts: found by the words of the question and of the one before it (the search by words of the business model, no embedding call), then filled from the list.
@@ -2302,3 +2309,5 @@ flowchart LR
 **Metadata.** The usual keys, plus `businessOnly: true`. `routing.route` is `null` when code matched the words. `followUps` holds at most 2 questions about other terms.
 
 **Deep research** takes the same path: the message keeps its mode, and no investigation starts.
+
+**In the chat** (#1235; `components/data-agent/missingItems.ts`, `MissingItemsCard.tsx`), a refusal lists the items of `cannotAnswer.concepts` under its text, and a partial answer those of `partialGaps`. A refusal gets the list only with `businessOnly` or `dataGaps` in its metadata, so chats stored before look the same. `dataGaps` alone shows nothing. All cases: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
