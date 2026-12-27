@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
   Box,
@@ -14,7 +14,7 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import type { Ontology } from '../types';
@@ -33,6 +33,9 @@ import { usePermissions } from '../hooks/usePermissions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
+import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
+import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
@@ -118,6 +121,17 @@ export default function OntologyDetailPage() {
   const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  /** The ontology whose build was started here by "Connect data": when it ends well, the matches come next. */
+  const matchNext = useRef<string | null>(null);
+  /** What "Connect concepts to data" just wrote. Taken once: a tab of the page changes the address. */
+  const location = useLocation();
+  const [connectedData, setConnectedData] = useState(() => connectedResultOf(location.state));
+  // The browser keeps the state of a visit over a reload: a closed banner must not come back.
+  const closeConnected = () => {
+    setConnectedData(null);
+    navigate({ search: location.search }, { replace: true, state: null });
+  };
   /** Bumped after an import, a restore and when a build ends: the graph panel and the history load everything again. */
   const [businessKey, setBusinessKey] = useState(0);
   /** End time of the build whose report the person closed. */
@@ -260,8 +274,16 @@ export default function OntologyDetailPage() {
     }
     const followed = followedBuild.current === ontology.id;
     followedBuild.current = null;
+    const toMatches = matchNext.current === ontology.id && ontology.status === 'ready';
+    if (toMatches) {
+      matchNext.current = null;
+      navigate(`/ontologies/${ontology.id}/connect`);
+      return;
+    }
     if (!followed || ontology.status !== 'ready' || ontology.build?.status !== 'completed' || ontology.build.kind === 'create') return;
     setSnackbar({ open: true, message: ontology.build.kind === 'rebuild' ? 'Ontology graph rebuilt' : 'The build is complete', severity: 'success' });
+    // A new `navigate` must not say it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ontology]);
 
   // A build started here: show its card, also from far down a tab.
@@ -519,6 +541,13 @@ export default function OntologyDetailPage() {
 
   const actions: PageAction[] = [
     {
+      key: 'connect',
+      label: CONNECT_DATA,
+      Icon: ConnectIcon,
+      ...(businessOnly ? { onClick: () => setConnectOpen(true) } : { to: `/ontologies/${ontology.id}/connect` }),
+      hidden: !canWrite || !hasPermission('semantic_models:read') || ontology.status !== 'ready',
+    },
+    {
       key: 'export',
       label: exporting ? 'Exporting...' : 'Export to RDF',
       Icon: DownloadIcon,
@@ -613,6 +642,8 @@ export default function OntologyDetailPage() {
           <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} actions={buildActions} notice={buildNotice} lastUpdateAt={lastSuccessAt} />
         </Box>
       )}
+
+      {connectedData && <ConnectedBanner ontologyId={ontology.id} result={connectedData} onClose={closeConnected} />}
 
       {showReport && <BuildReportAlert build={build} onClose={() => setClosedReport(build.finishedAt)} />}
 
@@ -762,6 +793,27 @@ export default function OntologyDetailPage() {
             </Box>
           </Paper>
         </>
+      )}
+
+      {businessOnly && canWrite && (
+        <ConnectDataDialog
+          open={connectOpen}
+          ontologyId={ontology.id}
+          concepts={businessCounts?.concepts ?? null}
+          onClose={() => setConnectOpen(false)}
+          onConnected={(next) => {
+            setConnectOpen(false);
+            // Without concepts there is nothing to match: they are drafted with their data.
+            matchNext.current = businessCounts?.concepts === 0 ? null : next.id;
+            applyChange(next);
+            setBuildsStarted((n) => n + 1);
+          }}
+          onOutOfDate={(message) => {
+            setConnectOpen(false);
+            setSnackbar({ open: true, message, severity: 'error' });
+            void refresh();
+          }}
+        />
       )}
 
       {canWrite && (
