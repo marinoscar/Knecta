@@ -160,7 +160,7 @@ The business layer already holds concepts with no data and shows them as "No dat
 - No new status. A business-only ontology will be `ready` at once. No build job runs. The web will show a "Business only" chip.
 - `POST /api/ontologies` will take `semanticModelId` as optional.
 - An ontology will still be tied to at most one semantic model.
-- Until BF.5 is merged, a business-only ontology is created with `dataAgentEnabled` false and cannot be switched on (409 `ONTOLOGY_NO_SEMANTIC_MODEL`).
+- It is available in the Data Agent from the start (BF.5), and can be switched off and on like any other.
 
 What waits for data:
 
@@ -176,7 +176,7 @@ What waits for data:
 | Deep research | The same refusal. No investigation starts |
 | Benchmarks | Cannot use it |
 | Home | Shows no model name, and no "out of date" notice |
-| Starter questions | They are built from the model today, so the list is empty |
+| Starter questions | At most 6 about definitions ("What is a Supplier?"), or an empty list |
 
 #### The screens (BF.2)
 
@@ -184,7 +184,7 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 
 - **New ontology** offers both starts. From a semantic model stays the default while a ready model exists.
 - **The ontology page** has the chips "Business only" and "No data connected" and a banner. What needs data says "Starts when data is connected", with no button that would be refused.
-- **An ontology with no concepts** offers the import. The concept form joins it with BF.4.
+- **An ontology with no concepts** offers **New concept** and, second, the import.
 - **The Data Agent switch** is off and disabled until BF.5.
 
 <img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected, the banner and the graph" width="900">
@@ -215,6 +215,15 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 - A relationship to a concept that does not exist yet can create it by name only, with no description, in the same write.
 - The YAML tab stays. The form edits only what it shows. Rules, hierarchy and relationships with more than two roles are kept unchanged, and the form points to the YAML tab for them.
 - The existing concept routes do not change.
+
+**The screen (BF.4).** `apps/web/src/components/ontologies/business/conceptForm/`; how it looks and behaves is in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Concept form".
+
+- A new row left empty is not sent. A problem of the API (`attributes[1].displayName`) is placed on the row it came from, also when empty rows were left out.
+- Descriptions of attributes and relationships are not shown, and are sent back as they were read.
+- An attribute or relationship that is removed takes its link to data with it. The form says so before the save and can put it back.
+- On 409 the form reads the model again and keeps the typed text. When this concept did not change, the next save goes through; when it did, the person loads the new state or keeps their text.
+
+![The New concept form](../ux/screenshots/web-ontology-concept-form-desktop-dark.png)
 
 ### New and changed routes
 
@@ -347,7 +356,7 @@ Screens 11 to 13 are the phone views of 03, 04 and 05. There is no phone preview
 
 ### Two separate paths
 
-An ontology with no semantic model will be answered by its own module, `apps/api/src/data-agent/agent/business-only/`. It is chosen at one point in `agent.service.ts`, where the run stops today with "Semantic model not found".
+An ontology with no semantic model is answered by its own module, `apps/api/src/data-agent/agent/business-only/` ([DATA_AGENT.md](DATA_AGENT.md#21-business-only-ontologies)). It is chosen at one point in `agent.service.ts`, where the run stopped before with "Semantic model not found".
 
 - It does not use the graph, or the router, planner, SQL builder, executor or verifier nodes, or their prompts.
 - It imports no discovery service, connection driver or SQL code. An architecture test enforces this.

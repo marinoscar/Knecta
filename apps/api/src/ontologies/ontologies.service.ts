@@ -260,11 +260,11 @@ export class OntologiesService {
 
   /**
    * An ontology of business concepts only (BF.1): `ready` at once, without a
-   * build, a graph or a seed. It is closed to the Data Agent, which has no data to answer from.
+   * build, a graph or a seed. The Data Agent explains its terms and says what has no data yet (BF.5).
    */
   private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string) {
     const ontology = await this.insert(
-      { name, description, semanticModelId: null, createdByUserId: userId, status: 'ready', dataAgentEnabled: false },
+      { name, description, semanticModelId: null, createdByUserId: userId, status: 'ready', dataAgentEnabled: true },
       ONTOLOGY_VIEW_INCLUDE,
     );
     await this.createAuditEvent(userId, 'ontology.created', 'ontology', ontology.id, {
@@ -668,19 +668,18 @@ export class OntologiesService {
    * Agent", BM.2). Off keeps it out of new chats, new messages and MCP; the
    * ontology pages, graph, rebuild, value index and verified queries are not
    * affected. Audited as `ontology.data_agent_availability_changed` with the
-   * new value. 409 `ONTOLOGY_NO_SEMANTIC_MODEL` to switch on one without a semantic model.
+   * new value.
    */
   async update(id: string, dto: UpdateOntologyDto, userId: string) {
     const existing = await this.prisma.ontology.findUnique({
       where: { id },
-      select: { id: true, status: true, semanticModelId: true },
+      select: { id: true, status: true },
     });
 
     if (!existing) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
     }
     assertNotDeleting(existing);
-    if (dto.dataAgentEnabled) assertHasSemanticModel(existing);
 
     const ontology = await this.prisma.ontology.update({
       where: { id },

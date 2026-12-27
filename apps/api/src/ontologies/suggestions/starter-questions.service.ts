@@ -4,6 +4,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
 import { BusinessOntologyReadService } from '../business/business-ontology-read.service';
+import { DEFINITION_CANDIDATES, definitionQuestions } from './definition-questions';
 import { buildStarterQuestions, MAX_STARTER_QUESTIONS, modelParts, StarterQuestion, templateDimensions, templateQuestions } from './starter-questions';
 
 /** Templates kept in memory for this many ontology and model versions. */
@@ -15,7 +16,8 @@ const CACHE_LIMIT = 200;
  * `VerifiedQueriesService.listActiveQuestions`, never the table), then
  * "{metric} by {dimension}" templates over the semantic model, cached per
  * ontology, `source_model_hash` and version of the business model (its display
- * names of fields win over the labels, #856).
+ * names of fields win over the labels, #856). An ontology with business
+ * concepts and no semantic model gets questions about its definitions (BF.5).
  *
  * The caller checks that the ontology is available in the Data Agent. Never
  * logs a question: ids and counts only.
@@ -62,7 +64,7 @@ export class StarterQuestionsService {
     ontology: { id: string; sourceModelHash: string | null; semanticModel: { id: string; updatedAt: Date; model: unknown } | null },
     denyPatterns: string[],
   ): Promise<string[]> {
-    if (!ontology.semanticModel) return [];
+    if (!ontology.semanticModel) return this.definitionsFor(ontology.id);
     const version = ontology.sourceModelHash ?? `updated:${ontology.semanticModel.updatedAt.toISOString()}`;
     const layer = await this.layerVersion(ontology.id);
     const key = `${ontology.id}|${version}|${layer}|${denyPatterns.join('\u0000')}`;
@@ -80,6 +82,15 @@ export class StarterQuestionsService {
     }
     this.templateCache.set(key, templates);
     return templates;
+  }
+
+  /** "What is a Supplier?" for the first concepts that have a definition; empty when they cannot be read. */
+  private async definitionsFor(ontologyId: string): Promise<string[]> {
+    if (!this.businessReadService) return [];
+    const page = await this.businessReadService
+      .listConcepts(ontologyId, { offset: 0, limit: DEFINITION_CANDIDATES })
+      .catch((error) => this.withoutNames(ontologyId, error));
+    return page ? definitionQuestions(page.concepts, MAX_STARTER_QUESTIONS) : [];
   }
 
   /** Version of the business model, part of the cache key; null when it cannot be read. */

@@ -117,6 +117,15 @@ describe('versionSentence', () => {
     expect(say({ ...one('mapping', 'Customer', 'removed'), action: 'mapping_edited' }, 'business')).toBe('Removed the mapping of Customer');
   });
 
+  it('says added or removed for an edit of a concept that did only that', () => {
+    const edit = (over: Partial<HistoryVersion>) => say({ ...over, action: 'concept_edited' }, 'business');
+    expect(edit(one('relationship', 'holds_contract', 'removed'))).toBe('Removed the relationship holds_contract');
+    expect(edit(one('relationship', 'holds_contract', 'added'))).toBe('Added the relationship holds_contract');
+    expect(
+      edit({ labels: [label('concept', 'Supplier', ['identify_by']), label('relationship', 'risk_level')], counts: { concept: counts({ changed: 1 }), relationship: counts({ removed: 1 }) }, elementCount: 2 }),
+    ).toBe('Edited Supplier and risk_level');
+  });
+
   it('shows a code it does not know as its own words', () => {
     expect(say({ ...nothing, action: 'something_new' as ChangeAction })).toBe('Something new');
   });
