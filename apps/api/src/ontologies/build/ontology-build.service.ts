@@ -17,6 +17,8 @@ import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/m
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting } from '../deletion/deletion-guard';
+import { holdModelUnlessDeleting } from '../../semantic-models/deletion/model-deletion-guard';
+import { assertHasNoSemanticModel } from '../no-semantic-model';
 import { abandoned, CLAIM_STALE_MS } from '../worker-claim';
 import { errorClass } from './build-error-code';
 import {
@@ -65,6 +67,8 @@ export function unrecordedJobs(): JobRunner {
   return jobs;
 }
 
+const BUILD_RUNNING_MESSAGE = 'A build of this ontology is already running';
+
 /** Message of the 409 that refuses a deletion. */
 export const ONTOLOGY_BUILDING_MESSAGE =
   'The ontology is still being built. Wait until the build ends, then delete it.';
@@ -78,6 +82,7 @@ const CLAIM_TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 
 interface ClaimState {
   status: string;
+  semanticModelId: string | null;
   build: { kind: BuildKind; status: string; steps: unknown; report: unknown } | null;
 }
 
@@ -201,6 +206,34 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   }
 
   /**
+   * Claims an ontology for the first build of a semantic model that `write`
+   * connects to it (BF.9, #1236). `write` runs a transaction and calls `claim`
+   * last in it, again when it tries again: the model is set, the ontology is
+   * `creating` and the build has its row, or nothing is changed. 409
+   * `ONTOLOGY_HAS_SEMANTIC_MODEL` when another request was faster.
+   */
+  async claimConnection(
+    ontologyId: string,
+    semanticModelId: string,
+    userId: string,
+    write: (claim: (tx: Prisma.TransactionClient) => Promise<void>) => Promise<unknown>,
+  ): Promise<BuildClaim> {
+    let claimed: { snapshot: BuildSnapshot; startedByUser: JobStarter | null } | undefined;
+    await write(async (tx) => {
+      const snapshot = newBuild(ontologyId, 'rebuild', userId);
+      const startedByUser = await this.idleIn(tx, ontologyId, BUILD_RUNNING_MESSAGE, async (_tx, current) => {
+        assertHasNoSemanticModel(current);
+        await holdModelUnlessDeleting(tx, semanticModelId);
+        await tx.ontology.updateMany({ where: { id: ontologyId }, data: { semanticModelId } });
+        return this.startFull(tx, snapshot);
+      });
+      claimed = { snapshot, startedByUser };
+    });
+    if (!claimed) throw new Error('The connection was written without its build');
+    return { recorder: this.record(claimed.snapshot), from: 'load_graph', startedByUser: claimed.startedByUser };
+  }
+
+  /**
    * Claims an ontology for a retry of its last build. 409 `ONTOLOGY_BUILDING`
    * while a build runs, `NOTHING_TO_RETRY` when no step failed.
    *
@@ -211,7 +244,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
    */
   async claimRetry(ontologyId: string, userId: string | null): Promise<BuildClaim> {
     const snapshot = newBuild(ontologyId, 'retry', userId);
-    const claim = await this.whileIdle(ontologyId, 'A build of this ontology is already running', async (tx, { status, build }) => {
+    const claim = await this.whileIdle(ontologyId, BUILD_RUNNING_MESSAGE, async (tx, { status, build }) => {
       // `running` here is a build whose last write was lost (see `isRunning`).
       const stored = parseSteps(build?.steps);
       const steps = build?.status === 'running' ? interruptedBuild(status, stored).steps : stored;
@@ -340,7 +373,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
     await tx.$executeRaw`SELECT 1 FROM ontologies WHERE id = ${ontologyId}::uuid FOR NO KEY UPDATE`;
     return tx.ontology.findUnique({
       where: { id: ontologyId },
-      select: { status: true, build: { select: { kind: true, status: true, steps: true, report: true } } },
+      select: { status: true, semanticModelId: true, build: { select: { kind: true, status: true, steps: true, report: true } } },
     });
   }
 
@@ -354,13 +387,21 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
     busyMessage: string,
     claim: (tx: Prisma.TransactionClient, current: ClaimState) => Promise<T>,
   ): Promise<T> {
-    return this.prisma.$transaction(async (tx) => {
-      const current = await this.lockOntology(tx, ontologyId);
-      if (!current) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-      assertNotDeleting(current);
-      if (isRunning(current)) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: busyMessage });
-      return claim(tx, current);
-    }, CLAIM_TX_OPTIONS);
+    return this.prisma.$transaction((tx) => this.idleIn(tx, ontologyId, busyMessage, claim), CLAIM_TX_OPTIONS);
+  }
+
+  /** `whileIdle` in a transaction of the caller. */
+  private async idleIn<T>(
+    tx: Prisma.TransactionClient,
+    ontologyId: string,
+    busyMessage: string,
+    claim: (tx: Prisma.TransactionClient, current: ClaimState) => Promise<T>,
+  ): Promise<T> {
+    const current = await this.lockOntology(tx, ontologyId);
+    if (!current) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    assertNotDeleting(current);
+    if (isRunning(current)) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: busyMessage });
+    return claim(tx, current);
   }
 
   private async startFull(tx: Prisma.TransactionClient, snapshot: BuildSnapshot): Promise<JobStarter | null> {

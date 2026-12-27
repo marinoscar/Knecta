@@ -5,6 +5,7 @@ export const attribute = (key: string, title: string, over: Partial<AttributeNam
   key,
   kind: 'attribute',
   title,
+  displayName: `${key.split('.')[0]} · ${title}`,
   definition: null,
   names: [title],
   status: 'none',
@@ -19,7 +20,7 @@ export const CLIENT_NAMES: ConceptAttributes = {
     attribute('Client.has_loyalty_tier', 'Loyalty tier', { definition: 'The level of a client in the loyalty programme.' }),
     attribute('Client.has_email', 'Email', { status: 'mapped' }),
     attribute('Client.has_status', 'Status'),
-    attribute('Client.advised_by', 'Advised by', { kind: 'relationship', sentence: 'Client is advised by Employee', names: ['Advised by', 'advisor'] }),
+    attribute('Client.advised_by', 'Advised by', { kind: 'relationship', displayName: 'Client is advised by Employee', names: ['Advised by', 'advisor'] }),
   ],
 };
 

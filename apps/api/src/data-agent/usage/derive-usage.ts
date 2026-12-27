@@ -7,6 +7,7 @@ import { finite, tierOf } from '../diagnostics/admin-diagnostics.service';
 import { deriveMode, deriveOutcome } from '../diagnostics/outcome';
 import { finalSql } from '../feedback/answer-feedback.types';
 import { derivePattern, type PatternResult } from './derive-pattern';
+import { missingElements } from './missing-elements';
 import { list, record, text, type Meta } from './read-metadata';
 import { EVIDENCE_SOURCES, USAGE_DERIVE_VERSION, USAGE_GAPS, type PeriodKind, type UsageGap } from './usage-codes';
 import { withNamedUnits } from './named-units';
@@ -24,6 +25,13 @@ import type { AnswerUsage, DeriveInput } from './usage.types';
  * Spec: docs/specs/QUESTION-USAGE.md.
  */
 export function deriveAnswerUsage(input: DeriveInput): AnswerUsage {
+  const usage = deriveUse(input);
+  // Beside the pattern and its elements, not in them: what an answer missed is no use
+  const missing = missingElements(input.metadata, input.businessItems);
+  return missing.length > 0 ? { ...usage, missing } : usage;
+}
+
+function deriveUse(input: DeriveInput): AnswerUsage {
   try {
     return derive(input);
   } catch {

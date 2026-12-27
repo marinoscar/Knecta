@@ -204,6 +204,7 @@ export class ChangeHistoryRetentionService {
       select: {
         id: true,
         version: true,
+        action: true,
         createdAt: true,
         pinnedAt: true,
         builtOntology: true,

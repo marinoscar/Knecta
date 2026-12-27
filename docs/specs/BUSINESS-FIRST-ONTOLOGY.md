@@ -237,8 +237,8 @@ All paths start with `/api/ontologies`. Every change updates `docs/API.md` and t
 | `GET /:id/data-gaps` (`from`, `to`, `domain`, `kind`, `sort`, `page`, `pageSize`) | Unmapped items with counts and totals | `ontologies:read` | 404 |
 | `GET /:id/data-gaps/export?format=csv\|xlsx` | The same as a file | `ontologies:read` | 404 |
 | `PUT /:id/semantic-model` `{ semanticModelId }` | Connect a model, 202, background | `ontologies:write` and `semantic_models:read` | 409 `ONTOLOGY_HAS_SEMANTIC_MODEL`, `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `SEMANTIC_MODEL_DELETING` |
-| `POST /:id/business/mapping-suggestions` | Suggest matches. Writes nothing | `ontologies:write` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
-| `POST /:id/business/mappings/apply` | Write the confirmed matches, all or nothing | `ontologies:write` | 428, 409 stale, 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, 409 with the concepts when it would replace a mapping a person made, 422 |
+| `POST /:id/business/mapping-suggestions` | Suggest matches. Writes nothing | `ontologies:write` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, 422 `CONCEPTS_NOT_FOUND`, `CHOICES_NOT_FOUND`, 429 |
+| `POST /:id/business/mappings/apply` | Write the confirmed matches, all or nothing | `ontologies:write` | 428, 409 stale, 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, 409 `CONCEPT_ALREADY_CONNECTED` with the concepts when it would replace a mapping, 422 `MAPPINGS_INVALID` |
 
 ### The Data Agent
 
@@ -281,7 +281,7 @@ Attribute gaps need the router's or planner's `requiredConcepts`. With `conceptC
 
 ### Recording data gaps
 
-The usage record will be extended. There is no new table.
+Built (BF.7, [#1234](https://github.com/marinoscar/knecta/issues/1234)): the usage record is extended and there is no new table. Details: [`QUESTION-USAGE.md`](QUESTION-USAGE.md#data-gaps).
 
 | Item | Change |
 |---|---|
@@ -290,9 +290,9 @@ The usage record will be extended. There is no new table.
 | What is stored | Only names of elements of the business model. A missing phrase that matches no element is not stored here. It stays in Administration > Answers > Insights |
 | Refusals and partial answers | Both keep their missing items. Today a refusal keeps no element |
 | Attribute gaps seen in `observe` | Kept the same way, although the answer itself did not change |
-| "What is used" counts | Must leave `missing` rows out, so a gap never counts as use |
+| "What is used" counts | Leave `missing` rows out, so a gap never counts as use |
 | When | After the answer, never awaited, no model call |
-| Older answers | The derive version is raised. The existing usage rebuild, started by an administrator, fills missing **concepts** for answers that still exist. Attributes cannot be recovered |
+| Older answers | The derive version is raised to 3. The existing usage rebuild, started by an administrator, fills missing **concepts** for answers that still exist. Attributes cannot be recovered |
 | Benchmark chats | Never counted |
 
 **Reading.** The list is every concept, attribute and relationship of the current layer with no data, joined with the number of questions, the number of people and when it was last asked, plus totals.
@@ -322,11 +322,11 @@ sequenceDiagram
 
 **Connect.** Only while no model is connected. The existing build steps run in the background, and the ontology is `creating` meanwhile, as in a rebuild. Nothing is seeded when the ontology has concepts. A failure leaves every concept as it was and can be retried. After a failure the ontology is `failed` until the retry succeeds, and questions are not answered meanwhile.
 
-**Suggest.** Deterministic code. It compares names, other names, descriptions (with the embeddings that already exist), value kinds, keys and declared relationships. No chat model call, no warehouse read, no data value. Each suggestion is `strong`, `check` or `none`, with a reason code. Two concepts never get the same dataset as `strong`, and a tie is `check`. The exact thresholds are settled in BF.9 against test fixtures.
+**Suggest.** Deterministic code. It compares names, other names, descriptions (with the embeddings that already exist), value kinds, keys and declared relationships. No chat model call, no warehouse read, no data value. Each suggestion is `strong`, `check` or `none`, with a reason code. Two concepts never get the same dataset as `strong`, and a tie is `check`. The rules for each are in [`ONTOLOGY.md`, Connecting data](ONTOLOGY.md#connecting-data-bf9).
 
 **Confirm.** The person can change every table and field, or leave an item without data.
 
-**Apply.** It refuses to replace a mapping a person made (409, naming the concepts). Only the confirmed matches, with `If-Match` on the layer version. All or nothing, one version of change history. Code writes the Ossie mapping. A business relationship is connected only through a declared relationship of the semantic model between the two datasets. Without one it stays "No data yet".
+**Apply.** It refuses to replace any mapping (409, naming the concepts). Only the confirmed matches, with `If-Match` on the layer version. All or nothing, one version of change history. Code writes the Ossie mapping. A business relationship is connected only through a declared relationship of the semantic model between the two datasets. Without one it stays "No data yet".
 
 **No duplicates.** `add_missing` already skips a dataset that a mapping names. Run it after confirming the matches, not before.
 
@@ -443,7 +443,7 @@ Everything a person does to the business model will be recorded in the existing 
 | Change the partial answer mode | Audit log |
 | Download data gaps | Audit log: ids, filters and counts |
 
-- Connecting a model changes no concept, so without its own entry it would be missed. The entry stays even if the build that follows fails.
+- Connecting a model changes no concept, so without its own entry it would be missed. The entry stays even if the build that follows fails, and is never deleted by age.
 - `data_connected` raises the layer version by one, because a subject cannot have two versions with the same number.
 - History works on an ontology with no semantic model.
 - Restoring to before `mappings_connected` makes those items data gaps again.

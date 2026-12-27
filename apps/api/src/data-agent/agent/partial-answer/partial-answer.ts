@@ -76,10 +76,10 @@ const oneLine = (text: string | null): string | null => {
   return t.length > MAX_DEFINITION_CHARS ? `${t.slice(0, MAX_DEFINITION_CHARS - 1)}…` : t || null;
 };
 
-const gapItem = (concept: ConceptAttributes, attribute: AttributeNames): GapItem => ({
+const gapItem = (attribute: AttributeNames): GapItem => ({
   kind: attribute.kind,
   name: attribute.key,
-  displayName: attribute.sentence ?? `${concept.title} · ${attribute.title}`,
+  displayName: attribute.displayName,
   definition: oneLine(attribute.definition),
 });
 
@@ -103,7 +103,7 @@ export function gapsOf(unresolved: readonly RequiredConcept[], question: string,
     const chosen = candidates.filter((f) => f.score === best);
     if (chosen.length === 0 || chosen.some((f) => f.attribute.status !== 'none')) return [];
     if (ofNamed.length === 0 && chosen.length > MAX_SAME_NAME) return [];
-    return chosen.map((f) => ({ phrase: item.phrase, kind: item.kind, gap: gapItem(f.concept, f.attribute) }));
+    return chosen.map((f) => ({ phrase: item.phrase, kind: item.kind, gap: gapItem(f.attribute) }));
   });
 }
 

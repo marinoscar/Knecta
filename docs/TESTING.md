@@ -1539,13 +1539,13 @@ For the business layer it edits a concept and reads who, when and what in the on
 
 Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
 
-**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own. CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
+**PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own, as does `data-gaps.pg.integration.spec.ts` (BF.7: what is recorded, that nothing else counts it, the list and its file, and its time on 3,000 concepts). CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
 ```bash
 cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=answer_usage npm run prisma:migrate
 ANSWER_USAGE_IT_DATABASE=answer_usage POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
-  npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild|data-gaps)\.pg'
 ```
 
 ## Change History Tests (epic #1146)
@@ -1573,6 +1573,8 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'change-history-retention\
 
 `test/business-only-answers.pg.integration.spec.ts` (#1232, the same variable) asks questions to such an ontology over HTTP and MCP with scripted models, and reads the answer back through Answers, diagnostics and sharing. With `NEO4J_HOST` its concepts are also projected; it removes only its own graph.
 
+`test/ontology-connect-data.pg.integration.spec.ts` (#1236, `CHANGE_HISTORY_IT_DATABASE`) connects a semantic model to such an ontology, asks for matches and applies them: refusals, two requests at once, a failed build and its retry, the versions recorded and rebuilt, and a restore. With `NEO4J_HOST` it also builds a real graph and refreshes the projection. The matcher itself is tested without a database (`src/ontologies/business/mapping-suggestions/`), with the supplier example of the design and with look-alike tables, and time limits for 100 concepts over 300 datasets and over 500 datasets that all share a word with every concept (`SHOW_TIMES=1` prints the times).
+
 The other specs on PostgreSQL:
 
 ```bash
@@ -1580,7 +1582,7 @@ cd apps/api
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=change_history npm run prisma:migrate
 CHANGE_HISTORY_IT_DATABASE=change_history CHANGE_HISTORY_READS_IT_DATABASE=change_history CHANGE_HISTORY_PINS_IT_DATABASE=change_history \
   POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
-  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model|business-only-answers)\.pg'
+  npx jest --config ./test/jest.config.js -w 1 '(change-history(-reads|-pins)?|(model|business)-history(-restore)?|(model|business)-restore|ontology-without-model|business-only-answers|ontology-connect-data)\.pg'
 ```
 
 ### Change history scale check

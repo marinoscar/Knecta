@@ -47,6 +47,8 @@ export interface HistoryVersion {
   reason: string | null;
   fileName: string | null;
   restoredFromVersion: number | null;
+  /** What `data_connected` connected, with the name it had then. */
+  semanticModel?: { id: string; name: string } | null;
   current: boolean;
   pin: { name: string } | null;
   marks: string[];
@@ -211,6 +213,7 @@ function markText(version: HistoryVersion): string {
 }
 
 function actionText(version: HistoryVersion): string {
+  if (version.semanticModel) return `${words(version.action)}: ${plain(version.semanticModel.name)}`;
   const from = version.restoredFromVersion;
   return from === null ? words(version.action) : `${words(version.action)} from version ${from}`;
 }

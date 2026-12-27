@@ -45,6 +45,8 @@ export const CHANGE_ACTIONS = [
   'concept_edited',
   'concept_deleted',
   'mapping_edited',
+  'data_connected',
+  'mappings_connected',
   'seeded',
   'domain_assigned',
   'domain_renamed',
@@ -119,6 +121,8 @@ export interface HistoryVersion {
   reason: string | null;
   fileName: string | null;
   restoredFromVersion: number | null;
+  /** The semantic model a `data_connected` version gave the ontology; the name is the one it had then. */
+  semanticModel: { id: string; name: string } | null;
   current: boolean;
   pin: HistoryPin | null;
   marks: HistoryMark[];

@@ -35,6 +35,8 @@ import { DataGapsService } from './agent/partial-answer/data-gaps.service';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 import { AnswerUsageController } from './usage/answer-usage.controller';
 import { AnswerUsageService } from './usage/answer-usage.service';
+import { DataGapsController } from './usage/data-gaps.controller';
+import { DataGapsListService } from './usage/data-gaps.service';
 import { UsageEnabledGuard } from './usage/usage-enabled.guard';
 import { UsageGroupsReader } from './usage/usage-groups.reader';
 import { UsageModelFactsReader } from './usage/usage-model-facts';
@@ -74,6 +76,7 @@ import {
     AnswerUsageController,
     AnswerSuggestionsController,
     AnswerUsageJobsController,
+    DataGapsController,
     AnswersController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
@@ -88,6 +91,7 @@ import {
   // DataGapsService (BF.6, #1233): business attributes a question needed that have no data; not exported
   // AnswerUsageService, UsageGroupsReader (QU.5, #1056): the figures and question groups of the Questions tab; not exported
   // AnswerSuggestionsService (QU.6, #1057): suggested verified queries and their dismissals; it never writes a verified query; not exported
+  // DataGapsListService (BF.7, #1234): what the questions needed and the data does not have; not exported
   // UsageRebuildService and UsageRetentionService (QU.4, #1055): usage records of stored answers, and the end of old ones
   providers: [
     DataAgentService,
@@ -109,6 +113,7 @@ import {
     UsageModelFactsReader,
     UsageEnabledGuard,
     AnswerUsageService,
+    DataGapsListService,
     UsageGroupsReader,
     AnswerSuggestionsService,
     UsageRebuildWorker,

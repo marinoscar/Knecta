@@ -274,6 +274,18 @@ describeAuthPg('Change history retention on PostgreSQL (#1171)', () => {
     expect((await expectReadable(m)).map((v) => v.version)).toEqual([4, 6, 9, 12]);
   });
 
+  it('keeps the version that connected the data of an ontology, which lists nothing', async () => {
+    const l = await layer();
+    const [client] = [...l.concepts.values()];
+    await l.record({ at: daysAgo(900) });
+    await l.record({ at: daysAgo(800), action: 'data_connected' });
+    client.description = 'Who buys a lot';
+    await l.record({ at: daysAgo(700) });
+    await l.record({ at: daysAgo(0) });
+    await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({ versions: 2 });
+    expect((await expectReadable(l)).map((v) => [v.version, v.action, v.itemCount])).toEqual([[2, 'data_connected', 0], [4, 'concept_edited', 0]]);
+  });
+
   it('keeps the version before a kept one that lists no elements', async () => {
     const l = await layer();
     const [id, client] = [...l.concepts][0];

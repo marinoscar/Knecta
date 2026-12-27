@@ -139,6 +139,53 @@ export const suggestBusinessDomainsSchema = z
   .strict();
 export type SuggestBusinessDomainsBody = z.infer<typeof suggestBusinessDomainsSchema>;
 
+const name = z.string().min(1).max(500);
+const unique = <T>(key: (item: T) => string, message: string) => [(items: T[]) => new Set(items.map(key)).size === items.length, { message }] as const;
+
+export const suggestMappingsSchema = z
+  .object({
+    /** Left out: every concept that can have data and has none. */
+    concepts: z.array(name).max(100).optional().describe('Concept names, at most 100. Left out: every concept that can have data and has none. One that has a mapping is left out of the answer.'),
+    choices: z
+      .array(z.object({ concept: name, dataset: name }).strict())
+      .max(100)
+      .refine(...unique((c: { concept: string }) => c.concept, 'A concept can have one choice'))
+      .optional()
+      .describe('The dataset a person picked for a concept: its suggestion is for that dataset. A choice for a concept that is not on the page only counts as wanting the dataset.'),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export type SuggestMappingsBody = z.infer<typeof suggestMappingsSchema>;
+
+export const applyMappingsSchema = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            concept: name,
+            dataset: name,
+            fields: z
+              .array(z.object({ attribute: name, field: name }).strict())
+              .max(2000)
+              .refine(...unique((f: { attribute: string }) => f.attribute, 'An attribute can have one field'))
+              .default([]),
+            relationships: z
+              .array(z.object({ name, semanticRelationship: name }).strict())
+              .max(500)
+              .refine(...unique((r: { name: string }) => r.name, 'A relationship can be connected once'))
+              .default([]),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(500)
+      .refine(...unique((i: { concept: string }) => i.concept, 'A concept can be connected once')),
+  })
+  .strict();
+export type ApplyMappingsBody = z.infer<typeof applyMappingsSchema>;
+
 export const restoreLayerSchema = z
   .object({
     dryRun: z.boolean().optional(),
@@ -152,6 +199,8 @@ export const restoreElementSchema = restoreLayerSchema.extend({
   includeReferences: z.boolean().optional(),
 });
 
+export class SuggestMappingsDto extends createZodDto(suggestMappingsSchema) {}
+export class ApplyMappingsDto extends createZodDto(applyMappingsSchema) {}
 export class RestoreBusinessLayerDto extends createZodDto(restoreLayerSchema) {}
 export class RestoreBusinessElementDto extends createZodDto(restoreElementSchema) {}
 export class AssignDomainDto extends createZodDto(assignDomainSchema) {}

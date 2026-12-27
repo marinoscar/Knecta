@@ -5,7 +5,8 @@
 import { questionTerms } from '../grounding/lexical';
 import { conceptDisplayName } from './business-compose';
 import type { StoredConcept } from './business-ontology-read.service';
-import type { ConceptDocument, RelationshipDocument } from './business.types';
+import { businessItemTitle } from './business-item-title';
+import type { ConceptDocument } from './business.types';
 import { classifyRelationship, knectaAnnotations } from './business-validator';
 import { deriveStatus, type MappingStatus } from './mapping-status';
 
@@ -15,8 +16,8 @@ export interface AttributeNames {
   kind: 'attribute' | 'relationship';
   /** "Risk level" */
   title: string;
-  /** Of a link only: "Supplier holds Contract". */
-  sentence?: string;
+  /** As the list of data gaps shows it: "Supplier · Risk level", of a link "Supplier holds Contract". */
+  displayName: string;
   definition: string | null;
   /** Everything it is called: display name, name in words, other names. */
   names: string[];
@@ -44,18 +45,6 @@ function inWords(name: string): string {
     .toLowerCase()
     .replace(/^has (?=\S)/, '');
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** "Supplier holds Contract": the first sentence of the link with the titles of its concepts, else concept, verb and the others. */
-function sentenceOf(concept: ConceptDocument, rel: RelationshipDocument, documents: ReadonlyMap<string, ConceptDocument>): string {
-  const titleOf = (name: string): string => {
-    const doc = name === concept.name ? concept : documents.get(name);
-    return doc ? conceptDisplayName(doc) : name;
-  };
-  const written = text(rel.verbalizes?.[0]?.replace(/\{([^}:]+)(?::[^}]+)?\}/g, (_all, name: string) => titleOf(name)));
-  if (written) return written;
-  const verb = (knectaAnnotations(rel).displayName ?? inWords(rel.name)).toLowerCase();
-  return [titleOf(concept.name), verb, ...(rel.roles ?? []).map((r) => titleOf(r.concept))].join(' ');
 }
 
 /** The content words of a text as the database looks for them: `category` also has to find `categories`. */
@@ -89,7 +78,7 @@ export function conceptTerms(
         key: `${concept.name}.${rel.name}`,
         kind: link ? ('relationship' as const) : ('attribute' as const),
         title: called,
-        ...(link ? { sentence: sentenceOf(doc, rel, documents) } : {}),
+        displayName: businessItemTitle(doc, rel, documents),
         definition: text(rel.description) ?? text(valueType?.description),
         names: unique([called, name, ...own.synonyms, ...(ofType?.synonyms ?? [])]),
         status: status.get(rel.name) ?? null,
