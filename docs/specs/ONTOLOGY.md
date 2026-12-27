@@ -711,17 +711,17 @@ Steps 3 to 9 run after the response. `OntologiesService.create()` still waits fo
 
 #### Ontology without a semantic model
 
-An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is false. `ontology.created` is audited with `semanticModelId: null`.
+An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is true. `ontology.created` is audited with `semanticModelId: null`.
 
 | Part | Behaviour |
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
-| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review, `dataAgentEnabled: true` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
+| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
 | Graph, slices, RDF, values, verified queries | Empty |
 | Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
-| Home | No semantic model name and no "out of date" notice |
-| Data Agent and MCP | Closed: chats and starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown |
+| Home | Offered for asking like any other. No semantic model name and no "out of date" notice |
+| Data Agent and MCP | Explains its terms and refuses data questions, naming what has no data ([DATA_AGENT.md](DATA_AGENT.md#21-business-only-ontologies)). Starter questions ask for definitions. It can be switched off and on |
 | Deletion | As any other; the preview has `semanticModel: null` |
 
 The check is in one place, `apps/api/src/ontologies/no-semantic-model.ts`. `test/ontology-without-model.pg.integration.spec.ts` calls every ontology route on such an ontology and takes the list of routes from the controllers: a new route needs a case there.
