@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { GroupSort } from './dto/usage-query.dto';
-import type { ElementKind, PatternStatus, PeriodKind, UsageGap } from './usage-codes';
+import { MISSING_ROLE, type ElementKind, type PatternStatus, type PeriodKind, type UsageGap } from './usage-codes';
 
 /**
  * The SQL of the Questions API (QU.5, #1056), over the two usage tables only.
@@ -209,8 +209,9 @@ export function patternsOfKeysSql(ontologyId: string, patternKeys: readonly stri
 
 // ─── Elements ───
 
+/** What the answers used: never what they missed. */
 const elementsInScope = (kind: ElementKind, { ontologyId, from, to }: UsageScope): Prisma.Sql =>
-  Prisma.sql`e.ontology_id = ${ontologyId}::uuid AND e.kind = ${kind} AND e.answered_at >= ${from} AND e.answered_at < ${to}`;
+  Prisma.sql`e.ontology_id = ${ontologyId}::uuid AND e.kind = ${kind} AND e.answered_at >= ${from} AND e.answered_at < ${to} AND e.role <> ${MISSING_ROLE}`;
 
 /** Every name and role an answer of the period used. */
 export function usedNamesSql(kind: ElementKind, scope: UsageScope): Prisma.Sql {

@@ -57,6 +57,7 @@ const TABLE = {
     'Validate, import and export the business ontology as an Ossie document, or seed it from the semantic model.',
   ),
   BUSINESS_HISTORY: tag('Ontologies', 'Business change history', 'Who changed the business concepts of an ontology, when, and what each version changed.'),
+  DATA_GAPS: tag('Ontologies', 'Data gaps', 'What the business model has and the data does not, with how often questions needed it.'),
   VERIFIED_QUERIES: tag('Ontologies', 'Verified queries', 'Approved pairs of question and SQL that guide the Data Agent.'),
   ONTOLOGY_DOCTOR: tag('Ontologies', 'Ontology Doctor', 'Check-ups of an ontology, their findings and their schedule.'),
 

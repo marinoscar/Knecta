@@ -18,6 +18,7 @@ import { VerifiedQueriesService } from './verified-queries/verified-queries.serv
 import { VerifiedQueryAnswersService } from './verified-queries/verified-query-answers.service';
 import { BusinessOntologyController } from './business/business-ontology.controller';
 import { BusinessOntologyService } from './business/business-ontology.service';
+import { BusinessItemsReader } from './business/business-items';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
 import { BusinessProjectionService } from './business/business-projection.service';
 import { BusinessSeedService } from './business/business-seed.service';
@@ -64,6 +65,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     BusinessProjectionService,
     BusinessSeedService,
     BusinessSlicesService,
+    BusinessItemsReader,
     BusinessSearchService,
     BusinessHistoryService,
     HistoryPinsService,
@@ -85,6 +87,8 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     // Read-only slices and search, for the research scope stage (DA4.9, #342).
     BusinessSlicesService,
     BusinessSearchService,
+    // The items of a business model and which have no data, for the data gaps (BF.7, #1234): read-only
+    BusinessItemsReader,
     // Starter questions of a new chat (DA4.22, #356): reads verified queries, never writes them
     StarterQuestionsService,
     // Which answers a verified query was saved from (ANS.2, #973): ids and status, read-only

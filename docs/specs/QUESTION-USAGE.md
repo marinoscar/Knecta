@@ -53,24 +53,24 @@ It lives in a new **Questions** tab of [Answers](ANSWERS.md). Code: `apps/api/sr
 | `period_kind` | text, null | `stated`, `recency` or `none`; null when the question cannot be read |
 | `verified_query_id` | uuid, null | `metadata.verifiedQueryUsed.id`. Plain id |
 | `nearest_verified_query_id`, `nearest_verified_score` | uuid, float, null | The best entry of `metadata.verifiedExamples` |
-| `derive_version` | int | `USAGE_DERIVE_VERSION`, now 2: version 2 changed [the SQL fingerprint](#the-sql-fingerprint) |
+| `derive_version` | int | `USAGE_DERIVE_VERSION`, now 3: version 2 changed [the SQL fingerprint](#the-sql-fingerprint), version 3 added [data gaps](#data-gaps) |
 | `created_at` | timestamptz | |
 
 Indexes: `(ontology_id, answered_at)`, `(ontology_id, pattern_key)`, `(ontology_id, sql_fingerprint)`.
 
-`data_agent_answer_usage_elements` (model `DataAgentAnswerUsageElement`), one row per element an answer used.
+`data_agent_answer_usage_elements` (model `DataAgentAnswerUsageElement`), one row per element an answer used, or needed and did not find (role `missing`, see [Data gaps](#data-gaps)).
 
 | Column | Value |
 |---|---|
 | `id`, `usage_id` | Relation to the record, cascade |
 | `ontology_id`, `answered_at` | Copied from the record |
-| `kind` | `dataset`, `field`, `metric`, `concept` or `relationship` |
-| `name` | The element's name; `dataset.field` for a field |
-| `role` | Field: `group_by`, `filter`, `time`, `other`. Metric: `verbatim`, `adapted`. Else empty |
+| `kind` | `dataset`, `field`, `metric`, `concept` or `relationship`; with role `missing`: `concept`, `attribute` or `relationship`, of the business model |
+| `name` | The element's name; `dataset.field` for a field, `Concept.name` for an attribute or relationship of the business model |
+| `role` | Field: `group_by`, `filter`, `time`, `other`. Metric: `verbatim`, `adapted`. `missing`: the question needed it and it has no data. Else empty |
 
 Unique `(usage_id, kind, name, role)`; index `(ontology_id, kind, name, answered_at)`.
 
-Only data answers have elements. A metric that is only a part of another metric's formula is not an element. A join text with several relationships (`a + b`) gives one element each. The text `(not a declared relationship)` is not an element. A field that is grouped and filtered has one row per role; a time field has the role `time` only; `other` is a column the query read in any other way.
+Only data answers have elements that were used; any answer can have `missing` ones. A metric that is only a part of another metric's formula is not an element. A join text with several relationships (`a + b`) gives one element each. The text `(not a declared relationship)` is not an element. A field that is grouped and filtered has one row per role; a time field has the role `time` only; `other` is a column the query read in any other way.
 
 ## The pattern
 
@@ -280,6 +280,45 @@ A pattern can also say less than the difference between two answers:
 - Of two relationships declared on the same columns, the evidence names the first.
 - Two datasets over the same table cannot be told apart.
 
+## Data gaps
+
+What the business needs and the data does not have (BF.7, [#1234](https://github.com/marinoscar/knecta/issues/1234)): the concepts, attributes and relationships of the business model with no data, and how often a question needed each. For the design see [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md#recording-data-gaps).
+
+### What is recorded
+
+A `missing` row per item, from the stored metadata of the answer (`usage/missing-elements.ts`, pure):
+
+| Metadata | Answer |
+|---|---|
+| `cannotAnswer.concepts` | A refusal. A term the business model does not have, or a similar one the answer names, is not in this list and is no gap |
+| `dataGaps` | An answer that noted an item without data; the answer did not change |
+| `partialGaps` | An answer given without the item |
+
+- **Which answers count.** Every ended assistant message that has a usage record and names a gap, whatever its status: `complete`, `failed`, `clarification_needed` and `cancelled`. An answer still `generating` has no record, and one in a benchmark chat never gets one. The status and the outcome are not looked at: a failed or stopped answer counts when its stored metadata names a gap.
+- Each item is stored once per answer, however many of the three name it.
+- **Only names the business model has.** The kind stored is the one it has there. Another phrase, or metadata of another shape, is ignored. The name of a value type stands for the attribute that uses it, when only one does; else it is left out.
+- The business model is read only for an answer that names a gap, and then only the concepts it names (`BusinessItemsReader.itemsNamed`), never the layer. If it cannot be read, the rest of the record is stored with `derive_version` 2 and one warning, so the next rebuild adds them ([Rebuild](#rebuild)).
+- **`missing` rows never count as use.** The summary, patterns, pattern keys, suggestions, "What is used" and the usage export are the same with and without them. The table is read only in `usage/answer-usage.sql.ts`, which leaves them out, and `usage/data-gaps.sql.ts`, which reads nothing else (`apps/api/test/architecture/data-gaps.spec.ts`).
+
+### The list
+
+`GET /api/ontologies/:id/data-gaps` and `.../data-gaps/export`, for everyone with `ontologies:read` ([API.md](../API.md#data-gaps-bf7)). No screen shows it yet.
+
+- **Items** are those of the business model of now whose derived mapping status is `none` (`deriveStatus`). An item leaves the list as soon as data is mapped to it; nothing recorded is changed. Calculated items and value types are not items. An ontology without a semantic model has them all.
+- **Counts** are over the period, by name: `questions` (answers), `people` (deleted users are not counted) and `lastAskedAt`. One question can need several items, so rows can add up to more than the total. The total counts only questions that need an item that still has no data.
+- **Order.** Items nobody asked for come last, except by name. Ties go to the latest asked, then the name.
+- **No counts.** They are null, not 0, with a `countsReason`: `usage_off` (`dataAgent.usage.enabled` is off), or `nothing_recorded` (no record of the ontology has version 3 or later, and older ones do not say what was missed).
+- **Older answers.** `summary.olderAnswersNotCounted` is true while the period has a record below version 3: what that answer missed is in no count until a rebuild. It is looked up whatever `countsReason` says. An answer without any record, given while recording was off, does not set it. A record whose chat was deleted cannot be rebuilt, and keeps it true while the period includes it.
+- **Speed.** A request reads the layer version, not the layer. The items are kept in memory per version (`ontologies/business/business-items.ts`), for at most 50 ontologies and 200,000 items per API process, and every write of the layer raises the version. Measured on one development machine with 3,000 concepts (5,741 items, 2,374 without data) and 2,000 questions: 0.3 to 0.55 seconds for the first request after a change, 0.08 to 0.13 seconds for the next. Reading five names after an answer took about 0.02 seconds. Looking for older records among 300,000 of one period took 0.05 to 0.1 seconds when there was none, which is the slowest case.
+
+### Limits of data gaps
+
+- An item that was renamed or deleted keeps its old rows under its old name, so its count starts again.
+- Attributes that older answers missed cannot be recovered: those answers did not store them. A rebuild fills their missing concepts.
+- Once one answer has a record of version 3 the counts are shown, also when older answers have not been rebuilt; `olderAnswersNotCounted` then says so.
+- A gap that names a value type used by two or more attributes, of one concept or of several, is not recorded: the name does not tell which attribute was needed.
+- `usage` of `GET /api/data-agent/features` also needs `dataAgent.diagnostics.enabled`. Recording and this list need `dataAgent.usage.enabled` only.
+
 ## Recording
 
 `AnswerUsageRecorder.record(...)` (`usage/answer-usage.recorder.ts`) runs **after the answer is stored**, is **not awaited** by the answer path and is **best effort**: it catches every error, logs one warning with the message id and the error class, and never throws.
@@ -296,20 +335,21 @@ It records the metadata as stored, so a rebuild of the same message gives the sa
 
 An API process that is told to stop does not wait for records under way. Those answers are recorded by a rebuild.
 
-`AnswerUsageRecorder.recordStored(answer, question, model)` is the same for one stored message, for the rebuild, which reads the questions and the model facts once per page: it returns whether a record was written and throws when the write fails. The agent (`data-agent/agent/`) does not know it is recorded.
+`AnswerUsageRecorder.recordStored(answer, question, model)` is the same for one stored message, for the rebuild, which reads the questions and the model facts once per page: it returns whether a record was written and throws when the write fails. Of a record of version 2 it writes only what was missed ([Rebuild](#rebuild)). The agent (`data-agent/agent/`) does not know it is recorded.
 
 `saveAnswerUsage(tx, ids, usage)` (`usage/answer-usage.store.ts`) upserts by `message_id` and replaces the elements in one transaction. Only this file writes the two tables. It writes nothing for an ontology in status `deleting` (checked inside the transaction).
 
 ## Rebuild
 
-A background job ("Background job rules") that records the answers that already exist, and derives again after `USAGE_DERIVE_VERSION` is raised.
+A background job ("Background job rules") that records the answers that already exist, and brings older records up to date after `USAGE_DERIVE_VERSION` is raised.
 
 - It reads the ontology's assistant messages in pages of 200, oldest first, in the scope of the Answers list: no benchmark chat, none `generating`. The Answers history window does not apply.
 - **An answer older than `dataAgent.usage.retentionDays` is skipped** and counted as `skipped`, so a rebuild never brings back what retention deleted.
-- It writes a record when there is none, when its `derive_version` is lower, or when its gaps hold `time_fields_unknown` (it was made while the model could not be read) and the model can be read now. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins, with the same content.
+- It writes a record when there is none, when its `derive_version` is lower, or when its gaps hold `time_fields_unknown` (it was made while the model could not be read) and the model can be read now. `skipped` counts every answer read and not written (already up to date, too old, or not saved), so `answersRead` is `recordsWritten` plus `skipped`. A live recording and a rebuild of the same message are both upserts by `message_id`: the last writer wins.
 - One answer that cannot be recorded is counted as `skipped`, with one warning per page in the log, and the next rebuild tries it again. When every record that was due failed, the rebuild fails with the code `rebuild_failed`. When the model, a page or the settings cannot be read it fails with `internal`.
 - **Rows of answers whose chat was deleted stay** and are still counted. A rebuild cannot derive them again; they keep their older `derive_version`.
 - **The rebuild for version 2 changes groups.** Fingerprints change, and so do the pattern keys of partial patterns, which hold one; complete patterns keep their key. A suggestion dismissed on an old key no longer matches and may be listed again.
+- **The rebuild for version 3 adds the concepts older refusals missed** ([Data gaps](#data-gaps)). To a record of version 2 it adds only the `missing` rows and the version: its pattern, key, status, gaps and used elements stay as they were derived, although the semantic model may have changed since. So a suggestion that was dismissed stays dismissed. A record of version 1, or one with the gap `time_fields_unknown`, is derived again in full with the model of now, and its key can change. An administrator starts it, per ontology.
 - **A rebuild also records answers given while recording was off.** It reads every stored answer in its scope, whatever the switch was when the answer was given.
 - **Speed.** Each record is one transaction. On one development machine a rebuild did about 83 answers a second: 30,000 answers took about 6 minutes. This is a single measurement, not a promise.
 - A cancel is honoured between pages; what was written stays. Turning the usage switch off, or deleting the ontology, stops a running rebuild in the same way. A rebuild whose process stopped is not resumed: it ends with the code `interrupted`, and the next one skips what is up to date.
@@ -341,6 +381,10 @@ No MCP tool, share view or public route reaches them.
 | `PUT suggestions/:patternKey/dismissal` | 30 | `data_agent.query_suggestion_dismissed` |
 | `DELETE suggestions/:patternKey/dismissal` | 30 | `data_agent.query_suggestion_restored` |
 | `GET suggestions/dismissed` | 30 | none |
+| `GET /api/ontologies/:id/data-gaps` | 30 | none |
+| `GET /api/ontologies/:id/data-gaps/export` | 10 | `ontology.data_gaps_exported` |
+
+The two data gap routes need `ontologies:read` and stay available when the switches are off.
 
 Audit meta holds ids, filters, format, pattern keys and counts only. A dismissal or a restore that changes nothing is not audited.
 
