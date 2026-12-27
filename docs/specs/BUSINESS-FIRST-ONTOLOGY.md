@@ -1,52 +1,24 @@
 # Business-first ontology
 
-**Status:** Proposed, waiting for the owner's approval. Nothing is built. No issue is filed.
-**Date:** 2026-12-27. **Read against:** `main` at commit `12a1458`.
+**Model the business first. Connect the data when it arrives.**
 
-The images are [design mocks](../ux/mocks/business-first-ontology/README.md), not screenshots of the product. All names and figures in them are invented sample data.
+> Status: Proposed. Not yet available. Screens are design previews with sample data.
 
-Contents: [1 Summary](#1-summary) · [2 Why](#2-why) · [3 Today](#3-what-exists-today-and-what-is-missing) · [4 The journey](#4-the-journey-screen-by-screen) · [5 How it works](#5-how-it-works) · [6 Alternatives](#6-alternatives-considered-and-rejected) · [7 Rules](#7-rules-kept-and-rules-that-change) · [8 Privacy](#8-privacy-and-security) · [9 Settings](#9-settings) · [10 Risks](#10-limits-risks-and-rollback) · [11 Tests](#11-tests-and-how-it-is-measured) · [12 Plan](#12-plan) · [13 Out of scope](#13-out-of-scope)
+Business-first ontology will let a team describe how its business works before there is a data model for it. It is for process owners who define the process, business users who ask about it, and data teams who decide which data to bring in. Knecta will explain the business, say plainly when data is missing, record what was asked for, and help connect the data later.
 
----
+<img src="../ux/mocks/business-first-ontology/08-graph-with-data-dark.png" alt="Design mock: the Supplier management graph with four concepts solid and marked Mapped or Partly mapped, and Risk assessment and Invoice still dashed" width="900">
 
-## 1. Summary
+*A business model with data connected to part of it. Solid cards have data. Dashed cards are still data gaps.*
 
-**Recommendation: build it, as one epic of ten child issues.**
-
-**What.** A person will be able to create an ontology from the business, with no data model. They will describe concepts, attributes and relationships in a form. People will explore it and ask questions. The Data Agent will say which data is missing. A new Data gaps tab will count what was asked for. Later, a semantic model will be connected and a person will confirm which tables and fields belong to each concept.
-
-**Why.** Some teams know their process before they have the data model for it. Today Knecta needs the data model first.
-
-**How.** Most of the business layer already exists. It can already hold concepts with no data, and it shows them as "No data yet". The work is to remove the need for a semantic model, add a plain form, name missing data precisely, count it, and help connect data later.
-
-### What I need from you
-
-| # | Decision | My recommendation | What you give up |
-|---|---|---|---|
-| 1 | Allow an ontology without a semantic model ("Business only") | Yes | Every feature that assumes a model needs an empty state |
-| 2 | Source and expression stay required in the semantic model. No "planned" datasets | Yes | Nobody can sketch future tables inside Knecta |
-| 3 | Partial answers in Standard mode, with a switch `dataAgent.guards.partialAnswer.enabled`, default on, on Administration > Agent configuration | Yes | **This is not measured.** No paid answer benchmark is planned. If you prefer caution, ship it off |
-| 4 | Data gaps are visible to everyone who can view the ontology, as counts only | Yes | With few users, a count of "1 person" may let a colleague guess who asked |
-| 5 | A match between a concept and data always needs a person's confirmation | Yes | Connecting takes a few minutes of review |
-| 6 | No model call for the match suggestions in the first version | Yes | Suggestions will be weaker where names and descriptions are poor |
-| 7 | Ten child issues, not the five we discussed. The repository works with one issue per pull request | Yes | More pull requests to follow |
-
-### Two limits to know before you approve
-
-| Limit | What it means | My recommendation |
-|---|---|---|
-| A connected semantic model cannot be disconnected or swapped | If the wrong model is chosen, the way out is to export the business ontology, create a new ontology and import it. Chats and gap counts do not move | Accept in the first version. Add a swap later if it happens |
-| Gap history for older questions is partial | A rebuild of usage records can recover missing **concepts** from stored answers. It cannot recover missing **attributes**, because older answers never recorded them | Accept |
+Contents: [Overview](#overview) · [Key capabilities](#key-capabilities) · [Who benefits](#who-benefits) · [Product walkthrough](#product-walkthrough) · [What it builds on](#what-it-builds-on) · [How it works](#how-it-works) · [Key design decisions](#key-design-decisions) · [Alternatives considered](#alternatives-considered) · [Design principles](#design-principles) · [Privacy and security](#privacy-and-security) · [Settings](#settings) · [Limits and rollback](#limits-and-rollback) · [Tests and measurement](#tests-and-measurement) · [Delivery plan](#delivery-plan) · [Out of scope](#out-of-scope)
 
 ---
 
-## 2. Why
+## Overview
 
-The use case, in your words:
+Many organizations understand their processes well before they have data that describes them. A catalog that starts from tables has nowhere to put that knowledge, and a question about missing data goes unrecorded or unexplained.
 
-> "I will have users that will need a business representation of their processes but don't have yet the data model to support it, but they want to see it in our tool and if someone ask a question the Data Agent can say I don't have the data for it that way we can identify data gaps this would be a common use case"
-
-The cycle this creates:
+Business-first ontology will start from the other end. The business model comes first. Every concept without data is visible as such, and every question that needs it becomes evidence for what to build next.
 
 ```mermaid
 flowchart LR
@@ -58,156 +30,131 @@ flowchart LR
   F --> B
 ```
 
-The order matters. The list of data gaps tells the data team what to bring in next, based on what people asked for.
+## Key capabilities
+
+| Capability | What it will do |
+|---|---|
+| **Start without data** | Create an ontology with no semantic model. It is ready at once and marked "Business only". |
+| **Describe the business in plain words** | A form for concepts, attributes and relationships. No tables, SQL or YAML. |
+| **Honest answers** | The Data Agent explains definitions, names each missing item and runs no query it cannot support. |
+| **Actionable data gaps** | A list of what has no data, ordered by how often it was asked for, as counts only. |
+| **Guided connection** | Suggested matches between concepts and tables, each with a reason. A person confirms every one. |
+| **Partial answers** | Where an extra detail has no data, answer the rest and say first what was left out. Not yet measured by a benchmark. |
+
+## Who benefits
+
+| Audience | What they will be able to do |
+|---|---|
+| **Process owners** | Record how a process works, in the team's words, and share it before any data work starts |
+| **Business users** | Explore the model, ask about it, and learn what can and cannot be answered yet |
+| **Data teams** | See which missing items people ask for, choose what to bring in, and connect it to the existing model |
 
 ---
 
-## 3. What exists today and what is missing
+## Product walkthrough
 
-| Area | Today | Missing | Where |
-|---|---|---|---|
-| Creating an ontology | `semanticModelId` is required, and the model must be `ready` | An ontology with no model | [`create-ontology.dto.ts`](../../apps/api/src/ontologies/dto/create-ontology.dto.ts), `modelToBuild` in [`ontologies.service.ts`](../../apps/api/src/ontologies/ontologies.service.ts) |
-| Database | `ontologies.semantic_model_id` is `NOT NULL`, delete is restricted | A nullable column | [`schema.prisma`](../../apps/api/prisma/schema.prisma) |
-| Web dialog | With no ready model it says to create a semantic model first | A second way to start | [`CreateOntologyDialog.tsx`](../../apps/web/src/components/ontologies/CreateOntologyDialog.tsx) |
-| Concepts without data | Concepts, attributes and relationships can exist with no mapping. Status is derived in code: No data yet, Partly mapped, Sources disagree, Mapped | Nothing | [`mapping-status.ts`](../../apps/api/src/ontologies/business/mapping-status.ts) |
-| Creating a concept | `POST .../business/concepts` creates one concept per call. The whole layer is validated, so a role must name a declared or built-in concept | A form. The web has no button that creates a concept, only import and YAML editing | [`business-ontology.controller.ts`](../../apps/api/src/ontologies/business/business-ontology.controller.ts), [`ImportBusinessDialog.tsx`](../../apps/web/src/components/ontologies/business/ImportBusinessDialog.tsx), [`ConceptYamlTab.tsx`](../../apps/web/src/components/ontologies/business/ConceptYamlTab.tsx) |
-| Data Agent with no model | Fails with "Semantic model not found". With 0 datasets it answers "No datasets found in the ontology..." before any routing | A path that answers from the business model | [`agent.service.ts`](../../apps/api/src/data-agent/agent/agent.service.ts) |
-| Missing concept | A required measure or entity that names a concept with no data is refused: "The business model defines Supplier, but no data is mapped to it yet." The definition is shown and no query runs | Nothing | [`concept-coverage.ts`](../../apps/api/src/data-agent/agent/utils/concept-coverage.ts) |
-| Missing attribute or filter value | Does **not** block. It is counted as unresolved and left to later checks. A missing attribute is not named as a data gap | Naming it | the same file |
-| Partial answers | Standard mode refuses the whole question. Deep research can report what it could not answer | A partial answer in Standard mode | [`DATA_AGENT_RESEARCH.md`](DATA_AGENT_RESEARCH.md) |
-| Definition questions | The `information` route explains them from the business model | Nothing | [`information.ts`](../../apps/api/src/data-agent/agent/utils/information.ts) |
-| What could not be answered | Answers > Insights lists it by missing concept. It needs `data_agent:diagnostics` (Admin only) and counts only what people asked | A list for the people who own the ontology, including items not asked yet | [`ANSWERS.md`](ANSWERS.md) |
-| Usage records | One record per finished answer, with the elements used (names and codes, never a question). A refusal keeps its reason code but no element | The missing elements | [`QUESTION-USAGE.md`](QUESTION-USAGE.md), [`derive-usage.ts`](../../apps/api/src/data-agent/usage/derive-usage.ts) |
-| Seed modes | `map_unmapped` connects a concept only when its name equals the name the seed would give the dataset. `add_missing` adds concepts only for datasets no mapping names | Matching a person's words to data. A person-made "Supplier" over `vendor_master` is not matched, and `add_missing` would add a second concept, `VendorMaster` | [`business-seed.ts`](../../apps/api/src/ontologies/business/business-seed.ts) |
-| Rebuild | Never deletes or changes a concept | Nothing | [`ONTOLOGY.md`](ONTOLOGY.md) |
+The sample story is Supplier management at a company that buys goods and services.
 
----
-
-## 4. The journey, screen by screen
-
-The sample story: Supplier management at a company that buys goods and services.
-
-### Step 1. Start from the business
-
-**Who:** a process owner with `ontologies:write`. **Does:** chooses "From the business", names the ontology, creates it.
+### Begin with the business, not the database
 
 <img src="../ux/mocks/business-first-ontology/01-start-from-the-business-dark.png" alt="Design mock: the New ontology dialog with two starting points, From a semantic model and From the business, the second selected" width="900">
 
-*The dialog will ask where to start. "From the business" needs only a name and a description.*
+*A new ontology will ask where to start. "From the business" needs only a name and a description.*
 
-**New:** the choice, and creating with no model. **Exists:** the ontology list and the semantic model path.
-
-### Step 2. Describe a concept
-
-**Who:** the process owner. **Does:** fills in a form in the team's words. No tables, no SQL, no YAML.
+### Describe each concept the way the team talks about it
 
 <img src="../ux/mocks/business-first-ontology/02-new-concept-dark.png" alt="Design mock: the New concept form for Supplier with domain, meaning, other names, four attributes and two relationships" width="900">
 
-*Name, domain, meaning, other names, attributes with a kind of value and an identifier, and relationships as sentences.*
+*Name, domain, meaning, other names, attributes with a kind of value and an identifier, and relationships written as sentences.*
 
-**New:** the form, and saving everything in one write. **Exists:** concepts, domains, synonyms, validation, change history.
-
-### Step 3. See the business model
-
-**Who:** anyone who can view the ontology. **Does:** explores the graph.
+### See the whole process at once
 
 <img src="../ux/mocks/business-first-ontology/03-graph-without-data-dark.png" alt="Design mock: the Supplier management graph with six concepts, all marked No data yet, a Business only chip and a banner saying no data is connected" width="900">
 
-*Every concept is dashed and says "No data yet". The banner points to the data gaps.*
+*The graph is usable from the first day. Every concept without data is dashed and says "No data yet".*
 
-**New:** the "Business only" chip, the banner, "Connect data", "New concept", the Data gaps tab. **Exists:** the graph views, search by meaning, the status legend.
-
-### Step 4. Someone asks a question
-
-**Who:** any user with access to the Data Agent. **Does:** asks in plain words.
+### Ask questions and get a straight answer
 
 <img src="../ux/mocks/business-first-ontology/04-question-without-data-dark.png" alt="Design mock: a chat answer saying there is no data yet, listing Supplier, Contract End date and Supplier Risk level, with two questions that can be answered now" width="900">
 
-*The agent says it understood, names each missing item, runs no query and offers questions it can answer.*
+*The agent names each missing item, runs no query and offers questions it can answer now.*
 
-**New:** answering with no model, naming missing attributes, the list of missing items, the follow-up questions. **Exists:** the refusal for a concept with no data, and definition answers.
-
-### Step 5. The gaps show
-
-**Who:** the data team or the process owner. **Does:** opens Data gaps and decides which data to bring in first.
+### Turn unanswered questions into priorities
 
 <img src="../ux/mocks/business-first-ontology/05-data-gaps-dark.png" alt="Design mock: the Data gaps tab with 32 of 32 items without data, 18 questions, 7 people, and a table sorted by number of questions" width="900">
 
 *Most asked for first. Counts only: never who asked, never the text of a question.*
 
-**New:** the whole tab and its download. **Exists:** the usage record it is built on.
-
-### Step 6. Data arrives. Choose the model
-
-**Who:** a person with `ontologies:write` and `semantic_models:read`, after a semantic model for the data exists. **Does:** picks the model and presses "Find matches".
+### Connect data when it arrives
 
 <img src="../ux/mocks/business-first-ontology/06-connect-data-dark.png" alt="Design mock: the Connect data dialog listing three semantic models and what happens to the person's work" width="900">
 
-*The dialog states that concepts stay as they are, nothing is matched without confirmation, and the model stays connected.*
+*Choose the semantic model that describes the data. The dialog states that concepts stay as they are, nothing is matched without confirmation, and the model stays connected.*
 
-"Find matches" connects the model to the ontology and builds the graph from it in the background. The matching comes after. The connection is kept even if the person confirms no match (see [Limits](#10-limits-risks-and-rollback)). The dialog says so. What the "Reviewed" chip means is settled in BF.10.
+"Find matches" connects the model to the ontology and builds the graph from it in the background. Matching comes after. The connection is kept even when no match is confirmed (see [Limits and rollback](#limits-and-rollback)).
 
-**New:** connecting a model to an existing ontology. **Exists:** semantic models and the build steps.
-
-### Step 7. Confirm the matches
-
-**Who:** the same person. **Does:** checks each suggestion, changes what is wrong, confirms, connects.
+### Stay in control of every match
 
 <img src="../ux/mocks/business-first-ontology/07-confirm-matches-dark.png" alt="Design mock: the Connect concepts to data page matching Supplier to vendor_master, with field suggestions marked strong, check or no match" width="900">
 
 *Each suggestion says why. "Risk level" has no field and stays "No data yet". A relationship uses a join the semantic model already declares.*
 
-**New:** the suggestions, this screen and the apply step. **Exists:** the mappings it writes, and derived status.
-
-### Step 8. The graph has data
-
-**Who:** everyone. **Does:** sees what now has data and what does not.
+### Watch the model come to life
 
 <img src="../ux/mocks/business-first-ontology/08-graph-with-data-dark.png" alt="Design mock: the same graph with four concepts solid and marked Mapped or Partly mapped, and Risk assessment and Invoice still dashed" width="900">
 
-*21 of 32 items have data. The rest stay as gaps. Nothing was deleted or regenerated.*
+*21 of 32 items now have data. The rest stay visible as gaps. Nothing is deleted or regenerated.*
 
-**New:** the summary banner. **Exists:** the statuses.
-
-### Step 9. The same question, answered in part
-
-**Who:** the person who asked before. **Does:** asks again.
+### Get what can be answered, with the gap stated first
 
 <img src="../ux/mocks/business-first-ontology/09-partial-answer-dark.png" alt="Design mock: a table of five suppliers with contracts ending soon, and a warning that the answer cannot say which are high risk" width="900">
 
-*The part with data is answered. The missing part is stated, not guessed.*
+*The left-out part is said first, above the table, so the list is not read as if it were filtered by risk.*
 
-The left-out part is said **first**, above the table, so nobody reads the list as if it were filtered by risk.
-
-**New:** the partial answer. **Exists:** the answer, the table and the verification chip.
-
-### Step 10. The list gets shorter
-
-**Who:** the data team. **Does:** looks at what is left.
+### Follow the list as it gets shorter
 
 <img src="../ux/mocks/business-first-ontology/10-data-gaps-after-dark.png" alt="Design mock: the Data gaps tab after connecting, with 11 of 32 items without data and Supplier Risk level first" width="900">
 
 *An item leaves the list on its own when it gets data. Nobody closes it by hand.*
 
-**New and exists:** as in step 5.
-
-### On a phone
+### Use it on a phone
 
 <table>
 <tr>
-<td><img src="../ux/mocks/business-first-ontology/11-phone-model-dark.png" alt="Design mock: phone list of six concepts, all marked No data yet" width="260"><br><i>Browsing the model and adding a concept.</i></td>
-<td><img src="../ux/mocks/business-first-ontology/12-phone-question-dark.png" alt="Design mock: phone chat answer saying there is no data yet and listing the missing items" width="260"><br><i>Asking, and seeing what is missing.</i></td>
-<td><img src="../ux/mocks/business-first-ontology/13-phone-data-gaps-dark.png" alt="Design mock: phone Data gaps list with bars for the number of questions" width="260"><br><i>The gaps, most asked for first.</i></td>
+<td><img src="../ux/mocks/business-first-ontology/11-phone-model-dark.png" alt="Design mock: phone list of six concepts, all marked No data yet" width="260"><br><i>Browse the model and add a concept.</i></td>
+<td><img src="../ux/mocks/business-first-ontology/12-phone-question-dark.png" alt="Design mock: phone chat answer saying there is no data yet and listing the missing items" width="260"><br><i>Ask, and see what is missing.</i></td>
+<td><img src="../ux/mocks/business-first-ontology/13-phone-data-gaps-dark.png" alt="Design mock: phone Data gaps list with bars for the number of questions" width="260"><br><i>Check the gaps, most asked for first.</i></td>
 </tr>
 </table>
 
-There is no phone mock of the matching screen (step 7). It will still have to work on a phone, with 44 px touch targets.
-
 ---
 
-## 5. How it works
+The sections below give the technical detail.
 
-### 5.1 An ontology without a semantic model
+## What it builds on
+
+The business layer already holds concepts with no data and shows them as "No data yet". This table was read against `main` at commit `12a1458` (2026-12-27).
+
+| Area | Today | What this feature adds | Where |
+|---|---|---|---|
+| Creating an ontology | `semanticModelId` is required, and the model must be `ready` | An ontology with no model | [`create-ontology.dto.ts`](../../apps/api/src/ontologies/dto/create-ontology.dto.ts), `modelToBuild` in [`ontologies.service.ts`](../../apps/api/src/ontologies/ontologies.service.ts) |
+| Database | `ontologies.semantic_model_id` is `NOT NULL`, delete is restricted | A nullable column | [`schema.prisma`](../../apps/api/prisma/schema.prisma) |
+| Web dialog | With no ready model it says to create a semantic model first | A second way to start | [`CreateOntologyDialog.tsx`](../../apps/web/src/components/ontologies/CreateOntologyDialog.tsx) |
+| Concepts without data | Concepts, attributes and relationships can exist with no mapping. Status is derived in code: No data yet, Partly mapped, Sources disagree, Mapped | Used as it is | [`mapping-status.ts`](../../apps/api/src/ontologies/business/mapping-status.ts) |
+| Creating a concept | `POST .../business/concepts` creates one concept per call. The whole layer is validated, so a role must name a declared or built-in concept | A form. The web has no button that creates a concept, only import and YAML editing | [`business-ontology.controller.ts`](../../apps/api/src/ontologies/business/business-ontology.controller.ts), [`ImportBusinessDialog.tsx`](../../apps/web/src/components/ontologies/business/ImportBusinessDialog.tsx), [`ConceptYamlTab.tsx`](../../apps/web/src/components/ontologies/business/ConceptYamlTab.tsx) |
+| Data Agent with no model | Fails with "Semantic model not found". With 0 datasets it answers "No datasets found in the ontology..." before any routing | A path that answers from the business model | [`agent.service.ts`](../../apps/api/src/data-agent/agent/agent.service.ts) |
+| Missing concept | A required measure or entity that names a concept with no data is refused: "The business model defines Supplier, but no data is mapped to it yet." The definition is shown and no query runs | Used as it is | [`concept-coverage.ts`](../../apps/api/src/data-agent/agent/utils/concept-coverage.ts) |
+| Missing attribute or filter value | Does **not** block. It is counted as unresolved and left to later checks. A missing attribute is not named as a data gap | Naming it | the same file |
+| Partial answers | Standard mode refuses the whole question. Deep research can report what it could not answer | A partial answer in Standard mode | [`DATA_AGENT_RESEARCH.md`](DATA_AGENT_RESEARCH.md) |
+| Definition questions | The `information` route explains them from the business model | Used as it is | [`information.ts`](../../apps/api/src/data-agent/agent/utils/information.ts) |
+| What could not be answered | Answers > Insights lists it by missing concept. It needs `data_agent:diagnostics` (Admin only) and counts only what people asked | A list for the people who own the ontology, including items not asked yet | [`ANSWERS.md`](ANSWERS.md) |
+| Usage records | One record per finished answer, with the elements used (names and codes, never a question). A refusal keeps its reason code but no element | The missing elements | [`QUESTION-USAGE.md`](QUESTION-USAGE.md), [`derive-usage.ts`](../../apps/api/src/data-agent/usage/derive-usage.ts) |
+| Seed modes | `map_unmapped` connects a concept only when its name equals the name the seed would give the dataset. `add_missing` adds concepts only for datasets no mapping names | Matching business words to data. A hand-made "Supplier" over `vendor_master` is not matched, and `add_missing` would add a second concept, `VendorMaster` | [`business-seed.ts`](../../apps/api/src/ontologies/business/business-seed.ts) |
+| Rebuild | Never deletes or changes a concept | Used as it is | [`ONTOLOGY.md`](ONTOLOGY.md) |
+
+## How it works
+
+### An ontology without a semantic model
 
 - `ontologies.semantic_model_id` will become nullable. The migration only relaxes the constraint.
 - No new status. A business-only ontology will be `ready` at once. No build job runs. The web will show a "Business only" chip.
@@ -230,7 +177,7 @@ What waits for data:
 | Home | Shows no model name, and no "out of date" notice |
 | Starter questions | They are built from the model today, so the list is empty |
 
-### 5.2 The concept form
+### The concept form
 
 | Field | Stored as |
 |---|---|
@@ -255,7 +202,7 @@ What waits for data:
 - The YAML tab stays. The form edits only what it shows. Rules, hierarchy and relationships with more than two roles are kept unchanged, and the form points to the YAML tab for them.
 - The existing concept routes do not change.
 
-### 5.3 New and changed routes
+### New and changed routes
 
 All paths start with `/api/ontologies`. Every change updates `docs/API.md` and the API reference.
 
@@ -270,7 +217,7 @@ All paths start with `/api/ontologies`. Every change updates `docs/API.md` and t
 | `POST /:id/business/mapping-suggestions` | Suggest matches. Writes nothing | `ontologies:write` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | `POST /:id/business/mappings/apply` | Write the confirmed matches, all or nothing | `ontologies:write` | 428, 409 stale, 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, 422 |
 
-### 5.4 The Data Agent
+### The Data Agent
 
 **Business only.** Grounding reads the business layer as it does now. The router runs. Definition questions go to the information route. Every data question is refused in code with `no_data_yet`, naming each missing item. No SQL and no connection. If nothing in the business model matches, the reason is `no_matching_data`. This refusal will not depend on the concept coverage switch, because there is no data to fall back to.
 
@@ -297,16 +244,16 @@ Point 1 follows what the concept check does today: a field with a matching name 
 |---|---|---|
 | Question asks what a term means | Explain from the business model | The definition |
 | Nothing in the business model or the data matches | Refuse, `no_matching_data` | "The data available to me has nothing for ..." |
-| Business only, data question | Refuse, `no_data_yet`, list each item | "The business model defines Supplier and Contract, but no data is mapped to them. I did not run a query." |
+| Business only, data question | Refuse, `no_data_yet`, list each item | "The business model defines Supplier and Contract, but no data is mapped to them. No query was run." |
 | Measure or main entity has no data | Refuse the whole question | The same |
-| An extra column has no data | Answer the rest | "I cannot show the risk level: it has no data yet." |
-| A filter or classification has no data | Answer the rest, say it is not applied | "This list is not filtered by risk level: it has no data yet. I cannot say which are high risk." |
+| An extra column has no data | Answer the rest | "The risk level is not shown: it has no data yet." |
+| A filter or classification has no data | Answer the rest, say it is not applied | "This list is not filtered by risk level: it has no data yet." |
 | Not certain whether the item is essential | Refuse | As a refusal |
 | Partial answer switched off | Refuse | As a refusal |
 | Item matches nothing in the business model | As today | Unchanged |
 | Deep research, business only | Refuse, no investigation | As a refusal |
 
-### 5.5 Recording data gaps
+### Recording data gaps
 
 The usage record will be extended. There is no new table.
 
@@ -329,7 +276,7 @@ The usage record will be extended. There is no new table.
 - If `dataAgent.usage.enabled` is off, the list still shows the items, without counts, and says why. The chat then does not say "Added to data gaps".
 - There is no MCP tool for it.
 
-### 5.6 Connecting data
+### Connecting data
 
 ```mermaid
 sequenceDiagram
@@ -360,25 +307,49 @@ sequenceDiagram
 
 **Keep the concept.** When data arrives, the concept is never deleted and regenerated. Its definition, history, relationships and gap counts are kept.
 
----
+### What each screen adds
 
-## 6. Alternatives considered and rejected
+| Screen | Who and permission | New | Already exists |
+|---|---|---|---|
+| 01 Start from the business | Process owner, `ontologies:write` | The choice of starting point, creating with no model | Ontology list, semantic model path |
+| 02 New concept | Process owner, `ontologies:write` | The form, saving everything in one write | Concepts, domains, synonyms, validation, change history |
+| 03 Graph without data | Anyone who can view the ontology | "Business only" chip, banner, "Connect data", "New concept", Data gaps tab | Graph views, search by meaning, status legend |
+| 04 Question without data | Anyone with access to the Data Agent | Answering with no model, naming missing attributes, list of missing items, follow-up questions | Refusal for a concept with no data, definition answers |
+| 05 and 10 Data gaps | `ontologies:read` | The tab and its download | The usage record it is built on |
+| 06 Connect data | `ontologies:write` and `semantic_models:read`, once a semantic model for the data exists | Connecting a model to an existing ontology | Semantic models, build steps |
+| 07 Confirm matches | The same | Suggestions, the screen, the apply step | The mappings it writes, derived status |
+| 08 Graph with data | Anyone who can view the ontology | Summary banner | Statuses |
+| 09 Partial answer | Anyone with access to the Data Agent | The partial answer | The answer, the table, the verification chip |
+
+Screens 11 to 13 are the phone views of 03, 04 and 05. There is no phone preview of the matching screen. It will still have to work on a phone, with 44 px touch targets. What the "Reviewed" chip in screen 06 means is settled in BF.10.
+
+## Key design decisions
+
+| Decision | Rationale | Trade-off |
+|---|---|---|
+| An ontology can exist without a semantic model ("Business only") | The business model is useful before the data exists | Every feature that assumes a model needs an empty state |
+| Source and expression stay required in the semantic model. No "planned" datasets | The semantic model describes data that exists, so no SQL is written for data that does not | Future tables cannot be sketched inside Knecta |
+| Partial answers in Standard mode, with a switch `dataAgent.guards.partialAnswer.enabled`, default on, on Administration > Agent configuration | A missing extra should not hide data that is there | **Not yet measured by a benchmark.** No paid answer benchmark is planned. The cautious alternative is to ship it off |
+| Data gaps are visible to everyone who can view the ontology, as counts only | The people who own the process need to see demand | With few users, a count of "1 person" may let a colleague guess who asked |
+| A match between a concept and data needs a person's confirmation | A wrong mapping gives wrong answers that look right | Connecting takes a review |
+| No model call for match suggestions in the first version | Suggestions are deterministic and send nothing to a chat model | Weaker suggestions where names and descriptions are poor |
+| Delivery as ten child issues | The repository works with one issue per pull request | More pull requests to follow |
+
+## Alternatives considered
 
 | Alternative | Why rejected |
 |---|---|
 | Make source and expression optional in the semantic model | Breaks both Ossie schema versions. Every reader would need a rule for "nothing here". Risk of SQL for data that does not exist |
 | Planned datasets beside the model | Describes tables, not the business. The Data Agent would not know them |
 | A made-up table name as a placeholder | The agent would write SQL against nothing. The Ontology Doctor would report it as breaking |
-| Delete the concept and regenerate it when data arrives | Loses the person's work |
+| Delete the concept and regenerate it when data arrives | Loses the work already done |
 | A new ontology status | Every status check would need it. "No model" already says it |
 | An own table for gap events | The usage record already has retention, privacy rules and rebuild |
 | Let a model map automatically | A wrong mapping gives wrong answers that look right |
 
----
+## Design principles
 
-## 7. Rules kept, and rules that change
-
-**Kept:**
+**Principles that stay as they are:**
 
 - Only a signed-in user with `ontologies:write` writes concepts and mappings, through the business controller and the seed.
 - No MCP tool writes.
@@ -392,24 +363,20 @@ sequenceDiagram
 
 **Documents to update when built:** `AGENTS.md`, `docs/API.md`, `docs/specs/ONTOLOGY.md`, `DATA_AGENT.md`, `QUESTION-USAGE.md`, `ONTOLOGY-DOCTOR.md`, `MCP.md`, `SETTINGS.md`, `docs/ONTOLOGY-EXPERIENCE.md`, and the UX screenshots.
 
----
-
-## 8. Privacy and security
+## Privacy and security
 
 | Topic | Rule |
 |---|---|
 | Who sees data gaps | Everyone with `ontologies:read`, which includes the Viewer and Contributor roles |
 | What they see | Item names and counts. Never a person's name, a question, SQL or a value |
-| Small counts | "1 person" may let a colleague guess who. This is decision 4 |
+| Small counts | "1 person" may let a colleague guess who. An accepted trade-off, see [Key design decisions](#key-design-decisions) |
 | Deleted chats | Their usage records stay and are still counted, as today |
 | Deleted ontology | Its records are deleted with it |
 | Download | Same content as the screen. No cell is read as a formula. Audited with ids, filters and counts only |
 | New writes | `ontologies:write`, one change history version each, audited with ids, names and counts, never a description |
 | Suggestions | Read metadata only. Nothing is sent to a chat model and nothing is read from the warehouse |
 
----
-
-## 9. Settings
+## Settings
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -418,27 +385,24 @@ sequenceDiagram
 | `dataAgent.usage.enabled` (exists) | on | Off: data gaps show items without counts |
 | `dataAgent.usage.retentionDays` (exists) | 0, keep everything | Limits how far back counts go |
 
----
-
-## 10. Limits, risks and rollback
+## Limits and rollback
 
 | Risk or limit | Detail | Handling |
 |---|---|---|
 | Code that assumes a semantic model | Data Agent, Ontology Doctor, business layer reads, value index, verified queries, starter questions, home, MCP, web | BF.1 and BF.2 go through each with tests |
 | Rollback | An earlier build fails on a business-only ontology | Connect or delete every business-only ontology before rolling back |
-| No disconnect or swap | A wrong model stays connected | Export the business ontology and import it into a new one |
+| No disconnect or swap | A connected semantic model cannot be disconnected or swapped. A wrong model stays connected | Export the business ontology, create a new ontology and import it. Chats and gap counts do not move. A swap can be added later |
+| Gap history for older questions | A rebuild of usage records can recover missing **concepts** from stored answers. It cannot recover missing **attributes**, because older answers never recorded them | Accepted. Attribute counts start when recording starts |
 | Failed connect | The ontology is `failed` until a retry succeeds | Retry. Concepts are not touched |
-| Rename | Counts are stored by name. Renaming a concept or attribute loses its count | Accept in the first version. Say it in the docs |
+| Rename | Counts are stored by name. Renaming a concept or attribute loses its count | Accepted in the first version, and documented |
 | Retention | If an administrator sets a retention, older counts disappear | The screen shows the period |
-| Words | The names a person chose may not be the words others use | "Also called" helps |
+| Words | The names chosen for concepts may not be the words others use | "Also called" helps |
 | Same name, other meaning | A field with a matching name counts as covering an attribute | As today. Mapping it on the confirm screen settles it |
 | Missing phrases outside the model | Not in Data gaps | Stays in Answers > Insights |
-| Partial answers | Not measured by a paid benchmark | Decision 3. A switch turns it off |
+| Partial answers | Not measured by a paid benchmark | A switch turns partial answers off |
 | Large layers | Gap list and matching can be big | Paged list, bounded suggestions |
 
----
-
-## 11. Tests and how it is measured
+## Tests and measurement
 
 | What | How |
 |---|---|
@@ -450,9 +414,7 @@ sequenceDiagram
 | Gap records | Specs that no question, SQL or value is stored, and that `missing` never counts as used |
 | Prompt and routing changes | Component checks and offline specs. The paid answer benchmark will be reported as **not run** |
 
----
-
-## 12. Plan
+## Delivery plan
 
 Proposed epic: **[EPIC BF] Business-first ontology**.
 
@@ -481,11 +443,9 @@ Every issue also needs typecheck, tests and its documents updated.
 | **BF.7** Record missing items and the data gaps API | api | BF.5 | Only element names are stored. Refusals and partial answers both record. Rebuild fills missing concepts. Filters, paging, export and the usage-off case work |
 | **BF.8** Data gaps tab and the missing-items card in chat | web | BF.7 | List, totals, period and download work. Items not asked yet show last. The chat lists missing items and only answerable follow-ups. Works on a phone |
 | **BF.9** Connect a semantic model, suggest and apply matches | api | BF.1 | Connect runs the build steps and seeds nothing over existing concepts. Failure keeps concepts. Suggestions write nothing and call no chat model. Apply is all or nothing, one version. A relationship without a declared join stays unmapped |
-| **BF.10** Connect data screens | web | BF.9 | A person chooses a model, sees that the connection is kept, reviews, changes and confirms matches. Unmatched items stay gaps. Works on a phone |
+| **BF.10** Connect data screens | web | BF.9 | A user chooses a model, sees that the connection is kept, reviews, changes and confirms matches. Unmatched items stay gaps. Works on a phone |
 
----
-
-## 13. Out of scope
+## Out of scope
 
 - Planned or placeholder datasets, and optional source or expression in the semantic model.
 - More than one semantic model for an ontology.
