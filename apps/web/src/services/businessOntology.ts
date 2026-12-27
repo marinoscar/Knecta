@@ -802,6 +802,90 @@ export function replaceConcept(ontologyId: string, name: string, document: Recor
   return api.put<ConceptWriteResult>(`${base(ontologyId)}/concepts/${enc(name)}`, document, ifMatch(version));
 }
 
+// --- The concept form (BF.3 #1230, BF.4 #1231): a concept with its attributes and relationships ---
+
+export type ConceptValueKind = 'text' | 'integer' | 'decimal' | 'boolean' | 'date' | 'datetime';
+
+/** What a concept has that the form does not show. A save leaves it as it is. */
+export type ConceptFormHidden =
+  | 'rules'
+  | 'hierarchy'
+  | 'derived_concept'
+  | 'derived_attributes'
+  | 'derived_relationships'
+  | 'multi_role_relationships'
+  | 'flags'
+  | 'custom_value_types'
+  | 'identifiers'
+  | 'multiplicity'
+  | 'wording'
+  | 'attribute_synonyms'
+  | 'annotations';
+
+export interface ConceptFormAttributeInput {
+  /** Technical name of an existing attribute; left out for a new one. */
+  name?: string;
+  displayName: string;
+  valueKind: ConceptValueKind;
+  description?: string | null;
+  identifier?: boolean;
+}
+
+export interface ConceptFormRelationshipInput {
+  /** Technical name of an existing relationship; left out for a new one. */
+  name?: string;
+  verb: string;
+  /** Technical name of an existing concept or, with `createIfMissing`, the display name of a new one. */
+  concept: string;
+  createIfMissing?: boolean;
+  description?: string | null;
+}
+
+export interface ConceptFormInput {
+  displayName: string;
+  domain?: string | null;
+  description?: string | null;
+  synonyms: string[];
+  attributes: ConceptFormAttributeInput[];
+  relationships: ConceptFormRelationshipInput[];
+}
+
+export interface ConceptFormView {
+  name: string;
+  displayName: string | null;
+  domain: string | null;
+  description: string | null;
+  synonyms: string[];
+  attributes: Array<{ name: string; displayName: string; valueKind: ConceptValueKind; description: string | null; identifier: boolean; mapped: boolean }>;
+  relationships: Array<{ name: string; verb: string; concept: string; conceptDisplayName: string | null; description: string | null }>;
+  notShown: ConceptFormHidden[];
+  /** Send it as If-Match on the next write. The same as before after a save that changed nothing. */
+  layerVersion: number;
+  /** Technical names of the concepts a write created by name only (`createIfMissing`). */
+  createdConcepts?: string[];
+}
+
+/** One problem of a compose write (422). `path` points into the request ("attributes[2].displayName"), or is empty. */
+export interface ConceptFormProblem {
+  path: string;
+  message: string;
+}
+
+/** `GET /business/concepts/:name/compose`: a concept as the form shows it. */
+export function getConceptForm(ontologyId: string, name: string): Promise<ConceptFormView> {
+  return api.get<ConceptFormView>(`${base(ontologyId)}/concepts/${enc(name)}/compose`);
+}
+
+/** Create a concept with its attributes and relationships in one write. 409 when the layer version is stale, 422 with `details.problems`. */
+export function composeConcept(ontologyId: string, input: ConceptFormInput, layerVersion: number): Promise<ConceptFormView> {
+  return api.post<ConceptFormView>(`${base(ontologyId)}/concepts/compose`, input, ifMatch(layerVersion));
+}
+
+/** Edit the same. An attribute or relationship left out is removed, with its link to data; the rest of the mapping stays. */
+export function recomposeConcept(ontologyId: string, name: string, input: ConceptFormInput, layerVersion: number): Promise<ConceptFormView> {
+  return api.put<ConceptFormView>(`${base(ontologyId)}/concepts/${enc(name)}/compose`, input, ifMatch(layerVersion));
+}
+
 /** Replace the concept mapping. 409 when `version` is stale, 422 with `details.problems`. */
 export function putConceptMapping(ontologyId: string, name: string, mapping: Record<string, unknown>, version?: number): Promise<MappingWriteResult> {
   return api.put<MappingWriteResult>(`${base(ontologyId)}/concepts/${enc(name)}/mapping`, mapping, ifMatch(version));
