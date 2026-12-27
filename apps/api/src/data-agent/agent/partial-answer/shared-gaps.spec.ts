@@ -27,6 +27,9 @@ describe('missing items in a shared chat (BF.6, #1233)', () => {
     const shared = share({ ...answer, dataGaps: [GAP], partialGaps: [{ ...partialGaps[0], ...PRIVATE }] });
     expect(shared.metadata).toEqual({ ...answer, partialGaps });
     expect(JSON.stringify(shared)).not.toContain('PRIVATE');
+    const both = { ...partialGaps[0], notShown: true };
+    expect(share({ ...answer, partialGaps: [both] }).metadata.partialGaps).toEqual([both]);
+    expect(share({ ...answer, partialGaps: [{ ...both, notShown: 'PRIVATE' }] }).metadata.partialGaps).toEqual(partialGaps);
   });
 
   it('a business-only answer says that it is one', () => {

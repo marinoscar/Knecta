@@ -3,9 +3,16 @@
  * through the real agent service, grounding, graph and nodes on the shop of
  * the business-first safety net. Models, warehouse and databases are fakes.
  */
+import * as leftOutFilter from '../partial-answer/left-out-filter';
+import * as partialAnswer from '../partial-answer/partial-answer';
 import { attribute, CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
 import { DataGapsService } from '../partial-answer/data-gaps.service';
 import { type Case, HAS_TIER, shop, shopWithoutConcepts, silenceAndFix, wire } from './business-first-unchanged.fixture';
+
+/** As it is, but open to a spy. */
+jest.mock('../partial-answer/partial-answer', () => ({ __esModule: true, ...jest.requireActual('../partial-answer/partial-answer') }));
+/** As it is, but open to a spy. */
+jest.mock('../partial-answer/left-out-filter', () => ({ __esModule: true, ...jest.requireActual('../partial-answer/left-out-filter') }));
 
 silenceAndFix();
 
@@ -374,7 +381,7 @@ describe('mode on', () => {
   describe('nothing is refused without need', () => {
     it('for a period the model lists as an attribute', async () => {
       const question = 'What is the revenue of clients by region last month?';
-      const script = simple([...KNOWN, concept('last month', 'attribute', null, false)]);
+      const script = simple([...KNOWN, concept('last month', 'attribute', null, false)], { sql: where("o.order_date >= DATE '2025-12-01' AND o.order_date < DATE '2026-01-01'") });
       const [on, observe] = [await ask('on', script, { question }), await ask('observe', script, { question })];
       expect(on.answer.content).toBe(observe.answer.content);
       expect(on.answer.metadata.cannotAnswer).toBeUndefined();
@@ -388,6 +395,8 @@ describe('mode on', () => {
       // Another column under its name
       const other = { sql: SQL.replace('SELECT', 'SELECT c.state AS name,').replace('GROUP BY', 'GROUP BY c.state,'), expectedColumns: ['name', 'region_name', 'revenue'] };
       expect(refused(await ask('on', simple(list, other), { question }))).toMatchObject({ unmatched: true });
+      // Only the model says that it is shown
+      expect(refused(await ask('on', simple(list, { expectedColumns: ['name', 'region_name', 'revenue'] }), { question }))).toMatchObject({ unmatched: true });
       // Not shown: nothing would say so
       expect(refused(await ask('on', simple(list), { question }))).toMatchObject({ unmatched: true });
     });
@@ -400,6 +409,104 @@ describe('mode on', () => {
       expect((await run('cancelled')).answer.metadata.cannotAnswer).toBeUndefined();
       expect(refused(await run('returned'))).toMatchObject({ reason: 'no_data_yet' });
     });
+  });
+
+  describe('a period is never left out without a word', () => {
+    const question = 'What is the revenue of clients by region last month?';
+    const MONTH = concept('last month', 'attribute', null, false);
+    const dated = where("o.order_date >= DATE '2025-12-01' AND o.order_date < DATE '2026-01-01'");
+
+    it.each<[string, Record<string, unknown[]>]>([
+      ['the statement of the Router', simple([...KNOWN, MONTH])],
+      ['listed as a value', simple([...KNOWN, { ...MONTH, kind: 'filter_value' }])],
+      ['the statement of the SQL Builder', { ...analytical([...KNOWN, MONTH]), route_question: [route([...KNOWN, MONTH], {}, 'analytical')] }],
+      ['only the Planner lists it', { ...analytical([...KNOWN, MONTH]), route_question: [route(KNOWN, {}, 'analytical')] }],
+    ])('refuses when it is in no statement: %s', async (_what, script) => {
+      const run = await ask('on', script, { question });
+      expect(refused(run)).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['last month'], unmatched: true });
+      expect(run.warehouse).toEqual([]);
+      expect((await ask('observe', script, { question })).answer.metadata.cannotAnswer).toBeUndefined();
+    });
+
+    it('answers when the SQL Builder keeps to it', async () => {
+      const script = { ...analytical([...KNOWN, MONTH], dated), route_question: [route([...KNOWN, MONTH], {}, 'analytical')] };
+      expect((await ask('on', script, { question })).answer.metadata.cannotAnswer).toBeUndefined();
+    });
+
+    it('also beside an attribute without data', async () => {
+      const both = { question: 'What is the revenue of clients by region last month, with their loyalty tier?' };
+      expect(refused(await ask('on', simple([...KNOWN, TIER, MONTH]), both))).toMatchObject({ unmatched: true });
+      expect((await ask('on', simple([...KNOWN, TIER, MONTH], { sql: dated }), both)).answer.metadata.partialGaps).toHaveLength(1);
+    });
+  });
+
+  describe('the check itself never fails an answer', () => {
+    const question = 'What is the revenue by region of active clients, with their loyalty tier?';
+    const LOOP = `WITH t AS (SELECT id, CASE WHEN active THEN true ELSE false END AS active FROM public.customers) ${SQL.replace(' GROUP BY', ' JOIN t ON t.id = c.id WHERE t.active GROUP BY')}`;
+
+    it('for a boolean of a CTE that is made from a column of the same name', async () => {
+      for (const script of [simple([...KNOWN, TIER], { sql: LOOP }), simple([...KNOWN, TIER], { sql: LOOP.replace('t.active', 'active') })]) {
+        const run = await ask('on', script, { question });
+        expect(run.answer.status).toBe('complete');
+        expect(run.answer.metadata.error).toBeUndefined();
+      }
+      // Nobody asked for active clients here
+      const run = await ask('on', simple([...KNOWN, TIER], { sql: LOOP }));
+      expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+      expect(run.warehouse).toEqual([]);
+    });
+
+    it.each(['usesLeftOut', 'conditionsOf'] as const)('refuses when it throws: %s', async (name) => {
+      const spy = jest.spyOn(name === 'usesLeftOut' ? partialAnswer : leftOutFilter, name as never).mockImplementation((() => { throw new RangeError('Maximum call stack size exceeded'); }) as never);
+      try {
+        for (const script of [simple([...KNOWN, TIER]), analytical([...KNOWN, TIER])]) {
+          const run = await ask('on', script);
+          expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+          expect(run.warehouse).toEqual([]);
+        }
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('refuses when the decision throws', async () => {
+      const spy = jest.spyOn(partialAnswer, 'decidePartialAnswer').mockImplementation(() => { throw new Error('broken'); });
+      try {
+        const run = await ask('on', simple([...KNOWN, TIER]));
+        expect(refused(run)).toMatchObject({ unmatched: true, missingConcepts: ['loyalty tier'] });
+        expect(run.warehouse).toEqual([]);
+        expect((await ask('on', simple(KNOWN))).answer.metadata.cannotAnswer).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  it.each([
+    ['a column under a name like it', SQL.replace('SELECT', 'SELECT c.name AS tier,')],
+    ['a calculation', SQL.replace('SUM(o.amount)', 'SUM(o.amount * c.is_vip)')],
+    ['a calculation with a floor', SQL.replace('SUM(o.amount)', 'SUM(GREATEST(o.amount - 1000, 0))')],
+    ['two equal columns of no relationship', where('o.ship_country = r.country')],
+  ])('refuses %s', async (_what, sql) => {
+    const run = await ask('on', simple([...KNOWN, TIER], { sql }));
+    expect(refused(run)).toMatchObject({ reason: 'no_data_yet' });
+    expect(run.warehouse).toEqual([]);
+  });
+
+  it('refuses the first rows in an order nobody asked for', async () => {
+    const question = 'What are the top 5 regions by revenue of clients, with their loyalty tier?';
+    const top = (order: string) => ask('on', simple([...KNOWN, TIER], { sql: `${SQL} ORDER BY ${order} DESC LIMIT 5` }), { question });
+    expect(refused(await top('AVG(c.score)'))).toMatchObject({ reason: 'no_data_yet' });
+    for (const order of ['revenue', '2', 'SUM(o.amount)']) expect((await top(order)).answer.metadata.partialGaps).toHaveLength(1);
+  });
+
+  it('says that an attribute is not shown and not filtered by when both were asked, or may have been', async () => {
+    const question = 'What is the revenue by region of clients in Cartago, with their loyalty tier?';
+    const run = await ask('on', simple([...KNOWN, TIER, concept('Cartago', 'filter_value', null, false)]), { question });
+    const said = 'The loyalty tier is not shown, and this list is not filtered by it: it has no data yet.';
+    expect(run.answer.content.startsWith(`${said}\n\n`)).toBe(true);
+    expect(run.answer.metadata.caveats[0]).toBe(said);
+    expect(run.answer.metadata.partialGaps).toMatchObject([{ leftOut: 'filter', notShown: true }]);
   });
 
   it('keeps an item only the Router or only the Planner lists: said first, in the caveats, in the metadata and to the SQL Builder', async () => {

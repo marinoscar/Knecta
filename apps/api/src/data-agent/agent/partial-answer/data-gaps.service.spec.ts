@@ -1,7 +1,11 @@
 import { Logger } from '@nestjs/common';
 import type { NeededConcepts } from './partial-answer';
-import { SUPPLIER_NAMES } from './partial-answer.fixture';
+import * as partialAnswer from './partial-answer';
+import { attribute, SUPPLIER_NAMES } from './partial-answer.fixture';
 import { DATA_GAPS_LIMIT_MS, DataGapsService, neededConcepts } from './data-gaps.service';
+
+/** As it is, but open to a spy. */
+jest.mock('./partial-answer', () => ({ __esModule: true, ...jest.requireActual('./partial-answer') }));
 
 const QUESTION = 'SECRET: list the suppliers with their risk level';
 const PACK: any = { datasets: [{ name: 'suppliers', yaml: 'name: suppliers', description: '' }], metrics: [], relationships: [], warnings: [] };
@@ -98,6 +102,46 @@ describe('DataGapsService (BF.6, #1233)', () => {
     await expect(setup(never).service.gapsFor('ont-1', 'msg-1', ASKED)).resolves.toBeNull();
     expect(warn.mock.calls).toEqual([['Data gaps of answer msg-1 not read (time limit)']]);
     await expect(setup().service.gapsFor('ont-1', 'msg-1', { ...ASKED, pack: { ...PACK, warnings: ['business_terms_failed'] } })).resolves.toBeNull();
+  });
+
+  describe('with the largest business model and list it looks up', () => {
+    const concepts = Array.from({ length: 200 }, (_, i) => ({
+      ...SUPPLIER_NAMES,
+      key: `E${i}`,
+      title: `Entity ${i}`,
+      names: [`Entity ${i}`, `Thing ${i}`],
+      attributes: Array.from({ length: 15 }, (_a, j) => attribute(`E${i}.a${j}`, `Risk level ${j}`, { names: Array.from({ length: 6 }, (_n, k) => `risk level ${i} ${j} ${k}`) })),
+    }));
+    const needed: NeededConcepts = { ...NEEDED, requiredConcepts: Array.from({ length: 10 }, (_, i) => ({ phrase: `high risk level ${i}`, kind: 'attribute', mappedTo: null, derivedFrom: [] })) };
+
+    it('lets other work run while names are compared', async () => {
+      const { service } = setup(async () => concepts);
+      service.limitMs = 20_000;
+      let turns = 0;
+      let running = true;
+      const turn = () => {
+        turns += 1;
+        if (running) setImmediate(turn);
+      };
+      setImmediate(turn);
+      await service.record('ont-1', 'msg-1', needed);
+      running = false;
+      expect(turns).toBeGreaterThan(5);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('stops at the time limit, also the comparison itself', async () => {
+      const { service, prisma } = setup(async () => concepts);
+      service.limitMs = 15;
+      const steps = jest.spyOn(partialAnswer, 'matchingAttributes');
+      await expect(service.record('ont-1', 'msg-1', needed)).resolves.toEqual([]);
+      expect(warn.mock.calls).toEqual([['Data gaps of answer msg-1 not recorded (time limit)']]);
+      await new Promise((r) => setTimeout(r, 50));
+      // Ended with an error, not left waiting: the next answer is looked up
+      expect((service as any).running).toBe(0);
+      expect(steps).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
   });
 
   it('has a time limit of two seconds', () => expect(DATA_GAPS_LIMIT_MS).toBe(2000));

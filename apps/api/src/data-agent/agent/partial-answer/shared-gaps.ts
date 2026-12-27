@@ -23,7 +23,7 @@ export function sharedGaps(metadata: Record<string, any>): { businessOnly?: true
   const dataGaps = metadata.cannotAnswer ? list(metadata.dataGaps).flatMap((g) => sharedItem(g) ?? []) : [];
   const partialGaps = list(metadata.partialGaps).flatMap((g: any) => {
     const item = sharedItem(g);
-    return item && LEFT_OUT.includes(g.leftOut) ? [{ ...item, leftOut: g.leftOut as PartialGap['leftOut'] }] : [];
+    return item && LEFT_OUT.includes(g.leftOut) ? [{ ...item, leftOut: g.leftOut as PartialGap['leftOut'], ...(g.notShown === true ? { notShown: true as const } : {}) }] : [];
   });
   return {
     ...(metadata.businessOnly === true ? { businessOnly: true as const } : {}),
