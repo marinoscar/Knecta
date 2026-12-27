@@ -29,6 +29,10 @@
  * The same place says when the model is above the API's safety limit or links
  * of the view were left out (`LayerNotice`, #699).
  *
+ * With `ontologies:write`, "New concept" in the toolbar and "Edit" in the
+ * drawer open the concept form (BF.4, `conceptForm/`). Anything inside the
+ * panel can open it with `useConceptForm()`.
+ *
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
@@ -42,6 +46,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress } from '@mui/material';
 import {
+  Add as AddIcon,
   AutoAwesomeOutlined as SeedIcon,
   HubOutlined as ConceptIcon,
   ScatterPlotOutlined as OverviewIcon,
@@ -67,7 +72,7 @@ import type {
 } from '../../../services/businessOntology';
 import type { OntologyGraphOverview } from '../../../types';
 import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
-import type { GraphEntry, GraphViewMode } from './GraphToolbar';
+import type { GraphEntry, GraphViewMode, ToolbarAction } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
 import type { ScaleToolbarProps } from './DomainsView';
 import { parseBrowseFlag } from './browseModel';
@@ -80,6 +85,8 @@ import type { UnconnectedShelf } from './BusinessGraph';
 import { usePhysicalGraph } from '../../../hooks/usePhysicalGraph';
 import { attachKpis } from './businessGraphModel';
 import { ConceptDrawer } from './ConceptDrawer';
+import { ConceptFormProvider, useConceptForm } from './conceptForm/ConceptFormProvider';
+import type { ConceptFormSaved } from './conceptForm/ConceptFormDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 import { download, type DownloadChoice } from './downloads';
 import { LayerNotice, neighbourhoodLinksCut, overviewLinksCut } from './LayerNotice';
@@ -153,7 +160,9 @@ export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props 
   const drawerOpen = !!params.get('concept') && parseView(params.get('view')) !== 'physical';
   return (
     <GraphFullscreenFrame ontologyName={ontologyName} drawerOpen={drawerOpen} onActiveChange={onFullscreenChange}>
-      <GraphPanelBody {...props} />
+      <ConceptFormProvider ontologyId={props.ontologyId}>
+        <GraphPanelBody {...props} />
+      </ConceptFormProvider>
     </GraphFullscreenFrame>
   );
 }
@@ -353,7 +362,7 @@ function GraphPanelBody({
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, exploring]);
+  }, [ontologyId, exploring, slicesKey]);
 
   const handleViewChange = useMemo(() => guard((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next })), [guard, updateParams]);
   // Clearing the selection also drops the drawer's tab. Selecting never recentres: while the
@@ -394,6 +403,21 @@ function GraphPanelBody({
     },
     [setParams],
   );
+  // The concept form saved (BF.4): everything on screen follows, and the concept is shown.
+  const handleFormSaved = ({ concept, created, renamedFrom, another }: ConceptFormSaved) => {
+    setReloadKey((k) => k + 1);
+    setHoodKey((k) => k + 1);
+    setSlicesKey((k) => k + 1);
+    setDrawerKey((k) => k + 1);
+    if (another) return;
+    if (renamedFrom) setDefaultCentre((c) => (c === renamedFrom ? concept.name : c));
+    const recentre = created ? entry === 'explore' : !!renamedFrom && params.get('centre') === renamedFrom;
+    updateParams({ concept: concept.name, ...(created ? { tab: null, rel: null } : {}), ...(recentre ? { centre: concept.name } : {}) });
+  };
+  const { openNew: openNewConcept, openEdit: openConceptForm } = useConceptForm({
+    onSaved: handleFormSaved,
+    onOpenYaml: (name) => updateParams({ concept: name, tab: 'yaml' }),
+  });
   // A domain changed in the drawer: the slices follow; the drawer reloads itself.
   const handleDrawerDomainChanged = useCallback(() => {
     setHoodKey((k) => k + 1);
@@ -532,6 +556,7 @@ function GraphPanelBody({
     [updateParams],
   );
   const searchField = <BusinessSearchField value={q} onSearch={handleSearch} />;
+  const newConcept: ToolbarAction[] = canWrite ? [{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: guard(openNewConcept), prominent: true }] : [];
   const toolbarProps: ScaleToolbarProps = {
     view,
     onViewChange: handleViewChange,
@@ -539,7 +564,10 @@ function GraphPanelBody({
     onEntryChange: handleEntryChange,
     availableEntries: ['domains', 'explore', 'browse'],
     search: searchField,
-    actions: entry === 'overview' ? [] : [{ key: 'overview', label: 'Show every concept', Icon: OverviewIcon, onClick: () => handleEntryChange('overview') }],
+    actions: [
+      ...(entry === 'overview' ? [] : [{ key: 'overview', label: 'Show every concept', Icon: OverviewIcon, onClick: () => handleEntryChange('overview') }]),
+      ...newConcept,
+    ],
   };
 
   // KPIs of the selected concept, attached through the mapping as on the cards.
@@ -612,8 +640,9 @@ function GraphPanelBody({
       <EmptyState
         Icon={ConceptIcon}
         title="No concepts yet"
-        body={canWrite ? 'Import a business model to start. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
-        action={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
+        body={canWrite ? 'Write the first concept in the words your team uses, or import a business model. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
+        action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
+        secondary={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
       />,
     );
   }
@@ -703,6 +732,7 @@ function GraphPanelBody({
       onDirtyChange={handleDirtyChange}
       onDomainChanged={handleDrawerDomainChanged}
       reloadKey={drawerKey}
+      onEdit={(concept) => openConceptForm(concept.name, concept.status)}
     />
   );
   const downloadBanner = downloadError && (
@@ -776,7 +806,7 @@ function GraphPanelBody({
               state={browseState}
               onChange={handleBrowseChange}
               onOpenConcept={(name) => handleSelect(name)}
-              toolbarProps={{ ...toolbarProps, actions: [] }}
+              toolbarProps={{ ...toolbarProps, actions: newConcept }}
               businessOnly={businessOnly}
               onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
               canWrite={canWrite}

@@ -18,11 +18,12 @@
  *
  * With `ontologies:write` the Domain fact of an entity concept is a picker
  * (SMQ.21), on a phone too: choosing a domain saves it with `domains/assign`
- * for this one concept, with the layer version as If-Match.
+ * for this one concept, with the layer version as If-Match. "Edit" opens the
+ * concept form (BF.4), also on a phone.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Drawer, IconButton, Snackbar, Tab, Tabs, Tooltip, Typography } from '@mui/material';
-import { Close as CloseIcon, FileDownloadOutlined as DownloadIcon } from '@mui/icons-material';
+import { Close as CloseIcon, EditOutlined as EditIcon, FileDownloadOutlined as DownloadIcon } from '@mui/icons-material';
 import { UNASSIGNED_DOMAIN, assignConceptDomain, domainWriteError, getConcept, getConceptMapping, isStaleLayer } from '../../../services/businessOntology';
 import type { ConceptDetail, ConceptMappingResponse, ConceptWriteResult } from '../../../services/businessOntology';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar, useBreakpoint } from '../../../ui';
@@ -91,6 +92,8 @@ export interface ConceptDrawerProps {
   reloadKey?: number;
   /** After the Domain fact saved a domain (SMQ.21): refresh the slices on screen. */
   onDomainChanged?: () => void;
+  /** Open the concept form (BF.4), on a phone too: "Edit" of an entity concept, shown when given. */
+  onEdit?: (concept: ConceptDetail) => void;
 }
 
 const TAB_LABELS: Record<ConceptTab, string> = {
@@ -145,6 +148,7 @@ export function ConceptDrawer({
   onFindSimilar,
   reloadKey = 0,
   onDomainChanged,
+  onEdit,
 }: ConceptDrawerProps) {
   const open = conceptName !== null;
   // Full screen (#467): over the right edge from top to bottom; a bottom sheet on a phone.
@@ -285,6 +289,12 @@ export function ConceptDrawer({
     }
   };
   const editingYaml = editRequested && canEdit && tab === 'yaml';
+  // One editor at a time: not while the YAML or the mapping is being edited.
+  const editButton = onEdit && canWrite && shown?.type === 'EntityType' && !editingYaml && !mappingEditing && (
+    <Button variant="contained" size="small" startIcon={<EditIcon />} onClick={() => onEdit(shown)} sx={{ minHeight: { xs: 44, sm: 'auto' } }}>
+      Edit
+    </Button>
+  );
   const attributeCount = shown ? shown.attributes.length + shown.flags.length : 0;
   const relationshipCount = shown ? shown.links.length : 0;
 
@@ -328,6 +338,7 @@ export function ConceptDrawer({
                 {shown ? conceptLabel(shown) : conceptName}
               </Typography>
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, gap: 1, flex: 'none' }}>
+                {!isPhone && editButton}
                 {canEdit && !editingYaml && (
                   <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown}>
                     Edit YAML
@@ -353,6 +364,7 @@ export function ConceptDrawer({
             </Box>
             {/* On a phone the actions take their own line. */}
             <Box sx={{ display: { xs: 'flex', sm: 'none' }, gap: 1, mt: 1 }}>
+              {isPhone && editButton}
               <Button
                 variant="outlined"
                 size="small"

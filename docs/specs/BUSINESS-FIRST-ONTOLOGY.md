@@ -184,7 +184,7 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 
 - **New ontology** offers both starts. From a semantic model stays the default while a ready model exists.
 - **The ontology page** has the chips "Business only" and "No data connected" and a banner. What needs data says "Starts when data is connected", with no button that would be refused.
-- **An ontology with no concepts** offers the import. The concept form joins it with BF.4.
+- **An ontology with no concepts** offers **New concept** and, second, the import.
 - **The Data Agent switch** is off and disabled until BF.5.
 
 <img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected, the banner and the graph" width="900">
@@ -215,6 +215,15 @@ Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/com
 - A relationship to a concept that does not exist yet can create it by name only, with no description, in the same write.
 - The YAML tab stays. The form edits only what it shows. Rules, hierarchy and relationships with more than two roles are kept unchanged, and the form points to the YAML tab for them.
 - The existing concept routes do not change.
+
+**The screen (BF.4).** `apps/web/src/components/ontologies/business/conceptForm/`; how it looks and behaves is in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), "Concept form".
+
+- A new row left empty is not sent. A problem of the API (`attributes[1].displayName`) is placed on the row it came from, also when empty rows were left out.
+- Descriptions of attributes and relationships are not shown, and are sent back as they were read.
+- An attribute or relationship that is removed takes its link to data with it. The form says so before the save and can put it back.
+- On 409 the form reads the model again and keeps the typed text. When this concept did not change, the next save goes through; when it did, the person loads the new state or keeps their text.
+
+![The New concept form](../ux/screenshots/web-ontology-concept-form-desktop-dark.png)
 
 ### New and changed routes
 
