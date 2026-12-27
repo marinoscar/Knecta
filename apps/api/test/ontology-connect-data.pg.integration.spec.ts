@@ -148,9 +148,9 @@ describeIfDb('Data for an ontology made from its concepts (PostgreSQL integratio
       const semanticModel = await newModel();
 
       const answer = await connect(id, semanticModel.id);
-      expect(answer).toMatchObject({ id, status: 'creating', semanticModelId: semanticModel.id, build: { status: 'running' }, dataAgentEnabled: false });
+      expect(answer).toMatchObject({ id, status: 'creating', semanticModelId: semanticModel.id, build: { status: 'running' }, dataAgentEnabled: true });
       const built = await settled(id);
-      expect(built).toMatchObject({ status: 'ready', semanticModelId: semanticModel.id, sourceModelVersion: 1, dataAgentEnabled: false });
+      expect(built).toMatchObject({ status: 'ready', semanticModelId: semanticModel.id, sourceModelVersion: 1, dataAgentEnabled: true });
 
       expect(await conceptsOf(id)).toEqual(before);
       const after = await db.changeVersion.findMany({ where: { ontologyId: id }, orderBy: { version: 'asc' }, include: { items: { orderBy: { id: 'asc' } } } });
@@ -183,11 +183,11 @@ describeIfDb('Data for an ontology made from its concepts (PostgreSQL integratio
       await rebuildsToTheLayer(id);
     });
 
-    it('keeps the switch of the Data Agent as it was', async () => {
+    it.each([true, false])('keeps the switch of the Data Agent as it was: %s', async (dataAgentEnabled) => {
       const id = await newOntology();
-      await db.ontology.update({ where: { id }, data: { dataAgentEnabled: true } });
+      await db.ontology.update({ where: { id }, data: { dataAgentEnabled } });
       await connect(id, (await newModel()).id);
-      expect((await settled(id)).dataAgentEnabled).toBe(true);
+      expect((await settled(id)).dataAgentEnabled).toBe(dataAgentEnabled);
     });
 
     it('refuses what cannot be connected, and records nothing', async () => {
