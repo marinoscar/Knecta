@@ -1,9 +1,13 @@
 /**
  * The mappings of the matches a person confirmed (BF.9, #1236). Pure: it
  * checks every table, field and relationship against the semantic model again
- * and writes the Ossie mapping itself, in the shape the seed writes. A business
- * relationship is mapped only through a declared relationship between the two
- * tables; it never becomes a join.
+ * and writes the Ossie mapping itself. The objects, the attributes and a link
+ * whose foreign key is in the concept's own table have the shape the seed
+ * writes. A link whose foreign key is in the table of the other concept has not:
+ * the seed never writes one. Its objects are read from that table, so the
+ * concept maps to that dataset too: "Supplier holds Contract" cannot be answered
+ * without the contracts. A business relationship is mapped only through a
+ * declared relationship between the two tables; it never becomes a join.
  */
 import type { ConceptDocument, ConceptMapping, LinkMapping, ObjectMapping } from '../business.types';
 import { chooseKey, fieldExpression, readModel, relationshipsBy, spelledAs, type Dataset, type Relationship } from '../business-seed';

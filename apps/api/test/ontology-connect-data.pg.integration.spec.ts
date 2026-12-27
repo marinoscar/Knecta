@@ -8,7 +8,7 @@
  * every write of the graph is lost.
  */
 import { randomUUID } from 'crypto';
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { businessStateOf } from '../src/change-history/business-history';
 import { loadState } from '../src/change-history/change-store';
@@ -219,6 +219,21 @@ describeIfDb('Data for an ontology made from its concepts (PostgreSQL integratio
       expect(['ONTOLOGY_HAS_SEMANTIC_MODEL', 'ONTOLOGY_BUILDING']).toContain(answers.find((a) => a.status === 409)!.body.code);
       expect((await settled(id)).semanticModelId).toBe(models[answers.findIndex((a) => a.status === 202)].id);
       expect(await db.changeVersion.count({ where: { ontologyId: id, action: 'data_connected' } })).toBe(1);
+    });
+
+    it('a change of the layer at the same moment, twice: nothing is stored, and a new try connects', async () => {
+      const id = await newOntology();
+      const semanticModel = await newModel();
+      const layer = provider('../src/ontologies/business/business-ontology.service', 'BusinessOntologyService');
+      const lost = jest.spyOn(layer, 'apply').mockRejectedValue(new Prisma.PrismaClientKnownRequestError('write conflict', { code: 'P2034', clientVersion: 'test' }));
+      const body = await refused(409, 'CONFLICT', 'put', `/ontologies/${id}/semantic-model`, { body: { semanticModelId: semanticModel.id } });
+      expect(body.details).toMatchObject({ reason: 'concurrent_write' });
+      expect(lost).toHaveBeenCalledTimes(2);
+      lost.mockRestore();
+      expect(await db.ontology.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'ready', semanticModelId: null });
+      expect(await db.changeVersion.count({ where: { ontologyId: id } })).toBe(1);
+      await connect(id, semanticModel.id);
+      expect((await settled(id)).semanticModelId).toBe(semanticModel.id);
     });
 
     it('a failed build loses no concept and no entry, keeps the model, and is retried', async () => {

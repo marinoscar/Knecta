@@ -179,7 +179,7 @@ export class OntologiesController {
   @ApiResponse({
     status: 409,
     description:
-      'ONTOLOGY_HAS_SEMANTIC_MODEL: it has one already. ONTOLOGY_BUILDING: a build of it is running. ONTOLOGY_DELETING: it is being deleted. SEMANTIC_MODEL_DELETING: the semantic model is being deleted',
+      'ONTOLOGY_HAS_SEMANTIC_MODEL: it has one already. ONTOLOGY_BUILDING: a build of it is running. ONTOLOGY_DELETING: it is being deleted. SEMANTIC_MODEL_DELETING: the semantic model is being deleted. CONFLICT with details.reason concurrent_write: the business model was changed at the same moment; nothing is stored, try again',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async connectSemanticModel(
