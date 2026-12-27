@@ -50,7 +50,7 @@ export class AnswerReviewController {
   @ApiResponse({ status: 400, description: 'Invalid body, or the message is not an answer' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or no such answer in its review queue' })
-  @ApiResponse({ status: 409, description: 'BENCHMARK_CHAT_NO_REVIEW, or MESSAGE_NOT_FINISHED' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_CHAT_NO_REVIEW, MESSAGE_NOT_FINISHED, or ONTOLOGY_NO_SEMANTIC_MODEL: the ontology has business concepts only' })
   @ApiResponse({
     status: 422,
     description:

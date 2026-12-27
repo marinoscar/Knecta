@@ -65,7 +65,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 │                                                               │
 │  OntologiesPage (list view)                                 │
 │         ↓                                                    │
-│  CreateOntologyDialog (select semantic model)               │
+│  CreateOntologyDialog (semantic model, or the business)     │
 │         ↓                                                    │
 │  OntologyDetailPage (graph visualization)                   │
 │         ↓                                                    │
@@ -109,7 +109,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 
 #### Frontend
 - **OntologiesPage**: List page with table view
-- **CreateOntologyDialog**: Modal for selecting semantic model and creating ontology
+- **CreateOntologyDialog**: Dialog to start an ontology from a semantic model or from the business
 - **OntologyDetailPage**: Main visualization page with graph and inspector
 - **OntologyGraph**: Interactive graph component (Cytoscape cards, layered layout)
 - **NodeInspector**: Side panel showing YAML details for selected node
@@ -470,7 +470,7 @@ model Ontology {
   id                  String           @id @default(uuid()) @db.Uuid
   name                String
   description         String?
-  semanticModelId     String           @map("semantic_model_id") @db.Uuid
+  semanticModelId     String?          @map("semantic_model_id") @db.Uuid
   status              OntologyStatus   @default(creating)
   nodeCount           Int              @default(0) @map("node_count")
   relationshipCount   Int              @default(0) @map("relationship_count")
@@ -483,7 +483,7 @@ model Ontology {
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
+  semanticModel SemanticModel? @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
   createdByUser User?         @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])
@@ -500,7 +500,7 @@ model Ontology {
 | `id` | UUID | Yes | Primary key, also used as `ontologyId` in Neo4j |
 | `name` | String | Yes | User-defined ontology name |
 | `description` | String | No | Optional description |
-| `semanticModelId` | UUID | Yes | Foreign key to semantic_models.id |
+| `semanticModelId` | UUID | No | Foreign key to semantic_models.id; null for an [ontology without a semantic model](#ontology-without-a-semantic-model) |
 | `status` | Enum | Yes | creating, ready, failed, or deleting (being deleted, #744) |
 | `nodeCount` | Integer | Yes | Dataset, Field, Metric and OntologyMeta nodes in the physical graph (default: 0) |
 | `relationshipCount` | Integer | Yes | HAS_FIELD, RELATES_TO and USES edges (default: 0) |
@@ -615,6 +615,8 @@ PATCH /api/ontologies/:id
 
 **Response (404):** Ontology not found
 
+**Response (409):** `ONTOLOGY_DELETING`, or `ONTOLOGY_NO_SEMANTIC_MODEL` when switching on an ontology without a semantic model
+
 **Side Effects:** Audit event `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <new value> }`
 
 #### Availability in the Data Agent
@@ -665,7 +667,7 @@ POST /api/ontologies
 **Validation Rules:**
 - `name`: Required, 1-255 characters
 - `description`: Optional, max 1000 characters
-- `semanticModelId`: Required, must reference a "ready" semantic model
+- `semanticModelId`: Optional; when given it must reference a "ready" semantic model. Without it, see [Ontology without a semantic model](#ontology-without-a-semantic-model); the rest of this section is about an ontology with one
 
 **Response (201):**
 ```json
@@ -706,6 +708,29 @@ POST /api/ontologies
 Steps 3 to 9 run after the response. `OntologiesService.create()` still waits for the whole build; the benchmark suite install and the generated semantics use it.
 
 **Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart or a crash cuts it short. An API process then ends the abandoned build and marks an ontology still `creating` as `failed` with `The build was interrupted by an API restart. Try the build again.` (see [Restart](#restart)). A [retry](#8-retry-a-build) then builds it from step 1, concepts included.
+
+#### Ontology without a semantic model
+
+An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is false. `ontology.created` is audited with `semanticModelId: null`.
+
+| Part | Behaviour |
+|---|---|
+| Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
+| Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review, `dataAgentEnabled: true` | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
+| Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
+| Graph, slices, RDF, values, verified queries | Empty |
+| Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
+| Home | No semantic model name and no "out of date" notice |
+| Data Agent and MCP | Closed: chats and starter questions answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown |
+| Deletion | As any other; the preview has `semanticModel: null` |
+
+The check is in one place, `apps/api/src/ontologies/no-semantic-model.ts`. `test/ontology-without-model.pg.integration.spec.ts` calls every ontology route on such an ontology and takes the list of routes from the controllers: a new route needs a case there.
+
+**Rollback.** The migration only drops `NOT NULL` on `ontologies.semantic_model_id` and changes no row. An earlier build does not know a null model and fails on these ontologies. Before rolling back, delete every ontology without a semantic model, or connect it to one where the build can do that:
+
+```sql
+SELECT id, name FROM ontologies WHERE semantic_model_id IS NULL;
+```
 
 ---
 
@@ -753,7 +778,7 @@ GET /api/ontologies/:id/deletion/preview
 
 **Progress in responses.** `deletion` also has `updatedAt` (last progress or sign of life), `canCancel` (always `false`) and `canRetry` (`true` when `stopped`): [API.md](../API.md#the-deletion-object-744). The deletion is a `resume` job of the [job module](../ARCHITECTURE.md#57-background-jobs); its percentage counts items, not step weights.
 
-**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
+**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds or when the ontology has no semantic model, and so no data graph.
 
 **Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL (a build fence left alone counts too); `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
 
@@ -1328,10 +1353,11 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | File | Role |
 |---|---|
 | `business-ontology.controller.ts` | The HTTP surface. Reads `ontologies:read`, writes `ontologies:write`; web JWT or personal access token |
-| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`, `getConceptOverview`, `getSemanticModelIndex`, `getConceptStatuses`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools, Deep research and slices |
+| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `getComposedConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`, `getConceptOverview`, `getSemanticModelIndex`, `getConceptStatuses`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools, Deep research and slices |
 | `business-concept-reads.ts` | The queries behind `getConcept`, `listConcepts`, `getConceptMapping`, `exportConcept` and `getConceptStatuses` (#713, #732, see below). Writes nothing |
-| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `restoreElement`, `restoreLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
+| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `composeConcept`, `recomposeConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `restoreElement`, `restoreLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
 | `business-restore.ts` | Pure: `planElementRestore`, `planLayerRestore`: what a restore of [change history](CHANGE-HISTORY.md#restore-of-one-element) writes (#1169) |
+| `business-compose.ts` | Pure: `composedConcept`, `composeNew`, `composeEdit`: a concept as a form and back (#1230, [A concept as a form](#a-concept-as-a-form-bf3)) |
 | `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers` (and `diffLayersYielding`), `annotateProblems` |
 | `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
 | `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy`, `attributes` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
@@ -1357,6 +1383,26 @@ The write path, the same for every write (and the seed):
 6. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write. The seed refreshes in a separate step (`BusinessOntologyService.refreshProjection`), after it has let go of its documents.
 
 **A restore is a write like the others** ([Restore of one element](CHANGE-HISTORY.md#restore-of-one-element), #1169). `POST /business/history/:version/elements/:lineageId/restore` and `POST /business/history/:version/restore` (`restoreElement`, `restoreLayer`) build the documents from an earlier version in step 2; the other steps are the same. Three things are its own: origin and review status come from history, a concept is matched to its row by lineage (so concepts can swap names in one write), and a concept that is added again carries no `seed_description_hash`, so `refresh_descriptions` never replaces its text.
+
+#### A concept as a form (BF.3)
+
+The compose routes (#1230) translate between a form and the documents of the layer. The body, the answer and the codes are in [`docs/API.md`](../API.md#a-concept-as-a-form-bf3); the translation is `business-compose.ts`, and the write is the usual one, with `concept_added` or `concept_edited`.
+
+**What a form writes** has the shape of the seed: an attribute is a relationship to a value type of its own, named `<Concept><Attribute>`, which extends the built-in type of its kind of value and carries the display name and the description. A relationship is the sentence `{Concept} verb {Other}`, many to one. A sole identifier is one to one. A concept related to itself gives the second role a name. Technical names are made from the names given, in any script; accents on Latin letters are dropped. A name that is taken by a value type or a built-in type gets another technical name.
+
+**An edit changes only what the form shows differently.** Each field of the body is compared with what `GET` would show now, and a document changes only where they differ. So a `PUT` of what the `GET` answered changes no document, and rules, hierarchy, calculated parts, relationships of more than two concepts, unknown annotations and mappings stay byte for byte. In particular:
+
+- A rename goes through `renameConcept`, as `PUT /concepts/:name`. The value types of its attributes keep their technical names.
+- An attribute keeps its technical name when its display name changes, and a relationship keeps it when its verb or its other concept changes.
+- A relationship that names another concept than before loses its link to data and its other sentences: both were about the concept it named.
+- A removed attribute or relationship leaves the concept mapping too. A value type goes with its attribute when nothing else names it. When the mapping finds the objects of the concept by it, or that of another concept does, the edit is refused.
+- An attribute whose value type another relationship uses, or a concept extends, is not shown (`custom_value_types`): a change of it would change the other one.
+
+`GET` reads the concept, the concepts its relationships name and who else uses their value types, never the whole layer.
+
+An edit costs what the existing route costs. On a layer of 9,000 concepts (3,000 with two attributes and a relationship each) and real PostgreSQL, without the projection, the median of seven was 1.3 s for `PUT .../compose`, 1.6 s for `PUT /concepts/:name`, 1.7 s for a new concept, 2.1 s for a rename and 0.03 s for the `GET` (2026-12-27, a shared machine with 4 cores).
+
+Tests: `src/ontologies/business/business-compose.spec.ts` (the seeded sample and the Ossie examples there and back, each problem and its path), `test/business-ontology.integration.spec.ts` (HTTP), and on PostgreSQL `test/business-history.pg.integration.spec.ts` (one version, going back) and `test/business-reads.pg.integration.spec.ts` (the `GET` against the whole layer).
 
 #### Large layers (#712)
 
@@ -1814,6 +1860,8 @@ async list(
 
 ### Creating an Ontology
 
+From a semantic model. An ontology that starts from the business sends no `semanticModelId`, is `ready` at once and has no build (see [CreateOntologyDialog](#2-createontologydialog)).
+
 ```
 1. User selects "ready" semantic model
    ↓
@@ -1895,6 +1943,7 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 
 **Key Features:**
 - Table with columns: Name, Semantic Model, Status, Nodes, Relationships, Available in the Data Agent, Created, Actions (cards on a phone)
+- An ontology without a semantic model says "Business only" where the model's name stands, and "–" for nodes and relationships
 - Search by name/description
 - Filter by status (Creating, Ready, Failed, Deleting)
 - Pagination
@@ -1926,26 +1975,22 @@ const {
 
 File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 
-**Purpose:** Modal dialog for creating new ontology
+**Purpose:** Dialog "New ontology" (full screen on a phone)
 
 **Key Features:**
-- Dropdown to select semantic model (only shows "ready" models)
-- Name input (required)
-- Description input (optional)
-- Validation:
-  - Name required, max 255 chars
-  - Description max 1000 chars
-  - Semantic model must be selected
+- **Where do you want to start?** Two choices: **From a semantic model** (the default while a ready model exists) and **From the business** (#1229)
+- Name (required, at most 255 characters) and description (optional, at most 1,000)
+- From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
+- From the business: no `semanticModelId` is sent; the new ontology opens at once
 - Submit button disabled until valid
 - Error display
 
 **Form State:**
 ```typescript
-const [formData, setFormData] = useState({
-  name: '',
-  description: '',
-  semanticModelId: '',
-});
+const [name, setName] = useState('');
+const [description, setDescription] = useState('');
+const [semanticModelId, setSemanticModelId] = useState('');
+const [chosen, setChosen] = useState<Start | null>(null); // null: the default start
 ```
 
 ---
@@ -1955,6 +2000,19 @@ const [formData, setFormData] = useState({
 File: `apps/web/src/pages/OntologyDetailPage.tsx`
 
 **Purpose:** Main page of one ontology. Tabs: Graph, Glossary, Verified queries, Review (`ontologies:write`) and Doctor (`ontologies:read`; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)). The layout below is the Physical view of the Graph tab.
+
+**Business only** (#1229). An ontology whose `semanticModelId` is `null` has no data. `components/ontologies/businessOnly.tsx` holds the rule (`isBusinessOnly`) and the texts.
+
+| Place | What it shows |
+|---|---|
+| Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
+| "Available in the Data Agent" | Off and disabled, with "Not available without data yet." |
+| Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
+| Graph, Business with no concepts | "No concepts yet" with **Import business model** (`ontologies:write`) |
+| Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
+| Glossary, Review, History | As for any ontology |
+
+The page asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
 
 **Layout:**
 ```
@@ -2131,7 +2189,8 @@ apps/web/
 └── src/
     ├── components/
     │   └── ontologies/
-    │       ├── CreateOntologyDialog.tsx        # Creation modal
+    │       ├── CreateOntologyDialog.tsx        # Creation dialog, two starts
+    │       ├── businessOnly.tsx                # Business-only rule, texts and empty states
     │       ├── OntologyGraph.tsx               # Cytoscape graph component
     │       └── NodeInspector.tsx               # YAML detail panel
     ├── hooks/

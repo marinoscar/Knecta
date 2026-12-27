@@ -36,6 +36,7 @@ import { STOPPED_DELETION_POLL_MS, deletedText, isDeletionRunning, isDeletionSto
 import { ontologyJobStatus } from '../components/ontologies/ontologyJobStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
+import { BUSINESS_ONLY, isBusinessOnly } from '../components/ontologies/businessOnly';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import {
@@ -64,7 +65,9 @@ const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 
 const hasProgressLine = (o: Ontology) => (isOntologyDeleting(o) ? Boolean(o.deletion) : Boolean(o.build && listLine(o.build)));
 /** Not built yet, or its build failed: no graph to count. */
 const noGraphYet = (o: Ontology) => o.status !== 'ready';
-const countOf = (o: Ontology, count: number) => (noGraphYet(o) ? '–' : formatCount(count));
+const countOf = (o: Ontology, count: number) => (noGraphYet(o) || isBusinessOnly(o) ? '–' : formatCount(count));
+
+const modelText = (o: Ontology) => (isBusinessOnly(o) ? BUSINESS_ONLY : (o.semanticModel?.name ?? '-'));
 
 /** A cell that wraps between words, so the build progress fits beside the other columns. */
 const wrapped = (text: ReactNode, minWidth: number) => <Box sx={{ minWidth, whiteSpace: 'normal' }}>{text}</Box>;
@@ -111,18 +114,20 @@ export default function OntologiesPage() {
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
   // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
-  const checkingDeletions = useFinishedDeletions(ontologies, getOntology, (names) =>
-    setSnackbar({ open: true, message: deletedText(names), severity: 'success' }),
+  const checkingDeletions = useFinishedDeletions(ontologies, getOntology, (names, ended) =>
+    setSnackbar({ open: true, message: deletedText(names, !ended.some(isBusinessOnly)), severity: 'success' }),
   );
 
   // The page of a deleted ontology sends the person here with its name (#751).
-  const deletedElsewhere = (location.state as { deletedOntology?: unknown } | null)?.deletedOntology;
+  const arrival = location.state as { deletedOntology?: unknown; businessOnly?: boolean } | null;
+  const deletedElsewhere = arrival?.deletedOntology;
+  const deletedHadModel = !arrival?.businessOnly;
   useEffect(() => {
     if (typeof deletedElsewhere !== 'string') return;
-    setSnackbar({ open: true, message: deletedText([deletedElsewhere]), severity: 'success' });
+    setSnackbar({ open: true, message: deletedText([deletedElsewhere], deletedHadModel), severity: 'success' });
     // Said once: not again after a reload or on the way back.
     navigate(location.pathname + location.search, { replace: true, state: null });
-  }, [deletedElsewhere, navigate, location.pathname, location.search]);
+  }, [deletedElsewhere, deletedHadModel, navigate, location.pathname, location.search]);
 
   // The last row of the last page was deleted: show the page before it.
   const pastTheEnd = ontologies.length === 0 && page > 1 && total > 0 && !isLoading && !error;
@@ -154,7 +159,12 @@ export default function OntologiesPage() {
     navigate(`/ontologies/${id}`);
   };
 
-  const handleCreateSuccess = async () => {
+  const handleCreateSuccess = async (created: Ontology) => {
+    // Nothing is built: it is ready, and its page is where the concepts are added.
+    if (isBusinessOnly(created)) {
+      navigate(`/ontologies/${created.id}`);
+      return;
+    }
     // The API answers as soon as the build has started, not when it ends.
     setSnackbar({
       open: true,
@@ -266,7 +276,7 @@ export default function OntologiesPage() {
         </Box>
       ),
     },
-    { key: 'model', header: 'Semantic Model', render: (o) => wrapped(o.semanticModel ? o.semanticModel.name : '-', 110) },
+    { key: 'model', header: 'Semantic Model', render: (o) => wrapped(modelText(o), 110) },
     { key: 'status', header: 'Status', render: (o) => <JobStatusCompact {...ontologyJobStatus(o)} /> },
     { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
     { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
@@ -299,8 +309,8 @@ export default function OntologiesPage() {
             </Box>
           )}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-            {o.semanticModel ? o.semanticModel.name : '-'}
-            {!noGraphYet(o) && ` · ${formatCount(o.nodeCount)} nodes · ${formatCount(o.relationshipCount)} relationships`}
+            {modelText(o)}
+            {!noGraphYet(o) && !isBusinessOnly(o) && ` · ${formatCount(o.nodeCount)} nodes · ${formatCount(o.relationshipCount)} relationships`}
           </Typography>
           <Typography variant="caption" color="text.secondary" component="p">
             <RelativeTime value={o.createdAt} interactive={false} />
@@ -373,7 +383,7 @@ export default function OntologiesPage() {
         <EmptyState
           Icon={AccountTreeIcon}
           title={filtered ? 'No ontologies found matching your filters' : 'No ontologies found'}
-          body={filtered ? 'Try another search or status.' : canWrite ? 'Create one from a semantic model.' : undefined}
+          body={filtered ? 'Try another search or status.' : canWrite ? 'Create one from a semantic model, or start from the business.' : undefined}
           action={filtered ? undefined : newOntology}
         />
       ) : (

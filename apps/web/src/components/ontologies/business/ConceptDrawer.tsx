@@ -80,6 +80,8 @@ export interface ConceptDrawerProps {
   modelName?: string | null;
   /** False when the ontology has no semantic model to download. */
   hasSemanticModel?: boolean;
+  /** The ontology has no data connected: the Data tab says so. */
+  businessOnly?: boolean;
   /** After a save in the YAML or mapping editor: reload the graph (and follow a rename). */
   onConceptSaved?: (result?: ConceptWriteResult) => void;
   /** Unsaved edits in an editor; the owner asks before leaving them (`useConfirm`). */
@@ -140,6 +142,7 @@ export function ConceptDrawer({
   onDownload,
   modelName,
   hasSemanticModel,
+  businessOnly,
   onConceptSaved,
   onDirtyChange,
   onFindSimilar,
@@ -454,6 +457,7 @@ export function ConceptDrawer({
                 mappingName={mappingName}
                 semanticModelName={semanticModelName}
                 canWrite={canWrite}
+                businessOnly={businessOnly}
                 onEditMapping={canEdit ? () => setMappingEditing(true) : undefined}
                 readOnlyOnPhone={isPhone}
                 onOpenPhysical={onOpenPhysical}

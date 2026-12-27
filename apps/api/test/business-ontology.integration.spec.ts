@@ -489,4 +489,108 @@ describe('Business ontology API (Integration)', () => {
       for (const v of Object.values(r.meta)) expect(['string', 'number', 'boolean']).toContain(typeof v);
     }
   });
+
+  describe('a concept as a form (#1230)', () => {
+    const at = `${base}/concepts`;
+    const contract = {
+      displayName: 'Service contract',
+      domain: 'Sales',
+      description: 'secret-description',
+      synonyms: ['Agreement'],
+      attributes: [{ displayName: 'Contract number', valueKind: 'text', identifier: true }],
+      relationships: [{ verb: 'is signed by', concept: 'Client', createIfMissing: true }],
+    };
+    const send = (user: TestUser, method: 'post' | 'put', path: string, body: unknown, layer?: number) => {
+      const req = request(server())[method](path).set(authHeader(user.accessToken));
+      return (layer === undefined ? req : req.set('If-Match', `"${layer}"`)).send(body as object);
+    };
+    const formOf = (data: any) => ({
+      displayName: data.displayName,
+      domain: data.domain,
+      description: data.description,
+      synonyms: data.synonyms,
+      attributes: data.attributes.map(({ mapped: _m, ...a }: any) => a),
+      relationships: data.relationships.map(({ conceptDisplayName: _c, ...r }: any) => r),
+    });
+
+    it('creates a concept with its parts and the other concept in one version, and reads it back the same', async () => {
+      const user = await createMockContributorUser(context);
+      const res = await send(user, 'post', `${at}/compose`, contract, 0).expect(201);
+      expect(res.body.data).toEqual({
+        name: 'ServiceContract',
+        displayName: 'Service contract',
+        domain: 'Sales',
+        description: 'secret-description',
+        synonyms: ['Agreement'],
+        attributes: [{ name: 'contract_number', displayName: 'Contract number', valueKind: 'text', description: null, identifier: true, mapped: false }],
+        relationships: [{ name: 'is_signed_by_client', verb: 'is signed by', concept: 'Client', conceptDisplayName: 'Client', description: null }],
+        notShown: [],
+        layerVersion: 1,
+        createdConcepts: ['Client'],
+      });
+      expect(res.headers.etag).toBe('"1"');
+      const viewer = await createMockViewerUser(context);
+      const { createdConcepts: _c, ...shown } = res.body.data;
+      const got = await request(server()).get(`${at}/ServiceContract/compose`).set(authHeader(viewer.accessToken)).expect(200);
+      expect(got.body.data).toEqual(shown);
+      const written = audits();
+      expect(written.filter((a) => a.action === 'ontology.concept_created').map((a) => a.meta)).toEqual([
+        { ontologyId, concept: 'ServiceContract', attributeCount: 1, relationshipCount: 1, createdConcepts: ['Client'] },
+      ]);
+      expect(JSON.stringify(written)).not.toContain('secret-description');
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('a rename answers with the new name and keeps what a form does not show', async () => {
+      const user = await createMockContributorUser(context);
+      await create(user, field);
+      await create(user, well);
+      const shown = (await request(server()).get(`${at}/Well/compose`).set(authHeader(user.accessToken)).expect(200)).body.data;
+      expect(shown.notShown).toEqual(['wording', 'annotations']);
+      const res = await send(user, 'put', `${at}/Well/compose`, { ...formOf(shown), displayName: 'Oil well' }, shown.layerVersion).expect(200);
+      expect(res.body.data).toMatchObject({ name: 'OilWell', displayName: 'Oil well', layerVersion: shown.layerVersion + 1, createdConcepts: [] });
+      const doc = (await request(server()).get(`${at}/OilWell`).set(authHeader(user.accessToken)).expect(200)).body.data.document;
+      expect(doc.annotations['vendor:x']).toEqual({ keep: true });
+      expect(doc.relationships[0].verbalizes).toEqual(['{OilWell} belongs to {Field}', '{Field} contains {OilWell}']);
+      expect(audits().at(-1)).toMatchObject({ action: 'ontology.concept_updated', meta: { concept: 'OilWell', renamedFrom: 'Well' } });
+    });
+
+    it('a body that changes nothing writes nothing', async () => {
+      const user = await createMockContributorUser(context);
+      const made = (await send(user, 'post', `${at}/compose`, contract, 0).expect(201)).body.data;
+      const before = JSON.stringify(store);
+      const count = audits().length;
+      const res = await send(user, 'put', `${at}/ServiceContract/compose`, formOf(made), 1).expect(200);
+      expect(res.body.data).toEqual({ ...made, createdConcepts: [] });
+      expect(JSON.stringify(store)).toBe(before);
+      expect(audits()).toHaveLength(count);
+    });
+
+    it('refuses without writing: role, header, version, name and body', async () => {
+      const user = await createMockContributorUser(context);
+      await send(user, 'post', `${at}/compose`, contract, 0).expect(201);
+      const viewer = await createMockViewerUser(context);
+      const before = JSON.stringify(store);
+      const other = { ...contract, displayName: 'Order' };
+      await request(server()).post(`${at}/compose`).send(other).expect(401);
+      await send(viewer, 'post', `${at}/compose`, other, 1).expect(403);
+      await send(viewer, 'put', `${at}/ServiceContract/compose`, contract, 1).expect(403);
+      await send(user, 'post', `${at}/compose`, other).expect(428);
+      await send(user, 'put', `${at}/ServiceContract/compose`, contract).expect(428);
+      const stale = await send(user, 'post', `${at}/compose`, other, 0).expect(409);
+      expect(stale.body.details).toMatchObject({ reason: 'stale', currentVersion: 1 });
+      await send(user, 'put', `${at}/ServiceContract/compose`, contract, 9).expect(409);
+      await send(user, 'put', `${at}/Unknown/compose`, contract, 1).expect(404);
+      await request(server()).get(`${at}/Unknown/compose`).set(authHeader(viewer.accessToken)).expect(404);
+      await request(server()).get(`${at}/ServiceContractContractNumber/compose`).set(authHeader(viewer.accessToken)).expect(422);
+      await send(user, 'post', `${at}/compose`, { ...other, attributes: [{ displayName: 'X', valueKind: 'float' }] }, 1).expect(400);
+      await send(user, 'post', `${at}/compose`, { ...other, dryRun: true }, 1).expect(400);
+      const bad = await send(user, 'post', `${at}/compose`, { ...contract, relationships: [{ verb: 'is for', concept: 'Clint' }] }, 1).expect(422);
+      expect(bad.body.details.problems.map((p: any) => [p.path, p.code, p.suggestion])).toEqual([
+        ['displayName', 'duplicate_name', undefined],
+        ['relationships[0].concept', 'unknown_reference', 'Client'],
+      ]);
+      expect(JSON.stringify(store)).toBe(before);
+    });
+  });
 });

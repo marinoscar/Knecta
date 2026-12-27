@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
+import { businessFirstFixtures } from './business-first-fixtures.mjs';
 import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
@@ -1384,6 +1385,8 @@ const BUILDS = {
   // Ended well, with no embedding provider: steps 2 and 5 skipped.
   noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
 };
+// #1229: an ontology with concepts and no semantic model, and one with no concept yet.
+const BUSINESS_FIRST = businessFirstFixtures({ ago, modelOntology: ontologies[0] });
 const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
 // The two whose pages show a graph are about sales, as the mocked graph is. A rebuild makes the ontology `creating` (#696).
 const BUILD_ONTOLOGIES = [
@@ -3299,6 +3302,12 @@ const sampleShot = (name, view, shot = {}) => ({
   name: `admin-sample-data-${name}`, path: '/admin/settings/sample-data', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true,
   respond: (method, path) => (method === 'GET' && /\/api\/sample-data$/.test(path) ? view : undefined), ...shot,
 });
+const openNewOntology = async (p) => {
+  await p.getByRole('button', { name: 'New ontology' }).click();
+  await p.getByRole('dialog').waitFor();
+  await p.waitForTimeout(600);
+};
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -3806,6 +3815,30 @@ const SHOTS = [
   { name: 'ontology-values-failed', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.failed) },
   { name: 'ontology-values-done', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: valuesRespond(VALUE_REFRESHES.done) },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
+  // #1229: start from the business, and what waits for data.
+  { name: 'ontologies-business-only', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
+  { name: 'ontology-new', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: openNewOntology },
+  { name: 'ontology-new-business', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From the business/ }).click();
+    await p.getByLabel('Name', { exact: false }).first().fill('Supplier management');
+    await p.getByLabel('Description').fill('How we choose, contract and pay the companies we buy from');
+    await p.waitForTimeout(400);
+  } },
+  { name: 'ontology-business-only', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone', settle: 2500 },
+  {
+    name: 'ontology-business-only-graph', phoneScroll: true, path: '/ontologies/o-supply?entry=explore', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond,
+    // Full screen on a desktop: large enough to read the descriptions, the long one too.
+    action: async (p, vp) => {
+      if (vp === 'phone') return;
+      await p.getByRole('button', { name: /^Full screen/ }).click();
+      await p.waitForTimeout(1500);
+    },
+  },
+  { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  { name: 'ontology-business-only-mapping', path: '/ontologies/o-supply?view=mapping', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
+  { name: 'ontology-business-only-concept', path: '/ontologies/o-supply?entry=explore&concept=Contract&tab=data', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },

@@ -111,7 +111,7 @@ export class DoctorController {
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write, or DOCTOR_DISABLED: switched off in system settings' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'DOCTOR_RUNNING: a check-up of this ontology is live; ONTOLOGY_BUILDING: its graph is being built' })
+  @ApiResponse({ status: 409, description: 'DOCTOR_RUNNING: a check-up of this ontology is live; ONTOLOGY_BUILDING: its graph is being built; ONTOLOGY_NO_SEMANTIC_MODEL: it has business concepts only' })
   async start(@Param('id', ParseUUIDPipe) id: string, @Body() dto: StartDoctorRunDto, @CurrentUser('id') userId: string) {
     return this.runs.startRun(id, { tier: dto.tier, trigger: 'manual', userId });
   }

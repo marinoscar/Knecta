@@ -88,14 +88,14 @@ export class OwnOntologySuiteService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Every ready ontology that is not a built-in suite's, with its active
+   * Every ready ontology with a semantic model that is not a built-in suite's, with its active
    * verified query count; `available` from MIN_VERIFIED_QUERIES up.
    */
   async list(): Promise<OntologySuiteView[]> {
     const installs = await this.prisma.benchmarkSuiteInstall.findMany({ select: { ontologyId: true } });
     const suiteOntologies = installs.map((i) => i.ontologyId).filter((id): id is string => !!id);
     const ontologies = await this.prisma.ontology.findMany({
-      where: { status: 'ready', ...(suiteOntologies.length ? { id: { notIn: suiteOntologies } } : {}) },
+      where: { status: 'ready', semanticModel: { isNot: null }, ...(suiteOntologies.length ? { id: { notIn: suiteOntologies } } : {}) },
       orderBy: { name: 'asc' },
       select: {
         id: true,
@@ -155,7 +155,7 @@ export class OwnOntologySuiteService {
   async prepareStart(suiteKey: string, questionIds?: string[], categories?: string[]): Promise<OntologySuiteStart> {
     const ontology = await this.loadOntology(suiteKey);
     if (ontology.status !== 'ready' || !ontology.semanticModel) {
-      throw new ConflictException({ code: 'SUITE_NOT_READY', message: `Ontology ${ontology.id} is not ready (${ontology.status})` });
+      throw new ConflictException({ code: 'SUITE_NOT_READY', message: ontology.semanticModel ? `Ontology ${ontology.id} is not ready (${ontology.status})` : `Ontology ${ontology.id} has no semantic model` });
     }
     const active = await this.activeQueries(ontology.id);
     if (active.length < MIN_VERIFIED_QUERIES) {

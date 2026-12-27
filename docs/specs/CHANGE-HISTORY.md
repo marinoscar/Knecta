@@ -270,6 +270,8 @@ For the business layer, `test/architecture/business-history.spec.ts` checks that
 
 ### Business layer
 
+The layer of an [ontology without a semantic model](ONTOLOGY.md#ontology-without-a-semantic-model) is recorded, read, compared, pinned and restored the same way.
+
 `BusinessOntologyService.write` records after `apply`, in the same transaction (F13). The state before is the layer it already loaded. The state after is read only for the concepts named by the layer diff (added, changed, removed, renamed), so a large layer is not read twice. A dry run records nothing. `WriteOptions` gains `history: { action, fileName?, restoredFromVersion?, reason? }`. The version number is the new layer version. A layer with no record yet starts at version 1 with a normal version; a layer that exists without history gets a `baseline` first.
 
 The code is `change-history/business-history.ts`:
@@ -302,7 +304,7 @@ The code is `change-history/business-history.ts`:
 | `regenerated` | The merge of a regeneration run | the run's starter |
 | `maintenance` | `fix-time-flags`, the extension backfill | none |
 | `suite_reinstalled` | Benchmark suite install or restore of an existing model | the starter |
-| `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes | caller |
+| `concept_added`, `concept_edited`, `concept_deleted` | Business concept routes; one request of a compose route is one version with the concept, its attributes, its relationships and the concepts it created | caller |
 | `mapping_edited` | `PUT concepts/:name/mapping` | caller |
 | `seeded` | The business seed (creation, build, `POST seed`) | the starter |
 | `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
