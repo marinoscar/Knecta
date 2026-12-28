@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export, the blank template, the check and the import of a semantic model and of an ontology, a new model from a workbook, and the semantic model screens. Not built yet (#1267).*
+*Built: the export, the blank template, the check and the import of a semantic model and of an ontology, a new model from a workbook, and the screens of both.*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -91,7 +91,7 @@ The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-r
 
 #### Web behaviour
 
-*Built for semantic models (#1266). The ontology pages are not built yet (#1267).*
+*Built for semantic models (#1266) and ontologies (#1267).*
 
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 
@@ -100,14 +100,13 @@ The shared screens are in `apps/web/src/components/excel/`; progress uses `StepP
 - **Preview.** The file with **Choose another file**; totals Added, Changed, Renamed, Removed; then "What will change", removals first, then the changes also made in Knecta. The first five rows, then **Show n more changes**. No change: "This workbook changes nothing." with only **Close**.
 - **Problems.** "n rows need fixing": row, column and sentence, grouped by sheet. **Import** is off with the reason beside it.
 - **Import.** **Import n changes** shows the step card with "Save the changes" (no Stop in that step). When it removes something, a confirmation names the counts first. Done: the dialog closes and the page shows "Imported n changes" with **See the changes** and **Close**.
-- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is not offered while the ontology is `creating` or `deleting`, and the page says why. Never a technical name where there is a display name.
+- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is not offered while the ontology is `creating` or `deleting`, and the page says why. Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first and then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
 - **Elsewhere.** The header's work in progress names `excel_export`, `excel_check` and `excel_import`; a click opens the page with `?excel=<jobId>`, which shows that job and then removes the parameter. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
 
 ## 2. The two workbooks
 
 ### 2.1 What both share
 
-*Not built yet (#1259).*
 
 One module, `apps/api/src/common/excel/`, writes a workbook from a plain description and reads one back as rows of text. It knows nothing about semantic models or ontologies. It writes with `exceljs` (plus `jszip` for what `exceljs` does not write) and reads with the `xlsx` library the API already uses.
 
@@ -583,9 +582,15 @@ type RowChange = {
   changedSince: boolean,
   followed?: { relationships: number, metrics: number },  // renames
   concept?: string,              // ontology: display name of the row's concept
+  valueKind?: string,            // ontology attribute: kind of value as the workbook writes it (`Date`)
+  verb?: string,                 // ontology relationship: its verb
 };
 
-type RowProblem = { severity, code, sheet, row: number | null, column: string | null, message };
+type RowProblem = {
+  severity, code, sheet, row: number | null, column: string | null, message,
+  concept?: string,              // ontology, `ALREADY_CONNECTED`: display name of the concept
+  conceptKey?: string,           // and its technical name as stored (before a rename of the file)
+};
 ```
 
 The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.

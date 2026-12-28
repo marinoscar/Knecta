@@ -35,7 +35,7 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
     try {
       await work();
     } catch (err) {
-      setError(errorText(err));
+      setError(errorText(err, subject.codeWords));
     } finally {
       setBusy(false);
     }
@@ -125,7 +125,7 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
     <StepProgressCard
       label={LABEL}
       title={stopped ? 'The export was stopped' : 'The workbook could not be made'}
-      status={stopped ? 'No workbook was made.' : jobFailureText(progress)}
+      status={stopped ? 'No workbook was made.' : jobFailureText(progress, subject.codeWords)}
       tone={stopped ? 'warning' : 'error'}
       percentLabel="Progress of the export"
       steps={progressSteps(progress, subject.stepWords)}

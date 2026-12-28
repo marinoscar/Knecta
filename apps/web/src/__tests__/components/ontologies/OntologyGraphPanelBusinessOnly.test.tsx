@@ -96,25 +96,27 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
 
   it('offers the import, and no seed, while there is no concept', async () => {
     mocked.getBusinessModel.mockResolvedValue(record(0));
-    const onImport = vi.fn();
-    show('', { onImport });
+    const onStartFromExcel = vi.fn();
+    show('', { onStartFromExcel });
     expect(await screen.findByText('No concepts yet')).toBeInTheDocument();
     expect(screen.getAllByRole('button').map((b) => b.textContent).join('|')).not.toMatch(/seed|semantic model|Physical view/i);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Import business model' }));
-    expect(onImport).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Download a blank template' })).toBeInTheDocument();
+    expect(screen.getByText(/The template has example rows.*Replace them with your own\./)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start from Excel' }));
+    expect(onStartFromExcel).toHaveBeenCalledTimes(1);
     noDataRequest();
   });
 
-  it('offers "New concept" first and the import second, and saves the first concept on version 0 (#1231)', async () => {
+  it('offers "New concept" first and "Start from Excel" second, and saves the first concept on version 0 (#1231)', async () => {
     mocked.getBusinessModel.mockResolvedValue(record(0));
     mocked.getBusinessDomains.mockResolvedValue({ layerVersion: 0, domains: [], unassigned: 0 });
     mocked.composeConcept.mockResolvedValue({
       name: 'Supplier', displayName: 'Supplier', domain: null, description: null, synonyms: [], attributes: [], relationships: [], notShown: [], layerVersion: 1, createdConcepts: [],
     });
     const user = userEvent.setup();
-    show('', { onImport: vi.fn() });
+    show('', { onStartFromExcel: vi.fn() });
     const create = await screen.findByRole('button', { name: 'New concept' });
-    const importIt = screen.getByRole('button', { name: 'Import business model' });
+    const importIt = screen.getByRole('button', { name: 'Start from Excel' });
     expect(create).toHaveClass('MuiButton-contained');
     expect(importIt).toHaveClass('MuiButton-outlined');
     expect(create.compareDocumentPosition(importIt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -140,7 +142,7 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
     mocked.getBusinessModel.mockResolvedValue(record(0));
     show('', { canWrite: false });
     expect(await screen.findByText('Nobody has added business concepts to this ontology yet.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Import business model' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Start from Excel|Download a blank template/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New concept' })).not.toBeInTheDocument();
   });
 

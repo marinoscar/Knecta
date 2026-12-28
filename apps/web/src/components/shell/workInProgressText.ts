@@ -5,7 +5,7 @@ import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
 import { CATCHES_UP, getDisplayTimeZone, startOfZonedDay, zonedDateKey } from '../../ui';
-import { excelStepTitle } from '../excel/excelText';
+import { excelStepTitle, ONTOLOGY_STEPS } from '../excel/excelText';
 import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
 import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
@@ -76,7 +76,7 @@ function stepTitle(job: MyJob): string | null {
   const { type, progress } = job;
   const key = progress.steps[progress.stepIndex - 1]?.key;
   if (!key) return null;
-  if (progress.kind.startsWith('excel_')) return excelStepTitle(key);
+  if (progress.kind.startsWith('excel_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? ONTOLOGY_STEPS : undefined);
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);

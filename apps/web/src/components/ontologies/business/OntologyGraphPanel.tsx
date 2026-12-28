@@ -44,13 +44,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Button, CircularProgress } from '@mui/material';
+import { Box, Button, CircularProgress, Link, Typography } from '@mui/material';
 import {
   Add as AddIcon,
   AutoAwesomeOutlined as SeedIcon,
   HubOutlined as ConceptIcon,
   ScatterPlotOutlined as OverviewIcon,
-  UploadFileOutlined as ImportIcon,
+  TableChartOutlined as WorkbookIcon,
 } from '@mui/icons-material';
 import {
   UNASSIGNED_DOMAIN,
@@ -71,6 +71,8 @@ import type {
   Neighbourhood,
 } from '../../../services/businessOntology';
 import type { OntologyGraphOverview } from '../../../types';
+import { downloadExcelTemplate, ontologyExcelRoutes } from '../../../services/excelWorkbooks';
+import { errorText, TEMPLATE_EXAMPLES } from '../../excel/excelText';
 import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
 import type { GraphEntry, GraphViewMode, ToolbarAction } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
@@ -135,8 +137,8 @@ export interface OntologyGraphPanelProps {
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
   semanticModelId?: string | null;
-  /** "Import business model", offered while an ontology without data has no concepts (#1229). */
-  onImport?: () => void;
+  /** "Start from Excel", offered while the ontology has no concepts and may be imported into (#1267). */
+  onStartFromExcel?: () => void;
   /** Told after a write here that can change the concepts or their links. */
   onConceptsChanged?: () => void;
   /** Shown first in the full-screen toolbar. */
@@ -175,7 +177,7 @@ function GraphPanelBody({
   canConnect,
   semanticModelName,
   semanticModelId,
-  onImport,
+  onStartFromExcel,
   onConceptsChanged,
   onDatasetOverview,
   onNoticeHeightChange,
@@ -225,6 +227,11 @@ function GraphPanelBody({
   // Bumped after a domain write outside the drawer: the open drawer loads its concept again.
   const [drawerKey, setDrawerKey] = useState(0);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const downloadTemplate = () => {
+    setTemplateError(null);
+    downloadExcelTemplate(ontologyExcelRoutes(ontologyId)).catch((err: unknown) => setTemplateError(errorText(err)));
+  };
   // Unsaved edits in the drawer's YAML or mapping editor (BO.11): leaving asks first.
   const confirm = useConfirm();
   const dirty = useRef(false);
@@ -638,14 +645,29 @@ function GraphPanelBody({
   }
   if (!model) return spinner;
 
+  const startFromExcel = { key: 'excel', label: 'Start from Excel', Icon: WorkbookIcon, onClick: onStartFromExcel, hidden: !canWrite || !onStartFromExcel };
+  const templateLink =
+    canWrite && onStartFromExcel ? (
+      <>
+        <Link component="button" type="button" variant="body2" onClick={downloadTemplate} sx={{ minHeight: 44 }}>
+          Download a blank template
+        </Link>
+        <Typography variant="body2" color="text.secondary">
+          {TEMPLATE_EXAMPLES}
+        </Typography>
+        <ErrorBanner error={templateError} onClose={() => setTemplateError(null)} />
+      </>
+    ) : undefined;
+
   if (!hasConcepts && businessOnly) {
     return waiting(
       <EmptyState
         Icon={ConceptIcon}
         title="No concepts yet"
-        body={canWrite ? 'Write the first concept in the words your team uses, or import a business model. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
+        body={canWrite ? 'Write the first concept here, or fill in a workbook with your team. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
         action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
-        secondary={{ key: 'import', label: 'Import business model', Icon: ImportIcon, onClick: onImport, hidden: !canWrite || !onImport }}
+        secondary={startFromExcel}
+        footer={templateLink}
       />,
     );
   }
@@ -670,6 +692,8 @@ function GraphPanelBody({
               disabled: seeding,
               hidden: !canWrite,
             }}
+            secondary={startFromExcel}
+            footer={templateLink}
           />
           {physicalButton}
         </Box>
