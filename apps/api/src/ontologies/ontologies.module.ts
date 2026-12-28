@@ -16,7 +16,10 @@ import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
 import { VerifiedQueryAnswersService } from './verified-queries/verified-query-answers.service';
-import { BusinessOntologyController } from './business/business-ontology.controller';
+import { BusinessOntologyController, OntologyExcelTemplateController } from './business/business-ontology.controller';
+import { OntologyExcelService } from './business/excel/ontology-excel.service';
+import { OntologyExcelImportService } from './business/excel/ontology-excel-import.service';
+import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessItemsReader } from './business/business-items';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
@@ -46,8 +49,8 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
 // MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
-  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, BusinessHistoryController, DeletionPreviewController],
+  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -71,6 +74,8 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     HistoryPinsService,
     DomainSuggestionService,
     MappingSuggestionService,
+    OntologyExcelService,
+    OntologyExcelImportService,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,

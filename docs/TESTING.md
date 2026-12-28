@@ -1066,6 +1066,23 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js -w 2 \
 
 When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a worktree whose path contains "e2e" (for example `worktrees/392-password-sign-in-e2e`): it matches every file. Use `benchmarks-e2e` instead.
 
+#### Excel export spec (opt-in)
+
+`apps/api/test/semantic-model-excel.pg.integration.spec.ts` exports semantic models as workbooks through the real API (#1261). It runs when `EXCEL_EXPORT_IT_DATABASE` names a database it may create, migrate and drop, on the server of the `AUTH_E2E_PG_*` variables; CI runs it beside the Excel job specs. It prints the time for 5,000 fields; `EXCEL_EXPORT_IT_EVIDENCE=<file>` keeps the Adventure Works workbook.
+
+`apps/api/test/ontology-excel.pg.integration.spec.ts` does the same for ontologies (#1264), with the graph stubbed (no Neo4j). It uses the database `<EXCEL_EXPORT_IT_DATABASE>_ontology`, prints the time for 3,000 concepts with 10,000 attributes and how `GET /api/health/live` answered meanwhile; `EXCEL_EXPORT_IT_ONTOLOGY_EVIDENCE=<file>` keeps the Adventure Works workbook.
+
+```bash
+cd apps/api
+EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+```
+
+`apps/api/test/semantic-model-excel-import.pg.integration.spec.ts` edits exported workbooks and checks and imports them (#1262). It runs when `EXCEL_IMPORT_IT_DATABASE` names such a database; `EXCEL_IMPORT_IT_EVIDENCE=<file>` keeps the report of the Adventure Works check.
+
+```bash
+EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js 'semantic-model-excel-import\.pg'
+```
+
 #### Browser test (headful)
 
 The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (no provider, so password sign-in is on; `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").

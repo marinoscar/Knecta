@@ -36,6 +36,7 @@ function prismaFake(rows: Record<string, number> = {}) {
     changeBlob: table('historyTexts'),
     semanticModelRun: table('runs'),
     semanticModelContextPart: table('parts'),
+    excelJob: table('excelJobs'),
     llmTrace: table('traces'),
   };
 }
@@ -98,7 +99,7 @@ describe('SemanticModelDeletionService', () => {
   });
 
   it('deletes the rows of the steps in order, then the model', async () => {
-    const { run, prisma, stubs } = make({ elements: 3, historyItems: 4, historyCopies: 2, historyVersions: 3, historyTexts: 1, traces: 2, runs: 1, parts: 2 });
+    const { run, prisma, stubs } = make({ elements: 3, historyItems: 4, historyCopies: 2, historyVersions: 3, historyTexts: 1, excelJobs: 2, traces: 2, runs: 1, parts: 2 });
     const order: string[] = [];
     for (const [name, table] of Object.entries(prisma)) {
       const remove = (table as any).deleteMany;
@@ -116,6 +117,8 @@ describe('SemanticModelDeletionService', () => {
       'changeBlob',
       'llmTrace',
       'semanticModelRun',
+      // Its Excel jobs (#1260)
+      'excelJob',
       'semanticModelContextPart',
     ]);
     expect(stubs.finish).toHaveBeenCalledTimes(1);

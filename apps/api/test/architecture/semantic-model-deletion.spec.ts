@@ -64,6 +64,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',
   // Helpers that take the client of their caller's transaction
   'semantic-models/elements/element-sync.ts': 'helper',
+  'semantic-models/elements/rejected-rows.ts': 'helper',
   'semantic-models/elements/generation-elements.ts': 'helper',
   'semantic-models/sources/run-sources.ts': 'helper',
   'semantic-models/sources/source-rows.ts': 'helper',

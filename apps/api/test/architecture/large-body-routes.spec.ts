@@ -56,12 +56,12 @@ describe('routes that take a large body', () => {
     expect(nginx.match(/client_max_body_size 20m;/g)).toHaveLength(1);
   });
 
-  it('are the same seven in nginx and in the API', () => {
+  it('are the same ten in nginx and in the API', () => {
     const listed = new RegExp(location![1]);
     const writes = all.filter((r) => WRITES.includes(r.method));
     const name = (r: Route) => `${RequestMethod[r.method]} ${r.path}`;
     expect(writes.filter((r) => r.large).map(name).sort()).toEqual(writes.filter((r) => listed.test(r.path)).map(name).sort());
-    expect(writes.filter((r) => r.large)).toHaveLength(7);
+    expect(writes.filter((r) => r.large)).toHaveLength(10);
     expect(all.filter((r) => r.large && !WRITES.includes(r.method))).toEqual([]);
   });
 });

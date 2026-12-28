@@ -318,6 +318,120 @@ describe('Real responses match the API reference', () => {
       expect((await matches('get', '/api/semantic-models/{id}/suggestions/synonyms/{jobId}', 200, { params })).data.result).toEqual(result);
     });
 
+    it('Excel workbook export and its jobs (#1261)', async () => {
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'export',
+          status: 'completed',
+          semanticModelId: ID,
+          ontologyId: null,
+          newModelName: null,
+          userId: admin.id,
+          steps: [{ key: 'write_workbook', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { fileBytes: 3 },
+          fileVersion: 2,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const params = { id: ID, jobId: ID };
+      db.excelJobContent.findUnique.mockResolvedValue({ report: null, fileName: 'sales.xlsx', file: Buffer.from('abc') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+
+      expect((await matches('get', '/api/semantic-models/{id}/excel/jobs/{jobId}', 200, { params })).data.file).toMatchObject({ name: 'sales.xlsx', size: 3, version: 2 });
+      await matches('get', '/api/semantic-models/{id}/excel/jobs/latest', 200, { params: { id: ID }, query: '?kind=export' });
+
+      db.excelJob.findFirst.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      db.excelJob.updateMany.mockResolvedValue({ count: 1 });
+      db.excelJob.findUniqueOrThrow.mockResolvedValue({ steps: [] });
+      mockPrismaTransaction();
+      await matches('post', '/api/semantic-models/{id}/excel/jobs/{jobId}/cancel', 202, { params });
+
+      // The job itself runs on after the 202; its work is covered by the PostgreSQL spec
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.semanticModel.findUnique.mockResolvedValue({ status: 'ready', model: { semantic_model: [] } });
+      db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      await matches('post', '/api/semantic-models/{id}/excel/export', 202, { params: { id: ID } });
+    });
+
+    it('Excel workbook check and import (#1262)', async () => {
+      const report = { kind: 'semantic_model', mode: 'merge', valid: true, outdated: null };
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'check',
+          status: 'completed',
+          semanticModelId: ID,
+          ontologyId: null,
+          newModelName: null,
+          userId: admin.id,
+          mode: 'merge',
+          subjectVersion: 1,
+          steps: [{ key: 'compare', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { changes: 0 },
+          fileVersion: 1,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.semanticModel.findUnique.mockResolvedValue({ status: 'ready', modelVersion: 1 });
+      db.excelJobContent.findUnique.mockResolvedValue({ report, fileName: 'sales.xlsx', file: Buffer.from('PK') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+      db.excelJob.findUnique.mockResolvedValue(job());
+      db.excelJob.findUniqueOrThrow.mockResolvedValue(job());
+      db.excelJob.create.mockResolvedValue(job({ kind: 'import', status: 'running', finishedAt: null }));
+      mockPrismaTransaction();
+
+      const read = await matches('get', '/api/semantic-models/{id}/excel/jobs/{jobId}', 200, { params: { id: ID, jobId: ID } });
+      expect(read.data.report).toEqual(report);
+      await matches('post', '/api/semantic-models/{id}/excel/import', 202, { params: { id: ID }, body: { checkJobId: ID } });
+      // The upload itself is covered by the PostgreSQL spec: this client sends JSON
+      await matches('post', '/api/semantic-models/{id}/excel/check', 400, { params: { id: ID }, body: {} });
+    });
+
+    it('a new model from a workbook (#1263)', async () => {
+      const report = { kind: 'semantic_model', mode: 'merge', valid: true, outdated: null, choices: { name: 'From Excel' } };
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'check',
+          status: 'completed',
+          semanticModelId: null,
+          ontologyId: null,
+          newModelName: 'From Excel',
+          userId: admin.id,
+          steps: [{ key: 'compare', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { newModel: true },
+          fileVersion: null,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      db.semanticModel.findMany.mockResolvedValue([]);
+      db.excelJobContent.findUnique.mockResolvedValue({ report, fileName: 'sales.xlsx', file: Buffer.from('PK') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+      db.excelJob.findUnique.mockResolvedValue(job());
+      db.excelJob.findUniqueOrThrow.mockResolvedValue(job());
+      db.excelJob.create.mockResolvedValue(job({ kind: 'import', status: 'running', finishedAt: null }));
+      mockPrismaTransaction();
+
+      expect((await matches('get', '/api/semantic-models/excel/jobs/{jobId}', 200, { params: { jobId: ID } })).data.report).toEqual(report);
+      await matches('get', '/api/semantic-models/excel/jobs/latest', 200, { query: '?kind=check' });
+      await matches('post', '/api/semantic-models/excel/import', 202, { body: { checkJobId: ID } });
+      // The upload itself is covered by the PostgreSQL spec: this client sends JSON
+      await matches('post', '/api/semantic-models/excel/check', 400, { body: {} });
+
+      db.excelJob.findFirst.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      db.excelJob.updateMany.mockResolvedValue({ count: 1 });
+      db.excelJob.findUniqueOrThrow.mockResolvedValue({ steps: [] });
+      await matches('post', '/api/semantic-models/excel/jobs/{jobId}/cancel', 202, { params: { jobId: ID } });
+    });
+
     it('unknown model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });
@@ -557,6 +671,46 @@ describe('Real responses match the API reference', () => {
       expect((await matches('post', '/api/ontologies', 201, { body: { name: 'Ventas' } })).data).toMatchObject({ semanticModelId: null, build: null });
     });
 
+    it('Excel workbook export and its jobs (#1264)', async () => {
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'export',
+          status: 'completed',
+          semanticModelId: null,
+          ontologyId: ID,
+          newModelName: null,
+          userId: admin.id,
+          steps: [{ key: 'write_workbook', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { fileBytes: 3 },
+          fileVersion: 2,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const base = '/api/ontologies/{id}/business/excel';
+      const params = { id: ID, jobId: ID };
+      db.excelJobContent.findUnique.mockResolvedValue({ report: null, fileName: 'ventas.xlsx', file: Buffer.from('abc') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+
+      expect((await matches('get', `${base}/jobs/{jobId}`, 200, { params })).data.file).toMatchObject({ name: 'ventas.xlsx', size: 3, version: 2 });
+      await matches('get', `${base}/jobs/latest`, 200, { params: { id: ID }, query: '?kind=export' });
+
+      db.excelJob.findFirst.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      db.excelJob.updateMany.mockResolvedValue({ count: 1 });
+      db.excelJob.findUniqueOrThrow.mockResolvedValue({ steps: [] });
+      mockPrismaTransaction();
+      await matches('post', `${base}/jobs/{jobId}/cancel`, 202, { params });
+
+      // The job itself runs on after the 202; its work is covered by the PostgreSQL spec
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontologyConcept.count.mockResolvedValue(1);
+      db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      await matches('post', `${base}/export`, 202, { params: { id: ID } });
+    });
+
     it('get, with a build and with a deletion', async () => {
       const get = () => matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
       db.ontology.findUnique.mockResolvedValue({ ...ontology(), status: 'creating', build: build() });
@@ -663,6 +817,13 @@ describe('Real responses match the API reference', () => {
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
     db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
     db.dataAgentUsageRebuild.findMany.mockResolvedValue([heldRow('DataAgentUsageRebuild', { status: 'running', steps: [], startedBy: starter, ontology: { id: ID, name: 'Ventas' } })]);
+    // One type per subject kind: the scope of the query tells which
+    const excel = { userId: OTHER, status: 'running', steps: [], counts: {}, cancelRequestedAt: null, newModelName: null, user: starter };
+    db.excelJob.findMany.mockImplementation(async ({ where }: any) => [
+      where.ontologyId === null
+        ? heldRow('ExcelJob', { ...excel, kind: 'export', semanticModelId: ID, ontologyId: null, semanticModel: { name: 'Clientes' }, ontology: null })
+        : heldRow('ExcelJob', { ...excel, kind: 'check', semanticModelId: null, ontologyId: ID, semanticModel: null, ontology: { name: 'Ventas' } }),
+    ]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -672,6 +833,8 @@ describe('Real responses match the API reference', () => {
       'benchmark_suite',
       'data_import_run',
       'doctor_check_up',
+      'excel_check',
+      'excel_export',
       'ontology_build',
       'ontology_deletion',
       'sample_data',
@@ -683,7 +846,7 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(14);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(16);
   });
 
   it('usage rebuild: started, running and stopping', async () => {

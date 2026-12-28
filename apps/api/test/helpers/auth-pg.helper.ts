@@ -279,6 +279,8 @@ export interface BootOptions {
   providers?: { provide: unknown; useValue: unknown }[];
   /** `neo4j`: the graph services stay real (NEO4J_* of the environment). */
   graph?: 'neo4j';
+  /** Registers the multipart plugin as `main.ts` does, for the routes that take an upload. */
+  multipart?: boolean;
   /**
    * What the Ontology Doctor's graph check reads: counts that match PostgreSQL
    * (default), or whatever the application's Neo4j service gives.
@@ -349,6 +351,7 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
   // The request logger of main.ts (URLs redacted), so its output is captured too.
   const app = module.createNestApplication(new FastifyAdapter({ logger: FASTIFY_LOGGER_OPTIONS })) as NestFastifyApplication;
   await app.register(fastifyCookie, { secret: process.env.COOKIE_SECRET || process.env.JWT_SECRET });
+  if (options.multipart) await app.register(require('@fastify/multipart'), { limits: { fileSize: 100 * 1024 * 1024, files: 1 } });
   app.setGlobalPrefix('api');
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
