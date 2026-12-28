@@ -146,7 +146,7 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 - Text is always a string cell. A formula is never built from stored text.
 - A formula is written with its result (`OK` for a stored row), so that a viewer that does not calculate shows it.
 - A table formula uses the full form `tblFields[[#This Row],[Field]]`, never `[@Field]`.
-- A table with no rows gets one empty row.
+- A table with no rows gets one empty row. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked.
 - Only functions that exist since Excel 2007 (`IF`, `COUNTIF`, `COUNTIFS`, `LEN`, `SUBSTITUTE`, `ISNUMBER`, `FIND`).
 - `COUNTIF` reads `*`, `?` and `~` as wildcards and compares only 255 characters: it is used for names only.
 - A text longer than a cell is cut at a whole character and ends with `CUT_MARK`, `[cut by Knecta: too long for a cell]`. Characters XML cannot hold are dropped (the cell code of the Answers export moves to `common/excel/cell-text.ts`; that download does not change).
