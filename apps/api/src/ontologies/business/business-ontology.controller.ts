@@ -925,7 +925,7 @@ export class BusinessOntologyController {
     summary: 'Export the business concepts as an Excel workbook',
     description:
       'Runs in the background: answers at once with the job; poll GET excel/jobs/{jobId}, then download its file, kept for 24 hours. ' +
-      'Sheets Concepts, Attributes and Relationships, in the words of the concept form. Changes nothing on the ontology. ' +
+      'Sheets Domains, Concepts, Attributes and Relationships, in the words of the concept form. Changes nothing on the ontology. ' +
       'One running Excel job per person and ontology. At most 10 per user per minute. ' +
       'Audited as ontology.business_exported (format xlsx and counts; never content) when the job completes.',
   })

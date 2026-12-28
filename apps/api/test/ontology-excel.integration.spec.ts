@@ -95,6 +95,7 @@ describe('Ontology workbook (Integration, #1264)', () => {
     expect(response.headers['content-disposition']).toBe('attachment; filename="knecta-ontology-template.xlsx"');
     expect(XLSX.read(response.body, { type: 'buffer' }).SheetNames).toEqual([
       'Start here',
+      'Domains',
       'Concepts',
       'Attributes',
       'Relationships',

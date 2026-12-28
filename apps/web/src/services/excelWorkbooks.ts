@@ -50,6 +50,10 @@ export interface ExcelRowChange {
   followed?: { relationships?: number; metrics?: number } | null;
   /** Of an ontology: the display name of the concept of the row. */
   concept?: string | null;
+  /** Of an added concept: the name of its domain, or null. */
+  domain?: string | null;
+  /** Of an added domain. */
+  description?: string | null;
   /** Of an ontology, when the API states them: an attribute's kind and a relationship's verb. */
   valueKind?: string | null;
   verb?: string | null;

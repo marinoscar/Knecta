@@ -22,6 +22,7 @@ import {
   type ValueKind,
   VALUE_KINDS,
 } from '../business-compose';
+import { documentDomains, conceptDomain, listedDomains, sameDomain, withListedDomains, type DomainDocument } from '../business-domains';
 import { expressionFieldRefs, indexSemanticModel, type FieldReference } from '../business-expressions';
 import type { BusinessLayer, StoredConcept } from '../business-ontology-read.service';
 import { fieldExpression, readModel } from '../business-seed';
@@ -37,7 +38,7 @@ import { deriveStatus, type MappingStatus } from '../mapping-status';
 
 export const ONTOLOGY_FORMAT = 'knecta.ontology.xlsx/v1';
 
-export const ONTOLOGY_SHEET_KEYS = ['concepts', 'attributes', 'relationships'] as const;
+export const ONTOLOGY_SHEET_KEYS = ['domains', 'concepts', 'attributes', 'relationships'] as const;
 export type OntologySheetKey = (typeof ONTOLOGY_SHEET_KEYS)[number];
 
 /** The rows of each sheet, in layer order. `cells` is by column key, with the stored text as it is, or null. */
@@ -51,6 +52,8 @@ export type OntologyRows = Record<OntologySheetKey, SheetRow[]>;
 export interface OntologyWorkbookLayer {
   ontology: Pick<BusinessLayer['ontology'], 'semanticModel'>;
   concepts: ReadonlyArray<Pick<StoredConcept, 'id' | 'document' | 'mapping'>>;
+  /** The root document: its list of domains (#1291). */
+  document: Pick<DomainDocument, 'annotations'>;
 }
 
 export interface OntologyWorkbookInput {
@@ -230,6 +233,21 @@ function dataRelationship(
   return names.size === 1 ? [...names][0] : null;
 }
 
+// ─── Domains ─────────────────────────────────────────────────────────────────
+
+/** The hidden id of a domain row: the name at the time of the export, so that a rename is told from a new row. */
+export const domainRowId = (name: string) => `domain/${name}`;
+
+/** One row per listed domain and per domain a concept names, with its number of entity concepts. */
+function domainRows(layer: OntologyWorkbookLayer): SheetRow[] {
+  const documents = layer.concepts.map((c) => c.document);
+  const entities = documents.filter((c) => c.type === 'EntityType').flatMap((c) => conceptDomain(c) ?? []);
+  return documentDomains({ annotations: layer.document.annotations, concepts: documents }).map(({ name, description }) => ({
+    id: domainRowId(name),
+    cells: { domain: name, description, concepts: String(entities.filter((d) => sameDomain(d, name)).length) },
+  }));
+}
+
 // ─── Concepts as cells ───────────────────────────────────────────────────────
 
 const list = (values: string[]): CellText => (values.length > 0 ? joinList(values) : null);
@@ -243,7 +261,7 @@ export function ontologyRows(layer: OntologyWorkbookLayer): OntologyRows {
   const declared = declaredByKey(semanticModel);
   const mappingOf = new Map(layer.concepts.flatMap((c) => (c.mapping ? [[c.document.name, c.mapping] as const] : [])));
 
-  const rows: OntologyRows = { concepts: [], attributes: [], relationships: [] };
+  const rows: OntologyRows = { domains: domainRows(layer), concepts: [], attributes: [], relationships: [] };
   for (const { stored, view } of forms) {
     const { id, document, mapping } = stored;
     const concept = labels.get(view.name) as string;
@@ -396,12 +414,27 @@ export function ontologySheetSpecs(): Record<OntologySheetKey, SheetSpec> {
       twice('tblLinks', ['Concept', 'Verb', 'Related concept'], 'Row is there twice'),
     ],
   };
-  return { concepts, attributes, relationships };
+  const domains: SheetSpec = {
+    key: 'domains',
+    name: 'Domains',
+    title: 'Domains',
+    subtitle: 'One row per area of your business',
+    table: 'tblDomains',
+    frozenColumns: 1,
+    columns: [
+      required('domain', 'Domain', 24, 'The name of an area of the business.'),
+      optional('description', 'Description', 70, 'What belongs to the area.'),
+      { key: 'concepts', header: 'Concepts', width: 12, kind: 'information', help: 'How many concepts are in it.' },
+    ],
+    check: [missing('tblDomains', 'Domain'), twice('tblDomains', ['Domain'], 'Domain is there twice')],
+  };
+  return { domains, concepts, attributes, relationships };
 }
 
 // ─── The workbook ────────────────────────────────────────────────────────────
 
 const HOLDS: Record<OntologySheetKey, string> = {
+  domains: 'The areas of the business',
   concepts: 'The things the business talks about',
   attributes: 'What is known about each concept',
   relationships: 'How the concepts relate',
@@ -443,6 +476,7 @@ function keptButNotShown(document: OntologyDocument, concepts: OntologyWorkbookL
   const { byName, forms } = formsOf(concepts);
   const codes = new Set<NotShownCode>(forms.flatMap(({ view }) => view.notShown));
   if ((document.requires ?? []).length > 0) codes.add('rules');
+  const moreOfDomains = listedDomains(document).some((entry) => Object.keys(entry).some((key) => key !== 'name' && key !== 'description'));
   const words = (Object.keys(NOT_SHOWN_WORDS) as Array<keyof typeof NOT_SHOWN_WORDS>)
     .filter((code) => codes.has(code))
     .map((code) => NOT_SHOWN_WORDS[code]);
@@ -450,6 +484,7 @@ function keptButNotShown(document: OntologyDocument, concepts: OntologyWorkbookL
     (stored.document.extends ?? []).some((name) => byName.get(name)?.type !== 'EntityType'),
   );
   if (otherParent) words.push('kinds that are not concepts');
+  if (moreOfDomains) words.push('other facts about domains');
   return words.length > 0
     ? `Kept as it is, with no column here: ${words.join(', ')}.`
     : 'Anything Knecta stores that has no column here stays as it is.';
@@ -458,17 +493,16 @@ function keptButNotShown(document: OntologyDocument, concepts: OntologyWorkbookL
 /** What an ontology workbook and the template share: the sheets and their lists. */
 function sheetsAndLists(rows: OntologyRows): Pick<WorkbookInput, 'sheets' | 'lists'> {
   const specs = ontologySheetSpecs();
-  const domains = new Set(rows.concepts.flatMap((row) => row.cells.domain ?? []));
   return {
     sheets: ONTOLOGY_SHEET_KEYS.map((key) => ({
       spec: specs[key],
       description: HOLDS[key],
-      countColumn: key === 'attributes' ? 'attribute' : 'concept',
+      countColumn: key === 'attributes' ? 'attribute' : key === 'domains' ? 'domain' : 'concept',
       rows: rows[key],
     })),
     lists: {
       ConceptNames: { sheet: 'concepts', column: 'concept' },
-      DomainNames: [...domains].sort(),
+      DomainNames: { sheet: 'domains', column: 'domain' },
       ValueKinds: VALUE_KINDS.map((kind) => VALUE_KIND_LABELS[kind]),
       YesNo: YES_NO,
     },
@@ -552,6 +586,7 @@ export function ontologyTemplate(): WorkbookInput {
   for (const body of EXAMPLE) layer = composeNew(layer, body);
   const rows = ontologyRows({
     ontology: {},
+    document: withListedDomains<OntologyDocument>(layer.ontology, [{ name: 'Sales', description: 'What we sell, and to whom.' }]),
     concepts: layer.ontology.concepts.map((document) => ({ id: '', document, mapping: null })),
   });
   // Sales order first, as people read it; no ids: every row is new

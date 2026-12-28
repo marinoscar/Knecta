@@ -30,23 +30,36 @@ import {
   type Composition,
   type ValueKind,
 } from '../business-compose';
-import { MAX_DOMAIN_NAME_LENGTH } from '../business-domains';
+import {
+  MAX_DOMAIN_DESCRIPTION_LENGTH,
+  MAX_DOMAIN_NAME_LENGTH,
+  cleanDomainName,
+  conceptDomain,
+  documentDomains,
+  keepDomains,
+  listedDomains,
+  shownDomains,
+  withDomain,
+  withListedDomains,
+  type ListedDomain,
+} from '../business-domains';
 import { renameConcepts, withoutUnused, type BusinessProblem } from '../business-edit';
 import { expressionFieldRefs } from '../business-expressions';
 import { fieldExpression } from '../business-seed';
-import type { ConceptDocument, ConceptMapping, OntologyDocument } from '../business.types';
+import { KNECTA_ANNOTATION, type ConceptDocument, type ConceptMapping, type OntologyDocument } from '../business.types';
 import type { BusinessLayer } from '../business-ontology-read.service';
 import { buildMappings, type MappingItem } from '../mapping-suggestions/mapping-builder';
 import {
   ONTOLOGY_SHEET_KEYS,
   VALUE_KIND_LABELS,
+  domainRowId,
   ontologyFormsOf,
   ontologyRows,
   ontologySheetSpecs,
   type OntologySheetKey,
 } from './ontology-workbook';
 
-export type OntologyChangeKind = 'concept' | 'attribute' | 'relationship';
+export type OntologyChangeKind = 'domain' | 'concept' | 'attribute' | 'relationship';
 
 export type OntologyRowProblemCode =
   | 'NAME_MISSING'
@@ -64,8 +77,10 @@ export type OntologyRowProblemCode =
   | 'SEVERAL_DATASETS'
   | 'NO_SEMANTIC_MODEL'
   | 'ONTOLOGY_INVALID'
+  | 'DOMAIN_NAME_INVALID'
   // Warnings
-  | 'ALREADY_CONNECTED';
+  | 'ALREADY_CONNECTED'
+  | 'DOMAINS_MERGED';
 
 /** The limits of the concept form (`composeConceptSchema`). */
 export const MAX_NAME_CELL = 500;
@@ -75,8 +90,12 @@ export const MAX_SYNONYMS = 1000;
 const ROWS_PER_TURN = 500;
 
 export type OntologyRowChange = RowChange<OntologyChangeKind> & {
-  /** Display name of the concept of the row: the preview groups by concept. */
+  /** Display name of the concept of the row: the preview groups by concept. Empty for a domain. */
   concept: string;
+  /** Of an added concept: the name its domain will have, or null. */
+  domain?: string | null;
+  /** Of an added domain: its description, or null. */
+  description?: string | null;
   /** Of an attribute: its kind of value, as the workbook writes it. */
   valueKind?: string;
   /** Of a relationship. */
@@ -162,6 +181,18 @@ interface Part {
 }
 
 const lc = (s: string) => s.trim().toLowerCase();
+/** Domains are one whatever their letter case and spaces (as `sameDomain`). */
+const domainKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The renames of the Domains sheet, by the key of the old name, and the keys of the names its rows end with. */
+interface DomainNames {
+  renames: Map<string, { from: string; to: string; row: number }>;
+  taken: Set<string>;
+}
+
+/** What a Concepts cell means: the old name of a renamed domain is its new one, unless a row took it. */
+const followDomain = (value: CellText, { renames, taken }: DomainNames): CellText =>
+  value === null || taken.has(domainKey(value)) ? value : (renames.get(domainKey(value))?.to ?? value);
 const asRead = (value: CellText | undefined): CellText => readCellText(textForCell(value ?? ''));
 const sameList = (a: CellText, b: CellText) => JSON.stringify(splitList(a)) === JSON.stringify(splitList(b));
 const LIST_KEYS = new Set(['synonyms', 'kindOf']);
@@ -308,6 +339,20 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     return true;
   }
 
+  // ─── Domains, laid before the concepts ─────────────────────────────────────
+
+  const domainsBefore = documentDomains(layer.document);
+  const laid = layDomains();
+
+  /** The new name of a concept's stored domain, when the file renames it. */
+  const renamedDomain = (domain: string | null): string | undefined =>
+    domain === null ? undefined : laid.renames.get(domainKey(domain))?.to;
+
+  for (const item of items) {
+    const to = renamedDomain(item.view!.domain);
+    if (to !== undefined) item.view = { ...item.view!, domain: to };
+  }
+
   // ─── 1. Match the concepts ─────────────────────────────────────────────────
 
   /** Give each row its item: by Knecta ID, else by `keys` in order, letter case exact then ignored. */
@@ -398,6 +443,14 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       }
       if (key === 'description' && !fits('concepts', row, key, value, MAX_DESCRIPTION_CELL)) continue;
       if (key === 'synonyms' && !fitsSynonyms(row, value)) continue;
+      if (key === 'domain') {
+        const meant = followDomain(value, laid);
+        const renamed = renamedDomain(before.domain);
+        // The old or the new name of a renamed domain says nothing new
+        if (renamed !== undefined && meant !== null && domainKey(meant) === domainKey(renamed)) continue;
+        i.cells.domain = meant;
+        continue;
+      }
       i.cells[key] = value;
     }
   }
@@ -443,7 +496,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       }
       if (key === 'description' && !fits('concepts', row, key, value, MAX_DESCRIPTION_CELL)) continue;
       if (key === 'synonyms' && !fitsSynonyms(row, value)) continue;
-      item.cells[key] = value;
+      item.cells[key] = key === 'domain' ? followDomain(value, laid) : value;
     }
     takenLabels.set(lc(display), item);
     items.push(item);
@@ -708,7 +761,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
 
   // ─── 3 and 4. The edits, by composeNew and composeEdit ─────────────────────
 
-  let current: { ontology: OntologyDocument; mappings: ConceptMapping[] } = { ontology: layer.document, mappings: layer.mappings };
+  let current: { ontology: OntologyDocument; mappings: ConceptMapping[] } = { ontology: laid.ontology, mappings: layer.mappings };
   const renamed = new Map<string, Item>();
   const newNames = new Set<string>();
   const unused = new Set<string>();
@@ -905,6 +958,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   // ─── 7. Data ───────────────────────────────────────────────────────────────
 
   current = connectData(current);
+  current = { ...current, ontology: keptDomains(current.ontology) };
 
   // ─── The changes ───────────────────────────────────────────────────────────
 
@@ -919,6 +973,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       }
     }
   }
+
+  const shownName = shownDomains(documentDomains(current.ontology).map((d) => d.name));
+  changes.push(...domainChangeList(current.ontology));
 
   for (const item of items) {
     const label = item.label;
@@ -935,7 +992,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     } else if (item.refused || !item.row) {
       // a refused concept has problems; a concept without a row is not touched
     } else if (item.stored === null) {
-      changes.push({ ...base, kind: 'concept', key: item.name, change: 'added', fields: [], row: item.row.row, title: label });
+      const written = conceptDomain(finalByName().get(item.name) ?? {});
+      const domain = written === null ? null : shownName(written);
+      changes.push({ ...base, kind: 'concept', key: item.name, change: 'added', fields: [], row: item.row.row, title: label, domain });
     } else if (fields.length > 0) {
       const renamed = 'concept' in item.cells;
       changes.push({
@@ -987,9 +1046,223 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   // Declared before the return: nothing after it runs, so `locate` could never read it there
   let itemByName: Map<string, Item> | undefined;
 
-  return { ontology: current.ontology, mappings: current.mappings, renames, changes, problems, stored: totals, locate };
+  const stored = { domain: domainsBefore.length, ...totals };
+  return { ontology: current.ontology, mappings: current.mappings, renames, changes, problems, stored, locate };
 
   // ─── Helpers of the steps above ────────────────────────────────────────────
+
+  /**
+   * The Domains sheet laid over the stored list: the document the concept edits
+   * start from (the stored one when the sheet changes nothing), the renames by
+   * the key of the old name, and what was removed.
+   */
+  function layDomains() {
+    const renames: DomainNames['renames'] = new Map();
+    const taken = new Set<string>();
+    const removed = new Set<string>();
+    const rowByKey = new Map<string, number>();
+    const unchanged = { ontology: layer.document, renames, taken, removed, rowByKey };
+    if (!present.has('domains')) return unchanged;
+
+    const stored = domainsBefore.map((d) => ({ ...d, id: domainRowId(d.name), row: undefined as Row | undefined }));
+    const nameCell = (row: Row) => cell(row, 'domain')?.trim() || undefined;
+    const newRows = match(stored, rowsOf.domains, (d) => d.id, [{ stored: (d) => d.name, row: nameCell }]);
+
+    interface Entry {
+      row: Row;
+      name: string;
+      /** The stored domain this row renames. */
+      from?: (typeof stored)[number];
+      /** Undefined when the cell does not change it. */
+      description?: string | null;
+      known: boolean;
+    }
+    const entries: Entry[] = [];
+    const usableName = (row: Row, value: CellText): string | null => {
+      const name = cleanDomainName(value);
+      if (name !== null) return name;
+      const long = (value ?? '').replace(/\s+/g, ' ').trim().length > MAX_DOMAIN_NAME_LENGTH;
+      const message = long
+        ? `A domain name has at most ${MAX_DOMAIN_NAME_LENGTH} characters.`
+        : value === null
+          ? 'Domain is missing'
+          : 'A domain cannot be called “Unassigned”.';
+      problem(long ? 'NAME_TOO_LONG' : 'DOMAIN_NAME_INVALID', 'domains', row.row, 'domain', message);
+      return null;
+    };
+    const usableDescription = (row: Row, value: CellText | undefined): CellText | undefined => {
+      if (value === undefined || value === null || value.length <= MAX_DOMAIN_DESCRIPTION_LENGTH) return value;
+      const most = MAX_DOMAIN_DESCRIPTION_LENGTH.toLocaleString('en-US');
+      problem('NAME_TOO_LONG', 'domains', row.row, 'description', `A domain description has at most ${most} characters.`);
+      return undefined;
+    };
+
+    for (const domain of stored) {
+      const row = domain.row;
+      if (!row) continue;
+      const description = usableDescription(row, changedCell('domains', row, 'description', domain.description));
+      const written = changedCell('domains', row, 'domain', domain.name);
+      let name = domain.name;
+      // Only the Knecta ID tells a rename: a row matched by its name is that domain, however it is written
+      if (written !== undefined && row.id === domain.id) {
+        const usable = usableName(row, written);
+        if (usable !== null) name = usable;
+      }
+      entries.push({ row, name, description, known: true, ...(name !== domain.name ? { from: domain } : {}) });
+    }
+    for (const row of newRows) {
+      const written = cell(row, 'domain') ?? null;
+      const description = cell(row, 'description') ?? null;
+      if (written?.includes(CUT_MARK) || description?.includes(CUT_MARK)) {
+        const column = written?.includes(CUT_MARK) ? 'domain' : 'description';
+        problem('CELL_WAS_CUT', 'domains', row.row, column, 'This text was too long for a cell. Edit it in Knecta.');
+        continue;
+      }
+      const name = usableName(row, written);
+      if (name === null) continue;
+      entries.push({ row, name, description: usableDescription(row, description) ?? undefined, known: false });
+    }
+
+    const groups = new Map<string, Entry[]>();
+    for (const entry of entries) {
+      const key = domainKey(entry.name);
+      const group = groups.get(key);
+      if (group) group.push(entry);
+      else groups.set(key, [entry]);
+    }
+    const renamedAway = new Set(entries.flatMap((e) => (e.from ? [domainKey(e.from.name)] : [])));
+
+    const list = new Map(listedDomains(layer.document).map((d) => [domainKey(d.name), d]));
+    const was = new Map(list);
+    for (const key of renamedAway) list.delete(key);
+    let edited = false;
+    const describe = (entry: ListedDomain, description: CellText | undefined): ListedDomain => {
+      if (description === undefined) return entry;
+      const { description: _old, ...rest } = entry;
+      return (description === null ? rest : { ...rest, description }) as ListedDomain;
+    };
+
+    for (const [key, group] of groups) {
+      const native = group.filter((e) => !e.from);
+      const sources = group.filter((e) => e.from);
+      for (const extra of native.slice(1)) {
+        problem('NAME_DUPLICATE', 'domains', extra.row.row, 'domain', 'Domain is there twice');
+      }
+      taken.add(key);
+      // The domain that has this name already, unless the file renames it away
+      const target = renamedAway.has(key) ? undefined : domainsBefore.find((d) => domainKey(d.name) === key);
+      const name = target?.name ?? native[0]?.name ?? sources[0].name;
+      rowByKey.set(key, (native[0] ?? sources[0]).row.row);
+      if (sources.length === 0) {
+        const entry = native[0];
+        const current = list.get(key);
+        if (entry.known && entry.description === undefined) continue;
+        if (!entry.known && target && entry.description === undefined) continue;
+        list.set(key, describe(current ?? { name }, entry.description ?? (entry.known ? null : undefined)));
+        edited = true;
+        continue;
+      }
+      edited = true;
+      const others = [...(target ? [target.name] : []), ...sources.map((e) => e.from!.name)];
+      if (others.length > 1) {
+        const names = others.map((n) => `“${n}”`).join(' and ');
+        problem('DOMAINS_MERGED', 'domains', sources[0].row.row, 'domain', `${names} become one domain, “${name}”.`, 'warning');
+      }
+      for (const { from, row } of sources) renames.set(domainKey(from!.name), { from: from!.name, to: name, row: row.row });
+      const source = was.get(domainKey(sources[0].from!.name));
+      const own = target ? was.get(key) : undefined;
+      const merged = { ...source, ...own, name } as ListedDomain;
+      const changed = native[0]?.description !== undefined ? native[0].description : own?.description ? undefined : sources[0].description;
+      const entry = describe(merged, changed);
+      if (source || own || entry.description) list.set(key, entry);
+    }
+
+    if (replace) {
+      const named = new Set(
+        rowsOf.concepts.flatMap((row) => {
+          const value = followDomain(cell(row, 'domain') ?? null, { renames, taken });
+          return value === null ? [] : [domainKey(value)];
+        }),
+      );
+      for (const domain of stored) {
+        const key = domainKey(domain.name);
+        if (domain.row || taken.has(key) || named.has(key)) continue;
+        removed.add(key);
+        edited = list.delete(key) || edited;
+      }
+    }
+
+    if (!edited) return unchanged;
+    const concepts = layer.document.concepts.map((c) => {
+      const domain = conceptDomain(c);
+      const to = domain === null ? undefined : renames.get(domainKey(domain))?.to;
+      return to === undefined || to === domain ? c : withDomain(c, to);
+    });
+    const ontology = withListedDomains<OntologyDocument>({ ...layer.document, concepts }, [...list.values()]);
+    return { ...unchanged, ontology };
+  }
+
+  /**
+   * The documents with every domain they should still have: one whose last
+   * concept leaves through the file stays (#1291). A domain the file removes
+   * stays listed, as it was, while a concept that stays still names it.
+   */
+  function keptDomains(ontology: OntologyDocument): OntologyDocument {
+    if (ontology === layer.document) return ontology;
+    const listed = new Map(listedDomains(laid.ontology).map((d) => [domainKey(d.name), d]));
+    const wanted = documentDomains(laid.ontology)
+      .filter((d) => !laid.removed.has(domainKey(d.name)))
+      .map((d) => listed.get(domainKey(d.name)) ?? { name: d.name });
+    const kept = keepDomains({ annotations: { [KNECTA_ANNOTATION.domains]: wanted }, concepts: [] }, ontology);
+    const named = new Set(documentDomains(kept).map((d) => domainKey(d.name)));
+    const has = new Set(listedDomains(kept).map((d) => domainKey(d.name)));
+    const back = listedDomains(layer.document).filter(
+      (d) => laid.removed.has(domainKey(d.name)) && named.has(domainKey(d.name)) && !has.has(domainKey(d.name)),
+    );
+    return back.length === 0 ? kept : withListedDomains(kept, [...listedDomains(kept), ...back]);
+  }
+
+  /** What the import changes of the domains, from the stored document to the resulting one. */
+  function domainChangeList(after: OntologyDocument): OntologyRowChange[] {
+    if (after === layer.document) return [];
+    const before = new Map(domainsBefore.map((d) => [domainKey(d.name), d]));
+    const now = new Map(documentDomains(after).map((d) => [domainKey(d.name), d]));
+    const sheet = sheetName('domains');
+    const out: OntologyRowChange[] = [];
+    const entry = (name: string, row: number | null) => ({ kind: 'domain' as const, key: name, concept: '', sheet, row, title: name });
+    const renamedTo = new Set<string>();
+    for (const { from, to, row } of laid.renames.values()) {
+      const is = now.get(domainKey(to));
+      if (!is) continue;
+      const old = before.get(domainKey(from))!;
+      renamedTo.add(domainKey(to));
+      out.push({
+        ...entry(is.name, row),
+        previousKey: from,
+        previousTitle: from,
+        change: 'renamed',
+        fields: [header('domains', 'domain'), ...(old.description !== is.description ? [header('domains', 'description')] : [])],
+      });
+    }
+    for (const [key, is] of now) {
+      // A name the file renamed away, taken by a new row, is a new domain
+      const old = laid.renames.has(key) ? undefined : before.get(key);
+      const row = laid.rowByKey.get(key) ?? null;
+      if (!old) {
+        if (renamedTo.has(key)) continue;
+        // A domain that only a Concepts row names is told at that row
+        const concept = row === null ? rowsOf.concepts.find((r) => domainKey(cell(r, 'domain') ?? '') === key) : undefined;
+        const at = concept ? { ...entry(is.name, concept.row), sheet: sheetName('concepts') } : entry(is.name, row);
+        out.push({ ...at, change: 'added', fields: [], description: is.description });
+      } else if (old.description !== is.description) {
+        out.push({ ...entry(is.name, row), change: 'changed', fields: [header('domains', 'description')] });
+      }
+    }
+    for (const [key, old] of before) {
+      if (!now.has(key) && !laid.renames.has(key)) out.push({ ...entry(old.name, null), change: 'removed', fields: [] });
+    }
+    return out;
+  }
 
   /** Without the given entity concepts, their mappings and the value types only they used. */
   function withoutConcepts(

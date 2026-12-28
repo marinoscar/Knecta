@@ -175,6 +175,7 @@ describe('overlayOntology (#1265)', () => {
   it('fills an empty ontology from a filled template', async () => {
     const layer = layerOf({ ontology: { name: 'Empty', concepts: [] } as never, mappings: [] });
     const result = await overlay(layer, {
+      domains: [],
       concepts: [newRow({ concept: 'Vendor' }, 6)],
       attributes: [newRow({ concept: 'Vendor', attribute: 'Name', valueKind: 'Text' }, 6)],
       relationships: [],
@@ -208,7 +209,7 @@ describe('overlayOntology (#1265)', () => {
 
   it('refuses to empty an ontology', async () => {
     const layer = layerOf(shop());
-    const result = await overlay(layer, { concepts: [], attributes: [], relationships: [] }, 'replace');
+    const result = await overlay(layer, { domains: [], concepts: [], attributes: [], relationships: [] }, 'replace');
     expect(codes(result)).toEqual([['SHEET_EMPTY', 'Concepts', null, null]]);
     expect(result.changes).toEqual([]);
   });

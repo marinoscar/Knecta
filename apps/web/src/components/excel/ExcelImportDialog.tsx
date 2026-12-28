@@ -47,7 +47,7 @@ import {
   stepOf,
   totals,
 } from './excelText';
-import { ConceptReport, ConnectedWarnings, splitConnected } from './ConceptReport';
+import { AddedByDomain, ConceptReport, ConnectedWarnings, isAllNew, splitConnected } from './ConceptReport';
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
 import type { ExcelSubject } from './excelSubject';
 import type { ExcelJobHandle } from './useExcelJob';
@@ -176,6 +176,8 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew;
   const warnings = problems.filter((p) => p.severity === 'warning');
   const concepts = subject.concepts;
+  // An ontology with no concept yet takes the whole file (mock 04)
+  const allNew = !!concepts && !!report && !invalid && !nothing && isAllNew(report);
   // Of an ontology: a concept that has data already is said on its own, with the way to it
   const { connected, notes } = splitConnected(concepts ? report?.changes ?? [] : [], warnings, !!concepts);
   const outdated = report?.outdated ?? null;
@@ -350,14 +352,14 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               name={report.file.name}
               line={
                 <>
-                  {[report.mode === 'replace' ? 'Replace' : report.mode === 'merge' && !subject.isNew ? 'Merge' : null].filter(Boolean).join('')}
+                  {[allNew ? null : report.mode === 'replace' ? 'Replace' : report.mode === 'merge' && !subject.isNew ? 'Merge' : null].filter(Boolean).join('')}
                   {outdated && report.file.version != null ? (
                     <>{` · exported${report.file.exportedAt ? ` ${formatDayMonth(report.file.exportedAt, undefined, { timeZone })}` : ''}, version ${report.file.version}`}</>
                   ) : (
                     job!.progress.finishedAt && (
                       <>
-                        {!subject.isNew && ' · '}
-                        <RelativeTime value={job!.progress.finishedAt} prefix="checked" />
+                        {!subject.isNew && !allNew && ' · '}
+                        <RelativeTime value={job!.progress.finishedAt} prefix={allNew ? 'Checked' : 'checked'} />
                       </>
                     )
                   )}
@@ -391,7 +393,9 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             ) : (
               <>
                 {outdated && <OutdatedNotice outdated={outdated} noun={subject.noun} accepted={accepted} onAccept={setAccepted} />}
-                {concepts ? (
+                {allNew ? (
+                  <AddedByDomain report={report} />
+                ) : concepts ? (
                   <ConceptReport changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
                 ) : (
                   <>
@@ -413,7 +417,8 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
           {view === 'pick' && 'Nothing is saved until you have seen the changes.'}
           {report && !nothing && invalid && !asks && 'Import is off until every row is fixed.'}
           {report && !invalid && !nothing && outdated && !accepted && 'Tick the box to import.'}
-          {report && !invalid && !nothing && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
+          {allNew && !(outdated && !accepted) && 'The ontology is created and empty until you import.'}
+          {report && !invalid && !nothing && !allNew && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
           {view === 'importing' && saveStarted && isExcelLive(importing) && 'Saving cannot be stopped.'}
         </Typography>
 
@@ -463,7 +468,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
         )}
         {report && !nothing && !asks && (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{allNew ? 'Not now' : 'Cancel'}</Button>
             {outdated && onExport && !invalid && (
               <Button variant="outlined" onClick={onExport}>
                 Export the current version
@@ -475,7 +480,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               </Button>
             )}
             <Button variant="contained" disabled={invalid || busy || (!!outdated && !accepted)} onClick={() => void runImport()}>
-              {invalid ? 'Import' : `Import ${plural(sum.total, 'change')}`}
+              {invalid ? 'Import' : allNew ? 'Import everything' : `Import ${plural(sum.total, 'change')}`}
             </Button>
           </>
         )}

@@ -10,7 +10,7 @@ import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import { server } from '../mocks/server';
 import { apiJobCodes, apiOntologyRowCodes, apiRefusalCodes } from '../utils/apiCodes';
-import { ConceptReport, groupByConcept } from '../../components/excel/ConceptReport';
+import { AddedByDomain, ConceptReport, groupByConcept, isAllNew } from '../../components/excel/ConceptReport';
 import { codeText, errorText, excelStepTitle, jobFailureText, ONTOLOGY_CODES, ONTOLOGY_STEPS, problemText, UNKNOWN_CODE, UNKNOWN_PROBLEM } from '../../components/excel/excelText';
 import { ontologyExcelSubject } from '../../components/excel/excelSubject';
 import { stepLine } from '../../components/shell/workInProgressText';
@@ -154,6 +154,90 @@ describe('preview grouped by concept', () => {
     expect(screen.getByText('Only the first 500 of 3,000 changes are listed. All of them are saved.')).toBeInTheDocument();
     expect(screen.getByText('· 3,000 changes')).toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(500);
+  });
+});
+
+const zero = { added: 0, changed: 0, renamed: 0, removed: 0, unchanged: 0 };
+
+/** A filled file on an ontology with no concept (mock 04). */
+function allNew(over: Partial<ExcelReport> = {}): ExcelReport {
+  const added = (kind: string, title: string, more: Partial<ExcelRowChange>) =>
+    change({ kind, key: title, title, concept: kind === 'concept' ? title : '', change: 'added', ...more });
+  const changes = [
+    added('domain', 'Training', { description: 'Courses and who took them', sheet: 'Domains' }),
+    added('domain', 'Incidents', { description: 'What went wrong and what was done', sheet: 'Domains' }),
+    added('concept', 'Incident', { domain: 'Incidents', sheet: 'Concepts' }),
+    added('concept', 'Injury', { domain: 'incidents', sheet: 'Concepts' }),
+    added('concept', 'Loose end', { domain: null, sheet: 'Concepts' }),
+  ];
+  return report({
+    file: { name: 'workplace-safety.xlsx', version: null, rows: 44 },
+    counts: {
+      domain: { ...zero, added: 2 },
+      concept: { ...zero, added: 3 },
+      attribute: { ...zero, added: 23 },
+      relationship: { ...zero, added: 8 },
+    },
+    changes,
+    changesTotal: changes.length,
+    problems: [],
+    problemsTotal: 0,
+    ...over,
+  });
+}
+
+describe('the preview of domains (#1293)', () => {
+  it('puts the domain changes first, in a group of their own', () => {
+    const domain = (over: Partial<ExcelRowChange>) => change({ kind: 'domain', concept: '', sheet: 'Domains', fields: [], ...over });
+    const changes = [
+      domain({ key: 'Selling', title: 'Selling', change: 'renamed', previousTitle: 'Sale', fields: ['Domain'] }),
+      domain({ key: 'Field', title: 'Field', change: 'added' }),
+      domain({ key: 'Stock', title: 'Stock', change: 'changed', fields: ['Description'] }),
+      domain({ key: 'Old', title: 'Old', change: 'removed', row: null }),
+      change({}),
+    ];
+    render(<ConceptReport changes={changes} total={5} />);
+    const group = screen.getByRole('region', { name: 'Domains' });
+    for (const text of ['Renamed, was “Sale”', 'New domain', 'Description changed', 'Removed domain']) {
+      expect(within(group).getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByText('· 1 concept, 5 changes')).toBeInTheDocument();
+    expect(groupByConcept(changes).map((g) => g.concept)).toEqual(['Sales representative']);
+  });
+
+  it('shows what will be added by domain on an ontology with no concept, with "Not now" and "Import everything"', async () => {
+    serve({ checked: allNew() });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Start from Excel' }));
+    const dialog = await checkFile(user);
+    const totals = await within(dialog).findByRole('list', { name: 'Totals' });
+    expect(within(totals).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['2Domains', '3Concepts', '23Attributes', '8Relationships']);
+    const section = within(dialog).getByRole('region', { name: 'What will be added' });
+    expect(within(section).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'IncidentsWhat went wrong and what was doneIncident, Injury',
+      'TrainingCourses and who took themNo concepts yet',
+      'UnassignedLoose end',
+    ]);
+    expect(dialog).toHaveTextContent(/Checked .* · 44 rows/);
+    expect(within(dialog).getByText('The ontology is created and empty until you import.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Not now' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Import everything' })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+  });
+
+  it('says how many changes of a long report are not shown, with the totals of the counts', () => {
+    render(<AddedByDomain report={allNew({ changesTotal: 3005 })} />);
+    expect(screen.getByText('3,000 more changes are not shown here. All of them are saved.')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Totals' })).toHaveTextContent('23Attributes');
+  });
+
+  it('is not used once the ontology had a concept, or when something is not an addition', () => {
+    expect(isAllNew(allNew())).toBe(true);
+    expect(isAllNew(report())).toBe(false);
+    const changed = allNew();
+    changed.counts!.domain.changed = 1;
+    expect(isAllNew(changed)).toBe(false);
   });
 });
 

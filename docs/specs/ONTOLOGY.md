@@ -1722,7 +1722,7 @@ Each entry is `{ name, description? }`; unknown keys are kept.
 **When the list is written.** Only when something needs it: a description, or a domain that no concept names. A write that loses no domain adds no key, so existing exports and history stay as they are. The list is in name order; an empty list removes the key, and `annotations` when nothing is left.
 
 - The one private `write` method keeps domains: after the change and before validation and the diff, every domain of the layer before that the layer after lacks goes into the list, with the description it had.
-- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and, once #1293 lays the Domains sheet, the workbook import (until then it keeps domains like any write).
+- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and the workbook import (its overlay returns the final list: [EXCEL-WORKBOOKS.md](EXCEL-WORKBOOKS.md#23-ontology-workbook)).
 - A merge import merges `knecta:domains` by name: the imported entry wins for its name, the others stay.
 - A seed, `replace` mode included, keeps the domains.
 - A layer without concepts whose history holds only domain changes (`domain_added`, `domain_described`, `domain_renamed`, `domain_removed`) or `data_connected` counts as unseeded, so the seed still runs.
