@@ -17,7 +17,7 @@ function Harness({ domains = [], initial = null, keepTyped, onChange }: Props) {
   return (
     <>
       <ConceptDomainPicker
-        domains={domains}
+        domains={domains.map((name) => ({ name, description: null, concepts: 1 }))}
         value={value}
         label="Domain"
         fieldLabel="Domain"
@@ -39,7 +39,7 @@ function open(props: Props = {}) {
   return { user, onChange, field: screen.getByRole('combobox', { name: 'Domain' }) };
 }
 
-const names = () => screen.queryAllByRole('option').map((o) => o.textContent);
+const names = () => screen.queryAllByRole('option').map((o) => o.textContent?.replace(/\d+$/, '')); // without the number of concepts
 
 describe('ConceptDomainPicker: "New domain…"', () => {
   it('lists "Unassigned" and "New domain…" on an ontology without domains, each at least 44 px high', async () => {

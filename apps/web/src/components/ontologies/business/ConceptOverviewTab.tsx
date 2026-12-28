@@ -44,7 +44,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /** Makes the Domain fact a picker (SMQ.21). */
 export interface ConceptDomainEditor {
   /** The domains of the ontology. */
-  domains: readonly string[];
+  domains: ReadonlyArray<{ name: string; description: string | null; concepts: number }>;
   /** A write is running. */
   busy: boolean;
   /** Null for "Unassigned". */

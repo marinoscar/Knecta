@@ -434,7 +434,7 @@ export function ConceptDrawer({
                 onAddRelationship={canEdit ? openYaml : undefined}
                 onFindSimilar={onFindSimilar ? () => onFindSimilar(shown) : undefined}
                 domainEditor={
-                  canAssignDomain ? { domains: domains.names, busy: domainBusy, onAssign: (domain) => void handleAssignDomain(domain), error: domainError } : undefined
+                  canAssignDomain ? { domains: domains.list, busy: domainBusy, onAssign: (domain) => void handleAssignDomain(domain), error: domainError } : undefined
                 }
               />
             )}

@@ -45,7 +45,7 @@ export interface BusinessModelSummary {
     entityTypes: number;
     valueTypes: number;
     relationships: number;
-    mappings: number;
+    mappings: number; domains?: number;
   };
   updatedAt: string | null;
 }
@@ -528,13 +528,23 @@ export const UNASSIGNED_DOMAIN = 'Unassigned';
 export const MAX_ASSIGN_CONCEPTS = 500;
 /** Longest domain name the API accepts. */
 export const MAX_BUSINESS_DOMAIN_NAME = 60;
+/** Longest domain description the API accepts. */
+export const MAX_BUSINESS_DOMAIN_DESCRIPTION = 1000;
+
+/** A domain of the ontology, with or without concepts. */
+export interface BusinessDomain {
+  name: string;
+  description: string | null;
+  /** Entity concepts in it. */
+  concepts: number;
+}
 
 /** `GET /business/domains`: read from PostgreSQL, so it never lags a write. */
 export interface BusinessDomains {
   /** Send it as If-Match on the domain writes. */
   layerVersion: number;
-  /** In name order; `concepts` counts entity concepts. */
-  domains: Array<{ name: string; concepts: number }>;
+  /** In name order. */
+  domains: BusinessDomain[];
   /** Entity concepts without a domain. */
   unassigned: number;
 }
@@ -544,7 +554,7 @@ export interface DomainWriteResult {
   layerVersion: number;
   /** Concepts whose domain changed. */
   changed: number;
-  domains: Array<{ name: string; concepts: number }>;
+  domains: BusinessDomain[];
 }
 
 export type DomainSuggestionScope = 'unassigned' | 'all';
@@ -597,6 +607,16 @@ export interface DomainFillResult {
 
 export function getBusinessDomains(ontologyId: string): Promise<BusinessDomains> {
   return api.get<BusinessDomains>(`${base(ontologyId)}/domains`);
+}
+
+/** Add a domain, with or without concepts. `layerVersion` 0 before the first write. */
+export function addBusinessDomain(ontologyId: string, domain: { name: string; description: string | null }, layerVersion: number): Promise<DomainWriteResult> {
+  return api.post<DomainWriteResult>(`${base(ontologyId)}/domains`, domain, ifMatch(layerVersion));
+}
+
+/** Set the description of a domain, or take it away with `null`. */
+export function describeBusinessDomain(ontologyId: string, domain: string, description: string | null, layerVersion: number): Promise<DomainWriteResult> {
+  return api.post<DomainWriteResult>(`${base(ontologyId)}/domains/describe`, { domain, description }, ifMatch(layerVersion));
 }
 
 /** Set the domain of concepts (1 to 500 names), or clear it with `null`. All or nothing. */
@@ -655,7 +675,12 @@ export function domainWriteError(err: unknown): string {
         ? `${n === 1 ? '1 concept is' : `${n.toLocaleString('en-US')} concepts are`} no longer in this ontology (${unknown.slice(0, 3).join(', ')}${n > 3 ? ', …' : ''}). Nothing was changed. Reload, then try again.`
         : 'Some of these concepts are no longer in this ontology. Nothing was changed. Reload, then try again.';
     }
-    if (err.code === 'DOMAIN_NOT_FOUND') return 'No concept is in that domain any more. Reload to see the domains as they are now.';
+    if (err.code === 'DOMAIN_NOT_FOUND') return 'That domain is no longer in this ontology. Reload to see the domains as they are now.';
+    if (err.code === 'DOMAIN_EXISTS') {
+      const existing = (err.details as { domain?: string } | undefined)?.domain;
+      return existing ? `There is already a domain called ${existing}.` : 'There is already a domain with that name.';
+    }
+    if (err.code === 'DOMAIN_DESCRIPTION_TOO_LONG') return `A description has at most ${MAX_BUSINESS_DOMAIN_DESCRIPTION.toLocaleString('en-US')} characters.`;
     if (err.code === 'DOMAIN_UNCHANGED') return 'That is the name the domain already has.';
     if (err.code === 'DOMAIN_NAME_INVALID') return `A domain name has 1 to ${MAX_BUSINESS_DOMAIN_NAME} characters and cannot be "${UNASSIGNED_DOMAIN}".`;
     if (err.status === 403) return 'You do not have permission to change domains.';

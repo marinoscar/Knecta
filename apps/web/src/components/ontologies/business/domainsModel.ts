@@ -25,6 +25,9 @@ export interface DomainElement {
 
 type Attention = BusinessSummary['domains'][number]['attention'];
 
+/** What a domain without concepts says, everywhere. */
+export const NO_CONCEPTS_TEXT = 'No concepts yet';
+
 const nf = new Intl.NumberFormat('en');
 
 function plural(n: number, one: string, many: string): string {
@@ -101,11 +104,11 @@ export function buildDomainElements(summary: BusinessSummary): DomainElement[] {
         name: d.name,
         index: i,
         concepts: d.concepts,
-        countText: plural(d.concepts, 'concept', 'concepts'),
+        countText: d.concepts === 0 ? NO_CONCEPTS_TEXT : plural(d.concepts, 'concept', 'concepts'),
         attentionText: attention,
         size: sizes[i],
       },
-      classes: ['domain', attention ? 'attention' : ''].filter(Boolean).join(' '),
+      classes: ['domain', attention ? 'attention' : '', d.concepts === 0 ? 'empty' : ''].filter(Boolean).join(' '),
       position: positions[i],
     };
   });

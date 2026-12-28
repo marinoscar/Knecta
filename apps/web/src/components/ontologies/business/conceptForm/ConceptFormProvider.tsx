@@ -24,7 +24,8 @@ export interface ConceptFormHandlers {
 }
 
 export interface ConceptFormOpener {
-  openNew: () => void;
+  /** `domain`: chosen when the form opens. Anything but a name (a click event) is ignored. */
+  openNew: (domain?: string | null) => void;
   /** `status`: the concept's data status, shown in the form. */
   openEdit: (name: string, status?: MappingStatus | null) => void;
 }
@@ -49,7 +50,7 @@ export function ConceptFormProvider({ ontologyId, children }: { ontologyId: stri
     setOpen(true);
   }, []);
   const value = useMemo<ContextValue>(
-    () => ({ handlers, openNew: () => start({ mode: 'new' }), openEdit: (name, status) => start({ mode: 'edit', name, status }) }),
+    () => ({ handlers, openNew: (domain) => start({ mode: 'new', domain: typeof domain === 'string' ? domain : null }), openEdit: (name, status) => start({ mode: 'edit', name, status }) }),
     [start],
   );
   const openVersion = (version: number) => navigate(businessHistoryPaths(ontologyId).version(version));

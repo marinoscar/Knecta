@@ -12,6 +12,15 @@ export function businessFirstFixtures({ ago, modelOntology }) {
   const SUPPLY = ontology({ id: 'o-supply', name: 'Supplier management', description: 'How we choose, contract and pay the companies we buy from' });
   const EMPTY = ontology({ id: 'o-new', name: 'Workplace safety', description: 'How we report and follow up incidents at our sites' });
 
+  // #1292: an ontology with domains and no concept yet.
+  const AREAS = ontology({ id: 'o-areas', name: 'Site operations', description: 'How we run and look after our sites' });
+  const AREA_DOMAINS = [
+    { name: 'Equipment', description: null, concepts: 0 },
+    { name: 'Sites', description: 'The places where we work: offices, warehouses and yards, and who is responsible for each one', concepts: 0 },
+    { name: 'Training', description: 'Courses people must take, and when they expire', concepts: 0 },
+    { name: 'Visitors', description: null, concepts: 0 },
+  ];
+
   const concept = (name, displayName, summary, attributes, links) => ({
     name, displayName, domain: 'Purchasing', kindOf: [], summary, linkCount: links, attributeCount: attributes, status: 'none', calculated: false, sources: [],
   });
@@ -143,14 +152,20 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     const q = new URLSearchParams(query);
     if (method !== 'GET') return undefined;
     if (p === '/ontologies') return { items: [SUPPLY, modelOntology], total: 2, page: 1, pageSize: 20, totalPages: 1 };
-    const own = /^\/ontologies\/(o-supply|o-new)(\/.*)?$/.exec(p);
+    const own = /^\/ontologies\/(o-supply|o-new|o-areas)(\/.*)?$/.exec(p);
     if (!own) return undefined;
-    const o = own[1] === 'o-supply' ? SUPPLY : EMPTY;
+    const o = own[1] === 'o-supply' ? SUPPLY : own[1] === 'o-areas' ? AREAS : EMPTY;
     const rest = own[2] ?? '';
     if (rest === '') return o;
-    if (rest === '/business') return record(o, o === SUPPLY ? { concepts: 13, entityTypes: ALL.length, valueTypes: 6, relationships: 28, mappings: 0 } : { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 });
-    if (rest === '/business/summary') return o === SUPPLY ? summary : NO_CONCEPTS;
-    if (rest === '/business/domains') return { layerVersion: 7, domains: [{ name: 'Purchasing', concepts: ALL.length }], unassigned: 0 };
+    if (rest === '/business') return record(o, o === SUPPLY ? { concepts: 13, entityTypes: ALL.length, valueTypes: 6, relationships: 28, mappings: 0, domains: 1 } : { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0, domains: o === AREAS ? AREA_DOMAINS.length : 0 });
+    if (rest === '/business/summary') {
+      if (o !== AREAS) return o === SUPPLY ? summary : NO_CONCEPTS;
+      return { ...NO_CONCEPTS, domains: AREA_DOMAINS.map((d) => ({ name: d.name, concepts: 0, attention: { none: 0, partial: 0, conflicting: 0 } })) };
+    }
+    if (rest === '/business/domains') {
+      if (o === AREAS) return { layerVersion: 4, domains: AREA_DOMAINS, unassigned: 0 };
+      return { layerVersion: 7, domains: o === SUPPLY ? [{ name: 'Purchasing', description: 'Buying goods and services, and paying for them', concepts: ALL.length }] : [], unassigned: 0 };
+    }
     if (rest === '/business/hierarchy') return [];
     if (rest === '/business/concepts') {
       const rows = (q.get('connected') === 'false' ? [ALONE] : q.get('sort') === 'degree' ? [CONCEPTS[1]] : [...ALL].sort((a, b) => a.displayName.localeCompare(b.displayName)))
