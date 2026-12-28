@@ -70,6 +70,8 @@ export const EXCEL_CODES: Record<string, string> = {
   MODEL_EMPTY: 'This model has nothing to export yet.',
   SEMANTIC_MODEL_DELETING: 'This model is being deleted.',
   SEMANTIC_MODEL_NAME_TAKEN: 'A semantic model already has this name. Choose another one.',
+  EXCEL_JOB_RUNNING: 'A workbook of yours is still being worked on. Wait for it to end, or stop it.',
+  SOURCE_NOT_DISCOVERABLE: 'The tables of this connection cannot be listed. Choose another connection.',
   QUERY_DATASETS_DISABLED: 'Datasets from a query are switched off.',
 };
 
@@ -83,6 +85,7 @@ export function errorText(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(EXCEL_CODES, code)) return EXCEL_CODES[code];
   if (err instanceof ApiError && err.status === 413) return EXCEL_CODES.workbook_too_large;
+  if (err instanceof ApiError && err.status === 429) return 'Too many tries in one minute. Wait a moment and try again.';
   return err instanceof Error && err.message ? err.message : UNKNOWN_CODE;
 }
 

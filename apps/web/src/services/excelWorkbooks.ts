@@ -82,7 +82,15 @@ export interface ExcelReport {
   problems?: ExcelRowProblem[];
   problemsTotal?: number;
   sources?: SourceCheck | null;
-  unmapped?: { key: string; datasets: string[] | number }[] | null;
+  /** A new model only: what the check was asked. */
+  choices?: (NewModelExcelFields & { name: string }) | null;
+  /** A new model only: sources of the file with no connection. The key "" is `defaultSource`: datasets that name none. */
+  unmapped?: { key: string; datasets: string[]; databases: string[] }[] | null;
+  /** A new model only: a source given one database for several. */
+  severalDatabases?: { key: string; databases: string[] }[] | null;
+  modelSources?: unknown[];
+  sourceMapping?: { dataset: string; sourceKey: string }[];
+  databasesChanged?: { from: string; to: string; datasets: number }[];
   /** Of an import: the version it made, and how many new elements wait for a review. */
   modelVersion?: number | null;
   needsReview?: number | null;

@@ -29,6 +29,7 @@ import {
   startExcelImport,
   type ExcelImportMode,
   type ExcelJob,
+  type ExcelReport,
   type NewModelExcelFields,
 } from '../../services/excelWorkbooks';
 import { sourceCheckSentence } from '../../services/semanticModelInterchange';
@@ -55,13 +56,14 @@ export const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
 export interface NewSubjectForm {
   /** The name field, shown with the file. */
   fields: ReactNode;
-  /** The source questions, shown when the report has `unmapped`. */
+  /** The source questions, shown when the report has `unmapped` or `severalDatabases`. */
   sources: ReactNode;
   /** The name is given. */
   ready: boolean;
   /** Every source is answered. */
   sourcesReady: boolean;
-  request: () => NewModelExcelFields;
+  /** `carried` is what the check being repeated or imported was asked. */
+  request: (carried?: ExcelReport['choices']) => NewModelExcelFields;
   /** A file was chosen: the name may start from it. */
   onFile?: (file: File) => void;
 }
@@ -86,6 +88,8 @@ export interface ExcelImportDialogProps {
 }
 
 const errorsOf = (job: ExcelJob) => (job.report?.problems ?? []).filter((p) => p.severity === 'error');
+/** Answered by the source question, not by a change of the file. */
+const isSeveral = (p: { code: string }) => p.code === 'SOURCE_SEVERAL_DATABASES';
 
 export function ExcelImportDialog({ open, subject, check, importJob, fresh, currentVersion, newSubject, onClose, onYaml, onExport, onSeen }: ExcelImportDialogProps) {
   const theme = useTheme();
@@ -149,7 +153,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
 
   const runCheck = (input: { file?: File; checkJobId?: string }) =>
     act(async () => {
-      await check.start(() => startExcelCheck(subject.routes, { ...input, ...(subject.isNew ? newSubject?.request() : { mode }) }));
+      await check.start(() => startExcelCheck(subject.routes, { ...input, ...(subject.isNew ? newSubject?.request(input.checkJobId ? job?.report?.choices : undefined) : { mode }) }));
       setPicking(false);
       setAccepted(false);
     });
@@ -162,13 +166,16 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
 
   const report = view === 'report' ? job!.report! : null;
   const sum = totals(report);
-  const unmapped = !!report?.unmapped?.length;
+  // A new model: sources to say before the file can be checked to the end
+  const asks = !!report?.unmapped?.length || !!report?.severalDatabases?.length;
   const problems = report?.problems ?? [];
   const invalid = !!report && (!report.valid || errorsOf(job!).length > 0);
   const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew;
   const warnings = problems.filter((p) => p.severity === 'warning');
   const outdated = report?.outdated ?? null;
   const version = outdated?.currentVersion ?? currentVersion;
+  const rowErrors = report ? errorsOf(job!).filter((p) => !(asks && isSeveral(p))) : [];
+  const rowErrorsTotal = (report?.problemsTotal ?? problems.length) - warnings.length - (report ? errorsOf(job!).length - rowErrors.length : 0);
   const sourceNote = report?.sources ? sourceCheckSentence(report.sources) : null;
 
   const runImport = async () => {
@@ -184,7 +191,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
       if (!ok) return;
     }
     await act(() =>
-      importJob.start(() => startExcelImport(subject.routes, { checkJobId: job.jobId, ...(outdated ? { acceptOutdated: true } : {}), ...(subject.isNew ? newSubject?.request() : {}) })),
+      importJob.start(() => startExcelImport(subject.routes, { checkJobId: job.jobId, ...(outdated ? { acceptOutdated: true } : {}), ...(subject.isNew ? newSubject?.request(report.choices) : {}) })),
     );
   };
 
@@ -351,18 +358,22 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 </Button>
               }
             />
-            {unmapped && newSubject?.fields}
-            {unmapped && newSubject?.sources}
+            {subject.isNew && newSubject?.fields}
+            {asks && report.severalDatabases?.length ? <ProblemList problems={errorsOf(job!).filter(isSeveral)} total={errorsOf(job!).filter(isSeveral).length} label="Sources over several databases" /> : null}
+            {asks && newSubject?.sources}
+            {(report.databasesChanged ?? []).map(({ from, to, datasets }) => (
+              <Alert key={`${from}>${to}`} severity="info">{`${plural(datasets, 'dataset')} will read the database ${to} in place of ${from}.`}</Alert>
+            ))}
             {invalid ? (
-              !unmapped && (
+              rowErrors.length > 0 || !asks ? (
                 <>
                   <Alert severity="error">
-                    <Typography sx={{ fontWeight: 600 }}>{problemsTitle(errorsOf(job!), report.problemsTotal ?? problems.length)}</Typography>
+                    <Typography sx={{ fontWeight: 600 }}>{problemsTitle(rowErrors, rowErrorsTotal)}</Typography>
                     <Typography variant="body2">{`Fix them in Excel, save, and choose the file again. Nothing was changed in Knecta.`}</Typography>
                   </Alert>
-                  <ProblemList problems={errorsOf(job!)} total={(report.problemsTotal ?? problems.length) - warnings.length} label="Rows to fix" />
+                  <ProblemList problems={rowErrors} total={rowErrorsTotal} label="Rows to fix" />
                 </>
-              )
+              ) : null
             ) : nothing ? (
               <Alert severity="info">This workbook changes nothing.</Alert>
             ) : (
@@ -372,7 +383,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 <ReportChanges changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
               </>
             )}
-            {sourceNote && sourceNote.severity !== 'success' && !unmapped && <Alert severity={sourceNote.severity}>{sourceNote.text}</Alert>}
+            {sourceNote && sourceNote.severity !== 'success' && !asks && <Alert severity={sourceNote.severity}>{sourceNote.text}</Alert>}
             {warnings.length > 0 && !nothing && <ProblemList problems={warnings} total={warnings.length} label="Notes" />}
           </>
         )}
@@ -381,7 +392,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ mr: 'auto', px: 1 }}>
           {view === 'pick' && 'Nothing is saved until you have seen the changes.'}
-          {report && !nothing && invalid && !unmapped && 'Import is off until every row is fixed.'}
+          {report && !nothing && invalid && !asks && 'Import is off until every row is fixed.'}
           {report && !invalid && !nothing && outdated && !accepted && 'Tick the box to import.'}
           {report && !invalid && !nothing && !(outdated && !accepted) && (subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
           {view === 'importing' && saveStarted && isExcelLive(importing) && 'Saving cannot be stopped.'}
@@ -423,7 +434,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
           </>
         )}
         {report && nothing && <Button onClick={onClose}>Close</Button>}
-        {report && unmapped && (
+        {report && asks && (
           <>
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="contained" disabled={busy || !newSubject?.sourcesReady || !newSubject?.ready} onClick={() => void runCheck({ checkJobId: job!.jobId })}>
@@ -431,7 +442,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             </Button>
           </>
         )}
-        {report && !nothing && !unmapped && (
+        {report && !nothing && !asks && (
           <>
             <Button onClick={onClose}>Cancel</Button>
             {outdated && onExport && !invalid && (

@@ -464,7 +464,7 @@ describe('a new model from a workbook', () => {
         bodies.push(await request.text());
         jobs.check =
           bodies.length === 1
-            ? checkJob({}, report({ unmapped: [{ key: 'sales', datasets: ['Order'] }], mode: null }))
+            ? checkJob({}, report({ valid: false, unmapped: [{ key: 'sales', datasets: ['Order'], databases: ['sales'] }], mode: null }))
             : checkJob({ jobId: 'c-2' }, report({ mode: null, unmapped: [] }));
         return HttpResponse.json({ data: { jobId: jobs.check.jobId, progress: progress({ kind: 'excel_check' }, CHECK_KEYS) } }, { status: 202 });
       }),
@@ -484,6 +484,178 @@ describe('a new model from a workbook', () => {
     expect(bodies[1]).toContain('c-1');
     expect(bodies[1]).toContain('conn-1');
     expect(bodies[1]).toContain('Ventas');
+  });
+});
+
+describe('a new model from a workbook: what the API can answer', () => {
+  function NewHarness() {
+    const excel = useExcelPanel(newModelExcelSubject, { enabled: true, canImport: true, Dialog: NewModelExcelDialog, onImported });
+    return (
+      <>
+        <button onClick={excel.openImport}>do import</button>
+        {excel.status}
+        {excel.dialog}
+      </>
+    );
+  }
+
+  const jobs: { check?: ExcelJob } = {};
+  let bodies: string[] = [];
+  let imports: Record<string, unknown>[] = [];
+
+  function setup(reports: ExcelReport[]) {
+    delete jobs.check;
+    bodies = [];
+    imports = [];
+    serve(jobs, '*/api/semantic-models/excel');
+    server.use(
+      http.get('*/api/catalog/connections', () =>
+        HttpResponse.json({ data: [{ id: 'conn-1', name: 'sales', dbType: 'postgresql', databaseName: 'sales', capabilities: { discovery: true } }] }),
+      ),
+      http.get('*/api/catalog/connections/conn-1/tree', () =>
+        HttpResponse.json({ data: { databases: [{ name: 'sales', default: true }], listing: { status: 'complete' } } }),
+      ),
+      http.post('*/api/semantic-models/excel/check', async ({ request }) => {
+        bodies.push(await request.text());
+        jobs.check = checkJob({ jobId: `c-${bodies.length}` }, reports[bodies.length - 1]);
+        return HttpResponse.json({ data: { jobId: jobs.check.jobId, progress: progress({ kind: 'excel_check' }, CHECK_KEYS) } }, { status: 202 });
+      }),
+      http.post('*/api/semantic-models/excel/import', async ({ request }) => {
+        imports.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ code: 'CHECK_HAS_PROBLEMS', message: 'x' }, { status: 409 });
+      }),
+    );
+  }
+
+  async function checkFile(user: ReturnType<typeof userEvent.setup>) {
+    render(<NewHarness />);
+    await user.click(screen.getByRole('button', { name: 'do import' }));
+    const dialog = screen.getByRole('dialog', { name: 'New semantic model from a file' });
+    pick('Ventas.xlsx');
+    await user.click(within(dialog).getByRole('button', { name: 'Check the file' }));
+    return dialog;
+  }
+
+  const fresh = (over: Partial<ExcelReport> = {}) => report({ mode: 'merge', choices: { name: 'Ventas' }, ...over });
+  const field = (body: string, name: string) => new RegExp(`name="${name}"\r\n\r\n([^\r]*)`).exec(body)?.[1];
+
+  it('checks an unmapped source and the datasets that name none again, without a second upload', async () => {
+    setup([
+      fresh({
+        valid: false,
+        problems: [],
+        unmapped: [
+          { key: 'sales', datasets: ['Order'], databases: ['sales'] },
+          { key: '', datasets: ['Note'], databases: [] },
+        ],
+      }),
+      fresh(),
+    ]);
+    const user = userEvent.setup();
+    const dialog = await checkFile(user);
+    const again = await within(dialog).findByRole('button', { name: 'Check again' });
+    expect(within(dialog).queryByRole('button', { name: /^Import/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('list', { name: 'Rows to fix' })).not.toBeInTheDocument();
+    // Datasets without a source state nothing: the person chooses their connection
+    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for datasets without a source' }));
+    await user.click(screen.getByRole('option', { name: /sales/ }));
+    await waitFor(() => expect(again).toBeEnabled());
+    await user.click(again);
+    await within(dialog).findByRole('button', { name: 'Import 3 changes' });
+    expect(field(bodies[1], 'checkJobId')).toBe('c-1');
+    expect(bodies[1]).not.toContain('name="file"');
+    expect(field(bodies[1], 'name')).toBe('Ventas');
+    expect(JSON.parse(field(bodies[1], 'sourceMap')!)).toEqual({ sales: { connectionId: 'conn-1', database: 'sales' } });
+    expect(JSON.parse(field(bodies[1], 'defaultSource')!)).toEqual({ connectionId: 'conn-1', database: 'sales' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Import 3 changes' }));
+    expect(await within(dialog).findByText(codeText('CHECK_HAS_PROBLEMS'))).toBeInTheDocument();
+    expect(imports[0]).toMatchObject({ checkJobId: 'c-2', name: 'Ventas', sourceMap: { sales: { connectionId: 'conn-1' } } });
+  });
+
+  it('lets a source over several databases keep them', async () => {
+    const problem = { severity: 'error' as const, code: 'SOURCE_SEVERAL_DATABASES', sheet: null, row: null, column: null, message: 'The source covers 2 databases.' };
+    setup([
+      fresh({
+        valid: false,
+        problems: [problem],
+        problemsTotal: 1,
+        severalDatabases: [{ key: 'sales', databases: ['sales', 'archive'] }],
+        choices: { name: 'Ventas', sourceMap: { sales: { connectionId: 'conn-1', database: 'sales' } } },
+      }),
+      fresh(),
+    ]);
+    const user = userEvent.setup();
+    const dialog = await checkFile(user);
+    const again = await within(dialog).findByRole('button', { name: 'Check again' });
+    expect(within(dialog).getByText('The source covers 2 databases.')).toBeInTheDocument();
+    expect(within(dialog).getByText('It keeps its databases.')).toBeInTheDocument();
+    await waitFor(() => expect(again).toBeEnabled());
+    await user.click(again);
+    await within(dialog).findByRole('button', { name: 'Import 3 changes' });
+    expect(JSON.parse(field(bodies[1], 'sourceMap')!)).toEqual({ sales: { connectionId: 'conn-1', database: null } });
+  });
+
+  it('shows the rows to fix beside the source question', async () => {
+    const problem = { severity: 'error' as const, code: 'CELL_REQUIRED', sheet: 'Fields', row: 4, column: 'Name', message: 'Fill in the name.' };
+    setup([fresh({ valid: false, problems: [problem], problemsTotal: 1, unmapped: [{ key: 'sales', datasets: ['Order'], databases: ['sales'] }] })]);
+    const dialog = await checkFile(userEvent.setup());
+    await within(dialog).findByRole('button', { name: 'Check again' });
+    expect(within(dialog).getByText('Fill in the name.')).toBeInTheDocument();
+  });
+
+  it('keeps the name field in the report, and imports under a changed name', async () => {
+    setup([fresh({ databasesChanged: [{ from: 'dev', to: 'prod', datasets: 2 }] })]);
+    const user = userEvent.setup();
+    const dialog = await checkFile(user);
+    const importButton = await within(dialog).findByRole('button', { name: 'Import 3 changes' });
+    expect(within(dialog).getByText('2 datasets will read the database prod in place of dev.')).toBeInTheDocument();
+    const name = within(dialog).getByRole('textbox', { name: /Name of the model/ });
+    await user.clear(name);
+    await user.type(name, 'Ventas 2');
+    await user.click(importButton);
+    await waitFor(() => expect(imports).toHaveLength(1));
+    expect(imports[0]).toMatchObject({ checkJobId: 'c-1', name: 'Ventas 2' });
+  });
+
+  it('opens a waiting check again with what it was asked, and keeps the earlier answers', async () => {
+    setup([fresh()]);
+    jobs.check = checkJob(
+      { jobId: 'c-0' },
+      fresh({
+        valid: false,
+        unmapped: [{ key: 'hr', datasets: ['People'], databases: ['sales'] }],
+        choices: { name: 'Ventas', sourceMap: { sales: { connectionId: 'conn-1', database: 'sales' } } },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<NewHarness />);
+    await user.click(await screen.findByRole('button', { name: 'See the result' }));
+    const dialog = screen.getByRole('dialog', { name: 'New semantic model from a file' });
+    expect(within(dialog).getByRole('textbox', { name: /Name of the model/ })).toHaveValue('Ventas');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for hr' }));
+    await user.click(screen.getByRole('option', { name: /sales/ }));
+    const again = within(dialog).getByRole('button', { name: 'Check again' });
+    await waitFor(() => expect(again).toBeEnabled());
+    await user.click(again);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(field(bodies[0], 'checkJobId')).toBe('c-0');
+    expect(Object.keys(JSON.parse(field(bodies[0], 'sourceMap')!))).toEqual(['sales', 'hr']);
+  });
+
+  it.each([
+    [409, 'SEMANTIC_MODEL_NAME_TAKEN', codeText('SEMANTIC_MODEL_NAME_TAKEN')],
+    [409, 'CHECK_NOT_COMPLETED', codeText('CHECK_NOT_COMPLETED')],
+    [409, 'EXCEL_JOB_RUNNING', codeText('EXCEL_JOB_RUNNING')],
+    [422, 'SOURCE_NOT_DISCOVERABLE', codeText('SOURCE_NOT_DISCOVERABLE')],
+    [413, 'PAYLOAD_TOO_LARGE', codeText('workbook_too_large')],
+    [429, 'RATE_LIMITED', 'Too many tries in one minute. Wait a moment and try again.'],
+  ])('says why a check is refused: %s %s', async (status, code, sentence) => {
+    setup([]);
+    server.use(http.post('*/api/semantic-models/excel/check', () => HttpResponse.json({ code, message: 'raw' }, { status })));
+    const dialog = await checkFile(userEvent.setup());
+    expect(await within(dialog).findByText(sentence)).toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: /Name of the model/ })).toHaveValue('Ventas');
   });
 });
 
