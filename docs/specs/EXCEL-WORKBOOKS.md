@@ -284,6 +284,41 @@ Format `knecta.ontology.xlsx/v1`. **The words are those of the concept form, not
 
 **No Domains sheet**: a domain of an ontology is only a name on its concepts. The names go into `_lists`.
 
+**Domains sheet: not built yet (#1293).** #1293 adds it and removes the line "No Domains sheet" above. It needs the domains of their own of #1291 ([ONTOLOGY.md, "Domains of their own"](ONTOLOGY.md#domains-of-their-own)).
+
+![The Domains sheet of the ontology workbook (approved mock, #1293)](../ux/mocks/ontology-start-and-domains/12-workbook-domains-sheet-dark.png)
+
+**Domains** (`tblDomains`, the first sheet, subtitle "One row per area of your business", frozen after Domain)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Domain | R | domain name | |
+| Description | O | description, at most 1,000 characters | |
+| Concepts | I | number of entity concepts | |
+
+- One row per domain, listed or named by a concept, in name order.
+- **Knecta ID**: `domain/<name>`, the name at the time of the export. This tells a rename from a new row.
+- Check messages: "Domain is missing", "Domain is there twice".
+- `DomainNames` then takes its values from this sheet. It stays not strict: a new name on the Concepts sheet still makes a domain.
+- The format stays `knecta.ontology.xlsx/v1`. A file without the sheet was made earlier: it changes no listed domain, also in Replace.
+- Template: one row, "Sales", "What we sell, and to whom."
+
+**Import.** Domains are laid before the concepts.
+
+| In the file | Result |
+|---|---|
+| Row like the export | Nothing |
+| Known ID, other name | Rename: the list entry and every concept of the domain follow. A Concepts cell with the old or the new name is not a change |
+| Known ID, name of another domain | Merge, with a warning that names both |
+| No known ID, new name | New domain |
+| No known ID, existing name (letter case ignored) | That domain |
+| Changed or emptied description | Changed or removed |
+| Row gone, Merge | Nothing |
+| Row gone, Replace | Removed, unless a Concepts row of the file still names it |
+| Sheet without rows, Replace | Removes the domains that no concept names. Not `SHEET_EMPTY` |
+
+A domain whose last concept leaves through the file stays. An empty name or "Unassigned" is `DOMAIN_NAME_INVALID`; a name or description that is too long is `NAME_TOO_LONG`. The report gets changes of kind `domain` and `counts.domain`. Export then import with no edit changes nothing.
+
 **No technical name column**: Knecta makes the technical name, as the form does. When two concepts have the same display name (letter case ignored), both are written as `Product (ProductVariant)`, display name then technical name in parentheses, on every sheet.
 
 **Check messages** (first match wins)

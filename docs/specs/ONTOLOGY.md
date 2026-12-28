@@ -1697,6 +1697,55 @@ Only a concept whose domain changes gets a new version. Shapes and examples are 
 
 A domain name is a label an administrator chose, so it may appear in audit meta. A concept name, a description or a reason never does.
 
+#### Domains of their own
+
+**Not built yet (#1291).** Today a domain exists only while a concept has it, as said above. #1291 changes that and replaces that sentence. Epic #1288; approved screens in [Ontology Experience, "Editing domains"](../ONTOLOGY-EXPERIENCE.md#48b-editing-domains).
+
+**Storage.** A new annotation `knecta:domains` on the root record of the business layer (`ontology_business_models.annotations`), never on a concept. No migration and no new table. A concept still names its domain with `knecta:domain`.
+
+```yaml
+annotations:
+  knecta:domains:
+    - name: Incidents
+      description: What happened, and what we did about it
+    - name: Training
+```
+
+Each entry is `{ name, description? }`; unknown keys are kept.
+
+**The principle: the domains of an ontology are the listed ones plus every one a concept names.**
+
+- Names are compared trimmed and ignoring letter case. When a listed name and a concept's name differ only by case, the listed one is shown.
+- An ontology that exists today has no list. It shows what it shows now, and nothing is written to it.
+- A domain disappears only when someone removes, renames or merges it, or replaces the layer.
+
+**When the list is written.** Only when something needs it: a description, or a domain that no concept names. A write that loses no domain adds no key, so existing exports and history stay as they are. The list is in name order; an empty list removes the key, and `annotations` when nothing is left.
+
+- The one private `write` method keeps domains: after the change and before validation and the diff, every domain of the layer before that the layer after lacks goes into the list, with the description it had.
+- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and the workbook import once #1293 lays the Domains sheet.
+- A merge import merges `knecta:domains` by name: the imported entry wins for its name, the others stay.
+- A seed, `replace` mode included, keeps the domains.
+- A layer without concepts whose history holds only domain changes (`domain_added`, `domain_described`, `domain_renamed`, `domain_removed`) or `data_connected` counts as unseeded, so the seed still runs.
+
+**Validation** (root annotations only; code `shape`, path `/annotations/knecta:domains/<i>`): an array of at most 500 objects; `name` follows the name rules above; `description` is a string of at most 1,000 characters; no name twice.
+
+**New routes** (`ontologies:write`; `If-Match` is the layer version, 428 without it, 409 when stale; version 0 is valid, for an ontology without a business record yet).
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /business/domains` | `{ name, description? }` | 201 with the answer of the other domain writes. 409 `DOMAIN_EXISTS` (`details.domain` is the existing spelling); 422 `DOMAIN_NAME_INVALID`, `DOMAIN_DESCRIPTION_TOO_LONG` |
+| `POST /business/domains/describe` | `{ domain, description: string \| null }` | 200. `null` or an empty text removes the description; the same text writes nothing (`changed: 0`, same version). 404 `DOMAIN_NOT_FOUND`; 422 as above |
+
+**Changes to existing routes.**
+
+- `rename` also renames the list entry; on a merge the target keeps its description, or takes the source's when it has none. `remove` also removes the entry; its concepts become Unassigned and none is deleted. Both answer 404 only when the domain is neither listed nor named.
+- `GET /business/domains` and every domain write answer give each domain `description: string | null` and list empty domains with `concepts: 0`.
+- `GET /business` has `counts.domains`. `GET /business/summary` adds empty domains after the others, also for an ontology without any concept. `overview` does not change.
+- `POST /business/import` answers `domains: { added, changed, removed }`, also on a dry run.
+- `domains/suggest` counts listed domains as existing, by name only.
+
+**History and audit.** New actions `domain_added` and `domain_described`; the changed field is `domains`. Audit `ontology.business_domain_added` and `ontology.business_domain_described` holds ids, the domain name, `described` and the layer version. A description is never logged, audited or put in a prompt. MCP, the Data Agent, data gaps and the Ontology Doctor do not read it.
+
 ### Domain suggestions (SMQ.20)
 
 `POST /business/domains/suggest` proposes a domain for entity concepts. **It writes nothing.** It reads the layer through `BusinessOntologyReadService` and returns a list; the only row it creates is its audit event. A person looks at the list and applies what they keep with `domains/assign`. This keeps the rule of the business layer: a model's output never writes a concept or a domain. Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed and fill write (`apps/api/test/architecture/business-ontology.spec.ts`). `DomainSuggestionService` never imports the write service, and the suggestion route never calls the fill.
