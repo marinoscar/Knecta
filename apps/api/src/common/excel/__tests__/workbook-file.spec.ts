@@ -101,6 +101,12 @@ it('has frozen panes, no gridlines, tab colours, a print layout and a hidden Kne
   expect(things).toMatch(/<col min="7" max="7"[^>]*hidden="1"/);
 });
 
+it('places the header note drawing before tableParts on every data sheet as Excel requires', () => {
+  for (const spec of [THINGS, PARTS]) {
+    expect(sheets[spec.name]).toMatch(/<legacyDrawing\b[^>]*\/><tableParts\b/);
+  }
+});
+
 it('has a note on every header', () => {
   const comments = matching(/^xl\/comments\d+\.xml$/);
   expect(comments).toHaveLength(2);

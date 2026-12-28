@@ -2,7 +2,9 @@
 
 Export a semantic model or an ontology as a formatted Excel workbook, edit it, and import it again. Epic [#1257](https://github.com/marinoscar/knecta/issues/1257). This is the design of record. For people who work in Excel: [the guide](../guides/EXCEL-WORKBOOKS.md).
 
-Not yet checked: nobody has opened the files in Excel itself (drop-downs, the Check column of a new row, colours, printing, no repair message). The screens are covered by [`excel-workbooks.spec.ts`](../../tests/e2e/specs/excel-workbooks.spec.ts) (CI job "Excel Workbooks in the Browser": real API, PostgreSQL, Neo4j and web app behind nginx, downloaded files changed with `exceljs`), in six steps: export of the sample data's semantic model; a broken row listed by sheet and row, then an import of exactly three changes; a page reload during a check; a concept renamed and a concept with a relationship added through the ontology workbook; a new ontology filled from the blank template; and an API restart during an export, which ends as interrupted and can be tried again.
+Excel for Windows reported repairs on three sheets of an ontology export ([#1320](https://github.com/marinoscar/knecta/issues/1320)). Correcting the XML order cleared all three schema errors. Desktop verification is pending for opening without repairs, drop-downs, the Check column of a new row, colours and printing.
+
+The screens are covered by [`excel-workbooks.spec.ts`](../../tests/e2e/specs/excel-workbooks.spec.ts) (CI job "Excel Workbooks in the Browser": real API, PostgreSQL, Neo4j and web app behind nginx, downloaded files changed with `exceljs`), in six steps: export of the sample data's semantic model; a broken row listed by sheet and row, then an import of exactly three changes; a page reload during a check; a concept renamed and a concept with a relationship added through the ontology workbook; a new ontology filled from the blank template; and an API restart during an export, which ends as interrupted and can be tried again.
 
 Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](../ux/mocks/excel-workbooks/). Where a mock and this text differ in layout or words, the mock wins; for columns, codes and rules, this text wins. Labels of buttons that exist today stay as they are.
 
@@ -105,6 +107,8 @@ The shared screens are in `apps/web/src/components/excel/`; progress uses `StepP
 
 
 One module, `apps/api/src/common/excel/`, writes a workbook from a plain description and reads one back as rows of text. It knows nothing about semantic models or ontologies. It writes with `exceljs` (plus `jszip` for what `exceljs` does not write) and reads with the `xlsx` library the API already uses.
+
+**Header notes and tables.** SpreadsheetML requires the drawing for header notes (`legacyDrawing`) to precede the table references (`tableParts`) in each worksheet. The writer corrects the order emitted by `exceljs` in the same `jszip` pass that adds calculated columns. It preserves both relationship IDs.
 
 **Sheets.** `Start here` first, then one sheet per kind of thing, then the hidden sheets `_lists` (drop-down values) and `_knecta` (keys in column A, values in column B: the format and the version).
 
