@@ -95,7 +95,8 @@ export function definitionOf(doc: unknown): Obj | null {
   return isObj(def) ? def : null;
 }
 
-function firstExpression(expr: unknown): string {
+/** The expression the review screen shows: the ANSI_SQL dialect, else the first one. */
+export function firstExpression(expr: unknown): string {
   if (!isObj(expr) || !Array.isArray(expr.dialects)) return '';
   const ansi = expr.dialects.find((d: Obj) => isObj(d) && d.dialect === 'ANSI_SQL') ?? expr.dialects[0];
   return isObj(ansi) && typeof ansi.expression === 'string' ? ansi.expression : '';
@@ -421,9 +422,8 @@ export function metricContext(fragment: Obj | null | undefined): { question?: st
   return { ...(question ? { question: question.trim() } : {}), synonyms };
 }
 
-/** Short summary of an element for a list row: never the whole fragment. */
 /** The note for AI of a relationship: a string `ai_context`, or its `instructions` (or pre-SMQ.4 `notes`). */
-function relationshipNote(ctx: unknown): string | undefined {
+export function relationshipNote(ctx: unknown): string | undefined {
   if (typeof ctx === 'string') return ctx.trim() || undefined;
   if (!isObj(ctx)) return undefined;
   for (const k of ['instructions', 'notes']) if (typeof ctx[k] === 'string' && ctx[k].trim()) return ctx[k].trim();
@@ -436,6 +436,7 @@ export function metricLabel(fragment: Obj): string | undefined {
   return typeof label === 'string' && label.trim() !== '' ? label : undefined;
 }
 
+/** Short summary of an element for a list row: never the whole fragment. */
 export function summarizeFragment(kind: ElementKind, fragment: Obj | null | undefined): Record<string, unknown> {
   if (!fragment) return {};
   const description = typeof fragment.description === 'string' ? fragment.description.split(/\r?\n/)[0] : undefined;
