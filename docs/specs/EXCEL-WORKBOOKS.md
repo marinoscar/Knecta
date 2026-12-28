@@ -581,9 +581,15 @@ type RowChange = {
   changedSince: boolean,
   followed?: { relationships: number, metrics: number },  // renames
   concept?: string,              // ontology: display name of the row's concept
+  valueKind?: string,            // ontology attribute: kind of value as the workbook writes it (`Date`)
+  verb?: string,                 // ontology relationship: its verb
 };
 
-type RowProblem = { severity, code, sheet, row: number | null, column: string | null, message };
+type RowProblem = {
+  severity, code, sheet, row: number | null, column: string | null, message,
+  concept?: string,              // ontology, `ALREADY_CONNECTED`: display name of the concept
+  conceptKey?: string,           // and its technical name as stored (before a rename of the file)
+};
 ```
 
 The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.

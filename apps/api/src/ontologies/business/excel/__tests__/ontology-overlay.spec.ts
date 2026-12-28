@@ -2,6 +2,7 @@
 import { validateBusinessModel } from '../../business-validator';
 import { body, composed, layerOf, newRow, overlay, sheetsOf, semanticModel, workbookOf, type Docs } from './fixtures';
 import { overlayOntology, type OntologyOverlayResult } from '../ontology-overlay';
+import { ontologyReport } from '../ontology-report';
 
 const shop = (): Docs =>
   composed(
@@ -238,6 +239,52 @@ describe('overlayOntology (#1265)', () => {
     expect(second.problems).toEqual([expect.objectContaining({ code: 'ALREADY_CONNECTED', severity: 'warning' })]);
     expect(second.changes).toEqual([]);
     expect(second.mappings).toBe(connected.mappings);
+  });
+
+  it('says the kind of value of an attribute and the verb of a relationship, removed ones too', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    sheets.attributes = sheets.attributes.filter((r) => r.cells.attribute !== 'Price');
+    sheets.attributes.push(newRow({ concept: 'Product', attribute: 'Start date', valueKind: 'date' }, 30));
+    sheets.relationships = [newRow({ concept: 'Product', verb: 'delivers', related: 'Order' }, 40)];
+
+    const result = await overlay(layer, sheets, 'replace');
+
+    expect(result.problems).toEqual([]);
+    const said = result.changes.map((c) => [c.kind, c.change, c.title, c.valueKind, c.verb]);
+    expect(said).toEqual(
+      expect.arrayContaining([
+        ['attribute', 'added', 'Product › Start date', 'Date', undefined],
+        ['attribute', 'removed', 'Product › Price', 'Decimal', undefined],
+        ['relationship', 'added', 'Product › delivers Order', undefined, 'delivers'],
+        ['relationship', 'removed', 'Order › contains Product', undefined, 'contains'],
+      ]),
+    );
+    expect(said).toHaveLength(4);
+  });
+
+  it('names the concept of ALREADY_CONNECTED as stored, when only data cells and a rename were edited', async () => {
+    const first = sheetsOf(layerOf(shop()));
+    first.attributes.find((r) => r.cells.attribute === 'Code')!.cells.dataField = 'products.id';
+    const built = await overlay(layerOf(shop()), first);
+    const connected = layerOf({ ontology: built.ontology, mappings: built.mappings });
+    const sheets = sheetsOf(connected);
+    sheets.concepts.find((r) => r.cells.concept === 'Product')!.cells.concept = 'Article';
+    sheets.attributes.find((r) => r.cells.attribute === 'Price')!.cells.dataField = 'products.price';
+
+    const result = await overlay(connected, sheets);
+    const expected = expect.objectContaining({ code: 'ALREADY_CONNECTED', concept: 'Article', conceptKey: 'Product' });
+
+    expect(result.problems).toEqual([expected]);
+    const report = ontologyReport({
+      mode: 'merge',
+      file: { name: 'shop.xlsx', exportedAt: null, version: null, sameSubject: true, rows: 1 },
+      foreign: false,
+      overlay: result,
+      problems: [],
+      since: null,
+    });
+    expect(report.problems).toEqual([expected]);
   });
 
   it('refuses data columns without a semantic model, and two datasets for one concept', async () => {

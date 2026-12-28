@@ -74,6 +74,16 @@ export const MAX_SYNONYMS = 1000;
 export type OntologyRowChange = RowChange<OntologyChangeKind> & {
   /** Display name of the concept of the row: the preview groups by concept. */
   concept: string;
+  /** Of an attribute: its kind of value, as the workbook writes it. */
+  valueKind?: string;
+  /** Of a relationship. */
+  verb?: string;
+};
+
+export type OntologyRowProblem<Code extends string = string> = RowProblem<Code> & {
+  /** Of `ALREADY_CONNECTED`: the concept's display name, and its technical name as stored. */
+  concept?: string;
+  conceptKey?: string;
 };
 
 export type OverlayLayer = Pick<BusinessLayer, 'ontology' | 'document' | 'concepts' | 'mappings'>;
@@ -95,7 +105,7 @@ export interface OntologyOverlayResult {
   /** Old technical name -> new, of the renamed concepts. */
   renames: Record<string, string>;
   changes: OntologyRowChange[];
-  problems: RowProblem<OntologyRowProblemCode>[];
+  problems: OntologyRowProblem<OntologyRowProblemCode>[];
   /** How many of each kind the stored layer has, for the unchanged counts. */
   stored: Record<OntologyChangeKind, number>;
   /** The row that a problem of the resulting documents comes from; null when it cannot be told. */
@@ -174,7 +184,8 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     column: string | null,
     message: string,
     severity: 'error' | 'warning' = 'error',
-  ) => problems.push({ severity, code, sheet: sheetName(sheet), row, column: column && header(sheet, column), message });
+    about?: Pick<OntologyRowProblem, 'concept' | 'conceptKey'>,
+  ) => problems.push({ severity, code, sheet: sheetName(sheet), row, column: column && header(sheet, column), message, ...about });
 
   // ─── The sheets ────────────────────────────────────────────────────────────
 
@@ -924,6 +935,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
         row: part.row?.row ?? null,
         concept: label,
         title: `${label} › ${part.title}`,
+        ...(part.kind === 'attribute'
+          ? { valueKind: VALUE_KIND_LABELS[part.body.valueKind as ValueKind] }
+          : { verb: part.body.verb.trim() }),
       };
       if (item.removed || part.removed) changes.push({ ...entry, change: 'removed', fields: [], row: null });
       else if (!part.row) continue;
@@ -977,7 +991,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       const sheetOf = (p: Part): OntologySheetKey => (p.kind === 'attribute' ? 'attributes' : 'relationships');
       if (mapped.has(item.name)) {
         for (const p of parts) {
-          problem('ALREADY_CONNECTED', sheetOf(p), p.row!.row, column(p), 'Change the data of this concept in Knecta.', 'warning');
+          // The stored name: the link is followed before the import, a rename included
+          const about = { concept: item.label, conceptKey: item.stored ?? item.name };
+          problem('ALREADY_CONNECTED', sheetOf(p), p.row!.row, column(p), 'Change the data of this concept in Knecta.', 'warning', about);
         }
         continue;
       }
