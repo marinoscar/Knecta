@@ -3377,15 +3377,15 @@ const XL_ONTOLOGY_REPORT = {
   counts: { concept: xlCounts(1, 0, 1, 0), attribute: xlCounts(2, 0, 0, 0), relationship: xlCounts(2, 1, 0, 0) },
   changes: [
     xlConceptChange('concept', 'Sales representative', null, 'renamed', 12, { previousTitle: 'Salesperson', fields: ['Concept', 'Description'] }),
-    xlConceptChange('attribute', 'Sales representative', 'Start date', 'added', 40),
+    xlConceptChange('attribute', 'Sales representative', 'Start date', 'added', 40, { valueKind: 'Date' }),
     xlConceptChange('concept', 'Supplier risk', null, 'added', 13),
-    xlConceptChange('attribute', 'Supplier risk', 'Risk level', 'added', 41),
-    xlConceptChange('relationship', 'Supplier', 'delivers Product', 'added', 17),
-    xlConceptChange('relationship', 'Product', 'is made by Supplier', 'added', 18),
+    xlConceptChange('attribute', 'Supplier risk', 'Risk level', 'added', 41, { valueKind: 'Text' }),
+    xlConceptChange('relationship', 'Supplier', 'delivers Product', 'added', 17, { verb: 'delivers' }),
+    xlConceptChange('relationship', 'Product', 'is made by Supplier', 'added', 18, { verb: 'is made by' }),
     xlConceptChange('concept', 'Product', null, 'changed', 6, { fields: ['Synonyms'] }),
   ],
   changesTotal: 7,
-  problems: [{ severity: 'warning', sheet: 'Relationships', row: 18, column: 'Data relationship', code: 'ALREADY_CONNECTED', message: 'Change the data of this concept in Knecta.' }],
+  problems: [{ severity: 'warning', sheet: 'Relationships', row: 18, column: 'Data relationship', code: 'ALREADY_CONNECTED', concept: 'Product', conceptKey: 'Product', message: 'Change the data of this concept in Knecta.' }],
   problemsTotal: 1,
 };
 const xlOntologyShot = (name, path, extra) => ({ name: `excel-ontology-${name}`, path, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond, ...extra });
