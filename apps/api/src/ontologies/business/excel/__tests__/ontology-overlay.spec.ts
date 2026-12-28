@@ -300,6 +300,18 @@ describe('overlayOntology (#1265)', () => {
     expect((await overlay(layer, two)).problems.map((p) => p.code)).toEqual(['SEVERAL_DATASETS']);
   });
 
+  it('takes the second row with one Knecta ID as a new one', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    const price = sheets.attributes.find((r) => r.cells.attribute === 'Price')!;
+    sheets.attributes.push({ id: price.id, row: 30, cells: { ...price.cells, attribute: 'Net price' } });
+
+    const result = await overlay(layer, sheets, 'replace');
+
+    expect(result.problems).toEqual([]);
+    expect(result.changes.map((c) => [c.kind, c.change, c.title])).toEqual([['attribute', 'added', 'Product › Net price']]);
+  });
+
   it('matches by name without ids, and tells a missing column', async () => {
     const layer = layerOf(shop());
     const sheets = sheetsOf(layer);
