@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export and the blank template of a semantic model and of an ontology, the check and import of a semantic model, and a new model from a workbook. Not built yet (#1265, #1266, #1267).*
+*Built so far: the export and the blank template of a semantic model and of an ontology, the check and import of a semantic model, and a new model from a workbook. Not built yet (#1265, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
