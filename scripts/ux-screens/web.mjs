@@ -379,6 +379,7 @@ const sm647Unmapped = (method, p) => (method === 'POST' && /\/import$/.test(p) &
 const sm647Map = async (p, vp) => {
   sm647Imports = 0;
   await headerAction(p, vp, 'Import');
+  await p.getByRole('button', { name: 'YAML or JSON' }).click();
   await p.getByRole('button', { name: 'Paste text' }).click();
   await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM647_IMPORT_TEXT);
   await p.getByRole('button', { name: 'Dry run' }).click();
@@ -432,6 +433,7 @@ const sm958Shot = (name, answers, after, text = SM958_TEXT) => {
     action: async (p, vp) => {
       sent = 0;
       await headerAction(p, vp, 'From a file');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(text);
       await p.getByRole('button', { name: 'Dry run' }).click();
@@ -3311,6 +3313,56 @@ const openNewOntology = async (p) => {
   await p.waitForTimeout(600);
 };
 
+// #1266: Excel export and import of a semantic model (mocks in docs/ux/mocks/excel-workbooks/).
+const xlStep = (key, state, extra) => ({ key, state, done: null, total: null, errorCode: null, ...extra });
+const xlProgress = (kind, status, steps, extra) => ({
+  kind, status, percent: status === 'completed' ? 100 : 58, stepIndex: Math.max(1, steps.findIndex((x) => x.state === 'running') + 1), stepCount: steps.length, steps,
+  startedAt: ago(0.15), finishedAt: status === 'running' ? null : ago(0.1), updatedAt: ago(0.05), startedBy: null, errorCode: null, canCancel: status === 'running', canRetry: false, ...extra,
+});
+const XL_EXPORT_STEPS = (s) => ['read_content', 'write_workbook', 'store_file'].map((k, i) => xlStep(k, s[i], i === 0 && s[0] === 'done' ? { done: 165, total: 165 } : {}));
+const XL_EXPORT_RUNNING = { jobId: 'x-1', kind: 'export', progress: xlProgress('excel_export', 'running', XL_EXPORT_STEPS(['done', 'running', 'waiting'])), report: null, file: null };
+const XL_EXPORT_READY = { jobId: 'x-1', kind: 'export', progress: xlProgress('excel_export', 'completed', XL_EXPORT_STEPS(['done', 'done', 'done'])), report: null, file: { name: 'adventure-works-sales.xlsx', size: 49_152, version: 7, availableUntil: new Date(now + 86_400_000).toISOString() } };
+const XL_CHECK_STEPS = ['read_file', 'check_rows', 'check_document', 'look_up_tables', 'compare'];
+const xlCheck = (report, status = 'completed') => ({
+  jobId: 'x-2', kind: 'check', file: null, report: status === 'completed' ? report : null,
+  progress: xlProgress('excel_check', status, XL_CHECK_STEPS.map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done', i === 0 ? { done: 168, total: 168 } : {}) : xlStep(k, i === 1 ? 'running' : 'waiting', i === 1 ? { done: 92, total: 168 } : {})))),
+});
+const xlCounts = (added, changed, renamed, removed) => ({ added, changed, renamed, removed, unchanged: 40 });
+const xlChange = (kind, key, change, row, extra) => ({ kind, key, change, fields: ['description'], sheet: kind === 'metric' ? 'Metrics' : 'Fields', row, changedSince: false, ...extra });
+const XL_REPORT = {
+  kind: 'semantic_model', mode: 'merge', valid: true, file: { name: 'adventure-works-sales.xlsx', version: 7, rows: 168 },
+  counts: { field: xlCounts(2, 8, 1, 0), metric: xlCounts(1, 0, 0, 0) },
+  changes: [
+    xlChange('field', 'Sales order.Order total', 'renamed', 18, { previousKey: 'Sales order.Total due', fields: ['name'], followed: { metrics: 1 } }),
+    xlChange('field', 'Sales order.Status', 'changed', 21, { fields: ['description', 'synonyms'] }),
+    xlChange('metric', 'Average order value', 'added', 6),
+    ...Array.from({ length: 9 }, (_, i) => xlChange('field', `Customer.Field ${i + 1}`, 'changed', 30 + i)),
+  ],
+  changesTotal: 12, problems: [], problemsTotal: 0,
+};
+const xlProblem = (sheet, row, column, code, message) => ({ severity: 'error', sheet, row, column, code, message });
+const XL_PROBLEMS = { ...XL_REPORT, valid: false, changes: [], problemsTotal: 4, problems: [
+  xlProblem('Fields', 18, 'Dataset', 'UNKNOWN_DATASET', 'There is no dataset "Sales ordr". Did you mean "Sales order"?'),
+  xlProblem('Fields', 24, 'Time field', 'VALUE_NOT_ALLOWED', 'Time field is Yes or No.'),
+  xlProblem('Metrics', 4, 'Expression', 'CELL_REQUIRED', 'A metric needs an expression.'),
+  xlProblem('Metrics', 9, 'Name', 'NAME_DUPLICATE', 'Another row has the name "Net sales".'),
+] };
+const XL_OUTDATED = { ...XL_REPORT, file: { ...XL_REPORT.file, exportedAt: ago(60 * 24 * 6) }, outdated: { fileVersion: 7, currentVersion: 9, changedByTotal: 2, marked: true, changedBy: [{ displayName: 'María López', at: ago(60 * 24 * 3) }, { displayName: 'Javier Castillo', at: ago(60 * 24 * 2) }] }, changes: XL_REPORT.changes.map((c, i) => (i === 1 ? { ...c, changedSince: true } : c)) };
+const xlShot = (name, job, extra) => ({
+  name: `excel-${name}`, path: `/semantic-models/m-1?excel=${job.jobId}`, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+  respond: (method, path) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : undefined), ...extra,
+});
+const EXCEL_SHOTS = [
+  xlShot('export-running', XL_EXPORT_RUNNING),
+  xlShot('export-ready', XL_EXPORT_READY),
+  { name: 'excel-export-menu', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } },
+  { name: 'excel-import-pick', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p, vp) => { await headerAction(p, vp, 'Import'); await p.waitForTimeout(500); } },
+  xlShot('import-checking', xlCheck(null, 'running')),
+  xlShot('import-preview', xlCheck(XL_REPORT), { modes: ['light', 'dark'] }),
+  xlShot('import-problems', xlCheck(XL_PROBLEMS)),
+  xlShot('import-outdated', xlCheck(XL_OUTDATED)),
+];
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -3333,6 +3385,7 @@ const SHOTS = [
     name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     action: async (p, vp) => {
       await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
       await p.getByRole('radio', { name: /^Replace/ }).check();
@@ -3354,6 +3407,7 @@ const SHOTS = [
     respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM768_DRY_RUN : undefined),
     action: async (p, vp) => {
       await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM768_TEXT);
       await p.getByRole('button', { name: 'Dry run' }).click();
@@ -4374,6 +4428,7 @@ const SHOTS = [
     mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/me$/.test(p) ? { status: 200, json: { data: { ...me, email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', passwordChangeRequired: true } } } : undefined),
     action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
   },
+  ...EXCEL_SHOTS,
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
@@ -4439,6 +4494,8 @@ try {
           if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           // Nobody rebuilt the question usage (#1059)
           if (body === undefined && /\/answers\/usage\/rebuild\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'USAGE_REBUILD_NOT_FOUND', message: 'No rebuild found' } });
+          // Nobody exported or imported a workbook (#1266)
+          if (body === undefined && /\/excel\/jobs\/latest(\?|$)/.test(path)) return route.fulfill({ status: 404, json: { code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' } });
           if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).

@@ -1,0 +1,170 @@
+/**
+ * Excel export, check and import (epic #1257, docs/specs/EXCEL-WORKBOOKS.md).
+ * Every route is under a base path, so the same calls serve a semantic model
+ * (`/semantic-models/:id/excel`), a new model (`/semantic-models/excel`) and,
+ * later, a business ontology (`/ontologies/:id/business/excel`).
+ *
+ * The export, check and import are background jobs: their `GET` is the source
+ * of truth, and a 404 means the job is no longer kept (24 hours).
+ */
+import { saveBlob } from '../utils/saveBlob';
+import { api } from './api';
+import { hasErrorStatus } from './errorCodes';
+import { errorFromResponse, readBody, readJson, uploadWithSession } from './http';
+import { announceWork } from './workStarted';
+import type { SourceCheck } from './semanticModelInterchange';
+import type { JobProgressView } from '../types/jobProgress';
+
+export type ExcelJobKind = 'export' | 'check' | 'import';
+export type ExcelImportMode = 'merge' | 'replace';
+
+/** Where the routes of one subject are. `template` belongs to the layer, not to the subject. */
+export interface ExcelRoutes {
+  base: string;
+  template: string;
+}
+
+export const modelExcelRoutes = (modelId: string): ExcelRoutes => ({ base: `/semantic-models/${modelId}/excel`, template: '/semantic-models/excel/template' });
+export const newModelExcelRoutes: ExcelRoutes = { base: '/semantic-models/excel', template: '/semantic-models/excel/template' };
+
+export interface ExcelRowChange {
+  kind: string;
+  key: string;
+  previousKey?: string | null;
+  /** What people call it (`Sales order › Order total`), and what they called it before a rename. */
+  title?: string | null;
+  previousTitle?: string | null;
+  change: 'added' | 'changed' | 'renamed' | 'removed';
+  fields: string[];
+  sheet: string;
+  row: number | null;
+  changedSince: boolean;
+  followed?: { relationships?: number; metrics?: number } | null;
+  concept?: string | null;
+}
+
+export interface ExcelRowProblem {
+  severity: 'error' | 'warning';
+  code: string;
+  sheet: string | null;
+  row: number | null;
+  column: string | null;
+  message: string;
+}
+
+export interface ExcelKindCounts {
+  added: number;
+  changed: number;
+  renamed: number;
+  removed: number;
+  unchanged: number;
+}
+
+export interface ExcelOutdated {
+  fileVersion: number;
+  currentVersion: number;
+  changedBy: { displayName: string | null; at: string }[];
+  changedByTotal: number;
+  /** False: what changed since is not known, and no row is marked. */
+  marked: boolean;
+}
+
+/** The report of a completed `check` or `import` job. */
+export interface ExcelReport {
+  kind?: string;
+  mode?: ExcelImportMode | null;
+  valid: boolean;
+  file: { name: string; exportedAt?: string | null; version?: number | null; sameSubject?: boolean; rows?: number | null };
+  outdated?: ExcelOutdated | null;
+  counts?: Record<string, ExcelKindCounts> | null;
+  changes?: ExcelRowChange[];
+  changesTotal?: number;
+  problems?: ExcelRowProblem[];
+  problemsTotal?: number;
+  sources?: SourceCheck | null;
+  unmapped?: { key: string; datasets: string[] | number }[] | null;
+  /** Of an import: the version it made, and how many new elements wait for a review. */
+  modelVersion?: number | null;
+  needsReview?: number | null;
+}
+
+export interface ExcelJob {
+  jobId: string;
+  kind: ExcelJobKind;
+  progress: JobProgressView;
+  report: ExcelReport | null;
+  file: { name: string; size: number; version: number | null; availableUntil: string } | null;
+  /** Of a job of a new model, once the model exists. */
+  semanticModelId?: string;
+}
+
+export type ExcelJobStarted = Pick<ExcelJob, 'jobId' | 'progress'>;
+
+export interface NewModelExcelFields {
+  name?: string;
+  sourceMap?: Record<string, { connectionId: string; database: string | null }>;
+  defaultSource?: { connectionId: string; database: string | null };
+}
+
+const nullWhenNotFound = (err: unknown): null => {
+  if (hasErrorStatus(err, 404)) return null;
+  throw err;
+};
+
+/** An answer that is not a job (an older API, a stand-in) is no job. */
+const asJob = (body: ExcelJob | null): ExcelJob | null => (body?.jobId && body.progress ? body : null);
+
+export const getExcelJob = (routes: ExcelRoutes, jobId: string): Promise<ExcelJob | null> =>
+  api.get<ExcelJob>(`${routes.base}/jobs/${jobId}`).then(asJob, nullWhenNotFound);
+
+export const getLatestExcelJob = (routes: ExcelRoutes, kind: ExcelJobKind): Promise<ExcelJob | null> =>
+  api.get<ExcelJob>(`${routes.base}/jobs/latest?kind=${kind}`).then(asJob, nullWhenNotFound);
+
+export const startExcelExport = (routes: ExcelRoutes): Promise<ExcelJobStarted> => api.post(`${routes.base}/export`);
+
+export const cancelExcelJob = (routes: ExcelRoutes, jobId: string): Promise<ExcelJobStarted> => api.post(`${routes.base}/jobs/${jobId}/cancel`);
+
+export const startExcelImport = (routes: ExcelRoutes, body: { checkJobId: string; acceptOutdated?: boolean } & NewModelExcelFields): Promise<ExcelJobStarted> =>
+  api.post(`${routes.base}/import`, body);
+
+/** Upload a file, or name an earlier check whose file is read again (`checkJobId`). */
+export async function startExcelCheck(
+  routes: ExcelRoutes,
+  input: { file?: File; checkJobId?: string; mode?: ExcelImportMode } & NewModelExcelFields,
+): Promise<ExcelJobStarted> {
+  const form = new FormData();
+  // Fields before the file: a streaming reader of the body sees them first
+  if (input.mode) form.append('mode', input.mode);
+  if (input.name !== undefined) form.append('name', input.name);
+  if (input.checkJobId) form.append('checkJobId', input.checkJobId);
+  if (input.sourceMap) form.append('sourceMap', JSON.stringify(input.sourceMap));
+  if (input.defaultSource) form.append('defaultSource', JSON.stringify(input.defaultSource));
+  if (input.file) form.append('file', input.file);
+  const endpoint = `${routes.base}/check`;
+  const response = await uploadWithSession(api, endpoint, form, () => undefined);
+  if (!response.ok) throw await errorFromResponse(response);
+  announceWork(endpoint, response.status);
+  return readJson<ExcelJobStarted>(response);
+}
+
+function attachmentName(header: string | null, fallback: string): string {
+  const match = header ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header) : null;
+  if (!match) return fallback;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+async function download(endpoint: string, fallback: string): Promise<string> {
+  const response = await api.getRaw(endpoint);
+  const name = attachmentName(response.headers.get('Content-Disposition'), fallback);
+  saveBlob(await readBody(() => response.blob()), name);
+  return name;
+}
+
+/** The workbook of a completed export. Returns the name it was saved as. */
+export const downloadExcelFile = (routes: ExcelRoutes, jobId: string, fileName: string): Promise<string> => download(`${routes.base}/jobs/${jobId}/file`, fileName);
+
+export const downloadExcelTemplate = (routes: ExcelRoutes): Promise<string> => download(routes.template, 'knecta-semantic-model-template.xlsx');

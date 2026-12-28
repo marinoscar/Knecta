@@ -91,7 +91,7 @@ The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-r
 
 #### Web behaviour
 
-*Not built yet (#1266, #1267).*
+*Built for semantic models (#1266). The ontology pages are not built yet (#1267).*
 
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 
