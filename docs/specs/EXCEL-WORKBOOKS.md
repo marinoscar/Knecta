@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export, the blank template, the check and the import of a semantic model and of an ontology, and a new model from a workbook. Not built yet (#1266, #1267).*
+*Built so far: the export, the blank template, the check and the import of a semantic model and of an ontology, a new model from a workbook, and the semantic model screens. Not built yet (#1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -91,7 +91,7 @@ The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-r
 
 #### Web behaviour
 
-*Not built yet (#1266, #1267).*
+*Built for semantic models (#1266). The ontology pages are not built yet (#1267).*
 
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 

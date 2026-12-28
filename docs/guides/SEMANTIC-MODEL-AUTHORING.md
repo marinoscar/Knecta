@@ -8,6 +8,18 @@ This guide is for the person who knows the data and wants to add to a semantic m
 - The AI buttons need a configured AI provider and use tokens. Without a provider they are hidden.
 - Everything you add starts as **Needs review** and **Not checked**, like a generated element.
 
+## Edit many things at once, in Excel
+
+To change many descriptions, synonyms or metrics, export the model as an Excel workbook, edit it, and import it. The workbook itself is described in [docs/specs/EXCEL-WORKBOOKS.md](../specs/EXCEL-WORKBOOKS.md).
+
+1. **Export**, then **Excel workbook** (the first choice). A card follows the work. The download starts when it is ready, if you stayed on the page; the file is kept for 24 hours.
+2. Edit the white cells in Excel.
+3. **Import**, keep **Excel workbook**, choose the file and **Merge** (adds and changes, removes nothing) or **Replace** (also removes what the file leaves out). Then **Check the file**. Nothing is saved yet.
+4. Read what will change, or the list of rows to fix (fix them in Excel and choose the file again). If the model changed since the export, a warning says who changed it, and you tick the box before importing.
+5. **Import n changes**. They are saved together, as one new version. When something is removed, Knecta asks first.
+
+You can close the window or leave the page while a workbook is prepared or checked. The page, and the list of your work in the header, take you back to it. To start a new model from a workbook, use **From a file** on the Semantic models page.
+
 ## The editor
 
 Datasets, fields, relationships and metrics use the same kind of editor:
