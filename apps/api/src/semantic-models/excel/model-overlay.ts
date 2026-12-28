@@ -10,11 +10,12 @@
  * Elements are followed by their position in the document: a rename keeps the
  * position, so the rows of `modelRows` before and after the renames line up.
  */
+import { runToEnd, runYielding, type Steps } from '../../common/utils/yield-to-event-loop';
 import { CUT_MARK, readCellText, textForCell } from '../../common/excel/cell-text';
 import { splitList } from '../../common/excel/cell-list';
 import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import type { CellText, ReadWorkbook, SheetRow } from '../../common/excel/workbook.types';
-import { closestName } from '../../common/utils/closest-name';
+import { nameSuggester } from '../../common/utils/closest-name';
 import { datasetLabel, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { MAX_DOMAIN_DESCRIPTION, MAX_DOMAIN_NAME, readDomains, writeDomains, type DomainEntry } from '../domains/domain-document';
 import { ElementKind, definitionOf, elementId, extractElements, metricKey, metricLabel } from '../elements/element-document';
@@ -95,6 +96,24 @@ const sameList = (a: CellText, b: CellText) => JSON.stringify(splitList(a)) === 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 const SPECS = modelSheetSpecs();
+
+/** The items under each key, in their order. */
+function grouped<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const item of items) {
+    const list = out.get(keyOf(item));
+    if (list) list.push(item);
+    else out.set(keyOf(item), [item]);
+  }
+  return out;
+}
+
+/** The first item of each key. */
+function firstBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const item of items) if (!out.has(keyOf(item))) out.set(keyOf(item), item);
+  return out;
+}
 const sheetName = (sheet: ModelSheetKey) => SPECS[sheet].name;
 const header = (sheet: ModelSheetKey, key: string) => SPECS[sheet].columns.find((c) => c.key === key)!.header;
 const LIST_KEYS = new Set(['synonyms', 'examples', 'primaryKey', 'fromColumns', 'toColumns']);
@@ -129,6 +148,15 @@ interface Item {
 const isNew = (item: Item) => item.at < 0;
 
 export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
+  return runToEnd(overlaySteps(input));
+}
+
+/** `overlayModel` for the API's thread: other work runs between its steps (#1279). */
+export function overlayModelYielding(input: ModelOverlayInput): Promise<ModelOverlayResult> {
+  return runYielding(overlaySteps(input));
+}
+
+function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
   const { stored, ids, sources, databaseType, workbook, mode } = input;
   const replace = mode === 'replace';
   const problems: ModelOverlayResult['problems'] = [];
@@ -194,7 +222,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
    * Give each row its stored element: by Knecta ID, else by name (exact, then
    * ignoring letter case). `fits` keeps a field inside its dataset.
    */
-  function match(items: Item[], sheet: ModelSheetKey, rows: Row[], fits: (i: Item, row: Row) => boolean, idOf: (i: Item) => string | undefined) {
+  function* match(items: Item[], sheet: ModelSheetKey, rows: Row[], fits: (i: Item, row: Row) => boolean, idOf: (i: Item) => string | undefined) {
     const nameCell = NAME_CELL[sheet];
     const byId = new Map<string, Item>();
     for (const i of items) {
@@ -204,7 +232,10 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     const claims = new Map<Item, Row[]>();
     for (const row of rows) {
       const found = row.id === null ? undefined : byId.get(row.id);
-      if (found && fits(found, row)) claims.set(found, [...(claims.get(found) ?? []), row]);
+      if (!found || !fits(found, row)) continue;
+      const claimed = claims.get(found);
+      if (claimed) claimed.push(row);
+      else claims.set(found, [row]);
     }
     const taken = new Set<Row>();
     // A copied row: the one with the stored name keeps the id
@@ -212,11 +243,13 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
       found.row = claimed.find((row) => cell(row, nameCell) === asRead(found.oldName)) ?? claimed[0];
       taken.add(found.row);
     }
-    for (const same of [(a: string, b: string) => a === b, (a: string, b: string) => a.toLowerCase() === b.toLowerCase()]) {
+    for (const fold of [(a: string) => a, (a: string) => a.toLowerCase()]) {
+      const byName = grouped(items, (i) => fold(i.oldName.trim()));
       for (const row of rows) {
         const name = cell(row, nameCell)?.trim();
         if (taken.has(row) || !name) continue;
-        const found = items.find((i) => !i.row && same(i.oldName.trim(), name) && fits(i, row));
+        const found = byName.get(fold(name))?.find((i) => !i.row && fits(i, row));
+        yield;
         if (!found) continue;
         found.row = row;
         taken.add(row);
@@ -227,7 +260,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
 
   const idOfElement = (kind: ElementKind, key: string) => ids.get(elementId(kind, key));
 
-  const newDatasetRows = match(datasets, 'datasets', rowsOf.datasets, () => true, (i) => idOfElement('dataset', i.oldName));
+  const newDatasetRows = yield* match(datasets, 'datasets', rowsOf.datasets, () => true, (i) => idOfElement('dataset', i.oldName));
   const addedDatasets = newDatasetRows.map((row): Item => {
     const name = cell(row, 'name')?.trim() ?? '';
     return { kind: 'dataset', at: -1, oldName: name, name, row };
@@ -272,7 +305,9 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     for (const i of items.filter((x) => !x.removed && !x.refused)) {
       const names = scopes.get(scope(i)) ?? new Map<string, Item[]>();
       scopes.set(scope(i), names);
-      names.set(lc(i.name), [...(names.get(lc(i.name)) ?? []), i]);
+      const same = names.get(lc(i.name));
+      if (same) same.push(i);
+      else names.set(lc(i.name), [i]);
     }
     for (const names of scopes.values()) {
       for (const same of names.values()) {
@@ -298,19 +333,25 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   nameItems(allDatasets, 'datasets', () => 'all');
   const liveDatasets = allDatasets.filter((d) => !d.removed && !d.refused);
 
+  const added = liveDatasets.filter(isNew);
+  const renamed = liveDatasets.filter((d) => !isNew(d) && d.name !== d.oldName);
+  const addedByName = firstBy(added, (d) => d.name);
+  const renamedByOldName = firstBy(renamed, (d) => d.oldName);
+  const renamedByOldLc = firstBy(renamed, (d) => lc(d.oldName));
+  const liveByName = firstBy(liveDatasets, (d) => d.name);
+  const liveByLc = firstBy(liveDatasets, (d) => lc(d.name));
   /**
    * The dataset a cell names. The old name of a dataset renamed in this file
    * means its new name, unless a new row took that name.
    */
   function datasetNamed(value: string): Item | undefined {
     const name = value.trim();
-    const renamed = liveDatasets.filter((d) => !isNew(d) && d.name !== d.oldName);
     return (
-      liveDatasets.find((d) => isNew(d) && d.name === name) ??
-      renamed.find((d) => d.oldName === name) ??
-      liveDatasets.find((d) => d.name === name) ??
-      liveDatasets.find((d) => lc(d.name) === lc(name)) ??
-      renamed.find((d) => lc(d.oldName) === lc(name))
+      addedByName.get(name) ??
+      renamedByOldName.get(name) ??
+      liveByName.get(name) ??
+      liveByLc.get(lc(name)) ??
+      renamedByOldLc.get(lc(name))
     );
   }
 
@@ -328,14 +369,15 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     if (!value) return row.id !== null;
     return value === i.parent!.oldName.trim() || value === i.parent!.name || fieldDataset.get(row) === i.parent;
   };
-  const newFieldRows = match(fields, 'fields', rowsOf.fields, inOwnDataset, (i) => idOfElement('field', `${i.parent!.oldName}.${i.oldName}`));
+  const newFieldRows = yield* match(fields, 'fields', rowsOf.fields, inOwnDataset, (i) => idOfElement('field', `${i.parent!.oldName}.${i.oldName}`));
   const addedFields = newFieldRows.map((row): Item => {
     const name = cell(row, 'field')?.trim() ?? '';
     return { kind: 'field', at: -1, oldName: name, name, row, parent: fieldDataset.get(row) };
   });
   const allFields = [...fields, ...addedFields];
+  const suggest = nameSuggester();
   const unknownDataset = (sheet: ModelSheetKey, row: number, column: string, value: string) => {
-    const close = closestName(value, liveDatasets.map((d) => d.name));
+    const close = suggest('datasets', value, () => liveDatasets.map((d) => d.name));
     problem('UNKNOWN_DATASET', sheet, row, column, `“${value}” is not on the Datasets sheet.${close ? ` Did you mean “${close}”?` : ''}`);
   };
   for (const f of allFields) {
@@ -352,15 +394,15 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   }
   nameItems(allFields.filter((f) => !(isNew(f) && f.refused)), 'fields', (f) => f.parent);
 
-  const newRelationshipRows = match(relationships, 'relationships', rowsOf.relationships, () => true, (i) => idOfElement('relationship', i.oldName));
-  const newMetricRows = match(metrics, 'metrics', rowsOf.metrics, () => true, (i) => idOfElement('metric', i.oldName));
-  const added = (kind: ElementKind, rows: Row[]) =>
+  const newRelationshipRows = yield* match(relationships, 'relationships', rowsOf.relationships, () => true, (i) => idOfElement('relationship', i.oldName));
+  const newMetricRows = yield* match(metrics, 'metrics', rowsOf.metrics, () => true, (i) => idOfElement('metric', i.oldName));
+  const newItems = (kind: ElementKind, rows: Row[]) =>
     rows.map((row): Item => {
       const name = cell(row, 'name')?.trim() ?? '';
       return { kind, at: -1, oldName: name, name, row };
     });
-  const allRelationships = [...relationships, ...added('relationship', newRelationshipRows)];
-  const allMetrics = [...metrics, ...added('metric', newMetricRows)];
+  const allRelationships = [...relationships, ...newItems('relationship', newRelationshipRows)];
+  const allMetrics = [...metrics, ...newItems('metric', newMetricRows)];
   for (const r of allRelationships) r.removed = replace && present.has('relationships') && !r.row;
   for (const m of allMetrics) m.removed = replace && present.has('metrics') && !m.row;
   nameItems(allRelationships, 'relationships', () => 'all');
@@ -471,8 +513,27 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
 
   const proposalRenames: ReferenceRename[] = [];
 
-  const datasetAt = (at: number) => named(definition().datasets)[at];
-  const fieldAt = (at: number) => named(definition().datasets).flatMap((d) => named(d.fields).map((f) => ({ dataset: d, field: f })))[at];
+  /** Where the stored elements are. A rename keeps every place, so this holds for the whole step. */
+  const places = () => {
+    const raw = definition().datasets as unknown[];
+    const rawPlaces = new Map(raw.map((d, index) => [d, index]));
+    const datasetPlaces: number[] = [];
+    const fieldPlaces: [number, number][] = [];
+    for (const d of named(raw)) {
+      const index = rawPlaces.get(d)!;
+      datasetPlaces.push(index);
+      const own = new Map((Array.isArray(d.fields) ? (d.fields as unknown[]) : []).map((f, i) => [f, i]));
+      for (const f of named(d.fields)) fieldPlaces.push([index, own.get(f)!]);
+    }
+    return { datasetPlaces, fieldPlaces };
+  };
+  let where = { datasetPlaces: [] as number[], fieldPlaces: [] as [number, number][] };
+  const datasetAt = (at: number): Obj => (definition().datasets as Obj[])[where.datasetPlaces[at]];
+  const fieldAt = (at: number): { dataset: Obj; field: Obj } => {
+    const [d, f] = where.fieldPlaces[at];
+    const dataset = (definition().datasets as Obj[])[d];
+    return { dataset, field: (dataset.fields as Obj[])[f] };
+  };
 
   const renamedDatasets = datasets.filter((d) => !d.removed && d.name !== d.oldName);
   const renamedFields = fields.filter((f) => !f.removed && f.name !== f.oldName);
@@ -481,17 +542,25 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   const temporaryName = () => `${TEMPORARY}${++temporaries}`;
 
   // A removed element gives its name up first, when a rename takes it
-  const takes = (renamed: Item[], i: Item) => renamed.some((r) => r.parent === i.parent && lc(r.name) === lc(i.oldName));
+  const takenBy = (renamedItems: Item[]) => {
+    const names = new Map<Item | undefined, Set<string>>();
+    for (const r of renamedItems) {
+      const own = names.get(r.parent) ?? new Set<string>();
+      names.set(r.parent, own.add(lc(r.name)));
+    }
+    return (i: Item) => names.get(i.parent)?.has(lc(i.oldName)) ?? false;
+  };
 
   const followers = new Map<Item, { relationships: Set<string>; metrics: Set<string> }>();
   const needsEdit = new Set<string>();
 
   function rename(i: Item, to: string) {
-    const current = i.kind === 'dataset' ? datasetAt(i.at) : fieldAt(i.at).field;
-    const key = i.kind === 'dataset' ? current.name : `${fieldAt(i.at).dataset.name}.${current.name}`;
-    const dataset = i.kind === 'dataset' ? current : fieldAt(i.at).dataset;
+    const held = i.kind === 'dataset' ? null : fieldAt(i.at);
+    const current = held ? held.field : datasetAt(i.at);
+    const dataset = held ? held.dataset : current;
+    const key = held ? `${dataset.name}.${current.name}` : current.name;
     const engine = input.engineOf?.(dataset) ?? databaseType;
-    const plan: ElementReplacePlan = planElementReplace(document, i.kind, key, { ...current, name: to }, engine);
+    const plan: ElementReplacePlan = planElementReplace(document, i.kind, key, { ...current, name: to }, engine, 'in_place');
     document = plan.document;
     if (plan.rename) proposalRenames.push(plan.rename);
     const found = followers.get(i) ?? { relationships: new Set<string>(), metrics: new Set<string>() };
@@ -503,27 +572,47 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     }
   }
 
-  function applyRenames() {
+  function* applyRenames(): Steps<void> {
+    // Only a rename needs them; a document without elements is left as it is
+    if (renamedDatasets.length + renamedFields.length > 0) where = places();
+    const datasetTaken = takenBy(renamedDatasets);
+    const fieldTaken = takenBy(renamedFields);
     const aside: Obj[] = [
-      ...datasets.filter((d) => d.removed && takes(renamedDatasets, d)).map((d) => datasetAt(d.at)),
-      ...fields.filter((f) => f.removed && takes(renamedFields, f)).map((f) => fieldAt(f.at).field),
+      ...datasets.filter((d) => d.removed && datasetTaken(d)).map((d) => datasetAt(d.at)),
+      ...fields.filter((f) => f.removed && fieldTaken(f)).map((f) => fieldAt(f.at).field),
     ];
     for (const element of aside) element.name = temporaryName();
     temporary.clear();
     // Datasets first, then fields; names that are swapped or chained go through a temporary one
     for (const group of [renamedDatasets, renamedFields]) {
-      for (const i of group) {
-        if (group.some((o) => o !== i && o.parent === i.parent && lc(o.oldName) === lc(i.name))) temporary.set(i, temporaryName());
+      const oldNames = new Map<Item | undefined, Map<string, Item[]>>();
+      for (const o of group) {
+        const own = oldNames.get(o.parent) ?? new Map<string, Item[]>();
+        oldNames.set(o.parent, own);
+        const holders = own.get(lc(o.oldName));
+        if (holders) holders.push(o);
+        else own.set(lc(o.oldName), [o]);
       }
-      for (const i of group) rename(i, temporary.get(i) ?? i.name);
-      for (const i of group) if (temporary.has(i)) rename(i, i.name);
+      for (const i of group) {
+        const holders = oldNames.get(i.parent)?.get(lc(i.name));
+        if (holders && (holders.length > 1 || holders[0] !== i)) temporary.set(i, temporaryName());
+      }
+      for (const i of group) {
+        rename(i, temporary.get(i) ?? i.name);
+        yield;
+      }
+      for (const i of group) {
+        if (!temporary.has(i)) continue;
+        rename(i, i.name);
+        yield;
+      }
     }
   }
 
   // The renames alone, on the stored document: what an edit is compared with when rows are synced
   const edited = document;
   document = clone(isObj(stored) ? stored : {}) as Obj;
-  applyRenames();
+  yield* applyRenames();
   const previous = document;
   const root = definitionOf(previous);
   const kept = (list: unknown) => (Array.isArray(list) ? list.filter((e: Obj) => !String(e?.name).startsWith(TEMPORARY)) : list);
@@ -535,7 +624,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   proposalRenames.length = 0;
   followers.clear();
   needsEdit.clear();
-  applyRenames();
+  yield* applyRenames();
 
   for (const m of allMetrics) {
     // Left naming the old name, and not written by this file
@@ -561,8 +650,12 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   for (const i of [...relationships, ...metrics]) if (!i.removed) objectOf(i).name = i.name;
 
   /** Old field names (lower case) to new ones, of one dataset. */
-  const fieldRenames = (dataset: Item | undefined) =>
-    new Map(renamedFields.filter((f) => f.parent === dataset).map((f) => [lc(f.oldName), f.name]));
+  const renamesOf = new Map<Item | undefined, Map<string, string>>();
+  for (const f of renamedFields) {
+    const own = renamesOf.get(f.parent) ?? new Map<string, string>();
+    renamesOf.set(f.parent, own.set(lc(f.oldName), f.name));
+  }
+  const fieldRenames = (dataset: Item | undefined) => renamesOf.get(dataset) ?? new Map<string, string>();
   const columnsIn = (dataset: Item | undefined, value: CellText) => {
     const renames = fieldRenames(dataset);
     return splitList(value).map((c) => renames.get(lc(c)) ?? c);
@@ -570,7 +663,8 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
 
   // Domains: their old name is their id
   const state = readDomains(document);
-  const domainByName = (name: string) => state.domains.find((d) => lc(d.name) === lc(name));
+  const domainsByName = firstBy(state.domains, (d) => lc(d.name));
+  const domainByName = (name: string) => domainsByName.get(lc(name));
   const domainRows = new Map<DomainEntry, Row>();
   const newDomainRows: Row[] = [];
   for (const row of rowsOf.domains) {
@@ -581,13 +675,12 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
       domainRows.set(found, row);
     } else newDomainRows.push(row);
   }
-  for (const row of [...newDomainRows]) {
+  const unmatched: Row[] = [];
+  for (const row of newDomainRows) {
     const name = cell(row, 'name');
     const found = name ? domainByName(name) : undefined;
-    if (found && !domainRows.has(found)) {
-      domainRows.set(found, row);
-      newDomainRows.splice(newDomainRows.indexOf(row), 1);
-    }
+    if (found && !domainRows.has(found)) domainRows.set(found, row);
+    else unmatched.push(row);
   }
 
   const domains: DomainEntry[] = [];
@@ -660,7 +753,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
       title: entry.name,
     });
   }
-  for (const row of newDomainRows) {
+  for (const row of unmatched) {
     const name = domainName(row);
     if (name === null) continue;
     domainNames.add(lc(name));
@@ -671,12 +764,14 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     changes.push({ kind: 'domain', key: name, change: 'added', fields: [], sheet: sheetName('domains'), row: row.row, title: name });
   }
 
+  let keptByName: Map<string, DomainEntry> | undefined;
   /** The domain a dataset cell names, old names meaning new ones; null with a problem when there is none. */
   function domainNamed(value: string, row: Row): string | null {
     const renamed = domainNow.get(lc(value));
-    const found = renamed ?? domains.find((d) => lc(d.name) === lc(value))?.name;
+    keptByName ??= firstBy(domains, (d) => lc(d.name));
+    const found = renamed ?? keptByName.get(lc(value))?.name;
     if (found) return found;
-    const close = closestName(value, domains.map((d) => d.name));
+    const close = suggest('domains', value, () => domains.map((d) => d.name));
     const message = `“${value}” is not on the Domains sheet.${close ? ` Did you mean “${close}”?` : ''}`;
     problem('UNKNOWN_DOMAIN', 'datasets', row.row, 'domain', message);
     return null;
@@ -688,7 +783,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   function sourceKeyNamed(value: string, row: Row): string | null {
     const found = sources.find((s) => s.key === value.trim()) ?? sources.find((s) => lc(s.key) === lc(value));
     if (found) return found.key;
-    const close = closestName(value, sources.map((s) => s.key));
+    const close = suggest('sources', value, () => sources.map((s) => s.key));
     const message = `“${value}” is not a source of the model.${close ? ` Did you mean “${close}”?` : ''}`;
     problem('UNKNOWN_SOURCE_KEY', 'datasets', row.row, 'sourceKey', message);
     return null;
@@ -891,7 +986,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
         }
         const list = changedRequired('relationships', row, columnsCell, old[columnsCell], now[columnsCell]);
         if (list === undefined) continue;
-        const columns = columnsIn(liveDatasets.find((d) => d.name === element[side]), list);
+        const columns = columnsIn(liveByName.get(element[side]), list);
         if (JSON.stringify(columns) === JSON.stringify(splitList(now[columnsCell]))) continue;
         element[columnsKey] = columns;
         mark(r, 'relationships', columnsCell);
@@ -1020,14 +1115,16 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   const stale: ModelOverlayResult['stale'] = [];
   const edits = (i: Item, sheet: ModelSheetKey, keys: string[]) => keys.some((k) => changedColumns.get(i)?.includes(header(sheet, k)));
   const staleOf = (i: Item, key: string, engine: string | null, fragment: Obj) => {
-    for (const d of planElementReplace(previous, i.kind, key, fragment, engine).dependents) {
+    for (const d of planElementReplace(previous, i.kind, key, fragment, engine, 'dependents').dependents) {
       if (d.change === 'check_reset' && d.kind !== 'field') stale.push({ kind: d.kind, key: d.key, evidence: 'referenceChanged' });
     }
   };
+  const previousByName = firstBy(named(definitionOf(previous)?.datasets), (d) => String(d.name));
   for (const d of datasets) {
     if (d.removed || !edits(d, 'datasets', ['source', 'sourceKey', 'primaryKey'])) continue;
+    yield;
     const element = objectOf(d);
-    const was = named(definitionOf(previous)?.datasets).find((x) => x.name === d.name);
+    const was = previousByName.get(d.name);
     if (!was) continue;
     staleOf(d, d.name, input.engineOf?.(element) ?? databaseType, element);
     const outdated = queryCheckOutdated(was, element);
@@ -1035,6 +1132,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   }
   for (const f of fields) {
     if (f.removed || !edits(f, 'fields', ['expression', 'dataType'])) continue;
+    yield;
     const dataset = objectOf(f.parent!);
     staleOf(f, `${f.parent!.name}.${f.name}`, input.engineOf?.(dataset) ?? databaseType, objectOf(f));
   }
