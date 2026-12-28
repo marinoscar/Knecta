@@ -386,13 +386,15 @@ test('5. a new ontology "From the business" is filled from the template', async 
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download a blank template' }).click();
   const book = await openWorkbook(await saveDownload(await downloaded, 'template.xlsx'));
+  const domains = sheetOf(book, 'Domains');
   const concepts = sheetOf(book, 'Concepts');
   const attributes = sheetOf(book, 'Attributes');
   const relationships = sheetOf(book, 'Relationships');
   // "Example rows: replace them with yours"
-  for (const sheet of [concepts, attributes, relationships]) sheet.rows().forEach((row) => sheet.clear(row));
+  for (const sheet of [domains, concepts, attributes, relationships]) sheet.rows().forEach((row) => sheet.clear(row));
   const mine = (sheet: Sheet, rows: Record<string, string>[]) =>
     rows.forEach((cells, index) => Object.entries(cells).forEach(([header, value]) => sheet.set(HEADER_ROW + 1 + index, header, value)));
+  mine(domains, [{ Domain: 'Taller', Description: 'Lo que hace el taller.' }]);
   mine(concepts, [
     { Concept: 'Orden de trabajo', Domain: 'Taller', Description: 'Un trabajo que pide un cliente.' },
     { Concept: 'Cliente del taller', Domain: 'Taller', Description: 'Quien pide el trabajo.' },
@@ -405,11 +407,15 @@ test('5. a new ontology "From the business" is filled from the template', async 
   await page.getByRole('button', { name: 'Start from Excel' }).click();
   const dialog = importDialog(page, name);
   await checkFile(dialog, filled);
-  const report = dialog.getByRole('region', { name: 'What will change' });
-  for (const concept of ['Orden de trabajo', 'Cliente del taller']) {
-    await expect(report.getByRole('region', { name: concept, exact: true }).getByText('New concept')).toBeVisible();
-  }
-  await confirmImport(page, dialog, /^Import \d+ changes?$/);
+  // The ontology has no concept: the preview says what will be added, in totals and by domain (#1293)
+  const totals = dialog.getByLabel('Totals', { exact: true }).getByRole('listitem');
+  await expect(totals).toHaveText(['1Domains', '2Concepts', '1Attributes', '1Relationships']);
+  const domain = dialog.getByRole('region', { name: 'What will be added' }).getByRole('listitem');
+  await expect(domain).toHaveCount(1);
+  await expect(domain.getByText('Taller', { exact: true })).toBeVisible();
+  await expect(domain.getByText('Lo que hace el taller.', { exact: true })).toBeVisible();
+  for (const concept of ['Orden de trabajo', 'Cliente del taller']) await expect(domain).toContainText(concept);
+  await confirmImport(page, dialog, /^Import everything$/);
 
   const list = await read(page.request, `/ontologies/${id}/business/concepts?type=entity`);
   expect(list.items.map((c: any) => c.displayName ?? c.name).sort()).toEqual(['Cliente del taller', 'Orden de trabajo']);
