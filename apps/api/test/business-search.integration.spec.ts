@@ -121,6 +121,7 @@ describe('Business search API (Integration)', () => {
     const pm = context.prismaMock;
     pm.ontology.findUnique.mockResolvedValue({ id: ontologyId, name: 'Sales', description: null } as any);
     pm.ontologyBusinessModel.findUnique.mockResolvedValue({ requires: [], projectionStale: true } as any);
+    (pm.ontologyConcept.groupBy as jest.Mock).mockResolvedValue([]);
     await request(server()).get(`/api/ontologies/${ontologyId}/business`).set(authHeader(viewer.accessToken)).expect(200);
     expect(usage).toEqual({ userId: viewer.id, feature: 'ontology_build', sourceType: 'ontology', sourceId: ontologyId, countOnly: true });
   });

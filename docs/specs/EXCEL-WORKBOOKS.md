@@ -282,7 +282,38 @@ Format `knecta.ontology.xlsx/v1`. **The words are those of the concept form, not
 | Description | O | | |
 | Data relationship | O, code | name of the declared relationship of the semantic model the link uses, when it is exactly one, else empty | |
 
-**No Domains sheet**: a domain of an ontology is only a name on its concepts. The names go into `_lists`.
+![The Domains sheet of the ontology workbook](../ux/mocks/ontology-start-and-domains/12-workbook-domains-sheet-dark.png)
+
+**Domains** (`tblDomains`, the first sheet, subtitle "One row per area of your business", frozen after Domain)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Domain | R | domain name | |
+| Description | O | description, at most 1,000 characters | |
+| Concepts | I | number of entity concepts | |
+
+- One row per domain, listed or named by a concept, in name order.
+- **Knecta ID**: `domain/<name>`, the name at the time of the export. This tells a rename from a new row.
+- Check messages: "Domain is missing", "Domain is there twice".
+- `DomainNames` takes its values from this sheet. It stays not strict: a new name on the Concepts sheet still makes a domain.
+- The format stays `knecta.ontology.xlsx/v1`. A file without the sheet was made earlier: it changes no listed domain, also in Replace.
+- Template: one row, "Sales", "What we sell, and to whom."
+
+**Import** (`ontology-overlay.ts`). Domains are laid before the concepts.
+
+| In the file | Result |
+|---|---|
+| Row like the export | Nothing |
+| Known ID, other name | Rename: the list entry and every concept of the domain follow. A Concepts cell with the old or the new name is not a change |
+| Known ID, name of another domain | Merge, with a warning that names both |
+| No known ID, new name | New domain |
+| No known ID, existing name (letter case ignored) | That domain |
+| Changed or emptied description | Changed or removed |
+| Row gone, Merge | Nothing |
+| Row gone, Replace | Removed, unless a Concepts row of the file still names it: then it stays |
+| Sheet without rows, Replace | Removes the domains that no concept names. Not `SHEET_EMPTY` |
+
+A domain whose last concept leaves through the file stays. An empty name or "Unassigned" is `DOMAIN_NAME_INVALID`; a name over 60 characters or a description over 1,000 is `NAME_TOO_LONG`; a name on two rows is `NAME_DUPLICATE` ("Domain is there twice"). The merge of two domains is the warning `DOMAINS_MERGED`. One description is left: one typed in the file (the first, the kept domain's row before the others), else the first stored one (the kept domain's first). The warning names each domain whose different description is not kept. Only the Knecta ID tells a rename: a row matched by name is that domain, however its letters are written. The IDs of a file from another ontology are dropped, so its rows match by name. What a list entry holds besides name and description is kept ("Kept but not shown"). The import writes the list as the overlay returns it (`dropsDomains`), so a description change alone is a change and makes a version. Change history records a renamed domain as the changed domain of its concepts (and of the root record when the domain is listed), never as removed and added concepts. Export then import with no edit changes nothing.
 
 **No technical name column**: Knecta makes the technical name, as the form does. When two concepts have the same display name (letter case ignored), both are written as `Product (ProductVariant)`, display name then technical name in parentheses, on every sheet.
 
@@ -383,7 +414,7 @@ Problems of the existing checks point into the document; they are given a sheet 
 6. **Removed concepts** (Replace only, §5).
 7. **Data columns.** Connecting data is done by a person (`docs/specs/ONTOLOGY.md`). Only a concept with **no mapping** can be connected, through `buildMappings` (`mapping-suggestions/mapping-builder.ts`), which checks every field and declared relationship; a mapping is never written by hand. One concept reads one dataset. A changed data cell on a concept that has a mapping changes nothing and gives the warning `ALREADY_CONNECTED` ("Change the data of this concept in Knecta."). A filled data cell on an ontology without a semantic model is the problem `NO_SEMANTIC_MODEL`.
 
-`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`, `NAME_MISSING`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `VALUE_NOT_ALLOWED`, `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_DUPLICATE`, `NAME_TOO_LONG` and `TEXT_TOO_LONG` (the limits of the concept form: 500 characters for a name, 20,000 for a description, 1,000 synonyms), and `ONTOLOGY_INVALID` for what the validator of the business layer refuses, at the row it comes from when that can be told. A Replace whose Concepts sheet has no rows removes nothing, attributes and relationships included.
+`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`, `NAME_MISSING`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `VALUE_NOT_ALLOWED`, `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_DUPLICATE`, `NAME_TOO_LONG` and `TEXT_TOO_LONG` (the limits of the concept form: 500 characters for a name, 20,000 for a description, 1,000 synonyms), and `ONTOLOGY_INVALID` for what the validator of the business layer refuses, at the row it comes from when that can be told. A Replace whose Concepts sheet has no rows removes nothing, attributes and relationships included (domains follow the Domains sheet, 2.3). Domain codes: `DOMAIN_NAME_INVALID`, `DOMAINS_MERGED` (a warning).
 
 Over many concepts, `composeEdit` only reports each rename and each value type left unused (`deferred`); both are made once, in one pass over the layer (`renameConcepts`, `withoutUnused`), so the time does not grow with the number of renames times the size of the layer. As every write of the layer, an import stores the relationships and the mapping of a changed concept anew (they are followed by name in history); the concept rows stay.
 
@@ -577,7 +608,9 @@ type RowChange = {
   sheet, row: number | null,
   changedSince: boolean,
   followed?: { relationships: number, metrics: number },  // renames
-  concept?: string,              // ontology: display name of the row's concept
+  concept?: string,              // ontology: display name of the row's concept; empty for a domain
+  domain?: string | null,        // ontology, added concept: the name of its domain
+  description?: string | null,   // ontology, added domain
   valueKind?: string,            // ontology attribute: kind of value as the workbook writes it (`Date`)
   verb?: string,                 // ontology relationship: its verb
 };
@@ -589,7 +622,7 @@ type RowProblem = {
 };
 ```
 
-The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.
+The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are `domain`, `concept`, `attribute` and `relationship`; `followed` of a renamed concept counts the relationships that name it. An added concept of an ontology has `domain` (the name its domain will have, or null) and an added domain `description` (or null), for the preview. A domain change counts as `changedSince` when the root record changed since the export.
 
 ## 9. Limits
 
@@ -631,9 +664,8 @@ Whatever has no column stays as it is when the file is imported over the same it
 | Decision | Why |
 |---|---|
 | Semantic model: Datasets, Fields, Relationships, Metrics, Domains | What people describe and review |
-| Ontology: Concepts, Attributes, Relationships, in the words of the concept form | Business people never see Ossie |
+| Ontology: Domains, Concepts, Attributes, Relationships, in the words of the concept form | Business people never see Ossie |
 | Ontology: display names only, no technical names | The form works this way; Knecta makes the technical name |
-| Ontology: no Domains sheet | A domain there is only a name on concepts; a description would have no place to be stored |
 | Cardinality is information in the model, and not shown in the ontology | In the model it comes from the relationship check, not from a person; the concept form does not show it |
 | Data columns of the ontology connect a new concept only | An existing connection is never replaced by an import (epic [#1226](https://github.com/marinoscar/knecta/issues/1226)) |
 | Not shown, always kept: unique keys, sample values, other SQL dialects, metrics scoped to one dataset, extensions; rules, calculated concepts, relationships of three concepts or more, custom value types, flags, annotations | Too technical for a cell, or easy to break there. An edited Expression or Formula is the one exception: it removes the other dialects, with a warning |

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from '../build/build-error-code';
-import { wasJustConnected } from '../../change-history/business-history';
+import { hasOnlyDomainVersions, wasJustConnected } from '../../change-history/business-history';
 import type { ConnectedModel } from '../../change-history/change-types';
 import type { BusinessProblem, LayerDiff } from './business-edit';
 import { BusinessOntologyService, type ConfirmWrite } from './business-ontology.service';
@@ -218,7 +218,8 @@ export class BusinessSeedService {
     const semanticModel = layer.ontology.semanticModel;
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const exists = layer.model !== null || layer.concepts.length > 0;
-    if (exists && mode === 'initial') {
+    // A layer that only had its domains worked on seeds, over the version read, and keeps them (#1291)
+    if (exists && mode === 'initial' && !(layer.concepts.length === 0 && (await hasOnlyDomainVersions(this.prisma, ontologyId, layer.model!.version)))) {
       throw new ConflictException({
         message: 'This ontology already has a business model; use mode "add_missing" to add concepts for unmapped datasets',
         details: { reason: 'exists' },
@@ -241,7 +242,8 @@ export class BusinessSeedService {
       { ontology: seed.ontology, mapping: seed.mapping, semanticModel },
       addMissing ? 'add_missing' : 'replace',
       userId,
-      { confirm },
+      // Replacing a record of domains only: over the version read, so a write in between is refused
+      { confirm, ...(!addMissing && layer.model ? { expectedLayerVersion: layer.model.version } : {}) },
     );
     this.logger.log(
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
@@ -558,12 +560,15 @@ export class BusinessSeedService {
 
   /**
    * Whether a build seeds the layer: it has no record and no concept, or it
-   * has no concept and connecting its semantic model was the last thing done to
-   * it (#1236). A layer that a person emptied afterwards stays empty.
+   * has no concept and either connecting its semantic model was the last thing
+   * done to it (#1236) or only its domains were ever worked on (#1291). A layer
+   * that a person emptied afterwards stays empty.
    */
   private async isUnseeded(ontologyId: string, { model, concepts, ontology }: BusinessLayer): Promise<boolean> {
     if (concepts.length > 0) return false;
-    return model === null || (this.hasDatasets(ontology.semanticModel) && (await wasJustConnected(this.prisma, ontologyId)));
+    if (model === null) return true;
+    if (!this.hasDatasets(ontology.semanticModel)) return false;
+    return (await wasJustConnected(this.prisma, ontologyId)) || (await hasOnlyDomainVersions(this.prisma, ontologyId, model.version));
   }
 
   /**

@@ -3,7 +3,7 @@
  * look at every change, import. The check and the import are background jobs
  * held by the page, so closing this window stops nothing.
  */
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -47,12 +47,14 @@ import {
   stepOf,
   totals,
 } from './excelText';
-import { ConceptReport, ConnectedWarnings, splitConnected } from './ConceptReport';
+import { AddedByDomain, ConceptReport, ConnectedWarnings, isAllNew, splitConnected } from './ConceptReport';
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
 import type { ExcelSubject } from './excelSubject';
 import type { ExcelJobHandle } from './useExcelJob';
+import { FileDropArea } from '../common/FileDropArea';
+import { MAX_WORKBOOK_BYTES } from '../ontologies/fileRules';
 
-export const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+export { MAX_WORKBOOK_BYTES };
 
 /** What a new model adds: its name, and which connection each source is. */
 export interface NewSubjectForm {
@@ -104,8 +106,6 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -176,6 +176,8 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew;
   const warnings = problems.filter((p) => p.severity === 'warning');
   const concepts = subject.concepts;
+  // An ontology with no concept yet takes the whole file (mock 04)
+  const allNew = !!concepts && !!report && !invalid && !nothing && isAllNew(report);
   // Of an ontology: a concept that has data already is said on its own, with the way to it
   const { connected, notes } = splitConnected(concepts ? report?.changes ?? [] : [], warnings, !!concepts);
   const outdated = report?.outdated ?? null;
@@ -215,17 +217,6 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const title = subject.isNew ? 'New semantic model from a file' : `Import into ${subject.name}`;
   const saveStarted = !!importing?.progress.steps.some((s) => s.key === 'save' && s.state !== 'waiting');
 
-  const fileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    choose(f);
-  };
-  const drop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    setDragging(false);
-    choose(e.dataTransfer.files?.[0]);
-  };
-
   return (
     <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="excel-import-title">
       <DialogTitle id="excel-import-title" sx={{ overflowWrap: 'anywhere' }}>
@@ -241,27 +232,16 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               </ToggleButtonGroup>
             )}
             {newSubject?.fields}
-            <Box
-              data-testid="excel-drop-zone"
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={drop}
-              sx={{ border: 1, borderStyle: 'dashed', borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'action.hover' : 'transparent', borderRadius: 2, p: 3, textAlign: 'center' }}
-            >
-              <TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} />
-              <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{file ? file.name : 'Drop your workbook here'}</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                An .xlsx file of at most 10 MB
-              </Typography>
-              {/* A real button: a label around a hidden input does not answer Enter or Space */}
-              <Button variant="outlined" onClick={() => inputRef.current?.click()} sx={{ minHeight: 44 }}>
-                Choose a file
-              </Button>
-              <input ref={inputRef} hidden type="file" accept=".xlsx" aria-label="Excel workbook file" onChange={fileInput} />
-            </Box>
+            <FileDropArea
+              layout="centered"
+              testId="excel-drop-zone"
+              icon={<TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} />}
+              title={file ? file.name : 'Drop your workbook here'}
+              hint="An .xlsx file of at most 10 MB"
+              accept=".xlsx"
+              inputLabel="Excel workbook file"
+              onFile={choose}
+            />
             {!subject.isNew && (
               <Box>
                 <Typography id="excel-mode-label" component="h3" variant="subtitle2" sx={{ mb: 1 }}>
@@ -350,14 +330,14 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               name={report.file.name}
               line={
                 <>
-                  {[report.mode === 'replace' ? 'Replace' : report.mode === 'merge' && !subject.isNew ? 'Merge' : null].filter(Boolean).join('')}
+                  {[allNew ? null : report.mode === 'replace' ? 'Replace' : report.mode === 'merge' && !subject.isNew ? 'Merge' : null].filter(Boolean).join('')}
                   {outdated && report.file.version != null ? (
                     <>{` · exported${report.file.exportedAt ? ` ${formatDayMonth(report.file.exportedAt, undefined, { timeZone })}` : ''}, version ${report.file.version}`}</>
                   ) : (
                     job!.progress.finishedAt && (
                       <>
-                        {!subject.isNew && ' · '}
-                        <RelativeTime value={job!.progress.finishedAt} prefix="checked" />
+                        {!subject.isNew && !allNew && ' · '}
+                        <RelativeTime value={job!.progress.finishedAt} prefix={allNew ? 'Checked' : 'checked'} />
                       </>
                     )
                   )}
@@ -391,7 +371,9 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             ) : (
               <>
                 {outdated && <OutdatedNotice outdated={outdated} noun={subject.noun} accepted={accepted} onAccept={setAccepted} />}
-                {concepts ? (
+                {allNew ? (
+                  <AddedByDomain report={report} />
+                ) : concepts ? (
                   <ConceptReport changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
                 ) : (
                   <>
@@ -413,7 +395,8 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
           {view === 'pick' && 'Nothing is saved until you have seen the changes.'}
           {report && !nothing && invalid && !asks && 'Import is off until every row is fixed.'}
           {report && !invalid && !nothing && outdated && !accepted && 'Tick the box to import.'}
-          {report && !invalid && !nothing && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
+          {allNew && !(outdated && !accepted) && 'The ontology is created and empty until you import.'}
+          {report && !invalid && !nothing && !allNew && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
           {view === 'importing' && saveStarted && isExcelLive(importing) && 'Saving cannot be stopped.'}
         </Typography>
 
@@ -463,7 +446,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
         )}
         {report && !nothing && !asks && (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{allNew ? 'Not now' : 'Cancel'}</Button>
             {outdated && onExport && !invalid && (
               <Button variant="outlined" onClick={onExport}>
                 Export the current version
@@ -475,7 +458,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               </Button>
             )}
             <Button variant="contained" disabled={invalid || busy || (!!outdated && !accepted)} onClick={() => void runImport()}>
-              {invalid ? 'Import' : `Import ${plural(sum.total, 'change')}`}
+              {invalid ? 'Import' : allNew ? 'Import everything' : `Import ${plural(sum.total, 'change')}`}
             </Button>
           </>
         )}

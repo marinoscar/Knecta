@@ -4,11 +4,13 @@
 // and when it could not be read: the page then leaves out what needs them.
 import { useEffect, useState } from 'react';
 
-import { getBusinessSummary } from '../services/businessOntology';
+import { UNASSIGNED_DOMAIN, getBusinessSummary } from '../services/businessOntology';
 
 export interface BusinessCounts {
   concepts: number;
   relationships: number;
+  /** Domains, with or without concepts (#1292). */
+  domains: number;
   /** Concepts with no mapping (`status.none`): what the matching screen lists. */
   withoutData: number;
 }
@@ -22,7 +24,7 @@ export function useBusinessCounts(ontologyId: string | undefined, active: boolea
     }
     let current = true;
     getBusinessSummary(ontologyId).then(
-      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links, withoutData: s.status.none }),
+      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links, domains: (s.domains ?? []).filter((d) => d.name !== UNASSIGNED_DOMAIN).length, withoutData: s.status.none }),
       () => current && setCounts(null),
     );
     return () => {

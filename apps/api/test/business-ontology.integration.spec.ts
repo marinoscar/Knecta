@@ -94,7 +94,7 @@ describe('Business ontology API (Integration)', () => {
       name: 'Upstream',
       version: 0,
       specVersion: '0.3.0.dev0',
-      counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 },
+      counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0, domains: 0 },
     });
   });
 

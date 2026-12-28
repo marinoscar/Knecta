@@ -16,7 +16,7 @@ import {
 } from '../../semantic-models/domains/domains-llm';
 import { KNECTA_ANNOTATION, type ConceptDocument } from './business.types';
 import { BusinessOntologyReadService, type StoredConcept } from './business-ontology-read.service';
-import { conceptDomain } from './business-domains';
+import { conceptDomain, listedDomains } from './business-domains';
 import { datasetDomains, mappedDatasetDomain } from './business-seed';
 import { MAX_SUGGEST_CONCEPTS, suggestConceptDomains, type SuggestExistingDomain } from './domain-suggestion';
 import type { SuggestBusinessDomainsBody } from './dto/business.dto';
@@ -115,8 +115,11 @@ export class DomainSuggestionService {
     const entityNames = new Set(entities.map((c) => c.name));
     const current = new Map(entities.map((c) => [c.name, conceptDomain(c.document)]));
 
-    // Domains the ontology has, with the spelling it uses and some members
-    const ontologyDomains = new Map<string, SuggestExistingDomain>();
+    // Domains the ontology has, with the spelling it uses and some members. Of a
+    // listed one the name only: its description never enters a prompt.
+    const ontologyDomains = new Map<string, SuggestExistingDomain>(
+      listedDomains(layer.document).map((d) => [lc(d.name), { name: d.name, members: [] }]),
+    );
     for (const c of layer.concepts) {
       const d = conceptDomain(c.document);
       if (!d) continue;

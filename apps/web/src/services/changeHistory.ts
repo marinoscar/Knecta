@@ -51,6 +51,8 @@ export const CHANGE_ACTIONS = [
   'domain_assigned',
   'domain_renamed',
   'domain_removed',
+  'domain_added',
+  'domain_described',
   'domains_filled',
   'restored',
 ] as const;
@@ -72,6 +74,7 @@ export type ChangedField =
   | 'relationship_note'
   | 'dimension'
   | 'content'
+  | 'domains'
   | 'other'
   | 'review_status'
   | 'check_status';

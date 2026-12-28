@@ -83,6 +83,29 @@ And three ways in, because a large ontology cannot be shown at once:
 
 ## 4. The experience, screen by screen
 
+### 4.0 Start from a file
+
+**Built (#1295).** "New ontology" has a third choice, **From a file**, beside "From a semantic model" and "From the business". The domain screens are in §4.8b.
+
+- The file is an Excel workbook, or a YAML or JSON file. A blank workbook and a starter file can be downloaded in the dialog.
+- A workbook goes straight to the preview. A YAML or JSON file opens the import dialog, already checked, and also lists the domains it adds, changes or removes.
+- The ontology is created first, empty, then the file is checked and the ontology page shows what it would add. **Import everything** saves it as one version. **Not now** leaves the empty ontology, which can be imported into later.
+- The name comes from the file name until the person types one.
+- If the upload fails, **Upload again** repeats the upload only. A second ontology is never created.
+
+<table>
+<tr><td align="center"><b>A workbook is chosen</b><br><img src="ux/screenshots/web-ontology-new-file-desktop-dark.png" width="420" alt="New ontology from a workbook, desktop, dark"></td><td align="center"><b>YAML or JSON</b><br><img src="ux/screenshots/web-ontology-new-yaml-desktop-dark.png" width="420" alt="New ontology from YAML or JSON, desktop, dark"></td></tr>
+<tr><td align="center" colspan="2"><b>Phone</b><br><img src="ux/screenshots/web-ontology-new-file-phone-dark.png" width="200" alt="New ontology from a workbook, phone, dark"></td></tr>
+</table>
+
+The approved design mocks:
+
+<table>
+<tr><td align="center"><b>Excel workbook</b><br><img src="ux/mocks/ontology-start-and-domains/01-new-ontology-from-file-dark.png" width="420" alt="Mock: Excel workbook, dark"></td><td align="center"><b>A workbook is chosen</b><br><img src="ux/mocks/ontology-start-and-domains/02-new-ontology-workbook-chosen-dark.png" width="420" alt="Mock: A workbook is chosen, dark"></td></tr>
+<tr><td align="center"><b>YAML or JSON, with starter files</b><br><img src="ux/mocks/ontology-start-and-domains/03-new-ontology-yaml-json-dark.png" width="420" alt="Mock: YAML or JSON, with starter files, dark"></td><td align="center"><b>What the file adds, by domain</b><br><img src="ux/mocks/ontology-start-and-domains/04-file-preview-dark.png" width="420" alt="Mock: What the file adds, by domain, dark"></td></tr>
+<tr><td align="center" colspan="2"><b>Phone: From a file</b><br><img src="ux/mocks/ontology-start-and-domains/13-phone-new-ontology-dark.png" width="200" alt="Mock: Phone: From a file, dark"></td></tr>
+</table>
+
 ### 4.1 Business view
 
 **Built.** The Graph tab opens on Business. The screenshot is the generated "Upstream operations"-style fixture: cards with definitions and a status, relationships as verbs, KPIs attached to concepts. Design intent: [01-business-view-dark.png](ux/mocks/ontology/01-business-view-dark.png).
@@ -258,13 +281,28 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 
 - **Drawer:** the Domain fact is a picker. Pick a domain, "Unassigned" or type a new name.
 - **Browse:** tick concepts, then **Assign domain…** (up to 500 at a time).
-- **Domains view:** **Suggest domains**, **Use the semantic model's domains** and **Edit domains**, a list where each domain has **Rename…**, **Merge into…** and **Remove domain**.
+- **Domains view:** **Suggest domains**, **Use the semantic model's domains** and **Add domain** and **Edit domains**, a list where each domain has **Rename…**, **Describe…**, **Merge into…** and **Remove domain**.
 - **Suggest domains:** choose the scope, then review. Each proposed move has a checkbox, a reason and its source; concepts without a domain are ticked, concepts that have one are not. Nothing is saved until **Apply selected**. A note says when the list was cut at 400 concepts.
 - **Unassigned** in the Domains view opens Browse on the concepts without a domain.
 
 <table>
 <tr><td align="center"><b>Edit domains</b><br><img src="ux/screenshots/web-ontology-domains-menu-desktop-dark.png" width="420" alt="Edit domains list with a domain menu, desktop, dark"></td><td align="center"><b>Review the suggestion</b><br><img src="ux/screenshots/web-ontology-domains-suggest-desktop-dark.png" width="420" alt="Review the suggested domains, desktop, dark"></td></tr>
 <tr><td align="center" colspan="2"><b>Assign domain in Browse</b><br><img src="ux/screenshots/web-ontology-browse-assign-desktop-dark.png" width="420" alt="Browse with Assign domain, desktop, dark"></td></tr>
+</table>
+
+**Domains of their own. Built (#1290, #1292).** A domain can be added before any concept exists, has a description, and stays until someone removes it. Removing a domain never deletes a concept. The pictures below are the approved mocks (2026-12-28, epic #1288), not screenshots. Rules: [ONTOLOGY.md, "Domains of their own"](specs/ONTOLOGY.md#domains-of-their-own).
+
+- **The Domain field** always offers **New domain…**, and shows each domain's description and number of concepts. A search matches names only.
+- **Add domain** is on the empty ontology, in the Domains view and in **Edit domains**, which also describes a domain. **Add and add another** saves and empties the form. A save that fails says why and keeps what was typed.
+- **A domain without concepts** is a dashed bubble that says "No concepts yet". Opening it starts a new concept in it; a reader has nothing to open. With domains and no concept, the ontology opens on Domains; Explore, Browse and Overview say "No concepts yet".
+- The header of an ontology without a semantic model counts its domains.
+- The API behind these screens is #1291. The workbook has a Domains sheet (#1293; [EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), 2.3). On an ontology with no concept, the preview of a filled workbook shows totals and what will be added, by domain.
+
+<table>
+<tr><td align="center"><b>Empty ontology with Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/05-empty-ontology-dark.png" width="420" alt="Mock: Empty ontology with Add domain, dark"></td><td align="center"><b>Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/06-add-domain-dark.png" width="420" alt="Mock: Add domain, dark"></td></tr>
+<tr><td align="center"><b>Domains view with empty domains</b><br><img src="ux/mocks/ontology-start-and-domains/07-domains-view-dark.png" width="420" alt="Mock: Domains view with empty domains, dark"></td><td align="center"><b>Edit domains</b><br><img src="ux/mocks/ontology-start-and-domains/08-edit-domains-dark.png" width="420" alt="Mock: Edit domains, dark"></td></tr>
+<tr><td align="center"><b>Domain field, no domains yet</b><br><img src="ux/mocks/ontology-start-and-domains/09-domain-picker-first-dark.png" width="420" alt="Mock: Domain field, no domains yet, dark"></td><td align="center"><b>Domain field with descriptions</b><br><img src="ux/mocks/ontology-start-and-domains/10-domain-picker-list-dark.png" width="420" alt="Mock: Domain field with descriptions, dark"></td></tr>
+<tr><td align="center"><b>A new name is typed</b><br><img src="ux/mocks/ontology-start-and-domains/11-domain-picker-new-name-dark.png" width="420" alt="Mock: A new name is typed, dark"></td><td align="center"><b>Phone: Domain field</b><br><img src="ux/mocks/ontology-start-and-domains/14-phone-domain-picker-dark.png" width="200" alt="Mock: Phone: Domain field, dark"></td></tr>
 </table>
 
 ### 4.8a Glossary

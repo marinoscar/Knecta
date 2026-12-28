@@ -32,6 +32,7 @@ import {
   type RelationshipKind,
   type RoleDocument,
 } from './business.types';
+import { MAX_DOMAIN_DESCRIPTION_LENGTH, MAX_DOMAIN_NAME_LENGTH, MAX_LISTED_DOMAINS, cleanDomainName } from './business-domains';
 import { runToEnd, runYielding, type Steps } from '../../common/utils/yield-to-event-loop';
 import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
 import { closestName } from '../../common/utils/closest-name';
@@ -173,6 +174,32 @@ function checkAnnotations(obj: Json, path: string, p: Problems): void {
       p.error('shape', join(at, KNECTA_ANNOTATION.synonyms), `"${KNECTA_ANNOTATION.synonyms}" must be a list of non-empty strings.`);
     }
   }
+}
+
+/** `knecta:domains` of the ontology document (#1291). Messages name no description. */
+function checkListedDomains(doc: Json, p: Problems): void {
+  const list = isObject(doc.annotations) ? doc.annotations[KNECTA_ANNOTATION.domains] : undefined;
+  if (list === undefined) return;
+  const at = join('/annotations', KNECTA_ANNOTATION.domains);
+  if (!Array.isArray(list) || list.length > MAX_LISTED_DOMAINS) {
+    p.error('shape', at, `"${KNECTA_ANNOTATION.domains}" must be a list of at most ${MAX_LISTED_DOMAINS} domains.`);
+    return;
+  }
+  const seen = new Set<string>();
+  list.forEach((entry, i) => {
+    const path = join(at, i);
+    const name = isObject(entry) ? cleanDomainName(entry.name) : null;
+    if (!isObject(entry) || name === null) {
+      p.error('shape', path, `A domain is an object with a "name" of 1 to ${MAX_DOMAIN_NAME_LENGTH} characters that is not "Unassigned".`);
+      return;
+    }
+    const { description } = entry;
+    if (description !== undefined && (typeof description !== 'string' || description.length > MAX_DOMAIN_DESCRIPTION_LENGTH)) {
+      p.error('shape', path, `The description of a domain is a text of at most ${MAX_DOMAIN_DESCRIPTION_LENGTH} characters.`);
+    }
+    if (seen.has(name.toLowerCase())) p.error('shape', path, `The domain "${name}" is listed more than once.`);
+    seen.add(name.toLowerCase());
+  });
 }
 
 function checkAiContext(obj: Json, path: string, p: Problems): void {
@@ -457,6 +484,7 @@ function* checkOntology(doc: unknown, givenVersion: BusinessValidationInput['giv
   checkAiContext(doc, '', p);
   checkStringList(doc, 'requires', '', p);
   checkAnnotations(doc, '', p);
+  checkListedDomains(doc, p);
   if (doc.ontology_mappings !== undefined) {
     p.warning('shape', '/ontology_mappings', '"ontology_mappings" is deprecated in Ossie and is ignored; use a mapping document.');
   }

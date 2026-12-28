@@ -713,6 +713,12 @@ Steps 3 to 9 run after the response. `OntologiesService.create()` still waits fo
 
 An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is true. `ontology.created` is audited with `semanticModelId: null`.
 
+The web also starts one **from a file** (#1295; no new route or import code). The ontology is created first, then:
+
+- **Excel workbook:** the dialog uploads it to `POST /business/excel/check` (Merge) and opens `/ontologies/:id?excel=<jobId>`, where the page shows the check and its preview. A reload shows the same check.
+- **YAML or JSON:** the file is held in memory (`components/ontologies/pendingImport.ts`, given out once) and the page opens the import dialog, which runs its dry run in Merge by itself. A reload leaves the empty ontology.
+- **A failed upload** keeps the dialog open with the ontology already created: **Upload again** repeats the upload only, **Close** opens the empty ontology.
+
 | Part | Behaviour |
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
@@ -1655,6 +1661,10 @@ For every `ready` ontology that has a business model: `node scripts/backfill-bus
 - **`add_missing` does not repair this.** It reports such a dataset as `unmapped_concept` and leaves its concept as it is. A renamed concept is not recognised, so its dataset gets a second concept.
 - A concept that is still skipped can be mapped by hand (`PUT /business/concepts/:name/mapping`, or the Data tab of the concept).
 
+### Starter files (OSD.6)
+
+`GET /api/ontologies/business/template?format=yaml|json` (`ontologies:read`) gives a file to start from, as `GET /api/ontologies/excel/template` does for Excel. `business/ontology-starter.ts` builds it from `exampleLayer()` of `excel/ontology-workbook.ts`, the one source of the examples (Sales order, Customer, Product), adds the listed domain `Sales` with a description, and writes it with `serializeDocument`, as the export does. It imports into an empty ontology with no problem and no warning. The YAML explains the words in a comment; JSON has no comments, so the same text is its `description`, which an import stores on the business record. No mapping file, no job, no audit.
+
 ### Domains (SMQ.20)
 
 A domain groups concepts by area of the business (Sales, Purchasing, Production). Ossie has no domain, so Knecta stores it as the annotation `knecta:domain` on a concept (see [Storage](#storage)). `ontology_concepts.domain` is a read copy, and the projection and the slices read it. Pure helpers are in `business-domains.ts`.
@@ -1665,19 +1675,19 @@ A domain groups concepts by area of the business (Sales, Purchasing, Production)
 |---|---|---|
 | The seed | Deterministic code, at ontology creation and `add_missing` | Copies the dataset's domain from the semantic model to the entity concept ([Seed](#seed-bo5)) |
 | The fill | `POST /business/seed` with `mode: "fill_domains"`, or the CLI `--fill-domains` | Gives each entity concept without a domain the domain of its one mapped dataset. Never changes a domain that is set |
-| A person | Signed-in user with `ontologies:write`, through `domains/assign`, `domains/rename` and `domains/remove` | Sets, clears, renames, merges or removes domains |
+| A person | Signed-in user with `ontologies:write`, through `domains`, `domains/describe`, `domains/assign`, `domains/rename` and `domains/remove` | Adds, describes, sets, clears, renames, merges or removes domains |
 
-A domain is a name, not a record: it exists while at least one concept has it, and it disappears when the last one loses it. Only entity concepts count in the domain lists. A value type can carry the annotation (a person can assign one), but the seed, the fill and the suggestion never give one to a value type.
+An ontology's domains are those it lists and those its concepts name ([Domains of their own](#domains-of-their-own)), so a domain can have a description and can exist without any concept. Only entity concepts count in the domain lists. A value type can carry the annotation (a person can assign one), but the seed, the fill and the suggestion never give one to a value type.
 
-**Name rules.** A name is trimmed, runs of white space become one space, and it has 1 to 60 characters. `Unassigned` (any letter case) is reserved: it is how the screens show a concept with no domain, and it is never stored. Anything else answers 422 `DOMAIN_NAME_INVALID`. A name that differs from a domain already in the layer only by letter case takes the layer's spelling, so `sales` does not create a second domain next to `Sales`. A rename matches the old name (`from`) and a remove matches the name exactly.
+**Name rules.** A name is trimmed, runs of white space become one space, and it has 1 to 60 characters. `Unassigned` (any letter case) is reserved: it is how the screens show a concept with no domain, and it is never stored. Anything else answers 422 `DOMAIN_NAME_INVALID`. A name that differs from a domain already in the layer only by letter case takes the layer's spelling, so `sales` does not create a second domain next to `Sales`. A rename matches the old name (`from`) and a remove matches the name as `GET /business/domains` shows it.
 
 **The fill.** `planDomainFill` (`business-seed.ts`, pure) reads the semantic model's dataset domains (`datasetDomains`) and, for each entity concept without a domain, the datasets its object mapping reads (`mappedDatasetDomain`). Only a concept that reads exactly one dataset takes that dataset's domain. A concept with no mapping, with several datasets, or whose dataset has no domain is counted in `noDatasetDomain` and left alone. A concept that already has a domain is counted in `alreadyAssigned`. `BusinessSeedService.fillDomains` calls the write path through `BusinessOntologyService.seedDomains`, which gives a domain only to a concept that still has none at write time, so a domain a person sets in between is never overwritten. A filled concept keeps its `origin` and `review_status`; only the annotation changes.
 
-**The writes.** `assignDomain`, `renameDomain` and `removeDomain` use the same write path as every write: the whole model is validated once, each changed concept gets a new `version`, the layer `version` goes up once, and the projection is refreshed once for the changed concepts. Concepts keep their `origin` and `review_status`. All three need the layer version in `If-Match` (from `GET /business` or `GET /business/domains`): 428 without it, 409 `details.reason: "stale"` with `currentVersion` when it is old. Each answers `{ layerVersion, changed, domains }`, where `changed` counts the concepts whose domain changed and `domains` is the list after the write.
+**The writes.** `addDomain`, `describeDomain`, `assignDomain`, `renameDomain` and `removeDomain` use the same write path as every write: the whole model is validated once, each changed concept gets a new `version`, the layer `version` goes up once, and the projection is refreshed once for the changed concepts. Concepts keep their `origin` and `review_status`. All of them need the layer version in `If-Match` (from `GET /business` or `GET /business/domains`): 428 without it, 409 `details.reason: "stale"` with `currentVersion` when it is old. Each answers `{ layerVersion, changed, domains }`, where `changed` counts the concepts whose domain changed and `domains` is the list after the write.
 
 | Route | Permission | Body | Notes |
 |---|---|---|---|
-| `GET /business/domains` | `ontologies:read` | none | `{ layerVersion, domains: [{ name, concepts }], unassigned }`. Read from PostgreSQL, so it never lags a write; `concepts` counts entity concepts |
+| `GET /business/domains` | `ontologies:read` | none | `{ layerVersion, domains: [{ name, concepts, description }], unassigned }`. Read from PostgreSQL, so it never lags a write; `concepts` counts entity concepts |
 | `POST /business/domains/assign` | `ontologies:write` | `{ concepts: string[], domain: string \| null }` | 1 to 500 concept names. `domain: null` clears. All or nothing: an unknown name is 422 `CONCEPTS_NOT_FOUND` with `details.unknown` |
 | `POST /business/domains/rename` | `ontologies:write` | `{ from, to }` | Moves every concept of `from` to `to`. When `to` is already a domain the two merge. 404 `DOMAIN_NOT_FOUND`; 400 `DOMAIN_UNCHANGED` when `from` equals `to` |
 | `POST /business/domains/remove` | `ontologies:write` | `{ domain }` | Clears the domain on every concept that has it. No concept is deleted. 404 `DOMAIN_NOT_FOUND` |
@@ -1696,6 +1706,55 @@ Only a concept whose domain changes gets a new version. Shapes and examples are 
 | `ontology.business_domains_suggested` | See [Domain suggestions](#domain-suggestions-smq20) |
 
 A domain name is a label an administrator chose, so it may appear in audit meta. A concept name, a description or a reason never does.
+
+#### Domains of their own
+
+Built in #1291 (epic #1288); approved screens in [Ontology Experience, "Editing domains"](../ONTOLOGY-EXPERIENCE.md#48b-editing-domains).
+
+**Storage.** A new annotation `knecta:domains` on the root record of the business layer (`ontology_business_models.annotations`), never on a concept. No migration and no new table. A concept still names its domain with `knecta:domain`.
+
+```yaml
+annotations:
+  knecta:domains:
+    - name: Incidents
+      description: What happened, and what we did about it
+    - name: Training
+```
+
+Each entry is `{ name, description? }`; unknown keys are kept.
+
+**The principle: the domains of an ontology are the listed ones plus every one a concept names.**
+
+- Names are compared trimmed and ignoring letter case. When a listed name and a concept's name differ only by case, the listed one is shown.
+- An ontology that exists today has no list. It shows what it shows now, and nothing is written to it.
+- A domain disappears only when someone removes, renames or merges it, or replaces the layer.
+
+**When the list is written.** Only when something needs it: a description, or a domain that no concept names. A write that loses no domain adds no key, so existing exports and history stay as they are. The list is in name order; an empty list removes the key, and `annotations` when nothing is left.
+
+- The one private `write` method keeps domains: after the change and before validation and the diff, every domain of the layer before that the layer after lacks goes into the list, with the description it had.
+- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and the workbook import (its overlay returns the final list: [EXCEL-WORKBOOKS.md](EXCEL-WORKBOOKS.md#23-ontology-workbook)).
+- A merge import merges `knecta:domains` by name: the imported entry wins for its name, the others stay.
+- A seed, `replace` mode included, keeps the domains.
+- A layer without concepts whose history holds only domain changes (`domain_added`, `domain_described`, `domain_renamed`, `domain_removed`) or `data_connected` counts as unseeded, so the seed still runs.
+
+**Validation** (root annotations only; code `shape`, path `/annotations/knecta:domains/<i>`): an array of at most 500 objects; `name` follows the name rules above; `description` is a string of at most 1,000 characters; no name twice.
+
+**New routes** (`ontologies:write`; `If-Match` is the layer version, 428 without it, 409 when stale; version 0 is valid, for an ontology without a business record yet).
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /business/domains` | `{ name, description? }` | 201 with the answer of the other domain writes. 409 `DOMAIN_EXISTS` (`details.domain` is the existing spelling); 422 `DOMAIN_NAME_INVALID`, `DOMAIN_DESCRIPTION_TOO_LONG` |
+| `POST /business/domains/describe` | `{ domain, description: string \| null }` | 200. `null` or an empty text removes the description; the same text writes nothing (`changed: 0`, same version). 404 `DOMAIN_NOT_FOUND`; 422 as above |
+
+**Changes to existing routes.**
+
+- `rename` also renames the list entry; on a merge the target keeps its description, or takes the source's when it has none. `remove` also removes the entry; its concepts become Unassigned and none is deleted. Both answer 404 only when the domain is neither listed nor named.
+- `GET /business/domains` and every domain write answer give each domain `description: string | null` and list empty domains with `concepts: 0`.
+- `GET /business` has `counts.domains`. `GET /business/summary` adds empty domains after the others, also for an ontology without any concept. `overview` does not change.
+- `POST /business/import` answers `domains: { added, changed, removed }`, also on a dry run.
+- `domains/suggest` counts listed domains as existing, by name only.
+
+**History and audit.** New actions `domain_added` and `domain_described`; the changed field is `domains`. Audit `ontology.business_domain_added` and `ontology.business_domain_described` holds ids, the domain name, `described` and the layer version. A description is never logged, audited or put in a prompt. MCP, the Data Agent, data gaps and the Ontology Doctor do not read it.
 
 ### Domain suggestions (SMQ.20)
 
@@ -1722,12 +1781,15 @@ A domain name is a label an administrator chose, so it may appear in audit meta.
 
 ### Domains in the web app (SMQ.21)
 
-Code: `apps/web/src/components/ontologies/business/domains/` (picker, assign dialog, edit and rename dialogs, suggestion dialogs, `useDomainEditing`), `BrowseView.tsx`, `DomainsView.tsx`, `ConceptDrawer.tsx`. Every control needs `ontologies:write`; a reader sees none of them.
+Code: `apps/web/src/components/ontologies/business/domains/` (picker, assign dialog, add and describe dialog, edit and rename dialogs, suggestion dialogs, `useDomainEditing`), `BrowseView.tsx`, `DomainsView.tsx`, `ConceptDrawer.tsx`. Every control needs `ontologies:write`; a reader sees none of them.
 
-- **The drawer.** With `ontologies:write` the Domain fact of an entity concept is a picker: an existing domain, "Unassigned" or a new name typed in (`New domain "<name>"`). Choosing one saves it with `domains/assign`, on a phone too. Value types have no picker.
+- **The drawer.** With `ontologies:write` the Domain fact of an entity concept is a picker: an existing domain (with its description on one line and its number of concepts; a search matches names only), "Unassigned" or a new name. The list ends with **New domain…**, which empties the field and asks for the name (Escape or leaving puts the current value back); a typed name that no domain has shows `Add “<name>” as a new domain` in its place. The concept form and **Assign domain…** have the same field. Choosing one saves it with `domains/assign`, on a phone too. Value types have no picker.
 - **Browse.** With `ontologies:write` rows have checkboxes. **Assign domain…** opens a dialog (a domain, Unassigned or a new name) and sets the domain of every selected concept in one `domains/assign`. At most 500 concepts at a time: above that the toolbar says how many to clear, or to assign in two steps.
-- **Domains view.** Actions in the header (`ontologies:write`): **Suggest domains**, **Use the semantic model's domains** (only when the semantic model has domains; the fill, no AI) and **Edit domains**. **Edit domains** lists the domains, each with a menu: **Rename…** (a name another domain has merges the two, and the dialog says so), **Merge into…** and **Remove domain** (its concepts become Unassigned; none is deleted). On a phone the list of domains has the same menu. An ontology with no domain shows "No domains yet" with the same actions.
+- **Domains view.** Actions in the header (`ontologies:write`): **Suggest domains**, **Use the semantic model's domains** (only when the semantic model has domains; the fill, no AI), **Add domain** and **Edit domains**. The first two are left out while there is no concept. **Edit domains** lists the domains with their descriptions (or **Add a description**), has **Add domain**, and gives each a menu: **Describe…**, **Rename…** (a name another domain has merges the two, and the dialog says so), **Merge into…** and **Remove domain** (its concepts become Unassigned; none is deleted). On a phone the list of domains has the same menu, and the actions are in the toolbar's overflow. An ontology with no domain shows "No domains yet" with **Add domain** first.
 - **Suggest domains.** Two steps. First a dialog asks for the scope (**Only concepts without a domain** or **All concepts**) and says the AI uses tokens. Then **Review the suggested domains** lists, per proposed domain, the concepts it would take: current domain, proposed domain, the reason and where it came from (the semantic model or the AI), each with a checkbox. Concepts with no domain are ticked; a concept that has one is not, and says it stays unless ticked. Notes above the list say when the AI failed or is switched off (only the semantic model's domains are suggested) and, when more than 400 concepts were left, "Showing the first 400 concepts. N more are left; run it again after applying." **Apply selected** sends one `domains/assign` per target domain, in chunks of at most 500, each with the layer version the one before returned. If one fails, the notice says which domains were applied and which were not.
+- **Add and describe (#1292).** **Add domain** asks for a name (at most 60 characters; a name that exists is said at the field) and an optional description (at most 1,000), with **Add and add another**. Describing asks for the description alone; an empty one removes it. A failed save stays in the dialog with what was typed. The screen behind follows when the dialog closes.
+- **Without concepts (#1292).** No concept and no domain: the empty state offers **New concept**, **Add domain** and **Start from Excel**. No concept and some domains: the entry opens on Domains, on a phone too, unless the address names another; Explore, Browse and Overview show "No concepts yet" with **New concept**. An empty domain is a dashed bubble of the smallest size with "No concepts yet" (also in the PNG, the phone list and the keyboard list); choosing it opens **New concept** in that domain, and for a reader it does nothing.
+- **Header.** An ontology without a semantic model shows `Domains: N`, read again after a domain write.
 - **Unassigned.** Its entry in the Domains view opens Browse on the concepts without a domain, not Explore.
 - **Stale layer.** A write that finds the layer changed (409) reads the domains again and asks the person to try again.
 
@@ -2010,7 +2072,8 @@ File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 **Purpose:** Dialog "New ontology" (full screen on a phone)
 
 **Key Features:**
-- **Where do you want to start?** Two choices: **From a semantic model** (the default while a ready model exists) and **From the business** (#1229)
+- **Where do you want to start?** Three choices, one under the other: **From a semantic model** (the default while a ready model exists), **From the business** (#1229) and **From a file** (#1295)
+- From a file: a switch **Excel workbook** or **YAML or JSON**, a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
 - Name (required, at most 255 characters) and description (optional, at most 1,000)
 - From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
 - From the business: no `semanticModelId` is sent; the new ontology opens at once

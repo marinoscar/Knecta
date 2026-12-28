@@ -86,7 +86,7 @@ describe('Browse multi-select and Assign domain (SMQ.21)', () => {
     await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Assign a domain to 2 concepts' });
     await user.click(within(dialog).getByRole('combobox', { name: 'Domain' }));
-    await user.click(await screen.findByRole('option', { name: 'People' }));
+    await user.click(await screen.findByRole('option', { name: /^People\b/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
     await waitFor(() => expect(assigns).toHaveLength(1));
     expect(assigns[0].ifMatch).toBe('"4"');
@@ -105,7 +105,23 @@ describe('Browse multi-select and Assign domain (SMQ.21)', () => {
     await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByRole('combobox', { name: 'Domain' }), 'Logistics');
-    await user.click(await screen.findByRole('option', { name: 'New domain "Logistics"' }));
+    await user.click(await screen.findByRole('option', { name: 'Add “Logistics” as a new domain' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(assigns[0]?.body).toEqual({ concepts: ['C001'], domain: 'Logistics' }));
+  });
+
+  it('assigns a domain named after "New domain…" with Enter', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select C001' }));
+    await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
+    const dialog = await screen.findByRole('dialog');
+    const picker = within(dialog).getByRole('combobox', { name: 'Domain' });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: 'New domain…' }));
+    expect(picker).toHaveAttribute('placeholder', 'Type the new name');
+    expect(within(dialog).getByRole('button', { name: 'Assign' })).toBeDisabled();
+    await user.keyboard('Logistics{Enter}');
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
     await waitFor(() => expect(assigns[0]?.body).toEqual({ concepts: ['C001'], domain: 'Logistics' }));
   });
@@ -159,7 +175,7 @@ describe('Browse multi-select and Assign domain (SMQ.21)', () => {
     await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('combobox', { name: 'Domain' }));
-    await user.click(await screen.findByRole('option', { name: 'Sales' }));
+    await user.click(await screen.findByRole('option', { name: /^Sales\b/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
     expect(await within(dialog).findByText(/Someone else changed this business model/)).toBeInTheDocument();
     // The dialog hides the page from the accessibility tree: look past it

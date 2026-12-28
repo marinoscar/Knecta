@@ -80,6 +80,10 @@ export const exportConceptQuerySchema = z.object({
   format: z.enum(['yaml', 'json']).default('yaml'),
 });
 
+export const starterOntologyQuerySchema = z.object({
+  format: z.enum(['yaml', 'json']).default('yaml'),
+});
+
 export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
   /**
    * `initial` (default): seed an ontology that has no business model (409 when
@@ -128,6 +132,13 @@ export const assignDomainSchema = z
 export const renameDomainSchema = z.object({ from: domainName.min(1), to: domainName }).strict();
 
 export const removeDomainSchema = z.object({ domain: domainName.min(1) }).strict();
+
+/** Loose on the length on purpose: the service answers 422 `DOMAIN_DESCRIPTION_TOO_LONG`. */
+const domainDescription = z.string().max(100_000);
+
+export const addDomainSchema = z.object({ name: domainName, description: domainDescription.nullable().optional() }).strict();
+
+export const describeDomainSchema = z.object({ domain: domainName.min(1), description: domainDescription.nullable() }).strict();
 
 export const suggestBusinessDomainsSchema = z
   .object({
@@ -206,6 +217,8 @@ export class RestoreBusinessElementDto extends createZodDto(restoreElementSchema
 export class AssignDomainDto extends createZodDto(assignDomainSchema) {}
 export class RenameDomainDto extends createZodDto(renameDomainSchema) {}
 export class RemoveDomainDto extends createZodDto(removeDomainSchema) {}
+export class AddDomainDto extends createZodDto(addDomainSchema) {}
+export class DescribeDomainDto extends createZodDto(describeDomainSchema) {}
 export class SuggestBusinessDomainsDto extends createZodDto(suggestBusinessDomainsSchema) {}
 
 export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
@@ -214,3 +227,4 @@ export class ImportBusinessDto extends createZodDto(importBusinessSchema) {}
 export class ValidateBusinessDto extends createZodDto(validateBusinessSchema) {}
 export class ExportBusinessQueryDto extends createZodDto(exportBusinessQuerySchema) {}
 export class ExportConceptQueryDto extends createZodDto(exportConceptQuerySchema) {}
+export class StarterOntologyQueryDto extends createZodDto(starterOntologyQuerySchema) {}

@@ -188,7 +188,7 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
       ['write_workbook', 'done'],
       ['store_file', 'done'],
     ]);
-    expect(rowCounts(read)).toEqual([14, 127, 12]);
+    expect(rowCounts(read)).toEqual([2, 14, 127, 12]);
     expect(read.meta).toMatchObject({ format: ONTOLOGY_FORMAT, ontology_id: id, layer_version: String(before.model!.version) });
     // The data columns, which need the semantic model
     expect(read.sheets.attributes.rows.filter((row) => !row.cells.dataField)).toEqual([]);
@@ -203,7 +203,7 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
         expected[sheet].map(({ id: rowId, cells }) => ({
           id: rowId,
           cells: Object.fromEntries(
-            Object.entries(cells).flatMap(([key, value]) => (key === 'data' ? [] : [[key, readCellText(textForCell(value ?? ''))]])),
+            Object.entries(cells).flatMap(([key, value]) => (key === 'data' || (sheet === 'domains' && key === 'concepts') ? [] : [[key, readCellText(textForCell(value ?? ''))]])),
           ),
         })),
       );
@@ -212,7 +212,7 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
     const audit = await db.auditEvent.findMany({ where: { action: 'ontology.business_exported', targetId: id } });
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ actorUserId: userId, targetType: 'ontology' });
-    expect(audit[0].meta).toEqual({ ontologyId: id, format: 'xlsx', concepts: 14, attributes: 127, relationships: 12 });
+    expect(audit[0].meta).toEqual({ ontologyId: id, format: 'xlsx', domains: 2, concepts: 14, attributes: 127, relationships: 12 });
 
     const again = await exported(id);
     expect(rowsOf(again.read)).toEqual(rowsOf(read));
@@ -240,7 +240,7 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
 
     const rows = read.sheets.concepts.rows.map((row) => row.cells);
     expect(rows.map((cells) => cells.concept)).toEqual(['Producto (Producto)', 'Producto (ProductoVariante)', 'Pedido grande']);
-    expect(rowCounts(read)).toEqual([3, 0, 0]);
+    expect(rowCounts(read)).toEqual([0, 3, 0, 0]);
     expect(rows[0].description!.endsWith(CUT_MARK)).toBe(true);
     expect(rows[0].description!.length).toBeLessThanOrEqual(32_767);
   });
@@ -297,7 +297,7 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
       `3,000 concepts exported through the API in ${elapsed} ms, ${bytes.length} bytes; ` +
         `GET /api/health/live answered ${answered.count} times, ${answered.failed} failed, slowest ${answered.slowest} ms\n`,
     );
-    expect(rowCounts(read)).toEqual([3000, 10000, 2999]);
+    expect(rowCounts(read)).toEqual([0, 3000, 10000, 2999]);
     expect(elapsed).toBeLessThan(60_000);
     expect(answered.failed).toBe(0);
     expect(answered.count).toBeGreaterThan(10);

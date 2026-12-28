@@ -624,6 +624,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
+| Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
@@ -1579,6 +1580,18 @@ It needs `nginx` on the path (`E2E_NGINX_BIN` overrides) and reaches `raw.github
 To hold a job, the stack locks `semantic_model_elements` (`POST /__e2e/lock`, `/__e2e/unlock`); `POST /__e2e/restart-api` stops the API with SIGTERM and starts it again. ExcelJS cannot read a table with a calculated column, so the spec takes that definition out of the exported file before it opens it.
 
 **CI:** the `excel-workbooks-e2e` job, on the pushes and pull requests that get `full` and touch the API, the web app or these files.
+
+### In the browser: ontology start and domains (#1296)
+
+`tests/e2e/specs/ontology-start.spec.ts` covers a new ontology from a file (Excel, YAML, JSON), "Not now", a file with a problem, an upload that fails once, domains by hand, the Excel round trip, an ontology without `knecta:domains` and the phone, on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx:
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite ontology-start
+```
+
+It needs `nginx` on the path (`E2E_NGINX_BIN` overrides; `E2E_NO_NGINX=1` runs without it, which CI never does). It reaches no outside host and calls no model.
+
+**CI:** the `ontology-start-e2e` job, under the same condition as `excel-workbooks-e2e`.
 
 ### In the browser: business-first journey (#1237)
 

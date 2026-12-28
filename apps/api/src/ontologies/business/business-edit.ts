@@ -6,15 +6,17 @@
  * No I/O. The service loads the layer, applies one of these, validates the
  * whole result with `validateBusinessModel` and writes the diff.
  */
-import type {
-  ConceptDocument,
-  ConceptMapping,
-  LinkMapping,
-  ObjectMapping,
-  OntologyDocument,
-  Problem,
-  ReferentMapping,
-  RelationshipDocument,
+import { isListedDomain, sameDomain } from './business-domains';
+import {
+  KNECTA_ANNOTATION,
+  type ConceptDocument,
+  type ConceptMapping,
+  type LinkMapping,
+  type ObjectMapping,
+  type OntologyDocument,
+  type Problem,
+  type ReferentMapping,
+  type RelationshipDocument,
 } from './business.types';
 import { runToEnd, runYielding, type Steps } from '../../common/utils/yield-to-event-loop';
 import { conceptMappingToRow, conceptToRow, rowToConcept, rowToConceptMapping } from './business-rows';
@@ -453,9 +455,25 @@ export function mergeOntology(current: OntologyDocument, imported: OntologyDocum
   if (imported.description !== undefined) out.description = imported.description;
   if (imported.ai_context !== undefined) out.ai_context = clone(imported.ai_context);
   if (imported.prefixes) out.prefixes = { ...(current.prefixes ?? {}), ...imported.prefixes };
-  if (imported.annotations) out.annotations = { ...(current.annotations ?? {}), ...clone(imported.annotations) };
+  if (imported.annotations) {
+    out.annotations = { ...(current.annotations ?? {}), ...clone(imported.annotations) };
+    const domains = mergeListedDomains(current.annotations?.[KNECTA_ANNOTATION.domains], out.annotations[KNECTA_ANNOTATION.domains]);
+    if (domains !== undefined) out.annotations[KNECTA_ANNOTATION.domains] = domains;
+  }
   if (imported.requires) out.requires = [...new Set([...(current.requires ?? []), ...imported.requires])];
   return out;
+}
+
+/**
+ * The domain lists merged by name: the imported entry wins for its name, the
+ * others stay. A value that is not a list is returned as it is, and entries
+ * that cannot be read stay, for the validator to report.
+ */
+function mergeListedDomains(current: unknown, imported: unknown): unknown {
+  if (!Array.isArray(current) || !Array.isArray(imported) || current === imported) return imported;
+  const incoming = imported.filter(isListedDomain);
+  const merged = [...current.filter((c) => !isListedDomain(c) || !incoming.some((i) => sameDomain(i.name, c.name))), ...imported];
+  return merged.every(isListedDomain) ? merged.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) : merged;
 }
 
 /** Imported concept mappings replace the current one of the same concept. */

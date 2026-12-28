@@ -70,7 +70,7 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     await waitFor(() => expect(picker).toHaveValue('Wells'));
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     await user.click(picker);
-    await user.click(await screen.findByRole('option', { name: 'HSE' }));
+    await user.click(await screen.findByRole('option', { name: /^HSE\b/ }));
     await waitFor(() => expect(assigns).toHaveLength(1));
     expect(assigns[0].ifMatch).toBe('"9"');
     expect(assigns[0].body).toEqual({ concepts: ['Well'], domain: 'HSE' });
@@ -78,14 +78,29 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     expect(await screen.findByText('Well is now in HSE')).toBeInTheDocument();
   });
 
-  it('offers "New domain" for a typed name and creates it through assign', async () => {
+  it('offers to add a typed name and creates it through assign', async () => {
     const { user, drawer } = await open();
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     const picker = within(drawer).getByRole('combobox', { name: 'Domain of Well' });
     await user.click(picker);
     await user.clear(picker);
     await user.type(picker, 'Logistics');
-    await user.click(await screen.findByRole('option', { name: 'New domain "Logistics"' }));
+    await user.click(await screen.findByRole('option', { name: 'Add “Logistics” as a new domain' }));
+    await waitFor(() => expect(assigns).toHaveLength(1));
+    expect(assigns[0].body).toEqual({ concepts: ['Well'], domain: 'Logistics' });
+  });
+
+  it('"New domain…" writes nothing by itself; the name typed after it is assigned with Enter', async () => {
+    const { user, drawer } = await open();
+    await waitFor(() => expect(domainReads).toBeGreaterThan(0));
+    const picker = within(drawer).getByRole('combobox', { name: 'Domain of Well' });
+    await waitFor(() => expect(picker).toHaveValue('Wells'));
+    await user.click(picker);
+    expect(await screen.findByRole('option', { name: /^HSE\b/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'New domain…' }));
+    expect(picker).toHaveValue('');
+    expect(assigns).toHaveLength(0);
+    await user.keyboard('Logistics{Enter}');
     await waitFor(() => expect(assigns).toHaveLength(1));
     expect(assigns[0].body).toEqual({ concepts: ['Well'], domain: 'Logistics' });
   });
@@ -106,7 +121,7 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     const before = domainReads;
     await user.click(within(drawer).getByRole('combobox', { name: 'Domain of Well' }));
-    await user.click(await screen.findByRole('option', { name: 'HSE' }));
+    await user.click(await screen.findByRole('option', { name: /^HSE\b/ }));
     expect(await within(drawer).findByText(/Someone else changed this business model/)).toBeInTheDocument();
     expect(within(drawer).getAllByRole('alert').length).toBeGreaterThan(0);
     await waitFor(() => expect(domainReads).toBeGreaterThan(before));

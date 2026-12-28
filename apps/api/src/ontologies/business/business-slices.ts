@@ -562,6 +562,15 @@ export function conceptAttributes(
 // Summary and overview
 // ---------------------------------------------------------------------------
 
+/** The summary with every listed domain that no entity concept is in, with no concepts, after the others (#1291). */
+export function withListedSummaryDomains(summary: BusinessSummary, listed: readonly string[]): BusinessSummary {
+  const present = new Set(summary.domains.map((d) => d.name.toLowerCase()));
+  const empty = listed.filter((name) => !present.has(name.toLowerCase())).sort(byName);
+  if (empty.length === 0) return summary;
+  const domains = empty.map((name) => ({ name, concepts: 0, attention: { none: 0, partial: 0, conflicting: 0 } }));
+  return { ...summary, domains: [...summary.domains, ...domains] };
+}
+
 export function buildSummary(index: SliceIndex): BusinessSummary {
   const entities = index.entities;
   const status = emptyStatus();

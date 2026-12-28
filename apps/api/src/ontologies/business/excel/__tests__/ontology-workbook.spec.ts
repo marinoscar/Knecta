@@ -95,7 +95,8 @@ describe('the seeded Adventure Works ontology', () => {
   const idOf = (label: string) => rows.concepts.find((row) => row.cells.concept === label)!.id!;
 
   it('has a row for every concept, attribute and relationship', () => {
-    expect(ONTOLOGY_SHEET_KEYS.map((key) => rows[key].length)).toEqual([14, 127, 12]);
+    expect(ONTOLOGY_SHEET_KEYS.map((key) => rows[key].length)).toEqual([2, 14, 127, 12]);
+    expect(rows.domains.map((row) => row.cells.domain)).toEqual(['Product Management', 'Sales']);
     expect(rows.concepts.map((row) => row.cells.data)).toEqual(Array(14).fill('Connected'));
     expect(rows.attributes.filter((row) => !row.cells.dataField)).toEqual([]);
     expect(rows.relationships.filter((row) => !row.cells.dataRelationship)).toEqual([]);
@@ -111,6 +112,7 @@ describe('the seeded Adventure Works ontology', () => {
 
     const currency = of(rate, 'Currency Rate', 'currencyrate');
     expect(tuples(rows, 'Currency Rate')).toEqual({
+      domains: [],
       concepts: [[rate, 'Currency Rate', 'Sales', null,
         'Currency exchange rates by date and source and destination currency, including average and end-of-day rates.',
         'exchange rates; currency exchange rates; foreign exchange rates', 'Connected']],
@@ -128,6 +130,7 @@ describe('the seeded Adventure Works ontology', () => {
 
     const productCategory = of(category, 'Product Category', 'productcategory');
     expect(tuples(rows, 'Product Category')).toEqual({
+      domains: [],
       concepts: [[category, 'Product Category', 'Product Management', null,
         'Product categories used to classify Adventure Works products.', 'product categories; categories', 'Connected']],
       attributes: [
@@ -141,6 +144,7 @@ describe('the seeded Adventure Works ontology', () => {
 
     const sub = of(subcategory, 'Product Subcategory', 'productsubcategory');
     expect(tuples(rows, 'Product Subcategory')).toEqual({
+      domains: [],
       concepts: [[subcategory, 'Product Subcategory', 'Product Management', null,
         'Product subcategories and their associated product category IDs.', 'product subcategories; product types', 'Connected']],
       attributes: [
@@ -175,7 +179,7 @@ describe('the seeded Adventure Works ontology', () => {
       ['No data needed', 'A concept can exist before any data does. Leave the data columns empty.'],
       ['Kept but not shown', expect.any(String)],
     ]);
-    expect(input.lists.DomainNames).toEqual(['Product Management', 'Sales']);
+    expect(input.lists.DomainNames).toEqual({ sheet: 'domains', column: 'domain' });
   });
 
   it('gives the same rows twice and changes nothing in the layer', () => {
@@ -238,7 +242,7 @@ describe('what a layer may hold', () => {
     const input = ontologyWorkbook(inputOf(loaded(layer)));
     const read = await written(input);
 
-    expect(input.sheets[0].rows[0].cells.description).toBe(long);
+    expect(input.sheets[1].rows[0].cells.description).toBe(long);
     expect(read.sheets.concepts.rows[0].cells.description!.endsWith(CUT_MARK)).toBe(true);
     expectSameRows(read, input);
   });
@@ -261,8 +265,43 @@ describe('what a layer may hold', () => {
   it('exports an ontology without concepts', async () => {
     const input = ontologyWorkbook(inputOf(loaded(empty())));
 
-    expect(input.sheets.map((sheet) => sheet.rows.length)).toEqual([0, 0, 0]);
+    expect(input.sheets.map((sheet) => sheet.rows.length)).toEqual([0, 0, 0, 0]);
     await expect(writeWorkbook(input)).resolves.toBeInstanceOf(Buffer);
+  });
+});
+
+describe('the Domains sheet', () => {
+  const annotated = () => {
+    const layer = composed(body('Store', { domain: 'Sales' }), body('Offer', { domain: 'Sales' }), body('Worker', { domain: 'people' }));
+    layer.ontology.concepts.push({ name: 'Code', type: 'ValueType', extends: ['String'], annotations: { 'knecta:domain': 'Codes' } } as ConceptDocument);
+    layer.ontology.annotations = {
+      'knecta:domains': [{ name: 'Empty' }, { name: 'Sales', description: 'What we sell.', colour: 'red' }],
+    };
+    return layer;
+  };
+
+  it('is the first sheet, one row per listed or named domain in name order, with its entity concepts', () => {
+    const input = ontologyWorkbook(inputOf(loaded(annotated())));
+
+    expect(input.sheets[0].spec.name).toBe('Domains');
+    expect(input.sheets[0].spec.columns.map((c) => [c.header, c.kind])).toEqual([
+      ['Domain', 'required'],
+      ['Description', 'optional'],
+      ['Concepts', 'information'],
+    ]);
+    expect(input.sheets[0].rows.map(({ id, cells }) => [id, cells.domain, cells.description, cells.concepts])).toEqual([
+      ['domain/Codes', 'Codes', null, '0'],
+      ['domain/Empty', 'Empty', null, '0'],
+      ['domain/Sales', 'Sales', 'What we sell.', '2'],
+      ['domain/people', 'people', null, '1'],
+    ]);
+    expect(new Map(input.start.facts).get('Kept but not shown')).toContain('other facts about domains');
+  });
+
+  it('reads back as the same rows', async () => {
+    const input = ontologyWorkbook(inputOf(loaded(annotated())));
+
+    expectSameRows(await written(input), input);
   });
 });
 
@@ -337,7 +376,11 @@ describe('the data columns', () => {
 
 describe('the template', () => {
   const input = ontologyTemplate();
-  const [concepts, attributes, relationships] = input.sheets.map((sheet) => sheet.rows);
+  const [domains, concepts, attributes, relationships] = input.sheets.map((sheet) => sheet.rows);
+
+  it('creates one domain with its description, holding the three concepts', () => {
+    expect(domains).toEqual([{ id: null, cells: { domain: 'Sales', description: 'What we sell, and to whom.', concepts: '3' } }]);
+  });
 
   it('is a small consistent example without ids, data or a version', async () => {
     expect(concepts.map((row) => row.cells.concept)).toEqual(['Sales order', 'Customer', 'Product']);
@@ -407,7 +450,7 @@ it('exports 3,000 concepts with 10,000 attributes in under 60 s without holding 
   process.stdout.write(
     `3,000 concepts exported in ${elapsed} ms (rows ${built} ms; longest event loop gap while writing ${blocked} ms), ${bytes.length} bytes\n`,
   );
-  expect(input.sheets.map((sheet) => sheet.rows.length)).toEqual([3000, 10000, 2999]);
+  expect(input.sheets.map((sheet) => sheet.rows.length)).toEqual([0, 3000, 10000, 2999]);
   expect(elapsed).toBeLessThan(60_000);
   // The rows are built on this thread, the file in a process of its own
   expect(built).toBeLessThan(5_000);

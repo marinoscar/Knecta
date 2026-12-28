@@ -9,8 +9,8 @@ export interface EmptyStateProps {
   title: string;
   body?: ReactNode;
   action?: PageAction;
-  /** Another way to the same end, as an outlined button beside it. */
-  secondary?: PageAction;
+  /** Other ways to the same end, as outlined buttons beside it, in this order. */
+  secondary?: PageAction | PageAction[];
   /** Under the buttons: a lesser way, as a link. */
   footer?: ReactNode;
 }
@@ -35,7 +35,7 @@ function ActionButton({ action, variant }: { action: PageAction; variant: 'conta
 /** What a list shows when it has nothing: "no tasks yet", "nothing waiting", "no runs match". */
 export function EmptyState({ Icon, title, body, action, secondary, footer }: EmptyStateProps) {
   const main = action && !action.hidden ? action : null;
-  const other = secondary && !secondary.hidden ? secondary : null;
+  const others = [secondary ?? []].flat().filter((a) => !a.hidden);
   return (
     <Box role="status" sx={{ textAlign: 'center', py: { xs: 4, sm: 6 }, px: 2, color: 'text.secondary' }}>
       {Icon && <Icon aria-hidden sx={{ fontSize: 48, mb: 1, opacity: 0.7 }} />}
@@ -43,10 +43,12 @@ export function EmptyState({ Icon, title, body, action, secondary, footer }: Emp
         {title}
       </Typography>
       {body && <Typography sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{body}</Typography>}
-      {(main || other) && (
+      {(main || others.length > 0) && (
         <Box sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 1 }}>
           {main && <ActionButton action={main} variant="contained" />}
-          {other && <ActionButton action={other} variant="outlined" />}
+          {others.map((a) => (
+            <ActionButton key={a.key} action={a} variant="outlined" />
+          ))}
         </Box>
       )}
       {footer && <Box sx={{ mt: 1 }}>{footer}</Box>}

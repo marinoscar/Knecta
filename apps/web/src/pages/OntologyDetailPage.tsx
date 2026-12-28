@@ -39,6 +39,7 @@ import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataD
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
+import { takePendingImport } from '../components/ontologies/pendingImport';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
 import { plural } from '../components/ontologies/doctor/findingText';
@@ -127,6 +128,13 @@ export default function OntologyDetailPage() {
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  /** The YAML or JSON file "New ontology" left for this ontology (#1295): its import opens by itself. */
+  const [pendingFile, setPendingFile] = useState<{ id: string; file: File } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    const file = takePendingImport(id);
+    if (file) setPendingFile({ id, file });
+  }, [id]);
   /** The ontology whose build was started here by "Connect data": when it ends well, the matches come next. */
   const matchNext = useRef<string | null>(null);
   /** What "Connect concepts to data" just wrote. Taken once: a tab of the page changes the address. */
@@ -631,6 +639,7 @@ export default function OntologyDetailPage() {
               <Chip icon={<BusinessIcon />} label={BUSINESS_ONLY} color="primary" variant="outlined" />
               {businessCounts && <Chip label={`Concepts: ${formatCount(businessCounts.concepts)}`} variant="outlined" />}
               {businessCounts && <Chip label={`Relationships: ${formatCount(businessCounts.relationships)}`} variant="outlined" />}
+              {businessCounts && <Chip label={`Domains: ${formatCount(businessCounts.domains)}`} variant="outlined" />}
               <Chip label={NO_DATA_CONNECTED} variant="outlined" />
               <Typography variant="body2" color="text.secondary">
                 Value index: {STARTS_WITH_DATA.toLowerCase()}
@@ -888,9 +897,13 @@ export default function OntologyDetailPage() {
 
       {canWrite && (
         <ImportBusinessDialog
-          open={importOpen}
+          open={importOpen || pendingFile?.id === ontology.id}
           ontologyId={ontology.id}
-          onClose={() => setImportOpen(false)}
+          initialFile={pendingFile?.id === ontology.id ? pendingFile.file : null}
+          onClose={() => {
+            setImportOpen(false);
+            setPendingFile(null);
+          }}
           onImported={(result) => {
             setBusinessKey((k) => k + 1);
             setConceptsKey((k) => k + 1);

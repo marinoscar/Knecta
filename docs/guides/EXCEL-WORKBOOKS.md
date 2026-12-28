@@ -9,13 +9,27 @@ Change a semantic model or an ontology in Excel: export it, edit it, check it, i
 | Edit a semantic model or an ontology | Open it, choose **Export**, then **Excel workbook**, then **Download** |
 | Fill in an empty form | Choose **Import** (on an ontology, **Import business model**) and **Download a blank template**. Replace its example rows with yours |
 | Make a new semantic model from a workbook | On the list of semantic models, choose **From a file**. Give it a name and say which connection its tables are on |
-| Start an empty ontology from a workbook | Open it and choose **Start from Excel** |
+| Make a new ontology from a workbook | On the list of ontologies, choose **New ontology**, then **From a file** ([below](#a-new-ontology-from-a-workbook)) |
+| Fill an empty ontology from a workbook | Open it and choose **Start from Excel** |
 
 The export runs in the background, so you can leave the page. The file is kept for 24 hours. Anyone who may read the item may export it; checking and importing need permission to change it, and a new model also needs permission to read connections.
 
+### A new ontology from a workbook
+
+1. Open **Ontologies**, choose **New ontology**, then **From a file** and **Excel workbook**.
+2. No workbook yet? Choose **Download a blank template**, fill it in with your team and save it.
+3. Choose the workbook and check the name, then choose **Create and check the file**.
+4. Read the preview and choose **Import everything**, or **Not now** to keep the empty ontology and import later.
+
+![New ontology from a file, with a workbook chosen](../ux/screenshots/web-ontology-new-file-desktop-dark.png)
+
+![The preview of a workbook, by domain](../ux/screenshots/web-excel-ontology-first-import-desktop-dark.png)
+
+A new ontology made this way needs no connection and no semantic model. The same choice also takes a YAML or JSON file: see [Business-first ontology](BUSINESS-FIRST-ONTOLOGY.md#from-a-file).
+
 ## 2. Edit
 
-Start on the **Start here** sheet. Each other sheet holds one kind of thing: Datasets, Fields, Relationships, Metrics and Domains for a semantic model; Concepts, Attributes and Relationships for an ontology.
+Start on the **Start here** sheet. Each other sheet holds one kind of thing: Datasets, Fields, Relationships, Metrics and Domains for a semantic model; Domains, Concepts, Attributes and Relationships for an ontology.
 
 - **Headers:** dark blue must be filled in, grey is optional, orange is information (changes there are ignored).
 - **Several values in one cell** are separated with a semicolon (`;`). Put a value that itself holds a semicolon in double quotes.
@@ -24,6 +38,9 @@ Start on the **Start here** sheet. Each other sheet holds one kind of thing: Dat
 - **Check column:** every row says `OK` or what to fix. Knecta does not read it and checks everything again.
 - **Leave alone** the sheet names, the header texts, the hidden `Knecta ID` column and the hidden sheets. A new row has no ID. If you copy a row and give it a new name, it becomes a new item.
 - A text that ends with `[cut by Knecta: too long for a cell]` was too long for Excel. Leave it as it is, or edit it in Knecta.
+- **Ontology domains** have their own **Domains** sheet, one row per domain: **Domain** (at most 60 characters), **Description** (optional, at most 1,000) and **Concepts** (information only). A domain may have no concept.
+  - Renaming a domain there renames it on all its concepts; giving it the name of another one merges the two, and the preview warns you.
+  - A new name in the Domain cell of a concept also makes a domain.
 - **Ontology data columns** (`Data field`, `Data relationship`) only connect a concept that has no data yet. Changing them on a connected concept does nothing. They may stay empty, and must be empty when the ontology has no semantic model.
 
 ## 3. Check and import
@@ -31,7 +48,7 @@ Start on the **Start here** sheet. Each other sheet holds one kind of thing: Dat
 1. Save as `.xlsx`.
 2. Choose **Import** (**Import business model** on an ontology), then **Excel workbook**.
 3. Pick the file and **Merge** or **Replace**, then **Check the file**.
-4. Read the preview. If rows need fixing, each is listed with its sheet and row: fix them in Excel, save, and choose the file again.
+4. Read the preview. On an ontology with no concepts yet it shows what will be added, by domain, and the button is **Import everything**. If rows need fixing, each is listed with its sheet and row: fix them in Excel, save, and choose the file again.
 5. Choose **Import n changes**. An import that removes something asks you to confirm.
 
 | | Merge (the default) | Replace |
@@ -40,7 +57,7 @@ Start on the **Start here** sheet. Each other sheet holds one kind of thing: Dat
 | Something with no row in the file | Stays | Removed |
 | A whole sheet that is missing | Removes nothing | Removes nothing |
 
-Before you use **Replace**, make sure the file is complete: a row you deleted or lost is removed from Knecta. A main sheet with no rows (Datasets or Concepts) never empties anything.
+Before you use **Replace**, make sure the file is complete: a row you deleted or lost is removed from Knecta. A main sheet with no rows (Datasets or Concepts) never empties anything. On an ontology, Replace also removes a domain that has no row and that no concept in the file names; an emptied Domains sheet removes the domains no concept names. A workbook exported before there was a Domains sheet changes no domain's description and removes none.
 
 **An older file.** If the item changed in Knecta after you exported it, the preview says so, names who changed it, and marks what was changed in both places where it can tell. Importing can put old values back, so tick the box only after reading the changes, or export the current version and edit that.
 

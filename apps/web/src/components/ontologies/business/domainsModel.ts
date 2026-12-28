@@ -10,8 +10,12 @@ import type { BusinessSummary } from '../../../services/businessOntology';
 export const domainId = (name: string) => `d:${name}`;
 export const domainLinkId = (from: string, to: string) => `dl:${from}\u0000${to}`;
 
-/** Bubble diameters, in model units. */
-export const BUBBLE_MIN = 84;
+/** Width "No concepts yet" takes on one line at the bubbles' font (15 px, semibold). */
+export const EMPTY_TEXT_WIDTH = 126;
+/** Line height of the two lines of a bubble (name, then count). */
+export const BUBBLE_LINE_HEIGHT = 15 * 1.35;
+/** Bubble diameters, in model units. The smallest holds a name over "No concepts yet" (#1296). */
+export const BUBBLE_MIN = 136;
 export const BUBBLE_MAX = 210;
 /** Space between two bubbles on a ring. */
 const BUBBLE_GAP = 70;
@@ -24,6 +28,9 @@ export interface DomainElement {
 }
 
 type Attention = BusinessSummary['domains'][number]['attention'];
+
+/** What a domain without concepts says, everywhere. */
+export const NO_CONCEPTS_TEXT = 'No concepts yet';
 
 const nf = new Intl.NumberFormat('en');
 
@@ -48,6 +55,11 @@ export function needsAttention(attention: Attention): boolean {
 export function bubbleSize(concepts: number, max: number): number {
   if (max <= 0) return BUBBLE_MIN;
   return Math.round(BUBBLE_MIN + (BUBBLE_MAX - BUBBLE_MIN) * Math.sqrt(Math.max(0, concepts) / max));
+}
+
+/** Width the text of a bubble wraps at: never less than "No concepts yet" needs. */
+export function bubbleTextWidth(size: number): number {
+  return Math.max(EMPTY_TEXT_WIDTH, Math.round(size * 0.82));
 }
 
 /**
@@ -101,11 +113,11 @@ export function buildDomainElements(summary: BusinessSummary): DomainElement[] {
         name: d.name,
         index: i,
         concepts: d.concepts,
-        countText: plural(d.concepts, 'concept', 'concepts'),
+        countText: d.concepts === 0 ? NO_CONCEPTS_TEXT : plural(d.concepts, 'concept', 'concepts'),
         attentionText: attention,
         size: sizes[i],
       },
-      classes: ['domain', attention ? 'attention' : ''].filter(Boolean).join(' '),
+      classes: ['domain', attention ? 'attention' : '', d.concepts === 0 ? 'empty' : ''].filter(Boolean).join(' '),
       position: positions[i],
     };
   });

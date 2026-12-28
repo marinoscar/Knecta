@@ -263,6 +263,17 @@ describeIfDb('Data for an ontology made from its concepts (PostgreSQL integratio
       expect((await conceptsOf(id)).length).toBeGreaterThan(0);
     });
 
+    it('a layer that holds only its own domains is still filled from the model, and keeps them (#1291)', async () => {
+      const id = await newOntology(null);
+      await answered(201, 'post', `/ontologies/${id}/business/domains`, { body: { name: 'Finance', description: 'Money' }, ifMatch: 0 });
+      const semanticModel = await newModel();
+      await connect(id, semanticModel.id);
+      expect((await settled(id)).status).toBe('ready');
+      expect((await conceptsOf(id)).length).toBeGreaterThan(0);
+      expect((await answered(200, 'get', `/ontologies/${id}/business/domains`)).domains).toContainEqual({ name: 'Finance', concepts: 0, description: 'Money' });
+      expect((await rebuildsToTheLayer(id)).map((v) => v.action)).toEqual(['domain_added', 'data_connected', 'seeded']);
+    });
+
     it('a layer without history gets its baseline first', async () => {
       const id = await newOntology();
       await db.changeVersion.deleteMany({ where: { ontologyId: id } });

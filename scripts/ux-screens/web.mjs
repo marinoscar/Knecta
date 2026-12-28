@@ -996,6 +996,16 @@ async function headerAction(p, vp, name) {
   }
 }
 
+/** An action of a graph toolbar, which a phone keeps in its menu. */
+async function graphAction(p, vp, name) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More graph tools', exact: true }).click();
+    await p.getByRole('menuitem', { name }).click();
+  } else {
+    await p.getByRole('button', { name, exact: true }).click();
+  }
+}
+
 function smElements(q) {
   if (q.get('kind') === 'dataset' || q.get('kind') === 'field') return smDatasetElements(q);
   const all = [...SM_METRICS, ...SM_RELATIONSHIPS];
@@ -3141,7 +3151,7 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
-    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
+    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, description: null, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
     // #512: every concept of the small ontology, and the attributes its cards show.
     [/^\/ontologies\/([^/]+)\/business\/overview$/, () => SMALL_OVERVIEW],
@@ -3449,7 +3459,49 @@ const EXCEL_ONTOLOGY_SHOTS = [
   }),
 ];
 
+// #1293: the preview of a filled workbook on an ontology with no concept
+// (mock 04 of docs/ux/mocks/ontology-start-and-domains/).
+const WD_ONTOLOGY = { id: 'o-ws', name: 'Workplace safety', description: null, semanticModelId: null, semanticModel: null, status: 'ready', nodeCount: 0, relationshipCount: 0, errorMessage: null, dataAgentEnabled: true, createdByUserId: me.id, createdAt: ago(5), updatedAt: ago(5), sourceModelVersion: null, build: null, deletion: null };
+const WD_DOMAINS = [
+  ['Incidents', 'What went wrong and what was done about it', ['Incident', 'Near miss', 'Corrective action']],
+  ['People', 'Who works here and what they are trained for', ['Employee', 'Contractor', 'Certification']],
+  ['Sites', 'Where the work happens', ['Site', 'Work area', 'Equipment']],
+  ['Training', 'Courses and attendance', []],
+];
+const wdChange = (kind, title, extra) => ({ kind, key: title, title, concept: kind === 'concept' ? title : '', change: 'added', fields: [], sheet: kind === 'domain' ? 'Domains' : 'Concepts', row: 6, changedSince: false, ...extra });
+const wdCount = (added) => ({ added, changed: 0, renamed: 0, removed: 0, unchanged: 0 });
+const WD_CHECK = {
+  jobId: 'wd-1', kind: 'check', progress: xlProgress('excel_check', 'completed', XL_CHECK_STEPS.map((k) => xlStep(k, 'done'))), file: null,
+  report: {
+    kind: 'ontology', mode: 'merge', valid: true, outdated: null, problems: [], problemsTotal: 0,
+    file: { name: 'workplace-safety.xlsx', exportedAt: null, version: null, sameSubject: false, rows: 44 },
+    counts: { domain: wdCount(4), concept: wdCount(9), attribute: wdCount(23), relationship: wdCount(8) },
+    changes: WD_DOMAINS.flatMap(([name, description, concepts]) => [wdChange('domain', name, { description }), ...concepts.map((c) => wdChange('concept', c, { domain: name }))]),
+    changesTotal: 13,
+  },
+};
+const WD_SHOT = {
+  name: 'excel-ontology-first-import', path: '/ontologies/o-ws', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+  mock: (method, path) => {
+    const json = (data, status = 200) => ({ status, json: { data } });
+    if (/\/ontologies\/o-ws$/.test(path)) return json(WD_ONTOLOGY);
+    if (/\/ontologies\/o-ws\/business$/.test(path)) return json({ ontologyId: 'o-ws', exists: false, name: 'Workplace safety', description: null, specVersion: '0.3.0.dev0', version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0, domains: 0 }, updatedAt: null });
+    if (/\/ontologies\/o-ws\/business\/summary$/.test(path)) return json({ concepts: 0, links: 0, domains: [], domainLinks: [], status: { none: 0 }, notConnected: 0, calculated: 0 });
+    if (/\/business\/excel\/check$/.test(path)) return json(WD_CHECK, 202);
+    if (/\/business\/excel\/jobs\/wd-1$/.test(path)) return json(WD_CHECK);
+    return undefined;
+  },
+  action: async (p) => {
+    await p.getByRole('button', { name: 'Start from Excel' }).click();
+    await p.locator('input[type="file"]').setInputFiles({ name: 'workplace-safety.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('x') });
+    await p.getByRole('dialog').getByRole('button', { name: 'Check the file' }).click();
+    await p.getByRole('button', { name: 'Import everything' }).waitFor();
+    await p.waitForTimeout(500);
+  },
+};
+
 const SHOTS = [
+  WD_SHOT,
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -3968,6 +4020,19 @@ const SHOTS = [
     await p.getByLabel('Description').fill('How we choose, contract and pay the companies we buy from');
     await p.waitForTimeout(400);
   } },
+  // #1295: a new ontology from a file, an Excel workbook chosen and the YAML or JSON side.
+  { name: 'ontology-new-file', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From a file/ }).click();
+    await p.locator('input[type="file"]').setInputFiles({ name: 'workplace-safety.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.alloc(31 * 1024) });
+    await p.waitForTimeout(400);
+  } },
+  { name: 'ontology-new-yaml', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From a file/ }).click();
+    await p.getByRole('button', { name: 'YAML or JSON' }).click();
+    await p.waitForTimeout(400);
+  } },
   { name: 'ontology-business-only', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone', settle: 2500 },
   {
     name: 'ontology-business-only-graph', phoneScroll: true, path: '/ontologies/o-supply?entry=explore', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond,
@@ -3979,6 +4044,33 @@ const SHOTS = [
     },
   },
   { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  // #1292: domains of their own (mocks 05-08, 10 and 14 of ontology-start-and-domains).
+  { name: 'domains-empty-ontology', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  {
+    name: 'domains-add', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Add domain', exact: true }).click();
+      await p.getByRole('textbox', { name: 'Name' }).fill('Sites');
+      await p.getByRole('textbox', { name: 'What belongs here?' }).fill('The places where we work: offices, warehouses and yards.');
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'domains-without-concepts', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
+  {
+    name: 'domains-edit', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true, settle: 2500,
+    action: async (p, vp) => {
+      await graphAction(p, vp, 'Edit domains');
+      await p.waitForTimeout(500);
+    },
+  },
+  {
+    name: 'domains-list', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500,
+    action: async (p, vp) => {
+      await graphAction(p, vp, 'New concept');
+      await p.getByRole('combobox', { name: 'Domain' }).click();
+      await p.waitForTimeout(500);
+    },
+  },
   { name: 'ontology-business-only-mapping', path: '/ontologies/o-supply?view=mapping', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
   { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
   // #1235: what the business needs and the data does not have, and the same in a chat.

@@ -16,6 +16,8 @@
 // `--suite excel-workbooks` runs tests/e2e/specs/excel-workbooks.spec.ts (#1268):
 // its set-up installs the sample data, and the stack is served through a real
 // nginx with the repository's infra/nginx/nginx.conf (nginx must be installed).
+// `--suite ontology-start` runs tests/e2e/specs/ontology-start.spec.ts (#1296):
+// new ontologies from a file and domains, through nginx too, with no data.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.

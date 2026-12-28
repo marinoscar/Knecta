@@ -12,7 +12,7 @@ export interface AssignDomainDialogProps {
   title: string;
   body?: ReactNode;
   /** The domains of the ontology. */
-  domains: readonly string[];
+  domains: ReadonlyArray<{ name: string; description: string | null; concepts: number }>;
   busy: boolean;
   /** A failed write, in plain words. */
   error?: string | null;

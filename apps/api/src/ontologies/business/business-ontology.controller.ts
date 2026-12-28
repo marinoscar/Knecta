@@ -25,6 +25,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, businessExportFileName, fileStem, serializeDocument } from './business-ontology-read.service';
+import { ontologyStarter } from './ontology-starter';
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
 import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
@@ -38,7 +39,9 @@ import {
   SuggestMappingsDto,
   SuggestBusinessDomainsDto,
   suggestBusinessDomainsSchema,
+  AddDomainDto,
   AssignDomainDto,
+  DescribeDomainDto,
   ComposeConceptDto,
   RemoveDomainDto,
   RenameDomainDto,
@@ -46,6 +49,7 @@ import {
   RestoreBusinessLayerDto,
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
+  StarterOntologyQueryDto,
   ImportBusinessDto,
   SeedBusinessDto,
   ValidateBusinessDto,
@@ -477,13 +481,65 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'List the domains of the business layer',
     description:
-      '{ layerVersion, domains: [{ name, concepts }] (name order; concepts counts entity concepts), unassigned (entity concepts without a domain) }. Read from PostgreSQL, so it never lags a write. Send layerVersion as If-Match on the domain writes.',
+      '{ layerVersion, domains: [{ name, concepts, description }] (name order; concepts counts entity concepts, 0 for a listed domain without any), unassigned (entity concepts without a domain) }. Read from PostgreSQL, so it never lags a write. Send layerVersion as If-Match on the domain writes.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(BusinessDomainsSchema, { description: 'The domains' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getDomains(@Param('id', ParseUUIDPipe) id: string) {
     return this.reader.getDomains(id);
+  }
+
+  @Post('domains')
+  @RequestBudget()
+  @ApiTag('BUSINESS_DOMAINS')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Add a domain',
+    description:
+      '{ name, description? }. Lists the domain in the ontology, so it exists without any concept. The name rules of assign apply (422 DOMAIN_NAME_INVALID); a description is trimmed and has at most 1,000 characters (422 DOMAIN_DESCRIPTION_TOO_LONG). 409 DOMAIN_EXISTS when a domain has the name, letter case ignored, with the existing spelling in details.domain. If-Match (the layer version, "0" before the first write) is required. Audited as ontology.business_domain_added (ids, the name, whether it has a description and the layer version).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
+  @ApiData(DomainWriteResultSchema, { status: 201, description: '{ layerVersion, changed, domains: [{ name, concepts, description }] }' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'DOMAIN_EXISTS, or the layer changed since it was read' })
+  @ApiResponse({ status: 422, description: 'DOMAIN_NAME_INVALID or DOMAIN_DESCRIPTION_TOO_LONG' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async addDomain(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddDomainDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.addDomain(id, dto, parseIfMatch(ifMatch), userId);
+  }
+
+  @Post('domains/describe')
+  @RequestBudget()
+  @ApiTag('BUSINESS_DOMAINS')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Change the description of a domain',
+    description:
+      '{ domain, description: string | null }. Sets the description of a domain; null or an empty text removes it. The same text writes nothing (changed 0, the layer version stays). changed counts changed concepts, so it is 0. If-Match (the layer version) is required. Audited as ontology.business_domain_described (ids, the name, whether it has a description and the layer version).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts, description }] }' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
+  @ApiResponse({ status: 422, description: 'DOMAIN_DESCRIPTION_TOO_LONG' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async describeDomain(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DescribeDomainDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.describeDomain(id, dto, parseIfMatch(ifMatch), userId);
   }
 
   @Post('domains/assign')
@@ -498,7 +554,7 @@ export class BusinessOntologyController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version, e.g. "7"', required: true })
-  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts, description }] }' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
   @ApiResponse({ status: 422, description: 'CONCEPTS_NOT_FOUND, DOMAIN_NAME_INVALID, or the model has errors' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
@@ -520,11 +576,11 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Rename a domain, or merge it into another',
     description:
-      '{ from, to }. Every concept of from moves to to; when to is already a domain the two are merged. from is matched exactly (404 DOMAIN_NOT_FOUND); from equal to to is 400 DOMAIN_UNCHANGED; the name rules of assign apply to to (422 DOMAIN_NAME_INVALID). If-Match (the layer version) is required. Audited as ontology.business_domain_renamed.',
+      '{ from, to }. Every concept of from moves to to, and so does its listed entry; when to is already a domain the two are merged, and to keeps its description or takes that of from. from is matched as GET /domains shows it (404 DOMAIN_NOT_FOUND when it is neither listed nor named by a concept); from equal to to is 400 DOMAIN_UNCHANGED; the name rules of assign apply to to (422 DOMAIN_NAME_INVALID). If-Match (the layer version) is required. Audited as ontology.business_domain_renamed.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
-  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts, description }] }' })
   @ApiResponse({ status: 400, description: 'DOMAIN_UNCHANGED' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
@@ -547,11 +603,11 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Remove a domain and keep its concepts',
     description:
-      '{ domain }. Clears knecta:domain on every concept of the domain; no concept is deleted. 404 DOMAIN_NOT_FOUND when no concept has it. If-Match (the layer version) is required. Audited as ontology.business_domain_removed.',
+      '{ domain }. Removes the listed entry and clears knecta:domain on every concept of the domain; no concept is deleted. 404 DOMAIN_NOT_FOUND when it is neither listed nor named by a concept. If-Match (the layer version) is required. Audited as ontology.business_domain_removed.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
-  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiData(DomainWriteResultSchema, { description: '{ layerVersion, changed, domains: [{ name, concepts, description }] }' })
   @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
@@ -871,7 +927,7 @@ export class BusinessOntologyController {
     summary: 'Export the business concepts as an Excel workbook',
     description:
       'Runs in the background: answers at once with the job; poll GET excel/jobs/{jobId}, then download its file, kept for 24 hours. ' +
-      'Sheets Concepts, Attributes and Relationships, in the words of the concept form. Changes nothing on the ontology. ' +
+      'Sheets Domains, Concepts, Attributes and Relationships, in the words of the concept form. Changes nothing on the ontology. ' +
       'One running Excel job per person and ontology. At most 10 per user per minute. ' +
       'Audited as ontology.business_exported (format xlsx and counts; never content) when the job completes.',
   })
@@ -1024,5 +1080,24 @@ export class OntologyExcelTemplateController {
   @ApiDownload({ [XLSX_CONTENT_TYPE]: 'binary' }, { description: 'knecta-ontology-template.xlsx' })
   async template(@Res() res: FastifyReply) {
     sendWorkbook(res, await this.excel.template());
+  }
+
+  @Get('business/template')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Download a starter ontology file',
+    description:
+      'An Ossie 0.3 ontology with the examples of the Excel template, to edit and import. format=yaml (default, with a comment that explains the words) or json (the same text as the description). Sent as an attachment; no job.',
+  })
+  @ApiDownload(
+    { 'application/yaml': null, 'application/json': openObject('An Ossie 0.3 ontology document: its schema is that of the Ossie specification.') },
+    { description: 'knecta-ontology-starter.yaml or knecta-ontology-starter.json' },
+  )
+  async starter(@Query() query: StarterOntologyQueryDto, @Res() res: FastifyReply) {
+    const file = ontologyStarter(query.format ?? 'yaml');
+    res
+      .header('Content-Type', file.contentType)
+      .header('Content-Disposition', `attachment; filename="${file.fileName}"`)
+      .send(file.body);
   }
 }

@@ -72,13 +72,13 @@ export function layerOf({ ontology, mappings }: Docs, model: unknown = semanticM
 }
 
 type Cells = Record<string, CellText>;
-export type Sheets = Record<'concepts' | 'attributes' | 'relationships', { id: string | null; row: number; cells: Cells }[]>;
+export type Sheets = Record<'domains' | 'concepts' | 'attributes' | 'relationships', { id: string | null; row: number; cells: Cells }[]>;
 
 /** The rows an export of the layer writes, ready to be edited. */
 export function sheetsOf(layer: OverlayLayer): Sheets {
   const rows = ontologyRows(layer);
   const of = (list: { id?: string | null; cells: Cells }[]) => list.map((r, i) => ({ id: r.id ?? null, row: i + 6, cells: { ...r.cells } }));
-  return { concepts: of(rows.concepts), attributes: of(rows.attributes), relationships: of(rows.relationships) };
+  return { domains: of(rows.domains), concepts: of(rows.concepts), attributes: of(rows.attributes), relationships: of(rows.relationships) };
 }
 
 export const workbookOf = (sheets: Sheets): ReadWorkbook => ({

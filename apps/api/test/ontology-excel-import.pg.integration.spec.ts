@@ -241,6 +241,65 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     await roundTrip(await makeRich('rich'));
   });
 
+  const layerVersion = async (id: string) => (await send('get', `/${id}/business`).expect(200)).body.data.version as number;
+  const addDomain = async (id: string, name: string, description?: string) =>
+    send('post', `/${id}/business/domains`, { name, description }).set('If-Match', String(await layerVersion(id))).expect(201);
+  const domainsOf = async (id: string) =>
+    (await send('get', `/${id}/business/domains`).expect(200)).body.data.domains.map((d: any) => [d.name, d.description, d.concepts]);
+
+  it('writes nothing for an empty domain, a described one and one only named by concepts', async () => {
+    const id = await makeRich('domains round trip');
+    await addDomain(id, 'Sales', 'What we sell, and to whom.');
+    await addDomain(id, 'Nothing yet');
+    const report = await roundTrip(id);
+    expect(report.counts.domain).toEqual({ added: 0, changed: 0, renamed: 0, removed: 0, unchanged: 3 });
+    expect((await checked(id, await exported(id), 'replace')).report).toMatchObject({ valid: true, changesTotal: 0 });
+  });
+
+  it('renames a domain from its sheet alone, on every concept, in one version that says renamed', async () => {
+    const id = await seeded('domain rename', adventureWorks());
+    // Described, so that it is listed: the root record changes with the concepts
+    await send('post', `/${id}/business/domains/describe`, { domain: 'Sales', description: 'What we sell.' })
+      .set('If-Match', String(await layerVersion(id)))
+      .expect((res) => expect([200, 201]).toContain(res.status));
+    const bytes = await exported(id);
+    const before = await stateOf(id);
+    const inSales = before.concepts.filter((c) => c.domain === 'Sales').length;
+    expect(inSales).toBeGreaterThan(1);
+
+    const { jobId, report } = await checked(id, new Book(bytes).edit('Domains', 'Domain', 'Sales', 'Domain', 'Selling').bytes());
+    expect(errorsOf(report)).toEqual([]);
+    expect(report.changes).toEqual([expect.objectContaining({ kind: 'domain', change: 'renamed', previousTitle: 'Sales', title: 'Selling' })]);
+    await imported(id, jobId);
+
+    const after = await stateOf(id);
+    expect(after.versions).toBe(before.versions + 1);
+    expect(after.concepts.filter((c) => c.domain === 'Selling')).toHaveLength(inSales);
+    expect(after.concepts.filter((c) => c.domain === 'Sales')).toEqual([]);
+    expect(await domainsOf(id)).toContainEqual(['Selling', 'What we sell.', inSales]);
+    const version = await db.changeVersion.findFirstOrThrow({ where: { ontologyId: id }, orderBy: { version: 'desc' } });
+    const items = await db.changeItem.findMany({ where: { versionId: version.id } });
+    expect(items.length).toBeGreaterThan(inSales - 1);
+    // A change of the concepts and of the root record, never a removal and an addition
+    expect([...new Set(items.map((i) => i.change))]).toEqual(['changed']);
+    expect([...new Set(items.map((i) => i.kind))].sort()).toEqual(['concept', 'root']);
+  });
+
+  it('imports a workbook without the Domains sheet as before, keeping the listed domains', async () => {
+    const id = await makeRich('old file');
+    await addDomain(id, 'Sales', 'What we sell.');
+    const book = XLSX.read(await exported(id), { type: 'buffer', cellStyles: true });
+    delete book.Sheets.Domains;
+    book.SheetNames = book.SheetNames.filter((name) => name !== 'Domains');
+    const old = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const before = await stateOf(id);
+    for (const mode of ['merge', 'replace']) {
+      const { report } = await checked(id, old, mode);
+      expect(report).toMatchObject({ valid: true, changesTotal: 0 });
+    }
+    expect(await stateOf(id)).toEqual(before);
+  });
+
   it('changes exactly the edited description', async () => {
     const id = await makeRich('one edit');
     const bytes = await exported(id);
@@ -340,11 +399,13 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
 
     const { jobId, report } = await checked(id, book.bytes());
     expect(errorsOf(report)).toEqual([]);
+    expect(report.counts.domain.added).toBe(1);
     await imported(id, jobId);
 
     const after = await stateOf(id);
     expect(after.concepts.filter((c) => c.type === 'entity').map((c) => c.name).sort()).toEqual(['Customer', 'Order']);
     expect(after.versions).toBe(1);
+    expect(await domainsOf(id)).toEqual([['Sales', 'What we sell, and to whom.', 1]]);
   });
 
   it('says a filled data cell needs a semantic model, and reports rows instead of failing', async () => {
@@ -371,7 +432,7 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     const book = (await filledTemplate()).append('Concepts', 'Concept', [{ Concept: 'Store' }, { Concept: 'Product' }]);
     const { jobId, report } = await checked(id, book.bytes());
     expect(errorsOf(report)).toEqual([]);
-    expect(Object.values<any>(report.counts).map((c) => c.removed)).toEqual([0, 0, 0]);
+    expect(Object.values<any>(report.counts).map((c) => c.removed)).toEqual([0, 0, 0, 0]);
     await imported(id, jobId);
     const after = await stateOf(id);
     expect(after.concepts.map((c) => c.id)).toEqual(before.concepts.map((c) => c.id));

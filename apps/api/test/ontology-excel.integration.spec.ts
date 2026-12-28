@@ -69,6 +69,7 @@ describe('Ontology workbook (Integration, #1264)', () => {
 
   const routes: Array<['get' | 'post', string]> = [
     ['get', '/excel/template'],
+    ['get', '/business/template'],
     ['post', excel('/export')],
     ['get', excel('/jobs/latest')],
     ['get', excel(`/jobs/${JOB}`)],
@@ -86,6 +87,21 @@ describe('Ontology workbook (Integration, #1264)', () => {
     await request(server())[method](`/api/ontologies${path}`).set(authHeader(user.accessToken)).expect(403);
   });
 
+  it('sends the starter files as attachments, YAML by default, and refuses another format (#1294)', async () => {
+    db.ontology.findUnique.mockClear();
+    for (const [query, extension, type] of [
+      ['', 'yaml', 'application/yaml'],
+      ['?format=yaml', 'yaml', 'application/yaml'],
+      ['?format=json', 'json', 'application/json'],
+    ]) {
+      const response = await get(`/business/template${query}`).expect(200);
+      expect(response.headers['content-type']).toContain(type);
+      expect(response.headers['content-disposition']).toBe(`attachment; filename="knecta-ontology-starter.${extension}"`);
+    }
+    await get('/business/template?format=xml').expect(400);
+    expect(db.ontology.findUnique).not.toHaveBeenCalled();
+  });
+
   it('sends the blank template as a workbook attachment, with no job and no ontology', async () => {
     db.ontology.findUnique.mockClear();
 
@@ -95,6 +111,7 @@ describe('Ontology workbook (Integration, #1264)', () => {
     expect(response.headers['content-disposition']).toBe('attachment; filename="knecta-ontology-template.xlsx"');
     expect(XLSX.read(response.body, { type: 'buffer' }).SheetNames).toEqual([
       'Start here',
+      'Domains',
       'Concepts',
       'Attributes',
       'Relationships',
