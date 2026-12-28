@@ -41,6 +41,7 @@ import {
   FactCheckOutlined as ValidateIcon,
   FileDownload as DownloadIcon,
   FileUpload as ImportIcon,
+  TableChartOutlined as WorkbookIcon,
   Sync as DriftIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
@@ -54,6 +55,8 @@ import { elementLink, validateSemanticModelDocument, type ImportResult, type Val
 import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
 import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
+import { useExcelPanel } from '../components/excel/useExcelPanel';
+import { modelExcelSubject } from '../components/excel/excelSubject';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { usePermissions } from '../hooks/usePermissions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
@@ -467,6 +470,15 @@ export default function SemanticModelDetailPage() {
     }
   };
 
+  const excelSubject = useMemo(() => modelExcelSubject(id ?? '', model?.name ?? ''), [id, model?.name]);
+  const excel = useExcelPanel(excelSubject, {
+    enabled: !!model && model.id === id && !isModelDeleting(model),
+    canImport: canWrite,
+    currentVersion: model?.modelVersion,
+    onImported: () => void refresh(),
+    onYaml: () => setImportOpen(true),
+  });
+
   const handleImported = (result: ImportResult) => {
     const t = result.counts?.total;
     setSnackbar({
@@ -607,7 +619,7 @@ export default function SemanticModelDetailPage() {
             key: 'import',
             label: 'Import',
             Icon: ImportIcon,
-            onClick: () => setImportOpen(true),
+            onClick: excel.openImport,
             hidden: !canWrite,
           },
           { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
@@ -616,7 +628,18 @@ export default function SemanticModelDetailPage() {
             label: 'Export',
             Icon: DownloadIcon,
             disabled: !model.model,
-            menu: EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
+            menu: [
+              {
+                key: 'excel',
+                label: 'Excel workbook',
+                secondary: 'Edit it in Excel, then import it again',
+                Icon: WorkbookIcon,
+                iconColor: 'success.main',
+                divider: true,
+                onClick: excel.exportExcel,
+              },
+              ...EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
+            ],
           },
           { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void askToDelete(model), hidden: !canDelete },
         ]}
@@ -638,6 +661,7 @@ export default function SemanticModelDetailPage() {
       </PageHeader>
 
       {regeneration.status}
+      {excel.status}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
       <Tabs
@@ -787,6 +811,7 @@ export default function SemanticModelDetailPage() {
         onClose={() => setValidation(null)}
         linkFor={(p) => (p.element ? elementLink(model.id, p.element) : null)}
       />
+      {excel.dialog}
       {canWrite && (
         <ImportModelDialog
           open={importOpen}

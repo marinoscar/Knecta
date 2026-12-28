@@ -2177,7 +2177,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. Excel export and import (epic #1257, not built yet) follows this section: mocks in [`docs/ux/mocks/excel-workbooks/`](ux/mocks/excel-workbooks/), spec [`specs/EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md).
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. Excel export, check and import of a workbook (epic #1257) follow this section; they are built for semantic models, not yet for ontologies (#1267). Mocks in [`docs/ux/mocks/excel-workbooks/`](ux/mocks/excel-workbooks/), spec [`specs/EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md).
 
 | Work | Card | Words |
 |---|---|---|
@@ -2188,6 +2188,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Synonym suggestions for many fields | `SynonymJobCard` | `synonymJob.ts` |
 | Rebuild of the question usage | `RebuildUsage` | `rebuildText.ts` |
 | Data import | `ImportProgressCard` | `importText.ts` |
+| Excel export, check and import of a semantic model | `ExcelExportCard`, `ExcelImportDialog`, `NewModelExcelDialog` | `excel/excelText.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
 The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
@@ -2211,6 +2212,8 @@ The refresh of the value index has the compact form only. An answer benchmark is
 - `modelJobStatus` (`components/semantic-models/deletion/deletionText.ts`): the deletion of a model, on the semantic models list. A row with a model that is being deleted shows the deletion, never a run.
 - `suiteJobStatus` (`components/benchmarks/jobs/benchmarkJobText.ts`): an operation on a benchmark suite, on the Benchmarks page.
 - `doctorJobStatus` (`doctorProgressText.ts`): a running check-up in the ontology page header: only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
+
+The Excel reminder of a job whose dialog is closed (`useExcelPanel`, **See progress** or **See the result**) uses it too. The shared Excel parts take their routes from a base path (`ExcelRoutes`) and their words from the subject (`ExcelSubject`); one hook, `useExcelPanel`, gives a page the menu action, the dialog and the cards.
 
 The Data imports list (a live import), the synonym banner of the Datasets tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
 
