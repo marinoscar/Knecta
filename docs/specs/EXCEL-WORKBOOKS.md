@@ -599,9 +599,9 @@ The report of an `import` job also has `modelVersion` (the new version) and `nee
 | Cell | 32,767 characters; longer stored text is cut with `CUT_MARK` |
 | All the text read from a file (cells, ids and `_knecta`) | 40,000,000 characters |
 | Keys of the `_knecta` sheet | 100 |
-| What the parts of the file unpack to, together | 256 MB, in at most 1,000 parts |
+| What the parts of the file unpack to, together | 256 MB, in at most 1,000 parts; no iWork (`.iwa`) part |
 | Excel jobs one person has running | 2 |
-| "Did you mean" in a check | not for a name over 256 characters; at most 100 different unknown names |
+| "Did you mean" in a check | not for a name over 256 characters; at most 100 different unknown names; at most 50 million units of work per file (cells of the distance table and characters of the names compared), then no more suggestions |
 | Writing or reading a workbook | 60 s each, in a forked process with a memory limit, at most two at a time |
 | Changes and problems listed in a report | 500 each, with the totals |
 | Authors named on an outdated file | 5 |
@@ -611,7 +611,8 @@ The report of an `import` job also has `modelVersion` (the new version) and `nee
 A file over the text, `_knecta` or unpacked limits is `workbook_too_large`.
 
 - **Text.** A file can store one long text once and show it in every cell, so a small file can hold hundreds of millions of characters, each copied into the reply of the reader process. The reader counts what it returns and stops at the limit. 40,000,000 characters is over 650 characters on every one of 60,000 rows.
-- **Unpacked size.** A `.xlsx` file is a zip archive, and the spreadsheet library unpacks every part into memory that the memory limit of the process does not cover. Before the library sees the file, the reader unpacks each part itself, never past what is left of the limit, so a false declared size changes nothing (`common/excel/zip-sizes.ts`).
+- **Unpacked size.** A `.xlsx` file is a zip archive, and the spreadsheet library unpacks every part into memory that the memory limit of the process does not cover. Before the library sees the file, the reader unpacks each part itself, never past what is left of the limit, so a false declared size changes nothing (`common/excel/zip-sizes.ts`). The check walks the parts as the library does, and refuses as `workbook_unreadable` an archive the two could read differently: one whose two counts of parts differ. It also refuses a part named `*.iwa`: by it the library reads the file as an Apple Numbers file and unpacks that part a second time, past the limit.
+- **Knecta ID.** A row of the ontology workbook without a Concept cell is matched by the start of its Knecta ID. The ID is read only as far as the longest ID of the ontology, so a longer text costs no more.
 
 The 1,000,000 character limit of a document import is a limit of reading text and does not apply to a workbook; the limit on the number of values in a document does.
 

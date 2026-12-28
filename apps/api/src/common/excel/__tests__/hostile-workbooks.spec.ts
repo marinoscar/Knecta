@@ -108,6 +108,64 @@ describe('a zip bomb', () => {
   });
 });
 
+/** The end record is the last 22 bytes: entries on this disk at 8, entries in all at 10 (#1282). */
+const counts = (bytes: Buffer, onDisk: number, inAll: number) => {
+  const copy = Buffer.from(bytes);
+  copy.writeUInt16LE(onDisk, copy.length - 22 + 8);
+  copy.writeUInt16LE(inAll, copy.length - 22 + 10);
+  return copy;
+};
+
+describe('an archive the check and the library could read differently (#1282)', () => {
+  const bomb = () => zip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(300 * MB) }]);
+
+  it('is refused when its two entry counts differ, whichever is the smaller', () => {
+    const bytes = bomb();
+
+    refused(counts(bytes, 1, 0), 'workbook_unreadable');
+    refused(counts(bytes, 0, 1), 'workbook_unreadable');
+  });
+
+  it('is refused when it holds an iWork part, which the library unpacks a second time', () => {
+    for (const name of ['Index/Document.iwa', 'index\\DOCUMENT.IWA', 'Index//Document.iwa', 'Index/Tables/DataList.iwa']) {
+      // Asked of the check itself: the library also fails on this content, after it unpacked it
+      expect(() => assertUnpackedSize(zip([{ name, data: Buffer.from('a') }]))).toThrow(
+        expect.objectContaining({ code: 'workbook_unreadable' }),
+      );
+    }
+  });
+
+  it('counts what an entry holds when its sizes follow the data, in a descriptor', () => {
+    const bytes = bomb();
+    bytes.writeUInt16LE(8, 6);
+    bytes.writeUInt32LE(0, 18);
+    bytes.writeUInt32LE(0, 22);
+
+    refused(bytes);
+  });
+
+  it('counts an entry each time the directory lists it', () => {
+    const one = zip([{ name: 'a', data: Buffer.alloc(100 * MB) }]);
+    const end = one.length - 22;
+    const at = one.readUInt32LE(end + 16);
+    const listed = one.subarray(at, end);
+    const record = Buffer.from(one.subarray(end));
+    record.writeUInt32LE(3 * listed.length, 12);
+    const bytes = counts(Buffer.concat([one.subarray(0, at), listed, listed, listed, record]), 3, 3);
+
+    refused(bytes);
+  });
+
+  it('is refused when it uses the ZIP64 marks, which the library does not read', () => {
+    const bytes = zip([{ name: 'a', data: Buffer.from('a') }]);
+
+    refused(counts(bytes, 0xffff, 0xffff));
+    const sizes = Buffer.from(bytes);
+    sizes.writeUInt32LE(0xffffffff, 22);
+    refused(sizes);
+  });
+});
+
 it('reads a macro workbook renamed to .xlsx as cells only', () => {
   const book: XLSX.WorkBook = { SheetNames: ['Things'], Sheets: { Things: things(['a', 'b']) } };
   book.vbaraw = Buffer.from('not really a macro project');
