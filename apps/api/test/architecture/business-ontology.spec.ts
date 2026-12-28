@@ -52,6 +52,7 @@ const WRITE_METHODS = [
   'deleteConcept',
   'putConceptMapping',
   'importLayer',
+  'importWorkbook',
   // SMQ.20 (#483): domains
   'assignDomain',
   'renameDomain',

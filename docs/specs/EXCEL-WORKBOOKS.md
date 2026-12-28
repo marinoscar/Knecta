@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export and the blank template of a semantic model and of an ontology, and the check and import of a semantic model. Not built yet (#1263, #1265, #1266, #1267).*
+*Built so far: the export, the blank template, the check and the import of a semantic model and of an ontology. Not built yet (#1263, #1266, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -311,8 +311,6 @@ A Kind of cell is not checked in Excel (it can hold several names); the server c
 
 ## 3. How a row finds its element
 
-*Ontology: not built yet (#1265).*
-
 A row is matched by its hidden **Knecta ID**, then by name, else it is a new element. So a renamed row is a rename and not a delete and an add.
 
 | | Semantic model | Ontology |
@@ -329,8 +327,6 @@ A row is matched by its hidden **Knecta ID**, then by name, else it is a new ele
 - **A template, or a file without `_knecta`**: names are used.
 
 ## 4. How a cell becomes a change
-
-*Ontology: not built yet (#1265).*
 
 **A cell is a change only when it differs from what the export writes for the stored element.**
 
@@ -392,13 +388,13 @@ Problems of the existing checks point into the document; they are given a sheet 
 6. **Removed concepts** (Replace only, §5).
 7. **Data columns.** Connecting data is done by a person (`docs/specs/ONTOLOGY.md`). Only a concept with **no mapping** can be connected, through `buildMappings` (`mapping-suggestions/mapping-builder.ts`), which checks every field and declared relationship; a mapping is never written by hand. One concept reads one dataset. A changed data cell on a concept that has a mapping changes nothing and gives the warning `ALREADY_CONNECTED` ("Change the data of this concept in Knecta."). A filled data cell on an ontology without a semantic model is the problem `NO_SEMANTIC_MODEL`.
 
-`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`.
+`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`, `NAME_MISSING`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `VALUE_NOT_ALLOWED`, `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_DUPLICATE`, `NAME_TOO_LONG` and `TEXT_TOO_LONG` (the limits of the concept form: 500 characters for a name, 20,000 for a description, 1,000 synonyms), and `ONTOLOGY_INVALID` for what the validator of the business layer refuses, at the row it comes from when that can be told. A Replace whose Concepts sheet has no rows removes nothing, attributes and relationships included.
 
-The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. If the overlay is too slow for the transaction limit, it is computed before, on the version the check read, and the expected layer version guards it. The overlay yields to the event loop between concepts; validation is never skipped.
+Over many concepts, `composeEdit` only reports each rename and each value type left unused (`deferred`); both are made once, in one pass over the layer (`renameConcepts`, `withoutUnused`), so the time does not grow with the number of renames times the size of the layer. As every write of the layer, an import stores the relationships and the mapping of a changed concept anew (they are followed by name in history); the concept rows stay.
+
+The check runs the same write as a dry run. The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. The overlay runs inside that transaction (60 s); measured on 3,000 concepts it takes a few seconds (§9). It yields to the event loop between concepts; validation is never skipped.
 
 ## 5. Merge and Replace
-
-*Ontology: not built yet (#1265).*
 
 The person chooses; **Merge** is the default.
 
@@ -416,8 +412,6 @@ In Replace, never removed for having no row: elements the workbook does not show
 Removals come first in the preview and are confirmed with their counts. Change history can restore what was removed.
 
 ## 6. An outdated file
-
-*Ontology: not built yet (#1265).*
 
 The file knows the subject and version it came from (`_knecta`).
 
@@ -499,7 +493,7 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 
 ## 8. API
 
-*Not built yet (#1263, #1265).*
+*Not built yet (#1263).*
 
 Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
 
@@ -538,7 +532,7 @@ The rows are laid over an empty document; the model's name comes from the reques
 
 ### Ontologies
 
-In `business-ontology.controller.ts`, tag "Business import and export". *The `check` and `import` routes are not built yet (#1265).* The template route is a static path, in a small controller of its own in the same file (`OntologyExcelTemplateController`), because the business controller is under `:id`.
+In `business-ontology.controller.ts`, tag "Business import and export". The template route is a static path, in a small controller of its own in the same file (`OntologyExcelTemplateController`), because the business controller is under `:id`.
 
 | Route | Permission | Body | Answer |
 |---|---|---|---|
@@ -586,8 +580,6 @@ The report of an `import` job also has `modelVersion` (the new version) and `nee
 
 ## 9. Limits
 
-*Ontology: not built yet (#1265).*
-
 | Limit | Value |
 |---|---|
 | Uploaded file | 10 MB, `.xlsx` |
@@ -603,11 +595,9 @@ The 1,000,000 character limit of a document import is a limit of reading text an
 
 **Proxy.** nginx has its 1 MB default on `/api`, so the three upload routes (`.../excel/check` of a model, of a new model and of an ontology) are listed in the 20 MB location of `infra/nginx/nginx.conf`, as `apps/api/test/architecture/large-body-routes.spec.ts` expects, and are tested through nginx.
 
-**Targets** to measure, with the time in the PR: 5,000 fields export in under 30 s; 3,000 concepts with 10,000 attributes export in under 60 s while the API still answers `GET /api/health/live`; 3,000 changed concepts import in under 120 s.
+**Targets** to measure, with the time in the PR: 5,000 fields export in under 30 s; 3,000 concepts with 10,000 attributes export in under 60 s while the API still answers `GET /api/health/live`; 3,000 changed concepts import in under 120 s. Measured (#1265, 4 shared cores, local PostgreSQL, no Neo4j; 3,000 concepts with one attribute and one relationship each, end to end through the API): check and import of 3,000 new concepts 10 s and 11 s, of 3,000 changed descriptions 9 s and 13 s, of 3,000 renames 13 s and 18 s.
 
 ## 10. What the workbook does not show, and why
-
-*Not built yet (#1265).*
 
 Whatever has no column stays as it is when the file is imported over the same item.
 
@@ -626,7 +616,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 ## 11. Security
 
-*Not built yet (#1265, #1268).*
+*Not built yet (#1268).*
 
 **The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
 
@@ -634,4 +624,4 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 **What is never logged or audited.** Cell text, descriptions, expressions, query text, file names and element names: not in a log line, an audit row, or a job's steps and counts. Audit meta holds ids, format, mode and counts. The `report` and `file` of a job hold content; they are visible only to the person who started the job and live at most 24 hours. Names of people in a report are not logged.
 
-**Boundaries.** No MCP tool, OAuth code or Data Agent code reaches `excel-jobs/`, `common/excel/` or an `excel/` folder; only the business controller calls a write of the business layer (the controller passes the write into the job; no job imports the write service). `exceljs` is imported only in `common/excel/`, and its vulnerable dependencies are replaced by `overrides` in the root `package.json`. An architecture test, `apps/api/test/architecture/excel-workbooks.spec.ts`, holds these.
+**Boundaries.** No MCP tool, OAuth code or Data Agent code reaches `excel-jobs/` or an `excel/` folder of a subject (the Answers export shares only the cell code of `common/excel/`); only the business controller calls a write of the business layer (the controller passes the write into the job; no job imports the write service). `exceljs` is imported only in `common/excel/`, and its vulnerable dependencies are replaced by `overrides` in the root `package.json`. An architecture test, `apps/api/test/architecture/excel-workbooks.spec.ts`, holds these.
