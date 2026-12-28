@@ -91,6 +91,20 @@ function findHeader(sheet: XLSX.WorkSheet, range: XLSX.Range, spec: SheetSpec): 
   return { missing };
 }
 
+/**
+ * The rows after `header` that hold a cell. Deleting rows can leave a range that
+ * ends at row 1,048,576: walking it takes seconds for each sheet (#1268).
+ */
+function rowsAfter(sheet: XLSX.WorkSheet, header: number): number[] {
+  const rows = new Set<number>();
+  for (const address in sheet) {
+    if (address.startsWith('!')) continue;
+    const { r } = XLSX.utils.decode_cell(address);
+    if (r > header) rows.add(r);
+  }
+  return [...rows].sort((a, b) => a - b);
+}
+
 function readSheet(sheet: XLSX.WorkSheet, spec: SheetSpec, keep: Keep): ReadWorkbook['sheets'][string] {
   const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
   const { header, missing } = findHeader(sheet, range, spec);
@@ -102,7 +116,7 @@ function readSheet(sheet: XLSX.WorkSheet, spec: SheetSpec, keep: Keep): ReadWork
   });
   const idAt = header.columns.get(named(ID_HEADER));
   const rows: ReadWorkbook['sheets'][string]['rows'] = [];
-  for (let r = header.row + 1; r <= range.e.r; r++) {
+  for (const r of rowsAfter(sheet, header.row)) {
     const texts = found.map((column) => textOf(cellAt(sheet, r, column.at)));
     if (texts.every((text) => text === null)) continue;
     if (rows.length === MAX_ROWS) throw new WorkbookError('workbook_too_large');
