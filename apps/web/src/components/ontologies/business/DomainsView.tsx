@@ -16,13 +16,16 @@
  * (the domains as a list). A domain in a list has a menu: Rename, Merge into,
  * Remove. The bubbles themselves carry no controls. "Unassigned" is not a
  * domain: its entry opens Browse on the concepts without one. An ontology
- * where no concept has a domain shows what a domain is and how to get some.
+ * without a domain shows what a domain is and how to get some.
+ *
+ * A domain without concepts (#1292) is a dashed bubble with no fill. Opening
+ * it starts a new concept in it; for a reader there is nothing to open.
  */
 import { useCallback, useMemo, useState } from 'react';
 import { Box, Button, List, ListItem, ListItemButton, ListItemText, Typography, useTheme } from '@mui/material';
 import type { Theme } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
-import { AutoAwesome as SuggestIcon, BubbleChartOutlined as DomainsIcon, ChevronRight as OpenIcon } from '@mui/icons-material';
+import { Add as AddIcon, AutoAwesome as SuggestIcon, BubbleChartOutlined as DomainsIcon, ChevronRight as OpenIcon } from '@mui/icons-material';
 import type { Core, StylesheetJson } from 'cytoscape';
 import { UNASSIGNED_DOMAIN } from '../../../services/businessOntology';
 import type { BusinessSummary } from '../../../services/businessOntology';
@@ -35,7 +38,7 @@ import { graphFontFamily } from '../graph/graphStyle';
 import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphToolbarProps } from './GraphToolbar';
-import { attentionText, buildDomainElements, domainsCountText, needsAttention } from './domainsModel';
+import { NO_CONCEPTS_TEXT, attentionText, buildDomainElements, domainsCountText, needsAttention } from './domainsModel';
 import { DomainMenuButton } from './domains/ManageDomainsDialog';
 import { useDomainEditing } from './domains/useDomainEditing';
 import type { DomainEditing } from './domains/useDomainEditing';
@@ -54,25 +57,36 @@ export interface DomainsViewProps {
   canWrite?: boolean;
   semanticModelId?: string | null;
   onDomainsChanged?: () => void;
+  /** Start a new concept in a domain that has none (`ontologies:write`). */
+  onNewConcept?: (domain: string) => void;
 }
 
 interface DomainsBodyProps extends Pick<DomainsViewProps, 'summary' | 'onOpenDomain' | 'toolbarProps'> {
   editing: DomainEditing;
+  /** Undefined for a reader. */
+  onNewConcept?: (domain: string) => void;
 }
 
-/** True when a concept has a domain: "Unassigned" alone is no domain. */
+/** True when the ontology has a domain: "Unassigned" alone is no domain. */
 export function hasDomains(summary: BusinessSummary): boolean {
   return summary.domains.some((d) => d.name !== UNASSIGNED_DOMAIN);
 }
 
 const conceptsText = (n: number) => `${nf.format(n)} ${n === 1 ? 'concept' : 'concepts'}`;
 
-/** What opening a domain's entry does, in words: Explore, or Browse for the concepts without a domain. */
+/** What opening a domain's entry does, in words: Explore, a new concept, or Browse for the concepts without a domain. */
 export function openDomainLabel(d: { name: string; concepts: number }): string {
+  if (d.concepts === 0) return `New concept in ${d.name}, no concepts yet`;
   return d.name === UNASSIGNED_DOMAIN ? `Browse the ${conceptsText(d.concepts)} without a domain` : `Explore ${d.name}, ${d.concepts} ${d.concepts === 1 ? 'concept' : 'concepts'}`;
 }
 
-/** No concept has a domain: what a domain is, and the ways to get some. */
+/** What choosing a domain does; null when there is nothing to do (a reader on an empty domain). */
+function opener(d: { name: string; concepts: number }, onOpenDomain: (domain: string) => void, onNewConcept?: (domain: string) => void) {
+  if (d.concepts > 0) return () => onOpenDomain(d.name);
+  return onNewConcept ? () => onNewConcept(d.name) : null;
+}
+
+/** No domain yet: what a domain is, and the ways to get some. */
 function NoDomains({ editing, onBrowse }: { editing: DomainEditing; onBrowse: () => void }) {
   return (
     <Box sx={{ textAlign: 'center', maxWidth: 560, mx: 'auto' }}>
@@ -84,7 +98,8 @@ function NoDomains({ editing, onBrowse }: { editing: DomainEditing; onBrowse: ()
             ? 'A domain is a part of the business, such as Sales or Finance, that groups the concepts that belong together. No concept has a domain yet. Let the AI suggest domains, or set the domain of a concept in Browse.'
             : 'A domain is a part of the business, such as Sales or Finance, that groups the concepts that belong together. No concept has a domain yet. Browse them as a list instead.'
         }
-        action={{ key: 'suggest', label: 'Suggest domains', Icon: SuggestIcon, onClick: editing.suggest, disabled: editing.busy, hidden: !editing.canEdit }}
+        action={{ key: 'add', label: 'Add domain', Icon: AddIcon, onClick: editing.add, disabled: editing.busy, hidden: !editing.canEdit }}
+        secondary={{ key: 'suggest', label: 'Suggest domains', Icon: SuggestIcon, onClick: editing.suggest, disabled: editing.busy, hidden: !editing.canEdit }}
       />
       <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 1, mt: { xs: -2, sm: -4 }, pb: 2, '& .MuiButton-root': { minHeight: 44 } }}>
         {editing.fillFromModel && (
@@ -133,6 +148,7 @@ export function buildDomainsStylesheet(theme: Theme): StylesheetJson {
         'underlay-shape': 'ellipse',
       },
     },
+    { selector: 'node.domain.empty', style: { 'background-opacity': 0, 'border-style': 'dashed', 'border-width': 2, color: p.text.secondary } },
     { selector: 'node.domain.attention', style: { 'text-margin-y': -8 } },
     { selector: 'node.domain:selected', style: { 'underlay-opacity': 0.15, 'border-width': 4 } },
     {
@@ -180,20 +196,24 @@ export function buildDomainsStylesheet(theme: Theme): StylesheetJson {
   ] as StylesheetJson;
 }
 
-function domainsLegend(theme: Theme): GraphLegendItem[] {
+function domainsLegend(theme: Theme, hasEmpty: boolean): GraphLegendItem[] {
   const p = theme.palette;
+  const empty: GraphLegendItem[] = hasEmpty
+    ? [{ key: 'empty', label: 'Dashed: no concepts yet', swatch: { type: 'node', shape: 'pill', borderColor: p.text.secondary, borderWidth: 2, fill: 'transparent', dashed: true } }]
+    : [];
   return [
     { key: 'size', label: 'Circle size: number of concepts', swatch: { type: 'dot', color: p.text.secondary, hollow: true } },
     { key: 'links', label: 'Line and number: relationships between two domains', swatch: { type: 'edge', color: p.text.disabled } },
     { key: 'attention', label: 'Amber text: data needs attention', swatch: { type: 'dot', color: p.warning.main } },
+    ...empty,
   ];
 }
 
 /** The phone form of Domains: a list of domains with counts (BO.15). */
-export function DomainsList({ summary, onOpenDomain, toolbarProps, editing }: DomainsBodyProps) {
+export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNewConcept }: DomainsBodyProps) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <GraphToolbar {...toolbarProps} actions={[...editing.actions, ...(toolbarProps.actions ?? [])]} countText={domainsCountText(summary)} />
+      <GraphToolbar {...toolbarProps} actions={[...(toolbarProps.actions ?? []), ...editing.actions]} countText={domainsCountText(summary)} />
       <Box component="nav" aria-label="Domains" sx={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
         {!hasDomains(summary) ? (
           <NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />
@@ -202,6 +222,21 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing }: Do
             {summary.domains.map((d) => {
               const attention = needsAttention(d.attention) ? attentionText(d.attention) : null;
               const menu = editing.canEdit && d.name !== UNASSIGNED_DOMAIN;
+              const open = opener(d, onOpenDomain, onNewConcept);
+              const row = (
+                <>
+                  <ListItemText
+                    primary={d.name}
+                    primaryTypographyProps={{ fontWeight: 600, sx: { overflowWrap: 'anywhere' } }}
+                    secondary={attention}
+                    secondaryTypographyProps={{ color: 'warning.main', fontWeight: 600 }}
+                  />
+                  <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+                    {d.concepts === 0 ? NO_CONCEPTS_TEXT : conceptsText(d.concepts)}
+                  </Typography>
+                  {!menu && open && <OpenIcon fontSize="small" color="action" aria-hidden />}
+                </>
+              );
               return (
                 <ListItem
                   key={d.name}
@@ -209,18 +244,13 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing }: Do
                   divider
                   secondaryAction={menu ? <DomainMenuButton domain={d.name} disabled={editing.busy} onOpen={editing.openMenu} /> : undefined}
                 >
-                  <ListItemButton onClick={() => onOpenDomain(d.name)} aria-label={openDomainLabel(d)} sx={{ minHeight: 56, gap: 1, pr: menu ? 8 : undefined }}>
-                    <ListItemText
-                      primary={d.name}
-                      primaryTypographyProps={{ fontWeight: 600 }}
-                      secondary={attention}
-                      secondaryTypographyProps={{ color: 'warning.main', fontWeight: 600 }}
-                    />
-                    <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
-                      {conceptsText(d.concepts)}
-                    </Typography>
-                    {!menu && <OpenIcon fontSize="small" color="action" aria-hidden />}
-                  </ListItemButton>
+                  {open ? (
+                    <ListItemButton onClick={open} aria-label={openDomainLabel(d)} sx={{ minHeight: 56, gap: 1, pr: menu ? 8 : undefined }}>
+                      {row}
+                    </ListItemButton>
+                  ) : (
+                    <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: 56, gap: 1, px: 2 }}>{row}</Box>
+                  )}
                 </ListItem>
               );
             })}
@@ -234,11 +264,11 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing }: Do
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
-export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, canWrite, semanticModelId, onDomainsChanged }: DomainsViewProps) {
+export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, canWrite, semanticModelId, onDomainsChanged, onNewConcept }: DomainsViewProps) {
   const { isPhone } = useBreakpoint();
-  // On a phone each row of the list has the menu; beside the bubbles the header offers the list.
-  const editing = useDomainEditing({ ontologyId, canWrite, semanticModelId, summary, onChanged: onDomainsChanged, manageAction: !isPhone });
-  const body = { summary, onOpenDomain, toolbarProps, editing };
+  // "Edit domains" on a phone too: it is where the descriptions are read and added (#1292).
+  const editing = useDomainEditing({ ontologyId, canWrite, semanticModelId, summary, onChanged: onDomainsChanged, manageAction: true });
+  const body = { summary, onOpenDomain, toolbarProps, editing, onNewConcept: canWrite ? onNewConcept : undefined };
   return (
     <>
       {isPhone ? <DomainsList {...body} /> : <DomainsBubbles {...body} />}
@@ -247,13 +277,13 @@ export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, c
   );
 }
 
-function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: DomainsBodyProps) {
+function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewConcept }: DomainsBodyProps) {
   const theme = useTheme();
   const [cy, setCy] = useState<Core | null>(null);
   const mode = theme.palette.mode;
 
   const elements = useMemo(() => {
-    // No concept has a domain: the empty state says so (one "Unassigned" bubble would not).
+    // No domain: the empty state says so (one "Unassigned" bubble would not).
     const base = hasDomains(summary) ? buildDomainElements(summary) : [];
     const out: typeof base = [];
     for (const el of base) {
@@ -286,7 +316,8 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
   }, [summary, mode]);
 
   const stylesheet = useMemo(() => buildDomainsStylesheet(theme), [theme]);
-  const legend = useMemo(() => domainsLegend(theme), [theme]);
+  const hasEmpty = hasDomains(summary) && summary.domains.some((d) => d.concepts === 0);
+  const legend = useMemo(() => domainsLegend(theme, hasEmpty), [theme, hasEmpty]);
   const png = useGraphPng({
     cy,
     view: 'domains',
@@ -299,9 +330,10 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
 
   const handleTap = useCallback(
     (data: Record<string, unknown>) => {
-      if (data.kind === 'domain') onOpenDomain(String(data.name));
+      if (data.kind !== 'domain') return;
+      opener({ name: String(data.name), concepts: Number(data.concepts) }, onOpenDomain, onNewConcept)?.();
     },
-    [onOpenDomain],
+    [onOpenDomain, onNewConcept],
   );
 
   return (
@@ -318,7 +350,7 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
         toolbar={
           <GraphToolbar
             {...toolbarProps}
-            actions={[...editing.actions, ...(toolbarProps.actions ?? []), png.action]}
+            actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
             onFit={() => fitGraph(cy)}
             onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
             onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
@@ -332,11 +364,10 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
       <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
         <Typography component="h3">Domains</Typography>
         <ul>
-          {summary.domains.map((d) => (
-            <li key={d.name}>
-              <Button onClick={() => onOpenDomain(d.name)}>{openDomainLabel(d)}</Button>
-            </li>
-          ))}
+          {summary.domains.map((d) => {
+            const open = opener(d, onOpenDomain, onNewConcept);
+            return <li key={d.name}>{open ? <Button onClick={open}>{openDomainLabel(d)}</Button> : `${d.name}, no concepts yet`}</li>;
+          })}
         </ul>
       </Box>
     </Box>

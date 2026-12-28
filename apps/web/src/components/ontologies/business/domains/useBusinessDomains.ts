@@ -6,13 +6,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getBusinessDomains } from '../../../../services/businessOntology';
-import type { BusinessDomains, DomainWriteResult } from '../../../../services/businessOntology';
+import type { BusinessDomain, BusinessDomains, DomainWriteResult } from '../../../../services/businessOntology';
 
 export interface BusinessDomainsState {
   /** Null until read. */
   data: BusinessDomains | null;
-  /** The domain names, in name order. */
-  names: string[];
+  /** The domains, in name order; empty until read. */
+  list: BusinessDomain[];
   /** Read again; resolves with what was read, or null when it failed. */
   reload: () => Promise<BusinessDomains | null>;
   /** Take the version and the domains a write returned. */
@@ -20,6 +20,8 @@ export interface BusinessDomainsState {
   /** What is held, or a fresh read when nothing is. */
   current: () => Promise<BusinessDomains | null>;
 }
+
+const NONE: BusinessDomain[] = [];
 
 export function useBusinessDomains(ontologyId: string, enabled: boolean, key: unknown = 0): BusinessDomainsState {
   const [data, setData] = useState<BusinessDomains | null>(null);
@@ -57,7 +59,7 @@ export function useBusinessDomains(ontologyId: string, enabled: boolean, key: un
 
   const current = useCallback(async () => held.current ?? (await reload()), [reload]);
 
-  return { data, names: data ? data.domains.map((d) => d.name) : [], reload, accept, current };
+  return { data, list: data?.domains ?? NONE, reload, accept, current };
 }
 
 /** What a control says when the domains (and the version a write needs) could not be read. */

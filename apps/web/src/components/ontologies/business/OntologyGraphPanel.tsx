@@ -86,6 +86,7 @@ import type { ExploreDepth } from './exploreModel';
 import type { UnconnectedShelf } from './BusinessGraph';
 import { usePhysicalGraph } from '../../../hooks/usePhysicalGraph';
 import { attachKpis } from './businessGraphModel';
+import { useDomainEditing } from './domains/useDomainEditing';
 import { ConceptDrawer } from './ConceptDrawer';
 import { ConceptFormProvider, useConceptForm } from './conceptForm/ConceptFormProvider';
 import type { ConceptFormSaved } from './conceptForm/ConceptFormDrawer';
@@ -116,8 +117,10 @@ export const DOMAINS_DEFAULT_THRESHOLD = 60;
 const ENTRIES: GraphEntry[] = ['domains', 'explore', 'browse', 'overview'];
 
 /** The entry in the URL, else the default: Browse on a phone, else by the ontology's size. */
-export function parseEntry(value: string | null, conceptCount: number, isPhone = false): GraphEntry {
+export function parseEntry(value: string | null, conceptCount: number, isPhone = false, onlyDomains = false): GraphEntry {
   if (ENTRIES.includes(value as GraphEntry)) return value as GraphEntry;
+  // Domains but no concept yet (#1292): the domains are what there is to see, on a phone too.
+  if (onlyDomains) return 'domains';
   if (isPhone) return 'browse';
   return conceptCount > DOMAINS_DEFAULT_THRESHOLD ? 'domains' : 'explore';
 }
@@ -289,7 +292,9 @@ function GraphPanelBody({
   const hasConcepts = !!model && model.exists && model.counts.entityTypes > 0;
   const businessView = view !== 'physical';
   const conceptCount = model?.counts.entityTypes ?? 0;
-  const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
+  /** Domains, and no concept in them yet (#1292). */
+  const domainsOnly = !!model && !hasConcepts && (model.counts.domains ?? 0) > 0;
+  const entry = parseEntry(params.get('entry'), conceptCount, isPhone, domainsOnly);
   const exploring = businessView && hasConcepts && entry === 'explore';
   // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
   const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring && !businessOnly, physical: !businessView && !businessOnly });
@@ -329,7 +334,7 @@ function GraphPanelBody({
 
   // The summary: Domains draws it, Browse counts its filter chips with it, and its status
   // counts tell a user who can write how many concepts have no mapping (#508).
-  const needsSummary = businessView && hasConcepts && (entry === 'domains' || entry === 'browse' || canWrite);
+  const needsSummary = businessView && ((domainsOnly && entry === 'domains') || (hasConcepts && (entry === 'domains' || entry === 'browse' || canWrite)));
   useEffect(() => {
     if (!needsSummary || (summary && summaryKey.current === slicesKey)) return undefined;
     let cancelled = false;
@@ -430,15 +435,19 @@ function GraphPanelBody({
   });
   // A domain changed in the drawer: the slices follow; the drawer reloads itself.
   const handleDrawerDomainChanged = useCallback(() => {
+    setReloadKey((k) => k + 1);
     setHoodKey((k) => k + 1);
     setSlicesKey((k) => k + 1);
   }, []);
-  // A domain changed in Browse or the Domains view: the slices and the open drawer follow.
+  // A domain changed in Browse or the Domains view: the model's counts, the slices and the open drawer follow.
   const handleDomainsChanged = useCallback(() => {
+    setReloadKey((k) => k + 1);
     setHoodKey((k) => k + 1);
     setSlicesKey((k) => k + 1);
     setDrawerKey((k) => k + 1);
   }, []);
+  // "Add domain" on an ontology with neither concept nor domain (#1292).
+  const firstDomain = useDomainEditing({ ontologyId, canWrite: canWrite && businessOnly && !!model && !hasConcepts && !domainsOnly, onChanged: handleDomainsChanged });
   // "Map from the semantic model" mapped concepts (#508): the model record, the slices and the drawer follow.
   const handleMapped = useCallback(() => {
     setReloadKey((k) => k + 1);
@@ -659,20 +668,29 @@ function GraphPanelBody({
       </>
     ) : undefined;
 
-  if (!hasConcepts && businessOnly) {
-    return waiting(
-      <EmptyState
-        Icon={ConceptIcon}
-        title="No concepts yet"
-        body={canWrite ? 'Write the first concept here, or fill in a workbook with your team. The concepts need no data.' : 'Nobody has added business concepts to this ontology yet.'}
-        action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
-        secondary={startFromExcel}
-        footer={templateLink}
-      />,
+  if (!hasConcepts && !domainsOnly && businessOnly) {
+    return (
+      <>
+        {waiting(
+          <EmptyState
+            Icon={ConceptIcon}
+            title="No concepts yet"
+            body={
+              canWrite
+                ? 'Start with the areas of your business, or write the first concept. You can do both in Excel with your team. No data is needed.'
+                : 'Nobody has added business concepts to this ontology yet.'
+            }
+            action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
+            secondary={[{ key: 'add-domain', label: 'Add domain', Icon: AddIcon, onClick: firstDomain.add, hidden: !canWrite }, startFromExcel]}
+            footer={templateLink}
+          />,
+        )}
+        {firstDomain.overlays}
+      </>
     );
   }
 
-  if (!hasConcepts) {
+  if (!hasConcepts && !domainsOnly) {
     return (
       <Centered>
         <Box sx={{ textAlign: 'center' }}>
@@ -776,6 +794,23 @@ function GraphPanelBody({
   );
 
   const renderEntry = (): ReactNode => {
+    if (domainsOnly && entry !== 'domains') {
+      return (
+        <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          <GraphToolbar {...toolbarProps} search={null} actions={[]} />
+          <Box sx={{ flex: '1 1 0', minHeight: 0, overflow: 'auto' }}>
+            <Centered>
+              <EmptyState
+                Icon={ConceptIcon}
+                title="No concepts yet"
+                body={canWrite ? 'Write the first concept in one of your domains.' : 'Nobody has added business concepts to this ontology yet.'}
+                action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
+              />
+            </Centered>
+          </Box>
+        </Box>
+      );
+    }
     if (entry === 'domains') {
       return (
         <>
@@ -789,6 +824,7 @@ function GraphPanelBody({
                 canWrite={canWrite}
                 semanticModelId={semanticModelId}
                 onDomainsChanged={handleDomainsChanged}
+                onNewConcept={canWrite ? guard(openNewConcept) : undefined}
               />
             ) : (
               spinner

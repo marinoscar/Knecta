@@ -1,6 +1,6 @@
 /**
- * Editing the domains of an ontology from the Domains view (SMQ.21): the
- * menu of a domain (Rename, Merge into, Remove), "Suggest domains" with its
+ * Editing the domains of an ontology (SMQ.21, #1292): Add domain, the
+ * menu of a domain (Rename, Describe, Merge into, Remove), "Suggest domains" with its
  * review, and "Use the semantic model's domains".
  *
  * Every write sends the layer version as If-Match. When the layer changed
@@ -9,19 +9,23 @@
  * Needs `ontologies:write`: without it the hook reads nothing and offers
  * nothing.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, ListItemIcon, ListItemText, Menu, MenuItem, Snackbar } from '@mui/material';
 import {
+  Add as AddIcon,
   AutoAwesome as SuggestIcon,
   CallMerge as MergeIcon,
   DeleteOutline as RemoveIcon,
   DriveFileRenameOutline as RenameIcon,
   EditOutlined as EditIcon,
+  NotesOutlined as DescribeIcon,
   SchemaOutlined as ModelIcon,
 } from '@mui/icons-material';
 import {
   UNASSIGNED_DOMAIN,
+  addBusinessDomain,
   assignConceptDomain,
+  describeBusinessDomain,
   domainSuggestError,
   domainWriteError,
   fillDomainsFromSemanticModel,
@@ -35,6 +39,8 @@ import { getDomains as getSemanticModelDomains } from '../../../../services/sema
 import { useConfirm } from '../../../../ui';
 import { PickDomainDialog } from '../../../semantic-models/domains/PickDomainDialog';
 import type { ToolbarAction } from '../GraphToolbar';
+import { DomainDialog } from './DomainDialog';
+import type { DomainFormValues } from './DomainDialog';
 import { ManageDomainsDialog } from './ManageDomainsDialog';
 import { RenameDomainDialog } from './RenameDomainDialog';
 import { SuggestConceptDomainsDialog, SuggestScopeDialog } from './SuggestDomainsDialogs';
@@ -59,7 +65,8 @@ export interface DomainEditingOptions {
   canWrite?: boolean;
   /** The ontology's semantic model: "Use the semantic model's domains" is offered when it has domains. */
   semanticModelId?: string | null;
-  summary: BusinessSummary;
+  /** Without one (an ontology with no concept and no domain yet) the domains are read from the API alone. */
+  summary?: BusinessSummary;
   /** After a write: read the slices the view shows again. */
   onChanged?: () => void;
   /** Offer "Edit domains" in the header (where the domains are not a list with menus). */
@@ -71,6 +78,8 @@ export interface DomainEditing {
   canEdit: boolean;
   /** A write or the AI is running. */
   busy: boolean;
+  /** Open "Add domain". */
+  add: () => void;
   /** The header actions of the Domains view. */
   actions: ToolbarAction[];
   /** Open the menu of a domain at a button. */
@@ -102,6 +111,10 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
   const [scopeOpen, setScopeOpen] = useState(false);
   const [review, setReview] = useState<{ suggestion: BusinessDomainSuggestion; plan: ConceptSuggestionPlan } | null>(null);
   const [modelHasDomains, setModelHasDomains] = useState(false);
+  /** "Add domain", or the description of one. */
+  const [form, setForm] = useState<{ describe: string | null } | null>(null);
+  /** The form wrote: the screen follows when it closes, so that it is not swapped under the dialog. */
+  const formWrote = useRef(false);
 
   // Does the semantic model have domains to take? A reader of the ontology may not read the model: then the action is not offered.
   useEffect(() => {
@@ -120,7 +133,9 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
 
   /** The domains with counts: the fresh read, else the summary's. */
   const list = useMemo(
-    () => domains.data?.domains ?? summary.domains.filter((d) => d.name !== UNASSIGNED_DOMAIN).map((d) => ({ name: d.name, concepts: d.concepts })),
+    () =>
+      domains.data?.domains ??
+      (summary?.domains ?? []).filter((d) => d.name !== UNASSIGNED_DOMAIN).map((d) => ({ name: d.name, description: null, concepts: d.concepts })),
     [domains.data, summary],
   );
   const countOf = (name: string) => list.find((d) => d.name === name)?.concepts ?? 0;
@@ -150,6 +165,41 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Save the form; resolves with why it failed, which the dialog says, or null. */
+  const saveForm = async ({ name, description }: DomainFormValues, another: boolean): Promise<string | null> => {
+    const describing = form?.describe ?? null;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const held = await domains.current();
+      if (!held) return DOMAINS_NOT_LOADED_MESSAGE;
+      const result =
+        describing === null
+          ? await addBusinessDomain(id, { name, description }, held.layerVersion)
+          : await describeBusinessDomain(id, describing, description, held.layerVersion);
+      domains.accept(result);
+      formWrote.current = true;
+      setNotice({ severity: 'success', text: describing === null ? `${name} added.` : `Description of ${describing} saved.` });
+      if (!another) closeForm();
+      return null;
+    } catch (err) {
+      if (isStaleLayer(err)) {
+        await domains.reload();
+        formWrote.current = true;
+      }
+      return domainWriteError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const closeForm = () => {
+    setForm(null);
+    if (!formWrote.current) return;
+    formWrote.current = false;
+    onChanged?.();
   };
 
   const rename = async (from: string, to: string) => {
@@ -252,9 +302,15 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
 
   const actions: ToolbarAction[] = canEdit
     ? [
-        { key: 'suggest-domains', label: 'Suggest domains', Icon: SuggestIcon, onClick: () => setScopeOpen(true), disabled: busy },
-        ...(modelHasDomains ? [{ key: 'model-domains', label: "Use the semantic model's domains", Icon: ModelIcon, onClick: () => void fillFromModel(), disabled: busy }] : []),
-        ...(manageAction && list.length > 0 ? [{ key: 'edit-domains', label: 'Edit domains', Icon: EditIcon, onClick: () => setManaging(true), disabled: busy }] : []),
+        // Without a concept there is nothing to place in a domain.
+        ...(summary?.concepts === 0
+          ? []
+          : [
+              { key: 'suggest-domains', label: 'Suggest domains', Icon: SuggestIcon, onClick: () => setScopeOpen(true), disabled: busy },
+              ...(modelHasDomains ? [{ key: 'model-domains', label: "Use the semantic model's domains", Icon: ModelIcon, onClick: () => void fillFromModel(), disabled: busy }] : []),
+            ]),
+        { key: 'add-domain', label: 'Add domain', Icon: AddIcon, onClick: () => setForm({ describe: null }), disabled: busy, prominent: true },
+        ...(manageAction && list.length > 0 ? [{ key: 'edit-domains', label: 'Edit domains', Icon: EditIcon, onClick: () => setManaging(true), disabled: busy, prominent: true }] : []),
       ]
     : [];
 
@@ -274,6 +330,12 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
           </ListItemIcon>
           <ListItemText>Rename…</ListItemText>
         </MenuItem>
+        <MenuItem onClick={pick((d) => setForm({ describe: d }))} sx={{ minHeight: 44 }}>
+          <ListItemIcon>
+            <DescribeIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>Describe…</ListItemText>
+        </MenuItem>
         <MenuItem onClick={pick(setMerging)} disabled={list.length < 2} sx={{ minHeight: 44 }}>
           <ListItemIcon>
             <MergeIcon fontSize="small" />
@@ -287,7 +349,23 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
           <ListItemText>Remove domain…</ListItemText>
         </MenuItem>
       </Menu>
-      <ManageDomainsDialog open={managing} domains={list} busy={busy} onClose={() => setManaging(false)} onOpenMenu={(domain, anchor) => setMenu({ domain, anchor })} />
+      <ManageDomainsDialog
+        open={managing}
+        domains={list}
+        busy={busy}
+        onClose={() => setManaging(false)}
+        onOpenMenu={(domain, anchor) => setMenu({ domain, anchor })}
+        onAdd={() => setForm({ describe: null })}
+        onDescribe={(domain) => setForm({ describe: domain })}
+      />
+      <DomainDialog
+        open={form !== null}
+        describe={form?.describe ?? null}
+        domains={list}
+        busy={busy}
+        onClose={closeForm}
+        onSave={saveForm}
+      />
       <RenameDomainDialog domain={renaming} domains={list.map((d) => d.name)} busy={busy} onClose={() => setRenaming(null)} onRename={(to) => renaming && void rename(renaming, to)} />
       <PickDomainDialog
         open={merging !== null}
@@ -317,6 +395,7 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
   return {
     canEdit,
     busy,
+    add: () => setForm({ describe: null }),
     actions,
     openMenu: (domain, anchor) => setMenu({ domain, anchor }),
     suggest: () => setScopeOpen(true),

@@ -70,7 +70,7 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     await waitFor(() => expect(picker).toHaveValue('Wells'));
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     await user.click(picker);
-    await user.click(await screen.findByRole('option', { name: 'HSE' }));
+    await user.click(await screen.findByRole('option', { name: /^HSE\b/ }));
     await waitFor(() => expect(assigns).toHaveLength(1));
     expect(assigns[0].ifMatch).toBe('"9"');
     expect(assigns[0].body).toEqual({ concepts: ['Well'], domain: 'HSE' });
@@ -96,7 +96,7 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     const picker = within(drawer).getByRole('combobox', { name: 'Domain of Well' });
     await waitFor(() => expect(picker).toHaveValue('Wells'));
     await user.click(picker);
-    expect(await screen.findByRole('option', { name: 'HSE' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /^HSE\b/ })).toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'New domain…' }));
     expect(picker).toHaveValue('');
     expect(assigns).toHaveLength(0);
@@ -121,7 +121,7 @@ describe('ConceptDrawer domain picker (SMQ.21)', () => {
     await waitFor(() => expect(domainReads).toBeGreaterThan(0));
     const before = domainReads;
     await user.click(within(drawer).getByRole('combobox', { name: 'Domain of Well' }));
-    await user.click(await screen.findByRole('option', { name: 'HSE' }));
+    await user.click(await screen.findByRole('option', { name: /^HSE\b/ }));
     expect(await within(drawer).findByText(/Someone else changed this business model/)).toBeInTheDocument();
     expect(within(drawer).getAllByRole('alert').length).toBeGreaterThan(0);
     await waitFor(() => expect(domainReads).toBeGreaterThan(before));

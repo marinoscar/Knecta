@@ -5,13 +5,16 @@
  * `Add “<name>” as a new domain` in its place, and Enter takes it.
  */
 import { useMemo, useRef, useState } from 'react';
-import { Autocomplete, Box, TextField, createFilterOptions } from '@mui/material';
+import { Autocomplete, Box, TextField, Typography, createFilterOptions } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { UNASSIGNED_DOMAIN, domainNameProblem } from '../../../../services/businessOntology';
 
 interface Option {
   value: string | null;
   label: string;
+  description?: string | null;
+  /** Entity concepts in a domain of the ontology. */
+  concepts?: number;
   /** A name no domain has yet. */
   create?: boolean;
   /** "New domain…": asks for a name, and is never a value. */
@@ -19,8 +22,8 @@ interface Option {
 }
 
 export interface ConceptDomainPickerProps {
-  /** The domain names to offer; "Unassigned" is always offered first. */
-  domains: readonly string[];
+  /** The domains to offer; "Unassigned" is always offered first. A search matches the name only. */
+  domains: ReadonlyArray<{ name: string; description: string | null; concepts: number }>;
   /** The chosen domain; null for none; undefined while nothing is chosen (a dialog). */
   value: string | null | undefined;
   onChange: (domain: string | null) => void;
@@ -52,7 +55,11 @@ function fromText(text: string, domains: readonly string[]): Option | null {
 }
 
 export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabel, helperText, error, disabled, autoFocus, fullWidth, keepTyped }: ConceptDomainPickerProps) {
-  const options: Option[] = [{ value: null, label: UNASSIGNED_DOMAIN }, ...domains.map((d) => ({ value: d, label: d }))];
+  const names = domains.map((d) => d.name);
+  const options: Option[] = [
+    { value: null, label: UNASSIGNED_DOMAIN },
+    ...domains.map((d) => ({ value: d.name, label: d.name, description: d.description, concepts: d.concepts })),
+  ];
   // The same object until the value changes: MUI rewrites the input text when it gets a new one.
   const current = useMemo<Option | null>(() => (value === undefined ? null : { value, label: value ?? UNASSIGNED_DOMAIN }), [value]);
   const [text, setText] = useState('');
@@ -107,7 +114,7 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
         // The text of the current value, selected on focus, is not a search.
         const search = current && same(state.inputValue, current.label) ? '' : state.inputValue;
         const shown = filter(all, { ...state, inputValue: search });
-        const typed = fromText(search, domains);
+        const typed = fromText(search, names);
         if (search.trim() === '') shown.push(NEW_DOMAIN);
         else if (typed?.create) shown.push({ value: typed.value, label: `Add “${typed.value}” as a new domain`, create: true });
         return shown;
@@ -121,7 +128,7 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
           return;
         }
         setNaming(false);
-        const picked = typeof next === 'string' ? fromText(next, domains) : next;
+        const picked = typeof next === 'string' ? fromText(next, names) : next;
         if (!picked) return;
         if (value !== undefined && picked.value === value) return;
         onChange(picked.value);
@@ -129,7 +136,7 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
       onBlur={(e) => {
         setNaming(false);
         if (!keepTyped || !(e.target instanceof HTMLInputElement)) return;
-        const typed = fromText(e.target.value, domains);
+        const typed = fromText(e.target.value, names);
         if (typed && typed.value !== value) onChange(typed.value);
       }}
       renderOption={(props, o, { index }) => {
@@ -143,7 +150,25 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
             sx={adds ? { gap: 1.5, color: 'primary.main', borderTop: index > 0 ? 1 : 0, borderColor: 'divider' } : undefined}
           >
             {adds && <AddIcon fontSize="small" />}
-            {o.label}
+            {adds ? (
+              o.label
+            ) : (
+              <>
+                <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
+                  <Box sx={{ overflowWrap: 'anywhere' }}>{o.label}</Box>
+                  {o.description && (
+                    <Typography variant="body2" color="text.secondary" noWrap>
+                      {o.description}
+                    </Typography>
+                  )}
+                </Box>
+                {o.concepts !== undefined && (
+                  <Typography variant="body2" color="text.secondary" aria-label={`${o.concepts} ${o.concepts === 1 ? 'concept' : 'concepts'}`} sx={{ pl: 2, flex: 'none' }}>
+                    {o.concepts.toLocaleString('en-US')}
+                  </Typography>
+                )}
+              </>
+            )}
           </Box>
         );
       }}

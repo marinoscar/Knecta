@@ -465,7 +465,7 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
           open={assignOpen}
           title={`Assign a domain to ${conceptsText(selected.size)}`}
           body="Every selected concept moves to the domain you choose. A new name creates the domain."
-          domains={domains.names}
+          domains={domains.list}
           busy={assigning}
           error={assignError}
           onClose={() => setAssignOpen(false)}
