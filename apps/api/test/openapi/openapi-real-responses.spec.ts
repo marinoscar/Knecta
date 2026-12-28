@@ -663,6 +663,13 @@ describe('Real responses match the API reference', () => {
     db.benchmarkCheckRun.findMany.mockResolvedValue([heldRow('BenchmarkCheckRun', { suiteKey: 'knecta-fixture', status: 'running', steps: [], startedByUser: starter })]);
     db.sampleDataInstall.findMany.mockResolvedValue([heldRow('SampleDataInstall', { kind: 'install', jobStatus: 'running', steps: [], startedByUser: starter })]);
     db.dataAgentUsageRebuild.findMany.mockResolvedValue([heldRow('DataAgentUsageRebuild', { status: 'running', steps: [], startedBy: starter, ontology: { id: ID, name: 'Ventas' } })]);
+    // One type per subject kind: the scope of the query tells which
+    const excel = { userId: OTHER, status: 'running', steps: [], counts: {}, cancelRequestedAt: null, newModelName: null, user: starter };
+    db.excelJob.findMany.mockImplementation(async ({ where }: any) => [
+      where.ontologyId === null
+        ? heldRow('ExcelJob', { ...excel, kind: 'export', semanticModelId: ID, ontologyId: null, semanticModel: { name: 'Clientes' }, ontology: null })
+        : heldRow('ExcelJob', { ...excel, kind: 'check', semanticModelId: null, ontologyId: ID, semanticModel: null, ontology: { name: 'Ventas' } }),
+    ]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -672,6 +679,8 @@ describe('Real responses match the API reference', () => {
       'benchmark_suite',
       'data_import_run',
       'doctor_check_up',
+      'excel_check',
+      'excel_export',
       'ontology_build',
       'ontology_deletion',
       'sample_data',
@@ -683,7 +692,7 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(14);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(16);
   });
 
   it('usage rebuild: started, running and stopping', async () => {
