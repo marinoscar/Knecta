@@ -5,7 +5,7 @@
  */
 import { exampleLayer } from './excel/ontology-workbook';
 import { serializeDocument } from './business-ontology-read.service';
-import { KNECTA_ANNOTATION, OSSIE_SPEC_VERSION, type OntologyDocument } from './business.types';
+import { OSSIE_SPEC_VERSION, type OntologyDocument } from './business.types';
 
 /**
  * How to use the file: a comment in YAML, the description in JSON, which has no
@@ -21,14 +21,13 @@ const HELP = [
 const DESCRIPTION = 'Example ontology: customers, products and sales orders.';
 
 function starterDocument(description: string): OntologyDocument {
+  const { annotations, concepts } = exampleLayer().ontology;
   return {
     version: OSSIE_SPEC_VERSION,
     name: 'Example',
     description,
-    annotations: {
-      [KNECTA_ANNOTATION.domains]: [{ name: 'Sales', description: 'What we sell, and to whom.' }],
-    },
-    concepts: exampleLayer().ontology.concepts,
+    annotations,
+    concepts,
   };
 }
 

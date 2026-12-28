@@ -96,12 +96,12 @@ export class OntologyExcelService {
       SNAPSHOT,
     );
     const workbook = ontologyWorkbook({ layer, exportedAt: new Date() });
-    const [concepts, attributes, relationships] = workbook.sheets.map((sheet) => sheet.rows.length);
+    const [domains, concepts, attributes, relationships] = workbook.sheets.map((sheet) => sheet.rows.length);
     return {
       workbook,
       fileName: `${fileStem(layer.ontology.name)}.xlsx`,
       version: layer.model?.version ?? 0,
-      counts: { concepts, attributes, relationships },
+      counts: { domains, concepts, attributes, relationships },
     };
   }
 }

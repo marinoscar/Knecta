@@ -38,8 +38,8 @@ export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
 export const TEMPLATE_EXAMPLES = 'The template has example rows, such as Sales order, Customer and Product. Replace them with your own.';
 
 export const ONTOLOGY_STEPS: Record<string, ExcelStepWords> = {
-  read_content: { title: 'Read the ontology', detail: 'Concepts, attributes and relationships', unit: 'item' },
-  read_file: { title: 'Read the workbook', detail: 'Concepts, attributes and relationships', unit: 'row' },
+  read_content: { title: 'Read the ontology', detail: 'Domains, concepts, attributes and relationships', unit: 'item' },
+  read_file: { title: 'Read the workbook', detail: 'Domains, concepts, attributes and relationships', unit: 'row' },
   check_document: { title: 'Check the whole ontology', detail: 'Everything fits together' },
   compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
 };
@@ -135,6 +135,8 @@ export const PROBLEM_CODES: Record<string, string> = {
   VALUE_NOT_ALLOWED: 'This value is not one of the choices in the list.',
   COLUMNS_MISSING: 'A column of this sheet is missing. Do not rename or delete columns.',
   SHEET_EMPTY: 'This sheet has no rows.',
+  DOMAIN_NAME_INVALID: 'A domain needs a name, and cannot be called “Unassigned”.',
+  DOMAINS_MERGED: 'Two domains become one.',
   NAME_TOO_LONG: 'This name is too long.',
   TEXT_TOO_LONG: 'The text in this cell is too long.',
   ONTOLOGY_INVALID: 'The ontology would not be valid with this row. Check it and try again.',

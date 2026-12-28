@@ -39,7 +39,7 @@ export function countChanges(
     counts.unchanged = Math.max(0, stored[kind] - counts.changed - counts.renamed - counts.removed);
     return counts;
   };
-  return { concept: of('concept'), attribute: of('attribute'), relationship: of('relationship') };
+  return { domain: of('domain'), concept: of('concept'), attribute: of('attribute'), relationship: of('relationship') };
 }
 
 /**
@@ -100,8 +100,11 @@ export async function changedSince(
   // By `<kind>|<key>`: the keys of now, and of the file's version for what was renamed
   const now = new Set<string>();
   const then = new Set<string>();
+  // The root record holds the list of domains
+  let rootChanged = false;
   const outdated = await outdatedSince(db, { ontologyId }, fileVersion, currentVersion, (item) => {
-    if (item.kind === 'concept') {
+    if (item.kind === 'root') rootChanged = true;
+    else if (item.kind === 'concept') {
       now.add(`concept|${item.key}`);
       for (const key of attributesOf.get(item.key) ?? []) now.add(key);
       if (item.previousKey) then.add(`concept|${item.previousKey}`);
@@ -121,6 +124,7 @@ export async function changedSince(
     outdated,
     touches(change) {
       if (!outdated.marked) return false;
+      if (change.kind === 'domain') return rootChanged;
       // The key the element has in Knecta now
       const key = change.previousKey ?? change.key;
       if (now.has(`${change.kind}|${key}`)) return true;

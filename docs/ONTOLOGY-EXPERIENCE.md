@@ -288,7 +288,7 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 - **Add domain** is on the empty ontology, in the Domains view and in **Edit domains**, which also describes a domain. **Add and add another** saves and empties the form. A save that fails says why and keeps what was typed.
 - **A domain without concepts** is a dashed bubble that says "No concepts yet". Opening it starts a new concept in it; a reader has nothing to open. With domains and no concept, the ontology opens on Domains; Explore, Browse and Overview say "No concepts yet".
 - The header of an ontology without a semantic model counts its domains.
-- The API behind these screens is #1291. The workbook's Domains sheet is #1293 ([EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), 2.3).
+- The API behind these screens is #1291. The workbook has a Domains sheet (#1293; [EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), 2.3). On an ontology with no concept, the preview of a filled workbook shows totals and what will be added, by domain.
 
 <table>
 <tr><td align="center"><b>Empty ontology with Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/05-empty-ontology-dark.png" width="420" alt="Mock: Empty ontology with Add domain, dark"></td><td align="center"><b>Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/06-add-domain-dark.png" width="420" alt="Mock: Add domain, dark"></td></tr>

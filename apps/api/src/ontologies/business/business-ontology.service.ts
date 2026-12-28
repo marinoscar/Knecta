@@ -798,7 +798,8 @@ export class BusinessOntologyService {
             if (overlay.changes.length === 0) throw new NothingToChange();
           }
           await request.onStep(request.dryRun ? 'check_document' : 'save');
-          return { ontology: overlay.ontology, mappings: overlay.mappings, renames: overlay.renames };
+          // The overlay returns the final list of domains: it kept what the file does not remove
+          return { ontology: overlay.ontology, mappings: overlay.mappings, dropsDomains: true, renames: overlay.renames };
         },
       );
     } catch (error) {

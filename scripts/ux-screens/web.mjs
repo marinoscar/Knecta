@@ -3459,7 +3459,49 @@ const EXCEL_ONTOLOGY_SHOTS = [
   }),
 ];
 
+// #1293: the preview of a filled workbook on an ontology with no concept
+// (mock 04 of docs/ux/mocks/ontology-start-and-domains/).
+const WD_ONTOLOGY = { id: 'o-ws', name: 'Workplace safety', description: null, semanticModelId: null, semanticModel: null, status: 'ready', nodeCount: 0, relationshipCount: 0, errorMessage: null, dataAgentEnabled: true, createdByUserId: me.id, createdAt: ago(5), updatedAt: ago(5), sourceModelVersion: null, build: null, deletion: null };
+const WD_DOMAINS = [
+  ['Incidents', 'What went wrong and what was done about it', ['Incident', 'Near miss', 'Corrective action']],
+  ['People', 'Who works here and what they are trained for', ['Employee', 'Contractor', 'Certification']],
+  ['Sites', 'Where the work happens', ['Site', 'Work area', 'Equipment']],
+  ['Training', 'Courses and attendance', []],
+];
+const wdChange = (kind, title, extra) => ({ kind, key: title, title, concept: kind === 'concept' ? title : '', change: 'added', fields: [], sheet: kind === 'domain' ? 'Domains' : 'Concepts', row: 6, changedSince: false, ...extra });
+const wdCount = (added) => ({ added, changed: 0, renamed: 0, removed: 0, unchanged: 0 });
+const WD_CHECK = {
+  jobId: 'wd-1', kind: 'check', progress: xlProgress('excel_check', 'completed', XL_CHECK_STEPS.map((k) => xlStep(k, 'done'))), file: null,
+  report: {
+    kind: 'ontology', mode: 'merge', valid: true, outdated: null, problems: [], problemsTotal: 0,
+    file: { name: 'workplace-safety.xlsx', exportedAt: null, version: null, sameSubject: false, rows: 44 },
+    counts: { domain: wdCount(4), concept: wdCount(9), attribute: wdCount(23), relationship: wdCount(8) },
+    changes: WD_DOMAINS.flatMap(([name, description, concepts]) => [wdChange('domain', name, { description }), ...concepts.map((c) => wdChange('concept', c, { domain: name }))]),
+    changesTotal: 13,
+  },
+};
+const WD_SHOT = {
+  name: 'excel-ontology-first-import', path: '/ontologies/o-ws', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+  mock: (method, path) => {
+    const json = (data, status = 200) => ({ status, json: { data } });
+    if (/\/ontologies\/o-ws$/.test(path)) return json(WD_ONTOLOGY);
+    if (/\/ontologies\/o-ws\/business$/.test(path)) return json({ ontologyId: 'o-ws', exists: false, name: 'Workplace safety', description: null, specVersion: '0.3.0.dev0', version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0, domains: 0 }, updatedAt: null });
+    if (/\/ontologies\/o-ws\/business\/summary$/.test(path)) return json({ concepts: 0, links: 0, domains: [], domainLinks: [], status: { none: 0 }, notConnected: 0, calculated: 0 });
+    if (/\/business\/excel\/check$/.test(path)) return json(WD_CHECK, 202);
+    if (/\/business\/excel\/jobs\/wd-1$/.test(path)) return json(WD_CHECK);
+    return undefined;
+  },
+  action: async (p) => {
+    await p.getByRole('button', { name: 'Start from Excel' }).click();
+    await p.locator('input[type="file"]').setInputFiles({ name: 'workplace-safety.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('x') });
+    await p.getByRole('dialog').getByRole('button', { name: 'Check the file' }).click();
+    await p.getByRole('button', { name: 'Import everything' }).waitFor();
+    await p.waitForTimeout(500);
+  },
+};
+
 const SHOTS = [
+  WD_SHOT,
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },

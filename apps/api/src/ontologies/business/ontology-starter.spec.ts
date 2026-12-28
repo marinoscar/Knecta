@@ -25,7 +25,7 @@ describe('ontology starter files (#1294)', () => {
 
   it('has the concepts of the Excel template', () => {
     expect(fromYaml.concepts).toEqual(exampleLayer().ontology.concepts);
-    const rows = ontologyRows({ ontology: {}, concepts: fromYaml.concepts.map((document: any) => ({ id: '', document, mapping: null })) });
+    const rows = ontologyRows({ ontology: {}, document: fromYaml, concepts: fromYaml.concepts.map((document: any) => ({ id: '', document, mapping: null })) });
     for (const { spec, rows: templateRows } of ontologyTemplate().sheets) {
       const key = spec.key as keyof typeof rows;
       const cells = (list: { cells: unknown }[]) => list.map((row) => JSON.stringify(row.cells)).sort();
