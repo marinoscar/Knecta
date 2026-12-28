@@ -1,8 +1,8 @@
 /**
  * Excel export, check and import (epic #1257, docs/specs/EXCEL-WORKBOOKS.md).
  * Every route is under a base path, so the same calls serve a semantic model
- * (`/semantic-models/:id/excel`), a new model (`/semantic-models/excel`) and,
- * later, a business ontology (`/ontologies/:id/business/excel`).
+ * (`/semantic-models/:id/excel`), a new model (`/semantic-models/excel`) and
+ * a business ontology (`/ontologies/:id/business/excel`).
  *
  * The export, check and import are background jobs: their `GET` is the source
  * of truth, and a 404 means the job is no longer kept (24 hours).
@@ -22,10 +22,18 @@ export type ExcelImportMode = 'merge' | 'replace';
 export interface ExcelRoutes {
   base: string;
   template: string;
+  /** The template's name when the answer states none. */
+  templateName?: string;
 }
 
 export const modelExcelRoutes = (modelId: string): ExcelRoutes => ({ base: `/semantic-models/${modelId}/excel`, template: '/semantic-models/excel/template' });
 export const newModelExcelRoutes: ExcelRoutes = { base: '/semantic-models/excel', template: '/semantic-models/excel/template' };
+
+export const ontologyExcelRoutes = (ontologyId: string): ExcelRoutes => ({
+  base: `/ontologies/${ontologyId}/business/excel`,
+  template: '/ontologies/excel/template',
+  templateName: 'knecta-ontology-template.xlsx',
+});
 
 export interface ExcelRowChange {
   kind: string;
@@ -40,7 +48,11 @@ export interface ExcelRowChange {
   row: number | null;
   changedSince: boolean;
   followed?: { relationships?: number; metrics?: number } | null;
+  /** Of an ontology: the display name of the concept of the row. */
   concept?: string | null;
+  /** Of an ontology, when the API states them: an attribute's kind and a relationship's verb. */
+  valueKind?: string | null;
+  verb?: string | null;
 }
 
 export interface ExcelRowProblem {
@@ -50,6 +62,9 @@ export interface ExcelRowProblem {
   row: number | null;
   column: string | null;
   message: string;
+  /** Of an ontology, when the API states them: the concept's display and technical name. */
+  concept?: string | null;
+  conceptKey?: string | null;
 }
 
 export interface ExcelKindCounts {
@@ -175,4 +190,4 @@ async function download(endpoint: string, fallback: string): Promise<string> {
 /** The workbook of a completed export. Returns the name it was saved as. */
 export const downloadExcelFile = (routes: ExcelRoutes, jobId: string, fileName: string): Promise<string> => download(`${routes.base}/jobs/${jobId}/file`, fileName);
 
-export const downloadExcelTemplate = (routes: ExcelRoutes): Promise<string> => download(routes.template, 'knecta-semantic-model-template.xlsx');
+export const downloadExcelTemplate = (routes: ExcelRoutes): Promise<string> => download(routes.template, routes.templateName ?? 'knecta-semantic-model-template.xlsx');

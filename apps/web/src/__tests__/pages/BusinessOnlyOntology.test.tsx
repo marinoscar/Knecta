@@ -91,7 +91,7 @@ describe('the page of a business-only ontology', () => {
     const empty = (await screen.findByText('No concepts yet')).closest('[role="status"]') as HTMLElement;
     expect(screen.queryByRole('button', { name: /rebuild/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rdf/i })).not.toBeInTheDocument();
-    await user.click(within(empty).getByRole('button', { name: 'Import business model' }));
+    await user.click(within(empty).getByRole('button', { name: 'Start from Excel' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 

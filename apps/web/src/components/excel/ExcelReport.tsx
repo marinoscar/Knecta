@@ -49,7 +49,7 @@ export function ReportTotals({ totals }: { totals: ExcelTotals }) {
   );
 }
 
-const CHANGE_COLOR: Record<ExcelRowChange['change'], string> = { added: 'success.main', changed: 'primary.main', renamed: 'info.main', removed: 'error.main' };
+export const CHANGE_COLOR: Record<ExcelRowChange['change'], string> = { added: 'success.main', changed: 'primary.main', renamed: 'info.main', removed: 'error.main' };
 
 /** Removals first, then what was also changed in Knecta, then the rest as the file has it. */
 export function orderChanges(changes: readonly ExcelRowChange[]): ExcelRowChange[] {
@@ -89,31 +89,16 @@ export function ReportChanges({ changes, total }: { changes: readonly ExcelRowCh
   const ordered = orderChanges(changes);
   const shown = all ? ordered : ordered.slice(0, FIRST_CHANGES);
   const more = ordered.length - shown.length;
-  const concepts = shown.some((c) => c.concept);
-  const groups = new Map<string, ExcelRowChange[]>();
-  for (const c of shown) {
-    const key = concepts ? (c.concept ?? '') : '';
-    groups.set(key, [...(groups.get(key) ?? []), c]);
-  }
   return (
     <Box component="section" aria-label="What will change">
       <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
         What will change
       </Typography>
-      {[...groups].map(([concept, rows]) => (
-        <Box key={concept}>
-          {concept && (
-            <Typography component="h4" variant="subtitle2" sx={{ mt: 1 }}>
-              {concept}
-            </Typography>
-          )}
-          <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-            {rows.map((c) => (
-              <ChangeRow key={`${c.sheet} ${c.row} ${c.kind} ${c.key} ${c.change}`} change={c} />
-            ))}
-          </Box>
-        </Box>
-      ))}
+      <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+        {shown.map((c) => (
+          <ChangeRow key={`${c.sheet} ${c.row} ${c.kind} ${c.key} ${c.change}`} change={c} />
+        ))}
+      </Box>
       {more > 0 && (
         <Button onClick={() => setAll(true)} sx={{ minHeight: 44 }}>
           {`Show ${plural(more, 'more change', 'more changes')}`}

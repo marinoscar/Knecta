@@ -35,6 +35,7 @@ import {
 import { sourceCheckSentence } from '../../services/semanticModelInterchange';
 import {
   codeText,
+  TEMPLATE_EXAMPLES,
   currentStepTitle,
   errorText,
   isExcelLive,
@@ -46,6 +47,7 @@ import {
   stepOf,
   totals,
 } from './excelText';
+import { ConceptReport, ConnectedWarnings, splitConnected } from './ConceptReport';
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
 import type { ExcelSubject } from './excelSubject';
 import type { ExcelJobHandle } from './useExcelJob';
@@ -132,7 +134,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
     }
     if (f.size > MAX_WORKBOOK_BYTES) {
       setFile(null);
-      setError(codeText('workbook_too_large'));
+      setError(codeText('workbook_too_large', subject.codeWords));
       return;
     }
     setFile(f);
@@ -145,7 +147,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
     try {
       await work();
     } catch (err) {
-      setError(errorText(err));
+      setError(errorText(err, subject.codeWords));
     } finally {
       setBusy(false);
     }
@@ -172,6 +174,9 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const invalid = !!report && (!report.valid || errorsOf(job!).length > 0);
   const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew;
   const warnings = problems.filter((p) => p.severity === 'warning');
+  const concepts = subject.concepts;
+  // Of an ontology: a concept that has data already is said on its own, with the way to it
+  const { connected, notes } = splitConnected(concepts ? report?.changes ?? [] : [], warnings, !!concepts);
   const outdated = report?.outdated ?? null;
   const version = outdated?.currentVersion ?? currentVersion;
   const rowErrors = report ? errorsOf(job!).filter((p) => !(asks && isSeveral(p))) : [];
@@ -293,6 +298,11 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 Download a blank template
               </Link>
             </Box>
+            {subject.concepts && (
+              <Typography variant="body2" color="text.secondary">
+                {TEMPLATE_EXAMPLES}
+              </Typography>
+            )}
           </>
         )}
 
@@ -319,7 +329,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             notice={importJob.failing ? <ConnectionNotice>This does not stop the import. {CATCHES_UP}</ConnectionNotice> : undefined}
             lastUpdateAt={importJob.lastSuccessAt}
             title={isExcelLive(importing) ? 'Importing your workbook' : 'The import did not finish'}
-            status={isExcelLive(importing) ? stepOf(importing!.progress) : jobFailureText(importing!.progress)}
+            status={isExcelLive(importing) ? stepOf(importing!.progress) : jobFailureText(importing!.progress, subject.codeWords)}
             statusDetail={isExcelLive(importing) ? currentStepTitle(importing!.progress, subject.stepWords) : null}
             tone={isExcelLive(importing) ? null : 'error'}
             percent={isExcelLive(importing) ? importing!.progress.percent : undefined}
@@ -330,7 +340,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
           />
         )}
 
-        {view === 'failed' && <Alert severity="error">{jobFailureText(job!.progress)}</Alert>}
+        {view === 'failed' && <Alert severity="error">{jobFailureText(job!.progress, subject.codeWords)}</Alert>}
 
         {report && (
           <>
@@ -379,12 +389,19 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             ) : (
               <>
                 {outdated && <OutdatedNotice outdated={outdated} noun={subject.noun} accepted={accepted} onAccept={setAccepted} />}
-                <ReportTotals totals={sum} />
-                <ReportChanges changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
+                {concepts ? (
+                  <ConceptReport changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
+                ) : (
+                  <>
+                    <ReportTotals totals={sum} />
+                    <ReportChanges changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
+                  </>
+                )}
               </>
             )}
             {sourceNote && sourceNote.severity !== 'success' && !asks && <Alert severity={sourceNote.severity}>{sourceNote.text}</Alert>}
-            {warnings.length > 0 && !nothing && <ProblemList problems={warnings} total={warnings.length} label="Notes" />}
+            {concepts && <ConnectedWarnings connected={connected} hrefOf={concepts.href} />}
+            {notes.length > 0 && !nothing && <ProblemList problems={notes} total={notes.length} label="Notes" />}
           </>
         )}
         <ErrorBanner error={error} />
@@ -394,7 +411,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
           {view === 'pick' && 'Nothing is saved until you have seen the changes.'}
           {report && !nothing && invalid && !asks && 'Import is off until every row is fixed.'}
           {report && !invalid && !nothing && outdated && !accepted && 'Tick the box to import.'}
-          {report && !invalid && !nothing && !(outdated && !accepted) && (subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
+          {report && !invalid && !nothing && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
           {view === 'importing' && saveStarted && isExcelLive(importing) && 'Saving cannot be stopped.'}
         </Typography>
 

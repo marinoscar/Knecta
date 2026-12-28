@@ -206,18 +206,25 @@ describe('Connect data', () => {
     expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
   });
 
-  it('keeps the main actions in the header and the lesser ones in "More"', async () => {
+  it('keeps the actions in the header, with the Excel workbook first in Export', async () => {
     permissions.add('ontologies:delete');
     now = ready;
     const user = userEvent.setup();
     app();
-    const more = await screen.findByRole('button', { name: 'More' });
-    const header = more.closest('header') as HTMLElement;
-    expect(within(header).getByRole('link', { name: 'Connect data' })).toBeInTheDocument();
-    for (const name of ['Rebuild', 'Delete']) expect(within(header).getByRole('button', { name })).toBeInTheDocument();
-    await user.click(more);
-    expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Export to RDF', 'Import business model']);
-    await user.click(screen.getByRole('menuitem', { name: 'Import business model' }));
+    const connect = await screen.findByRole('link', { name: 'Connect data' });
+    const header = connect.closest('header') as HTMLElement;
+    for (const name of ['Import business model', 'Export', 'Rebuild', 'Delete']) expect(within(header).getByRole('button', { name })).toBeInTheDocument();
+    await user.click(within(header).getByRole('button', { name: 'Export' }));
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
+    expect(items).toEqual(['Excel workbookEdit it in Excel, then import it again', 'Export to RDF']);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    // Import asks which file first; YAML or JSON is today's dialog
+    await user.click(within(header).getByRole('button', { name: 'Import business model' }));
+    const first = await screen.findByRole('dialog');
+    expect(within(first).getByRole('button', { name: 'Excel workbook' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(within(first).getByRole('button', { name: 'YAML or JSON' }));
     expect(await screen.findByRole('dialog', { name: 'Import business model' })).toBeInTheDocument();
   });
 

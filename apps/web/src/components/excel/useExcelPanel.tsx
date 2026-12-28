@@ -78,16 +78,16 @@ export function useExcelPanel(subject: ExcelSubject, { enabled, canImport, curre
     try {
       startedHere.current = await exportJobs.start(() => startExcelExport(subject.routes));
     } catch (err) {
-      setError(errorText(err));
+      setError(errorText(err, subject.codeWords));
     }
-  }, [exportJobs, subject.routes]);
+  }, [exportJobs, subject.routes, subject.codeWords]);
 
   useEffect(() => {
     if (!exportJob || exportJob.jobId !== startedHere.current) return;
     if (exportJob.progress.status !== 'completed' || !exportJob.file) return;
     startedHere.current = null;
-    download(exportJob).catch((err: unknown) => setError(errorText(err)));
-  }, [exportJob, download]);
+    download(exportJob).catch((err: unknown) => setError(errorText(err, subject.codeWords)));
+  }, [exportJob, download, subject.codeWords]);
 
   /* ---------------------------------------------------------------- import */
 

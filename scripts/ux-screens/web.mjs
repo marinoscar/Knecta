@@ -3363,6 +3363,44 @@ const EXCEL_SHOTS = [
   xlShot('import-outdated', xlCheck(XL_OUTDATED)),
 ];
 
+// #1267: the same on an ontology; the preview is grouped by concept (mocks 10 and 11).
+const xlOntologyCheck = (report, status = 'completed') => ({
+  jobId: 'o-k', kind: 'check', report, file: null,
+  progress: xlProgress('excel_check', status, ['read_file', 'check_rows', 'check_document', 'compare'].map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done', i === 0 ? { done: 141, total: 141 } : {}) : xlStep(k, i === 1 ? 'running' : 'waiting', i === 1 ? { done: 80, total: 141 } : {})))),
+});
+const xlConceptChange = (kind, concept, part, change, row, extra) => ({
+  kind, key: part ? `${concept}/${part}` : concept, change, fields: [], changedSince: false, concept, title: part ? `${concept} \u203a ${part}` : concept, row,
+  sheet: kind === 'concept' ? 'Concepts' : kind === 'attribute' ? 'Attributes' : 'Relationships', ...extra,
+});
+const XL_ONTOLOGY_REPORT = {
+  kind: 'ontology', mode: 'merge', valid: true, file: { name: 'adventure-works-ontology.xlsx', version: 4, rows: 141 }, outdated: null,
+  counts: { concept: xlCounts(1, 0, 1, 0), attribute: xlCounts(2, 0, 0, 0), relationship: xlCounts(2, 1, 0, 0) },
+  changes: [
+    xlConceptChange('concept', 'Sales representative', null, 'renamed', 12, { previousTitle: 'Salesperson', fields: ['Concept', 'Description'] }),
+    xlConceptChange('attribute', 'Sales representative', 'Start date', 'added', 40),
+    xlConceptChange('concept', 'Supplier risk', null, 'added', 13),
+    xlConceptChange('attribute', 'Supplier risk', 'Risk level', 'added', 41),
+    xlConceptChange('relationship', 'Supplier', 'delivers Product', 'added', 17),
+    xlConceptChange('relationship', 'Product', 'is made by Supplier', 'added', 18),
+    xlConceptChange('concept', 'Product', null, 'changed', 6, { fields: ['Synonyms'] }),
+  ],
+  changesTotal: 7,
+  problems: [{ severity: 'warning', sheet: 'Relationships', row: 18, column: 'Data relationship', code: 'ALREADY_CONNECTED', message: 'Change the data of this concept in Knecta.' }],
+  problemsTotal: 1,
+};
+const xlOntologyShot = (name, path, extra) => ({ name: `excel-ontology-${name}`, path, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond, ...extra });
+const xlOntologyJob = (name, job, extra) =>
+  xlOntologyShot(name, `/ontologies/o-supply?excel=${job.jobId}`, {
+    respond: (method, path, body) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : BUSINESS_FIRST.respond(method, path, body)), ...extra,
+  });
+const EXCEL_ONTOLOGY_SHOTS = [
+  xlOntologyShot('empty', '/ontologies/o-new', { modes: ['light', 'dark'], tall: 'phone' }),
+  xlOntologyShot('export-menu', '/ontologies/o-supply', { action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyShot('import-pick', '/ontologies/o-new', { modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Start from Excel' }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyJob('import-checking', xlOntologyCheck(null, 'running')),
+  xlOntologyJob('import-preview', xlOntologyCheck(XL_ONTOLOGY_REPORT), { modes: ['light', 'dark'] }),
+];
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -4429,6 +4467,7 @@ const SHOTS = [
     action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
   },
   ...EXCEL_SHOTS,
+  ...EXCEL_ONTOLOGY_SHOTS,
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },

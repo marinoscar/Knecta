@@ -28,6 +28,11 @@ vi.mock('react-router-dom', async () => {
 });
 
 // Mock API functions
+// No Excel job of this person: the page asks for one on load (#1267)
+vi.mock('../../services/excelWorkbooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/excelWorkbooks')>()),
+  getLatestExcelJob: vi.fn(async () => null),
+}));
 vi.mock('../../services/api', () => ({
   ApiError: class ApiError extends Error {},
   getOntology: vi.fn(),
@@ -155,6 +160,12 @@ function mockBusinessLayer(exists = true) {
   vi.mocked(listConcepts).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 });
 }
 
+/** "Export to RDF" is in the Export menu of the header, after the Excel workbook (#1267). */
+function openExport() {
+  fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+}
+const rdfItem = (name: RegExp = /export to rdf/i) => screen.queryByRole('menuitem', { name });
+
 const mockRdfResponse = {
   rdf: '@prefix ex: <http://example.org/> .\nex:Test ex:prop "value" .',
   name: 'Test Ontology',
@@ -191,10 +202,9 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Verify Export to RDF button is visible
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    expect(exportButton).toBeInTheDocument();
-    expect(exportButton).not.toBeDisabled();
+    openExport();
+    expect(screen.getAllByRole('menuitem')[0]).toHaveTextContent('Excel workbook');
+    expect(rdfItem()).not.toHaveAttribute('aria-disabled');
   });
 
   it('does not render Export button when ontology is creating', async () => {
@@ -214,9 +224,11 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Verify Export button is not present
-    const exportButton = screen.queryByRole('button', { name: /export to rdf/i });
-    expect(exportButton).not.toBeInTheDocument();
+    // The RDF file of the data graph is not offered
+    openExport();
+    expect(rdfItem()).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
     // Verify creating status is shown
     expect(screen.getByText(/creating/i)).toBeInTheDocument();
@@ -239,9 +251,11 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Verify Export button is not present
-    const exportButton = screen.queryByRole('button', { name: /export to rdf/i });
-    expect(exportButton).not.toBeInTheDocument();
+    // The RDF file of the data graph is not offered
+    openExport();
+    expect(rdfItem()).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
     // Verify failed status and error message are shown
     expect(screen.getByText('Failed')).toBeInTheDocument(); // Status chip
@@ -266,9 +280,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
     // Verify API function was called
     await waitFor(() => {
@@ -294,9 +307,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
     // Wait for success message
     await waitFor(() => {
@@ -322,9 +334,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
     // Wait for error message
     await waitFor(() => {
@@ -356,26 +367,16 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
-    // Verify button shows "Exporting..." and is disabled
-    await waitFor(() => {
-      const disabledButton = screen.getByRole('button', { name: /exporting/i });
-      expect(disabledButton).toBeInTheDocument();
-      expect(disabledButton).toBeDisabled();
-    });
+    // The menu says it is running and cannot start it twice
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    openExport();
+    expect(rdfItem(/exporting/i)).toHaveAttribute('aria-disabled', 'true');
 
-    // Resolve the export
     resolveExport!(mockRdfResponse);
-
-    // Verify button returns to normal state
-    await waitFor(() => {
-      const enabledButton = screen.getByRole('button', { name: /export to rdf/i });
-      expect(enabledButton).toBeInTheDocument();
-      expect(enabledButton).not.toBeDisabled();
-    });
+    await waitFor(() => expect(rdfItem()).not.toHaveAttribute('aria-disabled'));
   });
 
   it('creates blob with correct type and triggers download', async () => {
@@ -396,9 +397,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
     // Wait for export to complete - blob URL should be created
     await waitFor(() => {
@@ -555,9 +555,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Click the export button
-    const exportButton = screen.getByRole('button', { name: /export to rdf/i });
-    fireEvent.click(exportButton);
+    openExport();
+    fireEvent.click(rdfItem()!);
 
     // Wait for generic error message
     await waitFor(() => {
@@ -669,7 +668,9 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
       expect(screen.queryByText(building)).not.toBeInTheDocument();
       expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /export to rdf/i })).toBeInTheDocument();
+      openExport();
+      expect(rdfItem()).toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       // The whole graph waits for the Physical view (#698): the business view reads the small overview.
       expect(getOntologyGraphOverview).toHaveBeenCalledWith('test-ontology-id');
@@ -955,7 +956,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByText('Retrying')).toBeInTheDocument();
       expect(button('Retrying…')).toBeDisabled();
       expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
-      fireEvent.click(button('More')!);
+      openExport();
       expect(screen.getByRole('menuitem', { name: 'Export to RDF' })).not.toHaveAttribute('aria-disabled');
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
