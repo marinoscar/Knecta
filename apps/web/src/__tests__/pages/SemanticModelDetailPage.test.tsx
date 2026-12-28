@@ -701,7 +701,21 @@ describe('SemanticModelDetailPage', () => {
       serveModel({});
       renderPage();
       await user.click(await screen.findByRole('button', { name: 'Import' }));
+      // #1266: an Excel workbook unless the person says YAML or JSON
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'YAML or JSON' }));
       expect(await screen.findByRole('dialog', { name: 'Import an Ossie document' })).toBeInTheDocument();
+    });
+
+    it('offers the Excel workbook first in Export, also without semantic_models:write', async () => {
+      const user = userEvent.setup();
+      serveModel({});
+      mockCanWrite = false;
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Export' }));
+      const [first] = screen.getAllByRole('menuitem');
+      expect(first).toHaveTextContent('Excel workbook');
+      expect(first).toHaveTextContent('Edit it in Excel, then import it again');
+      expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
     });
 
     it('without semantic_models:write hides Validate and Import and makes the YAML read only', async () => {

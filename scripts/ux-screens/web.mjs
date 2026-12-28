@@ -379,6 +379,7 @@ const sm647Unmapped = (method, p) => (method === 'POST' && /\/import$/.test(p) &
 const sm647Map = async (p, vp) => {
   sm647Imports = 0;
   await headerAction(p, vp, 'Import');
+  await p.getByRole('button', { name: 'YAML or JSON' }).click();
   await p.getByRole('button', { name: 'Paste text' }).click();
   await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM647_IMPORT_TEXT);
   await p.getByRole('button', { name: 'Dry run' }).click();
@@ -432,6 +433,7 @@ const sm958Shot = (name, answers, after, text = SM958_TEXT) => {
     action: async (p, vp) => {
       sent = 0;
       await headerAction(p, vp, 'From a file');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(text);
       await p.getByRole('button', { name: 'Dry run' }).click();
@@ -3311,6 +3313,142 @@ const openNewOntology = async (p) => {
   await p.waitForTimeout(600);
 };
 
+// #1266: Excel export and import of a semantic model (mocks in docs/ux/mocks/excel-workbooks/).
+const xlStep = (key, state, extra) => ({ key, state, done: null, total: null, errorCode: null, ...extra });
+const xlProgress = (kind, status, steps, extra) => ({
+  kind, status, percent: status === 'completed' ? 100 : 58, stepIndex: Math.max(1, steps.findIndex((x) => x.state === 'running') + 1), stepCount: steps.length, steps,
+  startedAt: ago(0.15), finishedAt: status === 'running' ? null : ago(0.1), updatedAt: ago(0.05), startedBy: null, errorCode: null, canCancel: status === 'running', canRetry: false, ...extra,
+});
+const XL_EXPORT_STEPS = (s) => ['read_content', 'write_workbook', 'store_file'].map((k, i) => xlStep(k, s[i], i === 0 && s[0] === 'done' ? { done: 165, total: 165 } : {}));
+const XL_EXPORT_RUNNING = { jobId: 'x-1', kind: 'export', progress: xlProgress('excel_export', 'running', XL_EXPORT_STEPS(['done', 'running', 'waiting'])), report: null, file: null };
+const XL_EXPORT_READY = { jobId: 'x-1', kind: 'export', progress: xlProgress('excel_export', 'completed', XL_EXPORT_STEPS(['done', 'done', 'done'])), report: null, file: { name: 'adventure-works-sales.xlsx', size: 49_152, version: 7, availableUntil: new Date(now + 86_400_000).toISOString() } };
+const XL_CHECK_STEPS = ['read_file', 'check_rows', 'check_document', 'look_up_tables', 'compare'];
+const xlCheck = (report, status = 'completed') => ({
+  jobId: 'x-2', kind: 'check', file: null, report: status === 'completed' ? report : null,
+  progress: xlProgress('excel_check', status, XL_CHECK_STEPS.map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done', i === 0 ? { done: 168, total: 168 } : {}) : xlStep(k, i === 1 ? 'running' : 'waiting', i === 1 ? { done: 92, total: 168 } : {})))),
+});
+const xlCounts = (added, changed, renamed, removed) => ({ added, changed, renamed, removed, unchanged: 40 });
+const xlChange = (kind, key, change, row, extra) => ({ kind, key, change, fields: ['description'], sheet: kind === 'metric' ? 'Metrics' : 'Fields', row, changedSince: false, ...extra });
+const XL_REPORT = {
+  kind: 'semantic_model', mode: 'merge', valid: true, file: { name: 'adventure-works-sales.xlsx', version: 7, rows: 168 },
+  counts: { field: xlCounts(2, 8, 1, 0), metric: xlCounts(1, 0, 0, 0) },
+  changes: [
+    xlChange('field', 'Sales order.Order total', 'renamed', 18, { previousKey: 'Sales order.Total due', fields: ['name'], followed: { metrics: 1 } }),
+    xlChange('field', 'Sales order.Status', 'changed', 21, { fields: ['description', 'synonyms'] }),
+    xlChange('metric', 'Average order value', 'added', 6),
+    ...Array.from({ length: 9 }, (_, i) => xlChange('field', `Customer.Field ${i + 1}`, 'changed', 30 + i)),
+  ],
+  changesTotal: 12, problems: [], problemsTotal: 0,
+};
+const xlProblem = (sheet, row, column, code, message) => ({ severity: 'error', sheet, row, column, code, message });
+const XL_PROBLEMS = { ...XL_REPORT, valid: false, changes: [], problemsTotal: 4, problems: [
+  xlProblem('Fields', 18, 'Dataset', 'UNKNOWN_DATASET', 'There is no dataset "Sales ordr". Did you mean "Sales order"?'),
+  xlProblem('Fields', 24, 'Time field', 'VALUE_NOT_ALLOWED', 'Time field is Yes or No.'),
+  xlProblem('Metrics', 4, 'Expression', 'CELL_REQUIRED', 'A metric needs an expression.'),
+  xlProblem('Metrics', 9, 'Name', 'NAME_DUPLICATE', 'Another row has the name "Net sales".'),
+] };
+const XL_OUTDATED = { ...XL_REPORT, file: { ...XL_REPORT.file, exportedAt: ago(60 * 24 * 6) }, outdated: { fileVersion: 7, currentVersion: 9, changedByTotal: 2, marked: true, changedBy: [{ displayName: 'María López', at: ago(60 * 24 * 3) }, { displayName: 'Javier Castillo', at: ago(60 * 24 * 2) }] }, changes: XL_REPORT.changes.map((c, i) => (i === 1 ? { ...c, changedSince: true } : c)) };
+const XL_MODES = ['light', 'dark'];
+const xlShot = (name, job, extra) => ({
+  name: `excel-${name}`, path: `/semantic-models/m-1?excel=${job.jobId}`, viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500,
+  respond: (method, path) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : undefined), ...extra,
+});
+const XL_EXPORT_FAILED = {
+  ...XL_EXPORT_READY, file: null,
+  progress: xlProgress('excel_export', 'failed', XL_EXPORT_STEPS(['done', 'failed', 'skipped']), { percent: 25, errorCode: 'workbook_too_slow' }),
+};
+const XL_IMPORTED = {
+  jobId: 'x-3', kind: 'import', file: null, report: { ...XL_REPORT, modelVersion: 8, needsReview: 1 },
+  progress: xlProgress('excel_import', 'completed', ['read_file', 'check_document', 'look_up_tables', 'save'].map((k) => xlStep(k, 'done'))),
+};
+// #1263: a new model from a workbook. Its sources are not known until the person says them.
+const XL_NEW_CHOICES = { name: 'Adventure Works sales' };
+const XL_NEW_PREVIEW = {
+  ...XL_REPORT, file: { name: 'adventure-works-sales.xlsx', rows: 168 }, choices: XL_NEW_CHOICES,
+  counts: { dataset: xlCounts(3, 0, 0, 0), field: xlCounts(24, 0, 0, 0), metric: xlCounts(2, 0, 0, 0) },
+  changes: [
+    xlChange('dataset', 'Sales order', 'added', 2, { sheet: 'Datasets' }),
+    xlChange('dataset', 'Customer', 'added', 3, { sheet: 'Datasets' }),
+    xlChange('field', 'Sales order.Order total', 'added', 4),
+    xlChange('metric', 'Average order value', 'added', 2),
+  ],
+  changesTotal: 29,
+};
+const XL_NEW_SOURCES = {
+  ...XL_NEW_PREVIEW, valid: false, changes: [], changesTotal: 0,
+  unmapped: [{ key: 'adventure_works', datasets: ['Sales order', 'Customer', 'Product'], databases: ['adventure_works'] }],
+};
+const xlNewShot = (name, report) => {
+  const job = { ...xlCheck(report), jobId: `x-n-${name}` };
+  return xlShot(`new-${name}`, job, { path: `/semantic-models?excel=${job.jobId}`, dialog: true });
+};
+const EXCEL_SHOTS = [
+  xlShot('export-running', XL_EXPORT_RUNNING),
+  xlShot('export-ready', XL_EXPORT_READY),
+  xlShot('export-failed', XL_EXPORT_FAILED),
+  xlShot('export-connection-lost', XL_EXPORT_RUNNING, connectionLost(/\/excel\/jobs\/x-1$/)),
+  { name: 'excel-export-menu', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } },
+  { name: 'excel-import-pick', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, dialog: true, action: async (p, vp) => { await headerAction(p, vp, 'Import'); await p.waitForTimeout(500); } },
+  xlShot('import-checking', xlCheck(null, 'running'), { dialog: true }),
+  xlShot('import-connection-lost', xlCheck(null, 'running'), { dialog: true, ...connectionLost(/\/excel\/jobs\/x-2$/) }),
+  xlShot('import-preview', xlCheck(XL_REPORT), { dialog: true }),
+  xlShot('import-problems', xlCheck(XL_PROBLEMS), { dialog: true }),
+  xlShot('import-outdated', xlCheck(XL_OUTDATED), { dialog: true }),
+  xlShot('imported', XL_IMPORTED),
+  {
+    name: 'excel-new-pick', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, dialog: true,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'From a file');
+      await p.locator('input[type="file"][accept=".xlsx"]').setInputFiles({ name: 'adventure-works-sales.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('sample') });
+      await p.waitForTimeout(500);
+    },
+  },
+  xlNewShot('sources', XL_NEW_SOURCES),
+  xlNewShot('preview', XL_NEW_PREVIEW),
+];
+
+// #1267: the same on an ontology; the preview is grouped by concept (mocks 10 and 11).
+const xlOntologyCheck = (report, status = 'completed') => ({
+  jobId: 'o-k', kind: 'check', report, file: null,
+  progress: xlProgress('excel_check', status, ['read_file', 'check_rows', 'check_document', 'compare'].map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done', i === 0 ? { done: 141, total: 141 } : {}) : xlStep(k, i === 1 ? 'running' : 'waiting', i === 1 ? { done: 80, total: 141 } : {})))),
+});
+const xlConceptChange = (kind, concept, part, change, row, extra) => ({
+  kind, key: part ? `${concept}/${part}` : concept, change, fields: [], changedSince: false, concept, title: part ? `${concept} \u203a ${part}` : concept, row,
+  sheet: kind === 'concept' ? 'Concepts' : kind === 'attribute' ? 'Attributes' : 'Relationships', ...extra,
+});
+const XL_ONTOLOGY_REPORT = {
+  kind: 'ontology', mode: 'merge', valid: true, file: { name: 'adventure-works-ontology.xlsx', version: 4, rows: 141 }, outdated: null,
+  counts: { concept: xlCounts(1, 0, 1, 0), attribute: xlCounts(2, 0, 0, 0), relationship: xlCounts(2, 1, 0, 0) },
+  changes: [
+    xlConceptChange('concept', 'Sales representative', null, 'renamed', 12, { previousTitle: 'Salesperson', fields: ['Concept', 'Description'] }),
+    xlConceptChange('attribute', 'Sales representative', 'Start date', 'added', 40, { valueKind: 'Date' }),
+    xlConceptChange('concept', 'Supplier risk', null, 'added', 13),
+    xlConceptChange('attribute', 'Supplier risk', 'Risk level', 'added', 41, { valueKind: 'Text' }),
+    xlConceptChange('relationship', 'Supplier', 'delivers Product', 'added', 17, { verb: 'delivers' }),
+    xlConceptChange('relationship', 'Product', 'is made by Supplier', 'added', 18, { verb: 'is made by' }),
+    xlConceptChange('concept', 'Product', null, 'changed', 6, { fields: ['Synonyms'] }),
+  ],
+  changesTotal: 7,
+  problems: [{ severity: 'warning', sheet: 'Relationships', row: 18, column: 'Data relationship', code: 'ALREADY_CONNECTED', concept: 'Product', conceptKey: 'Product', message: 'Change the data of this concept in Knecta.' }],
+  problemsTotal: 1,
+};
+const xlOntologyShot = (name, path, extra) => ({ name: `excel-ontology-${name}`, path, viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 2500, respond: BUSINESS_FIRST.respond, ...extra });
+const xlOntologyJob = (name, job, extra) =>
+  xlOntologyShot(name, `/ontologies/o-supply?excel=${job.jobId}`, {
+    respond: (method, path, body) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : BUSINESS_FIRST.respond(method, path, body)), ...extra,
+  });
+const EXCEL_ONTOLOGY_SHOTS = [
+  xlOntologyShot('empty', '/ontologies/o-new', { tall: 'phone' }),
+  xlOntologyShot('export-menu', '/ontologies/o-supply', { action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyShot('import-pick', '/ontologies/o-new', { dialog: true, action: async (p) => { await p.getByRole('button', { name: 'Start from Excel' }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyJob('import-checking', xlOntologyCheck(null, 'running'), { dialog: true }),
+  xlOntologyJob('import-preview', xlOntologyCheck(XL_ONTOLOGY_REPORT), { dialog: true }),
+  xlOntologyJob('imported', {
+    jobId: 'o-i', kind: 'import', file: null, report: { ...XL_ONTOLOGY_REPORT, modelVersion: 5 },
+    progress: xlProgress('excel_import', 'completed', ['read_file', 'check_document', 'save', 'update_graph'].map((k) => xlStep(k, 'done'))),
+  }),
+];
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -3333,6 +3471,7 @@ const SHOTS = [
     name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     action: async (p, vp) => {
       await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
       await p.getByRole('radio', { name: /^Replace/ }).check();
@@ -3354,6 +3493,7 @@ const SHOTS = [
     respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM768_DRY_RUN : undefined),
     action: async (p, vp) => {
       await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
       await p.getByRole('button', { name: 'Paste text' }).click();
       await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM768_TEXT);
       await p.getByRole('button', { name: 'Dry run' }).click();
@@ -4374,6 +4514,8 @@ const SHOTS = [
     mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/me$/.test(p) ? { status: 200, json: { data: { ...me, email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', passwordChangeRequired: true } } } : undefined),
     action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
   },
+  ...EXCEL_SHOTS,
+  ...EXCEL_ONTOLOGY_SHOTS,
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
@@ -4439,6 +4581,8 @@ try {
           if (body === undefined && /\/suggestions\/synonyms\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'SUGGESTIONS_NOT_FOUND', message: 'No synonym suggestions found' } });
           // Nobody rebuilt the question usage (#1059)
           if (body === undefined && /\/answers\/usage\/rebuild\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'USAGE_REBUILD_NOT_FOUND', message: 'No rebuild found' } });
+          // Nobody exported or imported a workbook (#1266)
+          if (body === undefined && /\/excel\/jobs\/latest(\?|$)/.test(path)) return route.fulfill({ status: 404, json: { code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' } });
           if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).
@@ -4462,6 +4606,16 @@ try {
         if (size.width < DESKTOP.width) {
           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
           if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
+        }
+        // #1286: an Excel dialog scrolls inside itself, so the page check above does not see it.
+        if (shot.dialog && size.width <= PHONE.width) {
+          const boxes = await p.evaluate(() =>
+            [...document.querySelectorAll('.MuiDialog-paper, .MuiDialogContent-root, .MuiDialogActions-root')].map((el) => ({ part: el.classList[0], scroll: el.scrollWidth, client: el.clientWidth })),
+          );
+          const wide = boxes.filter((b) => b.scroll > b.client);
+          if (boxes.length === 0) overflowing.push(`${file}: no dialog is open`);
+          for (const b of wide) overflowing.push(`${file}: ${b.part} is ${b.scroll}px wide in ${b.client}px`);
+          if (boxes.length > 0 && wide.length === 0) console.log(`dialog fits at ${size.width}px: ${file}`);
         }
         if (AXE) {
           // Optional audit (UX_SCREENS_AXE=<path to axe.min.js>): accessibility violations and horizontal overflow.

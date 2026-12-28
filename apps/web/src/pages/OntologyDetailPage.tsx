@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import { Link as RouterLink, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -14,7 +14,9 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon, TableChartOutlined as WorkbookIcon } from '@mui/icons-material';
+import { ontologyExcelSubject } from '../components/excel/excelSubject';
+import { useExcelPanel } from '../components/excel/useExcelPanel';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import type { Ontology } from '../types';
@@ -155,6 +157,17 @@ export default function OntologyDetailPage() {
   const businessCounts = useBusinessCounts(id, (businessOnly || (tab === 'gaps' && canConnect)) && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
+  const excelSubject = useMemo(() => ontologyExcelSubject(id ?? '', ontology?.name ?? ''), [id, ontology?.name]);
+  const excel = useExcelPanel(excelSubject, {
+    enabled: canRead && !!ontology && ontology.id === id && ontology.status !== 'deleting',
+    canImport: canWrite && ontology?.status === 'ready' && !isBuildRunning(ontology.build ?? null),
+    // Everything that shows the layer reads it again
+    onImported: () => {
+      setBusinessKey((k) => k + 1);
+      setConceptsKey((k) => k + 1);
+    },
+    onYaml: () => setImportOpen(true),
+  });
   const doctor = useOntologyDoctor(id, canRead && !!ontology && !businessOnly && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
   const checkUp = doctor.overview?.live ?? null;
@@ -483,6 +496,11 @@ export default function OntologyDetailPage() {
             )}
           </Stack>
         </PageHeader>
+        {canRead && (
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Nothing can be imported or exported while it is being deleted.
+          </Typography>
+        )}
         <Box ref={buildCardRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
           {deletion ? (
             <OntologyDeletionCard
@@ -544,6 +562,8 @@ export default function OntologyDetailPage() {
   const skippedSearch = ontology.status === 'ready' ? skippedSearchText(build) : null;
 
   const offerConnect = canConnect && ontology.status === 'ready';
+  const canImport = canWrite && ontology.status === 'ready' && !buildRunning;
+  const rdfOffered = ontology.status === 'ready' && !businessOnly;
   const connectPath = `/ontologies/${ontology.id}/connect`;
   const actions: PageAction[] = [
     {
@@ -554,22 +574,30 @@ export default function OntologyDetailPage() {
       hidden: !offerConnect,
     },
     {
-      key: 'export',
-      label: exporting ? 'Exporting...' : 'Export to RDF',
-      Icon: DownloadIcon,
-      onClick: () => void handleExportRdf(),
-      disabled: exporting,
-      lesser: true,
-      // The RDF file holds the graph of the data, not the concepts.
-      hidden: ontology.status !== 'ready' || businessOnly,
-    },
-    {
       key: 'import',
       label: 'Import business model',
       Icon: ImportIcon,
-      onClick: () => setImportOpen(true),
-      lesser: true,
-      hidden: !canWrite || ontology.status !== 'ready',
+      onClick: excel.openImport,
+      hidden: !canImport,
+    },
+    {
+      key: 'export',
+      label: 'Export',
+      Icon: DownloadIcon,
+      menu: [
+        {
+          key: 'excel',
+          label: 'Excel workbook',
+          secondary: 'Edit it in Excel, then import it again',
+          Icon: WorkbookIcon,
+          iconColor: 'success.main',
+          divider: rdfOffered,
+          onClick: excel.exportExcel,
+        },
+        // The RDF file holds the graph of the data, not the concepts.
+        ...(rdfOffered ? [{ key: 'rdf', label: exporting ? 'Exporting...' : 'Export to RDF', disabled: exporting, onClick: () => void handleExportRdf() }] : []),
+      ],
+      hidden: !canRead,
     },
     {
       key: 'rebuild',
@@ -651,6 +679,14 @@ export default function OntologyDetailPage() {
         </Box>
       )}
 
+      {canWrite && (ontology.status === 'creating' || buildRunning) && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          You can import when the build has ended.
+        </Typography>
+      )}
+
+      {excel.status}
+
       {connectedData.result && connectedData.id === ontology.id && <ConnectedBanner ontologyId={ontology.id} result={connectedData.result} onClose={closeConnected} />}
 
       {showReport && <BuildReportAlert build={build} onClose={() => setClosedReport(build.finishedAt)} />}
@@ -703,6 +739,7 @@ export default function OntologyDetailPage() {
         <Suspense fallback={<CardSkeleton rows={3} />}>
           <GlossaryPanel
             ontologyId={ontology.id}
+            key={businessKey}
             ontologyName={ontology.name}
             q={searchParams.get('gq') ?? ''}
             onSearch={(gq) => setSearchParams(gq ? { section: 'glossary', gq } : { section: 'glossary' }, { replace: true })}
@@ -816,7 +853,7 @@ export default function OntologyDetailPage() {
                   canConnect={canConnect}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
-                  onImport={canWrite ? () => setImportOpen(true) : undefined}
+                  onStartFromExcel={canImport ? excel.openImport : undefined}
                   onConceptsChanged={() => setConceptsKey((k) => k + 1)}
                   onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
@@ -856,6 +893,7 @@ export default function OntologyDetailPage() {
           onClose={() => setImportOpen(false)}
           onImported={(result) => {
             setBusinessKey((k) => k + 1);
+            setConceptsKey((k) => k + 1);
             setSnackbar({
               open: true,
               message: `Imported: ${result.added.length} added, ${result.changed.length} changed, ${result.removed.length} removed`,
@@ -865,6 +903,7 @@ export default function OntologyDetailPage() {
         />
       )}
 
+      {excel.dialog}
       {snackbarElement}
     </Box>
   );

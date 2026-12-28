@@ -110,6 +110,7 @@ function setup(options: { host?: unknown; graph?: number; concepts?: number; cha
     ontologyFieldValueStat: table(ids(2, 's'), log, 'stats'),
     ontologyDoctorFinding: table(ids(6, 'f'), log, 'findings'),
     ontologyDoctorRun: table(ids(2, 'd'), log, 'runs'),
+    excelJob: table(ids(3, 'j'), log, 'excelJobs'),
     changeItem: table(ids(1001, 'i'), log, 'historyItems'),
     changeSnapshot: table(ids(51, 'k'), log, 'historyCopies', 'versionId'),
     changeVersion: table(ids(8, 'h'), log, 'historyVersions'),
@@ -151,6 +152,7 @@ describe('OntologyDeletionService', () => {
       'business:30', 'relationships:5', 'mappings:4', 'concepts:10',
       'traces:200', 'traces:200', 'traces:50', 'chats:10', 'chats:10', 'chats:3',
       'usageElements:1000', 'usageElements:200', 'usage:7', 'dismissals:4', 'queries:3', 'values:1000', 'values:500', 'stats:2', 'findings:6', 'runs:2',
+      'excelJobs:3',
       'historyItems:1000', 'historyItems:1', 'historyCopies:50', 'historyCopies:1', 'historyVersions:8',
       'ontology',
     ]);
@@ -161,7 +163,7 @@ describe('OntologyDeletionService', () => {
       ['delete_graph', 'done', 2500],
       ['delete_glossary', 'done', 49],
       ['delete_chats', 'done', 23],
-      ['delete_rest', 'done', 3784],
+      ['delete_rest', 'done', 3787],
     ]);
   });
 

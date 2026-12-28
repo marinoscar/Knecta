@@ -16,6 +16,8 @@ export interface NewModelSourceStepProps {
   onConnection: (source: SourceName, connectionId: string) => void;
   onDatabase: (source: SourceName, database: string) => void;
   disabled: boolean;
+  /** What to do with the answers, when the caller's words differ. */
+  intro?: string;
 }
 
 const forSource = (source: SourceName) => (source.name === UNNAMED ? 'datasets without a source' : source.name);
@@ -87,9 +89,9 @@ function DatabaseField({ answer: a, connectionId, tree, onChange, disabled }: { 
   );
 }
 
-export function NewModelSourceStep({ answers, tree, usable, onConnection, onDatabase, disabled }: NewModelSourceStepProps) {
+export function NewModelSourceStep({ answers, tree, usable, onConnection, onDatabase, disabled, intro = 'Choose the connection and the database for each source of the document, then run the dry run again.' }: NewModelSourceStepProps) {
   return (
-    <SourceQuestions intro="Choose the connection and the database for each source of the document, then run the dry run again.">
+    <SourceQuestions intro={intro}>
       {tree.status === 'loading' && <Skeleton variant="rounded" height={56} aria-label="Reading the connections" />}
       {tree.status === 'error' && <ErrorBanner error={tree.error ?? 'The connections could not be read'} onRetry={() => void tree.reload()} />}
       {tree.status === 'ready' && usable.length === 0 && (

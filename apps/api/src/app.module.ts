@@ -10,6 +10,7 @@ import { NeoGraphModule } from './neo-graph/neo-graph.module';
 import { CommonModule } from './common/common.module';
 import { JobsModule } from './common/jobs/jobs.module';
 import { MyJobsModule } from './jobs/my-jobs.module';
+import { ExcelJobsModule } from './excel-jobs/excel-jobs.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { SettingsModule } from './settings/settings.module';
@@ -102,6 +103,7 @@ import configuration from './config/configuration';
     SampleDataModule,
     HomeModule,
     MyJobsModule,
+    ExcelJobsModule,
     ApiDocsModule,
 
     // Test modules (non-production only)

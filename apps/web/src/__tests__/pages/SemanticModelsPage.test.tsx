@@ -135,8 +135,10 @@ describe('SemanticModelsPage', () => {
       const user = userEvent.setup();
       render(<SemanticModelsPage />);
       await user.click(screen.getByRole('button', { name: 'From a file' }));
-      const dialog = screen.getByRole('dialog', { name: 'New semantic model from a file' });
-      await user.click(within(dialog).getByRole('button', { name: 'Paste text' }));
+      // #1266: the kind of file comes first, an Excel workbook unless the person says otherwise
+      await user.click(within(screen.getByRole('dialog', { name: 'New semantic model from a file' })).getByRole('button', { name: 'YAML or JSON' }));
+      const dialog = await screen.findByRole('dialog', { name: 'New semantic model from a file' });
+      await user.click(await within(dialog).findByRole('button', { name: 'Paste text' }));
       fireEvent.change(within(dialog).getByRole('textbox', { name: 'Ossie document text' }), { target: { value: 'semantic_model: [{ name: Ventas }]' } });
       await user.click(within(dialog).getByRole('button', { name: 'Dry run' }));
       await within(dialog).findByTestId('new-model-preview');

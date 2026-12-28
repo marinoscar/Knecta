@@ -58,9 +58,14 @@ import { ModelRestoreController } from './history/model-restore.controller';
 import { ModelRestoreService } from './history/model-restore.service';
 import { SemanticModelHistoryController } from './history/semantic-model-history.controller';
 import { SemanticModelHistoryService } from './history/semantic-model-history.service';
+import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
+import { SemanticModelExcelController } from './excel/semantic-model-excel.controller';
+import { SemanticModelExcelService } from './excel/semantic-model-excel.service';
+import { SemanticModelExcelImportService } from './excel/semantic-model-excel-import.service';
+import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
-  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
+  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
   controllers: [
     SemanticModelsController,
     AgentStreamController,
@@ -80,6 +85,7 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
     SemanticModelHistoryController,
     ElementRestoreController,
     ModelRestoreController,
+    SemanticModelExcelController,
   ],
   providers: [
     SemanticModelDeletionStore,
@@ -118,6 +124,9 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
     ElementRestoreService,
     ModelRestoreService,
     HistoryPinsService,
+    SemanticModelExcelService,
+    SemanticModelExcelImportService,
+    SemanticModelExcelNewModelService,
   ],
   exports: [
     SemanticModelsService,

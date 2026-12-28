@@ -108,18 +108,40 @@ function expressionMentions(expression: string, name: string): boolean {
   return found;
 }
 
-function renameInExpression(expression: string, from: string, to: string): string {
-  return mapOutsideLiterals(expression, (code) => code.replace(identifierPattern(from), to));
+/** Old name -> new name. No new name may be an old one. */
+type Renames = ReadonlyMap<string, string>;
+
+function renameInExpression(expression: string, renames: Renames): string {
+  let out = expression;
+  // The text is looked at before it is parsed, so many names cost little
+  for (const [from, to] of renames) {
+    if (out.includes(from)) out = mapOutsideLiterals(out, (code) => code.replace(identifierPattern(from), to));
+  }
+  return out;
 }
 
 function verbalizationPattern(name: string): RegExp {
   return new RegExp(`\\{${escapeRegExp(name)}(?=[}:])`, 'g');
 }
 
+/** `{Name}` and `{Name:role}` placeholders; a name holds neither a brace nor, with several renames, a colon. */
+function renameInVerbalization(v: string, renames: Renames): string {
+  if (renames.size === 1) {
+    const [[from, to]] = renames;
+    return v.replace(verbalizationPattern(from), `{${to}`);
+  }
+  return v.replace(/\{([^{}:]+)(?=[}:])/g, (match, name: string) => (renames.has(name) ? `{${renames.get(name)}` : match));
+}
+
 /** `Concept.relationship` names a relationship of a concept; rewrite the concept part. */
-function renameQualified(rel: string | undefined, from: string, to: string): string | undefined {
+function renameQualified(rel: string | undefined, renames: Renames): string | undefined {
   if (typeof rel !== 'string') return rel;
-  return rel.startsWith(`${from}.`) ? `${to}${rel.slice(from.length)}` : rel;
+  // A concept name can itself hold dots
+  for (let i = rel.indexOf('.'); i !== -1; i = rel.indexOf('.', i + 1)) {
+    const to = renames.get(rel.slice(0, i));
+    if (to !== undefined) return `${to}${rel.slice(i)}`;
+  }
+  return rel;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,25 +187,82 @@ function walkConceptMapping(cm: ConceptMapping, visit: MappingVisitor): ConceptM
 // Rename
 // ---------------------------------------------------------------------------
 
-function renameInRelationship(rel: RelationshipDocument, from: string, to: string): RelationshipDocument {
+function renameInRelationship(rel: RelationshipDocument, renames: Renames): RelationshipDocument {
   const out = { ...rel };
-  if (Array.isArray(out.roles)) out.roles = out.roles.map((r) => (r && r.concept === from ? { ...r, concept: to } : r));
+  if (Array.isArray(out.roles)) out.roles = out.roles.map((r) => (r && renames.has(r.concept) ? { ...r, concept: renames.get(r.concept)! } : r));
   if (Array.isArray(out.verbalizes)) {
-    out.verbalizes = out.verbalizes.map((v) => (typeof v === 'string' ? v.replace(verbalizationPattern(from), `{${to}`) : v));
+    out.verbalizes = out.verbalizes.map((v) => (typeof v === 'string' ? renameInVerbalization(v, renames) : v));
   }
-  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, from, to));
-  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, from, to));
+  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, renames));
+  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, renames));
   return out;
 }
 
-function renameInConcept(c: ConceptDocument, from: string, to: string): ConceptDocument {
+function renameInConcept(c: ConceptDocument, renames: Renames): ConceptDocument {
   const out = { ...c };
-  if (out.name === from) out.name = to;
-  if (Array.isArray(out.extends)) out.extends = out.extends.map((s) => (s === from ? to : s));
-  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, from, to));
-  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, from, to));
-  if (Array.isArray(out.relationships)) out.relationships = out.relationships.map((r) => renameInRelationship(r, from, to));
+  out.name = renames.get(out.name) ?? out.name;
+  if (Array.isArray(out.extends)) out.extends = out.extends.map((s) => renames.get(s) ?? s);
+  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, renames));
+  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, renames));
+  if (Array.isArray(out.relationships)) out.relationships = out.relationships.map((r) => renameInRelationship(r, renames));
   return out;
+}
+
+function renameMappings(mappings: ConceptMapping[], renames: Renames): ConceptMapping[] {
+  const visit: MappingVisitor = {
+    concept: (c) => renames.get(c) ?? c,
+    relationship: (r) => renameQualified(r, renames),
+  };
+  return mappings.map((cm) => walkConceptMapping(cm, visit));
+}
+
+/** `renameConcept` for many names in one pass over the layer (#1265): the work does not grow with layer × names. */
+export function renameConcepts(
+  ontology: OntologyDocument,
+  mappings: ConceptMapping[],
+  renames: Renames,
+): { ontology: OntologyDocument; mappings: ConceptMapping[] } {
+  const out: OntologyDocument = { ...ontology, concepts: ontology.concepts.map((c) => renameInConcept(c, renames)) };
+  if (Array.isArray(ontology.requires)) out.requires = ontology.requires.map((e) => renameInExpression(e, renames));
+  return { ontology: out, mappings: renameMappings(mappings, renames) };
+}
+
+/**
+ * The layer without those of `names` (value types) that nothing else refers to:
+ * no role, `extends`, rule or mapping. One pass, as `conceptsReferencing`.
+ */
+export function withoutUnused(
+  ontology: OntologyDocument,
+  mappings: ConceptMapping[],
+  names: ReadonlySet<string>,
+): { ontology: OntologyDocument; mappings: ConceptMapping[] } {
+  if (names.size === 0) return { ontology, mappings };
+  const used = new Set<string>();
+  const texts: string[] = [...(ontology.requires ?? [])];
+  for (const c of ontology.concepts) {
+    for (const s of c.extends ?? []) used.add(s);
+    texts.push(...(c.derived_by ?? []), ...(c.requires ?? []));
+    for (const r of c.relationships ?? []) {
+      for (const role of r.roles ?? []) if (role && role.concept !== c.name) used.add(role.concept);
+      texts.push(...(r.derived_by ?? []), ...(r.requires ?? []));
+    }
+  }
+  for (const cm of mappings) {
+    walkConceptMapping(cm, {
+      concept: (c) => {
+        if (c !== cm.concept) used.add(c);
+        return c;
+      },
+      relationship: (r) => r,
+    });
+  }
+  const rules = texts.join('\n');
+  const drop = new Set([...names].filter((n) => !used.has(n) && !(rules.includes(n) && texts.some((t) => expressionMentions(t, n)))));
+  if (drop.size === 0) return { ontology, mappings };
+  return {
+    ontology: { ...ontology, concepts: ontology.concepts.filter((c) => !drop.has(c.name)) },
+    mappings: mappings.filter((m) => !drop.has(m.concept)),
+  };
 }
 
 /**
@@ -201,20 +280,17 @@ export function renameConcept(
   from: string,
   to: string,
 ): { ontology: OntologyDocument; mappings: ConceptMapping[]; rewritten: string[] } {
+  const renames = new Map([[from, to]]);
   const rewritten = new Set<string>();
   const concepts = ontology.concepts.map((c) => {
-    const next = renameInConcept(c, from, to);
+    const next = renameInConcept(c, renames);
     if (c.name !== from && canonicalJson(next) !== canonicalJson(c)) rewritten.add(next.name);
     return next;
   });
   const out: OntologyDocument = { ...ontology, concepts };
-  if (Array.isArray(ontology.requires)) out.requires = ontology.requires.map((e) => renameInExpression(e, from, to));
-  const visit: MappingVisitor = {
-    concept: (c) => (c === from ? to : c),
-    relationship: (r) => renameQualified(r, from, to),
-  };
-  const nextMappings = mappings.map((cm) => {
-    const next = walkConceptMapping(cm, visit);
+  if (Array.isArray(ontology.requires)) out.requires = ontology.requires.map((e) => renameInExpression(e, renames));
+  const nextMappings = renameMappings(mappings, renames).map((next, i) => {
+    const cm = mappings[i];
     if (cm.concept !== from && canonicalJson(next) !== canonicalJson(cm)) rewritten.add(next.concept);
     return next;
   });

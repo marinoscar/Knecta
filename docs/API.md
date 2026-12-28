@@ -2579,6 +2579,12 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
+| GET | `/semantic-models/excel/template` | `semantic_models:read` | A blank Excel workbook as an attachment; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
+| POST | `/semantic-models/:id/excel/export` | `semantic_models:read` | 202: write the model as an Excel workbook in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
+| POST | `/semantic-models/excel/check`, `/semantic-models/excel/import` | `semantic_models:write`, `connections:read` | 202: check a filled workbook, then create a new model from it; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
+| GET | `/semantic-models/excel/jobs/latest`, `.../excel/jobs/:jobId`; POST `.../excel/jobs/:jobId/cancel` | `semantic_models:read` | The caller's own jobs of new models from a workbook |
+| POST | `/semantic-models/:id/excel/check`, `.../excel/import` | `semantic_models:write` | 202: check an edited workbook, then apply it, in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
+| GET | `/semantic-models/:id/excel/jobs/latest`, `.../jobs/:jobId`, `.../jobs/:jobId/file`; POST `.../jobs/:jobId/cancel` | `semantic_models:read` | The caller's own Excel jobs and the workbook of an export |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
 | POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
@@ -2710,6 +2716,38 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 In the 0.3 shape, a dataset's `source` is an object, `{ "kind": "table", "identifier": ["shop", "public", "orders"] }`, with the names unquoted; a `source` that names no table stays a string. A metric's label is its `display_name`, and is not repeated in Knecta's entry of `nonportable_extensions`. The 0.1.1 export is unchanged: `source` is the string `database.schema.table`, with a part in double quotes only when it needs them.
 
 Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). A model with a dataset whose query reads several connections also sends `X-Ossie-Lossy-Mappings` for 0.1.1, counts each such dataset in it, and sends `X-Ossie-Lossy-Datasets` (their names, URL-encoded, comma-separated). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. A dataset from a query keeps its query as the `source` string in both shapes. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document; `crossSourceQueryDatasets` when there is one). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### Excel workbook of a semantic model (#1261)
+
+The model as a formatted `.xlsx` with the sheets Datasets, Fields, Relationships, Metrics and Domains, written in the background. Columns and rules: [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#22-semantic-model-workbook). Edit it and import it again with the two routes below.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| GET | `/semantic-models/excel/template` | 200 attachment `knecta-semantic-model-template.xlsx`: the same sheets with a small example, no ids and no version. No job |
+| POST | `/semantic-models/:id/excel/export` | 202 `{ jobId, progress }`. No body. 404 unknown model; 409 `MODEL_EMPTY` (no document), `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 exports per user per minute |
+| POST | `/semantic-models/:id/excel/check` | `semantic_models:write`. multipart: `file` (`.xlsx`, at most 10 MB), `mode` (`merge` default, `replace`). 202 `{ jobId, progress }`. 400 no file, not `.xlsx` or another `mode`; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 `RATE_LIMITED` over 10 per user per minute |
+| POST | `/semantic-models/:id/excel/import` | `semantic_models:write`. `{ "checkJobId": "<uuid>", "acceptOutdated": false }`. 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED` (`details.fileVersion`, `currentVersion`), `MODEL_VERSION_STALE` (`details.modelVersion`), `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
+| GET | `/semantic-models/:id/excel/jobs/latest?kind=export\|check\|import` | The caller's latest job on the model, as by its id; 404 `EXCEL_JOB_NOT_FOUND` |
+| GET | `/semantic-models/:id/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`; `file` is `{ name, size, version, availableUntil }` of a completed export, else `null`; `report` is `null` for an export. 404 `EXCEL_JOB_NOT_FOUND` |
+| POST | `/semantic-models/:id/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+| GET | `/semantic-models/:id/excel/jobs/:jobId/file` | 200 the workbook, attachment `<model name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
+
+A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null.
+
+All but the check and the import need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
+
+**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
+
+**A new model from a workbook** (#1263). A filled [blank template](#excel-workbook-of-a-semantic-model-1261) (or an exported workbook) creates a new model. The model's name is in the request, not in the file. All rows are new: Knecta IDs are ignored.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/semantic-models/excel/check` | `semantic_models:write` and `connections:read`. multipart: `name` (1 to 255 characters), either `file` (`.xlsx`, at most 10 MB) or `checkJobId` (your earlier completed check, whose file is used), `sourceMap?` and `defaultSource?` as JSON text, shaped as in [the import from a file](#post-semantic-modelsimport). 202 `{ jobId, progress }`. 400; 404 `EXCEL_JOB_NOT_FOUND` or unknown connection; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `CHECK_NOT_COMPLETED`, `EXCEL_JOB_RUNNING`; 413; 422 `SOURCE_NOT_DISCOVERABLE`; 429 over 10 per user per minute |
+| POST | `/semantic-models/excel/import` | Both permissions. `{ "checkJobId": "<uuid>", "name"?, "sourceMap"?, "defaultSource"? }`; what is left out is as the check was asked. 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `SEMANTIC_MODEL_NAME_TAKEN`, `EXCEL_JOB_RUNNING`; 422; 429 over 10 per user per minute |
+| GET | `/semantic-models/excel/jobs/latest?kind=check\|import`, `/semantic-models/excel/jobs/:jobId` | `semantic_models:read`. The caller's own jobs of new models; 404 `EXCEL_JOB_NOT_FOUND` |
+| POST | `/semantic-models/excel/jobs/:jobId/cancel` | `semantic_models:read`. 202; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+
+A check writes nothing. A source of the file that has no connection yet is no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets, databases }]`. `key` is the name to put in `sourceMap` (the `Source key` of the rows, or the database their `Source` names); `""` stands for the datasets that name neither, which go to `defaultSource`. A source that covers several databases and is mapped to one is reported the same way, as `severalDatabases: [{ key, databases }]` and the problem `SOURCE_SEVERAL_DATABASES`. The report has the same fields as the check of an existing model (`mode` `merge`, `outdated` null, every change `added`), plus `choices` (`{ name, sourceMap?, defaultSource? }` as asked) and, once the sources are resolved, `modelSources`, `sourceMapping` and `databasesChanged` as in the dry run of an import from a file. The import repeats every check and creates the model, all or nothing, with one change-history version; its job view has `semanticModelId`, and its report adds `modelVersion` and `needsReview`. Steps: `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare` (check); `read_file`, `check_document`, `look_up_tables`, `save` (import). Job codes add `import_refused` (also a name taken or a connection gone meanwhile). Audited `semantic_model.created_from_file` with `format: "xlsx"`, ids and counts only.
 
 #### POST /semantic-models/import
 
@@ -4133,6 +4171,27 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`; a domain write without the layer version
+
+#### Excel workbook of an ontology (#1264)
+
+The business concepts as a formatted `.xlsx` with the sheets Concepts, Attributes and Relationships, in the words of [the concept form](#a-concept-as-a-form-bf3), written in the background. Columns and rules: [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#23-ontology-workbook). It works with and without a semantic model. Edit it and import it again with the check and import routes below.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| GET | `/ontologies/excel/template` | 200 attachment `knecta-ontology-template.xlsx`: the same sheets with a small example, no ids and no version. No job |
+| POST | `/ontologies/:id/business/excel/export` | 202 `{ jobId, progress }`. No body. 404 unknown ontology; 409 `BUSINESS_MODEL_EMPTY` (no concept), `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 exports per user per minute |
+| POST | `/ontologies/:id/business/excel/check` | `ontologies:write`. multipart: `file` (`.xlsx`, at most 10 MB), `mode` (`merge` default, `replace`). 202 `{ jobId, progress }`. 400 no file, not `.xlsx` or another `mode`; 404; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 `RATE_LIMITED` over 10 per user per minute |
+| POST | `/ontologies/:id/business/excel/import` | `ontologies:write`. `{ "checkJobId": "<uuid>", "acceptOutdated": false }`. 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED` (`details.fileVersion`, `currentVersion`), `LAYER_VERSION_STALE` (`details.layerVersion`), `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
+| GET | `/ontologies/:id/business/excel/jobs/latest?kind=export\|check\|import` | The caller's latest job on the ontology, as by its id; 404 `EXCEL_JOB_NOT_FOUND` |
+| GET | `/ontologies/:id/business/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`, as for [a semantic model](#excel-workbook-of-a-semantic-model-1261); 404 `EXCEL_JOB_NOT_FOUND` |
+| POST | `/ontologies/:id/business/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+| GET | `/ontologies/:id/business/excel/jobs/:jobId/file` | 200 the workbook, attachment `<ontology name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
+
+A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null.
+
+All but the check and the import need `ontologies:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. The `kind` of an export job is `excel_export` and its steps `read_content`, `write_workbook`, `store_file`. An export reads the layer as it stood at one moment and changes nothing. A completed export is audited `ontology.business_exported` with `{ ontologyId, format: "xlsx", concepts, attributes, relationships }` (counts of rows; never content).
+
+**Check and import.** A check changes nothing and stores a report as the job's `report`, in the shape of a semantic model's without `sources`: `{ kind: "ontology", mode, valid, file, outdated, counts: { concept, attribute, relationship }, changes, changesTotal, problems, problemsTotal }`; each change also has `concept`, the display name of its concept ([`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check)). The steps are `read_file`, `check_rows`, `check_document`, `compare`. An import applies the file of one completed check, on the layer version that check read, as one change-history version (`imported`); its steps are `read_file`, `check_document`, `save`, `update_graph` (the last two are skipped when the file changes nothing) and its report adds `modelVersion` and `needsReview` (0). Rules, calculated concepts and existing data connections stay. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `ontology.business_imported` with `{ ontologyId, mode, format: "xlsx", added, changed, removed, warnings }` (counts only).
 
 #### A concept as a form (BF.3)
 
@@ -6425,6 +6484,7 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
 | `usage_rebuild` | Rebuild of the [question usage](#usage-rebuild-qu4) of an ontology | `data_agent:diagnostics` | `ontology` |
 | `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
+| `excel_export`, `excel_check`, `excel_import` | Excel workbook job; `href` carries `?excel=<jobId>` | `semantic_models:read` or `ontologies:read`, by subject | `semantic_model` or `ontology` |
 
 - `subject.id` is `null` while the semantic model does not exist yet, and after it was deleted; `name` is then the name given to the run, or `null`.
 - For a suite, `subject.id` is its key and `name` its title.

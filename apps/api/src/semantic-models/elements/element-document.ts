@@ -95,7 +95,8 @@ export function definitionOf(doc: unknown): Obj | null {
   return isObj(def) ? def : null;
 }
 
-function firstExpression(expr: unknown): string {
+/** The expression the review screen shows: the ANSI_SQL dialect, else the first one. */
+export function firstExpression(expr: unknown): string {
   if (!isObj(expr) || !Array.isArray(expr.dialects)) return '';
   const ansi = expr.dialects.find((d: Obj) => isObj(d) && d.dialect === 'ANSI_SQL') ?? expr.dialects[0];
   return isObj(ansi) && typeof ansi.expression === 'string' ? ansi.expression : '';
@@ -331,6 +332,24 @@ function locateByKey(def: Obj, kind: ElementKind, key: string) {
   return null;
 }
 
+/** One element by its key, without reading the rest of the document. */
+export function elementAt(doc: unknown, kind: ElementKind, key: string): { name: string; dataset?: string; fragment: Obj } | null {
+  const def = definitionOf(doc);
+  const at = def ? locateByKey(def, kind, key) : null;
+  if (!at) return null;
+  const fragment = at.list[at.index];
+  return { name: String(fragment.name), dataset: kind === 'dataset' ? String(fragment.name) : at.dataset, fragment };
+}
+
+/** The metrics of a definition, in the order `extractElements` lists them. */
+export function metricElements(datasets: unknown, metrics: unknown): { key: string; dataset?: string; fragment: Obj }[] {
+  const named = (list: unknown): Obj[] => (Array.isArray(list) ? list.filter((e) => isObj(e) && typeof e.name === 'string' && e.name !== '') : []);
+  return [
+    ...named(datasets).flatMap((d) => named(d.metrics).map((m) => ({ key: metricKey(m.name, d.name), dataset: String(d.name), fragment: m }))),
+    ...named(metrics).map((m) => ({ key: String(m.name), dataset: undefined, fragment: m })),
+  ];
+}
+
 /** Remove SQL identifier quotes so `"orders"."amount"` reads as orders.amount. */
 function unquote(sql: string): string {
   return sql.replace(/["`[\]]/g, '').toLowerCase();
@@ -421,9 +440,8 @@ export function metricContext(fragment: Obj | null | undefined): { question?: st
   return { ...(question ? { question: question.trim() } : {}), synonyms };
 }
 
-/** Short summary of an element for a list row: never the whole fragment. */
 /** The note for AI of a relationship: a string `ai_context`, or its `instructions` (or pre-SMQ.4 `notes`). */
-function relationshipNote(ctx: unknown): string | undefined {
+export function relationshipNote(ctx: unknown): string | undefined {
   if (typeof ctx === 'string') return ctx.trim() || undefined;
   if (!isObj(ctx)) return undefined;
   for (const k of ['instructions', 'notes']) if (typeof ctx[k] === 'string' && ctx[k].trim()) return ctx[k].trim();
@@ -436,6 +454,7 @@ export function metricLabel(fragment: Obj): string | undefined {
   return typeof label === 'string' && label.trim() !== '' ? label : undefined;
 }
 
+/** Short summary of an element for a list row: never the whole fragment. */
 export function summarizeFragment(kind: ElementKind, fragment: Obj | null | undefined): Record<string, unknown> {
   if (!fragment) return {};
   const description = typeof fragment.description === 'string' ? fragment.description.split(/\r?\n/)[0] : undefined;
@@ -515,7 +534,11 @@ export function replaceElementFragment(doc: unknown, kind: ElementKind, key: str
  * names the element elsewhere is not touched: `element-replace.ts` does that.
  */
 export function replaceElement(doc: unknown, kind: ElementKind, key: string, fragment: Record<string, unknown>): Obj {
-  const copy = clone(doc) as Obj;
+  return replaceElementInPlace(clone(doc) as Obj, kind, key, fragment);
+}
+
+/** `replaceElement` on a document the caller owns: no copy of the whole model. */
+export function replaceElementInPlace(copy: Obj, kind: ElementKind, key: string, fragment: Record<string, unknown>): Obj {
   const def = definitionOf(copy);
   if (!def) throw new ElementDocumentError('invalid_document', 'The semantic model has no document');
   const at = locateByKey(def, kind, key);

@@ -12,6 +12,7 @@ import { type ModelSource, modelSourcesOf } from '../sources/source-rows';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { type PlacedSources, type SourceChoices, placeSources, planSources, suggestedNameOf } from './file-sources';
 import {
+  type NewModelHooks,
   type SourceCheck,
   auditDocument,
   importInvalid,
@@ -23,7 +24,7 @@ import {
   sourcesAt,
 } from './import-checks';
 import { type DocumentCheck, type ImportFormat, type LocatedProblem, checkDocument, diffDocuments } from './import-document';
-import { type LossyMapping, relocate } from './import-ossie-03';
+import { type LossyMapping, type ReadDocument, relocate } from './import-ossie-03';
 import { checkImportQueries } from './import-queries';
 import { SemanticModelInterchangeService } from './semantic-model-interchange.service';
 
@@ -77,8 +78,17 @@ export class ModelFromFileService {
 
   async create(request: NewModelRequest, userId: string): Promise<NewModelResult> {
     await this.semanticModels.assertNameFree(request.name);
+    const format = typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object';
+    return this.build(readRequestDocument(request), request, userId, { format });
+  }
 
-    const read = readRequestDocument(request);
+  /** `create` for a document that is already read, for example from the rows of a workbook (#1263): the same checks, history and audit. */
+  async createFromRead(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, userId: string, hooks: NewModelHooks = {}): Promise<NewModelResult> {
+    await this.semanticModels.assertNameFree(request.name);
+    return this.build(read, request, userId, hooks);
+  }
+
+  private async build(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, userId: string, hooks: NewModelHooks): Promise<NewModelResult> {
     const result: NewModelResult = {
       dryRun: request.dryRun === true,
       valid: false,
@@ -98,6 +108,7 @@ export class ModelFromFileService {
     };
     if (!read.document) return this.refused(result, read.problems, read.schema?.truncated);
 
+    await hooks.onStep?.('check_document');
     const own = checkDocument(read.document);
     result.fixedIssues = own.fixedIssues;
     result.normalization = own.checked.normalization;
@@ -114,6 +125,7 @@ export class ModelFromFileService {
     const queries = checkImportQueries(placed.document, { sources: placed.sources, enabled, maxQueryLength });
     if (queries.problems.length > 0) return this.refused(result, relocate(queries.problems, read));
 
+    await hooks.onStep?.('look_up_tables');
     const rows = placed.sources.map(({ connectionName, dbType, ...source }) => ({ ...source, connection: { name: connectionName, dbType: dbType as DatabaseType } }));
     result.sources = sourcesAt(await this.interchange.checkSources({ sources: rows }, placed.document), read);
     result.warnings = [...result.warnings, ...sourceWarnings(result.sources)];
@@ -125,8 +137,9 @@ export class ModelFromFileService {
     result.counts = Object.fromEntries(ELEMENT_KINDS.map((kind) => [kind, counts[kind].added])) as Record<ElementKind, number>;
     if (result.dryRun) return result;
 
-    result.semanticModel = await this.store(request.name, own, placed.sources, userId, request.fileName);
-    await this.recordCreated(result, request, userId);
+    await hooks.onStep?.('save');
+    result.semanticModel = await this.store(request.name, own, placed.sources, userId, request.fileName, hooks.onCreated);
+    await this.recordCreated(result, hooks.format, userId);
     return result;
   }
 
@@ -139,7 +152,7 @@ export class ModelFromFileService {
   }
 
   /** The document over the connections the request gives; 422 when a source has none, 404 or 422 for one that cannot be used. */
-  private async place(document: Record<string, unknown>, request: NewModelRequest): Promise<PlacedSources> {
+  private async place(document: Record<string, unknown>, request: SourceChoices): Promise<PlacedSources> {
     const plan = planSources(document, request);
     if (plan.unmapped.length > 0) {
       this.logger.warn(`New semantic model from a file refused: ${plan.unmapped.length} dataset(s) without a connection`);
@@ -167,7 +180,7 @@ export class ModelFromFileService {
   }
 
   /** The model, its sources and its element rows: all of them or none. */
-  private store(name: string, { checked }: DocumentCheck, sources: readonly ModelSource[], userId: string, fileName?: string) {
+  private store(name: string, { checked }: DocumentCheck, sources: readonly ModelSource[], userId: string, fileName?: string, onCreated?: NewModelHooks['onCreated']) {
     const document = checked.document;
     const description = definitionOf(document)?.description;
     const stats = computeModelStats(document);
@@ -192,15 +205,16 @@ export class ModelFromFileService {
       });
       await syncElements(tx, created.id, null, document, { origin: 'imported' });
       await recordModelCreated(tx, created.id, { action: 'created', actorUserId: userId, fileName });
+      await onCreated?.(tx, created.id);
       return created;
     });
   }
 
-  private async recordCreated(result: NewModelResult, request: NewModelRequest, userId: string): Promise<void> {
+  private async recordCreated(result: NewModelResult, format: string | undefined, userId: string): Promise<void> {
     const { id } = result.semanticModel!;
     await auditDocument(this.prisma, this.logger, { actorUserId: userId, action: 'semantic_model.created_from_file', id }, {
       semanticModelId: id,
-      format: typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object',
+      format,
       specVersion: result.specVersion,
       lossyMappings: result.lossy.length,
       perKind: result.counts,

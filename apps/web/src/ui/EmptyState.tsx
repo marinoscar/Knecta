@@ -11,6 +11,8 @@ export interface EmptyStateProps {
   action?: PageAction;
   /** Another way to the same end, as an outlined button beside it. */
   secondary?: PageAction;
+  /** Under the buttons: a lesser way, as a link. */
+  footer?: ReactNode;
 }
 
 function ActionButton({ action, variant }: { action: PageAction; variant: 'contained' | 'outlined' }) {
@@ -31,7 +33,7 @@ function ActionButton({ action, variant }: { action: PageAction; variant: 'conta
 }
 
 /** What a list shows when it has nothing: "no tasks yet", "nothing waiting", "no runs match". */
-export function EmptyState({ Icon, title, body, action, secondary }: EmptyStateProps) {
+export function EmptyState({ Icon, title, body, action, secondary, footer }: EmptyStateProps) {
   const main = action && !action.hidden ? action : null;
   const other = secondary && !secondary.hidden ? secondary : null;
   return (
@@ -47,6 +49,7 @@ export function EmptyState({ Icon, title, body, action, secondary }: EmptyStateP
           {other && <ActionButton action={other} variant="outlined" />}
         </Box>
       )}
+      {footer && <Box sx={{ mt: 1 }}>{footer}</Box>}
     </Box>
   );
 }

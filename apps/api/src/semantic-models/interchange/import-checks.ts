@@ -28,6 +28,16 @@ export interface SourceCheck {
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
+/** How a new model is read and written by a caller that does more than the request (#1263). */
+export interface NewModelHooks {
+  /** `format` of the audit entry; else that of the request. */
+  format?: string;
+  /** Called before each part of the work; `save` only when not a dry run. */
+  onStep?: (step: 'check_document' | 'look_up_tables' | 'save') => Promise<void>;
+  /** Called last inside the transaction that creates the model. */
+  onCreated?: (tx: Prisma.TransactionClient, semanticModelId: string) => Promise<void>;
+}
+
 /** The document of a request, read in the shape of either version; 422 when it cannot be. */
 export function readRequestDocument(body: { document?: string | Record<string, unknown>; format?: ImportFormat }): ReadDocument {
   try {
