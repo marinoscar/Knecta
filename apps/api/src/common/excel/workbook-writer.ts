@@ -362,9 +362,16 @@ function addHiddenSheets(book: ExcelJS.Workbook, input: WorkbookInput): void {
 
 const xmlText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Makes Check a calculated column of each table, so that a new row gets the formula by itself. */
-async function addCalculatedColumns(bytes: Buffer, specs: SheetSpec[]): Promise<Buffer> {
+/** Order worksheet elements and make Check a calculated column so new rows inherit its formula. */
+async function finishWorkbook(bytes: Buffer, specs: SheetSpec[]): Promise<Buffer> {
   const zip = await JSZip.loadAsync(bytes);
+  // ExcelJS puts the drawing for header notes last. SpreadsheetML requires
+  // legacyDrawing before tableParts, or Excel can repair the sheet on open.
+  for (const file of zip.file(/^xl\/worksheets\/sheet\d+\.xml$/)) {
+    const xml = await file.async('string');
+    const ordered = xml.replace(/(<tableParts\b[^>]*>.*?<\/tableParts>)(<legacyDrawing\b[^>]*\/>)/, '$2$1');
+    if (ordered !== xml) zip.file(file.name, ordered);
+  }
   const formulas = new Map(specs.map((spec) => [spec.table, checkFormula(spec)]));
   for (const file of zip.file(/^xl\/tables\/table\d+\.xml$/)) {
     // The library also writes the words of a totals row, which these tables do not have
@@ -389,7 +396,7 @@ export async function writeWorkbook(input: WorkbookInput): Promise<Buffer> {
   for (const sheet of input.sheets) addDataSheet(book, sheet);
   addHiddenSheets(book, input);
   const written = Buffer.from(await book.xlsx.writeBuffer());
-  const bytes = await addCalculatedColumns(written, input.sheets.map((sheet) => sheet.spec));
+  const bytes = await finishWorkbook(written, input.sheets.map((sheet) => sheet.spec));
   if (bytes.length > MAX_FILE_BYTES) throw new WorkbookError('workbook_too_large');
   return bytes;
 }
