@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { fork, type ChildProcess } from 'child_process';
-import { totalmem } from 'os';
 import { extname, join } from 'path';
+import { outOfMemory, readerHeapMb, workerEnvironment } from '../common/utils/child-process';
 import { PARQUET_BATCH_SIZE } from '../common/utils/duckdb-writer';
 import { createConcurrencyLimiter } from '../semantic-models/agent/utils/concurrency';
 import type { SheetRange } from './data-imports.parser';
@@ -31,17 +31,7 @@ export interface OpenImportFile extends ReadTables {
 
 const logger = new Logger('ImportFileReader');
 
-const MB = 1024 * 1024;
-const MIN_HEAP_MB = 512;
-const MAX_HEAP_MB = 4096;
-/** Two readers at most, beside the heap of the API and the DuckDB sessions. */
-const SHARE_OF_MEMORY = 0.35;
-
-/** The heap of one reader, by the memory of the container (or the machine). */
-export function readerHeapMb(total = totalmem(), container = process.constrainedMemory() ?? 0): number {
-  const available = container > 0 ? Math.min(total, container) : total;
-  return Math.min(MAX_HEAP_MB, Math.max(MIN_HEAP_MB, Math.floor((available * SHARE_OF_MEMORY) / MB)));
-}
+export { readerHeapMb };
 
 /**
  * How long a person waits for a look into a file, their turn included. The
@@ -89,9 +79,6 @@ function limitedAnswers(reader: ReaderProcess, limitMs: number) {
 const EXTENSION = extname(__filename);
 const WORKER_FILE = join(__dirname, `import-file.worker${EXTENSION}`);
 const WORKER_ARGV = EXTENSION === '.ts' ? ['-r', 'ts-node/register/transpile-only'] : [];
-
-/** All a reader sees of the API's environment: no secret, and no `NODE_OPTIONS`, whose heap limit is the API's. */
-const WORKER_ENVIRONMENT = ['TZ', 'LD_LIBRARY_PATH'];
 
 /**
  * Reads import files outside the API process (#823), each in a process of its
@@ -181,10 +168,6 @@ async function withReader<T>(signal: AbortSignal | undefined, work: (reader: Rea
 const running = new Set<ChildProcess>();
 const killAll = () => running.forEach((child) => child.kill('SIGKILL'));
 
-/** Out of memory: V8 aborts, and the kernel kills. A SIGKILL of our own has its reason already. */
-const outOfMemory = (code: number | null, signal: NodeJS.Signals | null) =>
-  signal === 'SIGABRT' || signal === 'SIGKILL' || code === 134 || code === 137;
-
 type Answer<R extends ImportFileRequest> = ImportFileResults[R['type']];
 
 /** One reader process; it is asked one thing at a time. */
@@ -198,7 +181,7 @@ class ReaderProcess {
 
   constructor() {
     this.child = fork(WORKER_FILE, [], {
-      env: Object.fromEntries(WORKER_ENVIRONMENT.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]))),
+      env: workerEnvironment(),
       // Not the API's own flags (`--inspect`, `--max-old-space-size`)
       execArgv: [`--max-old-space-size=${readerHeapMb()}`, ...WORKER_ARGV],
       // Keeps the dates of a sheet, which JSON does not
