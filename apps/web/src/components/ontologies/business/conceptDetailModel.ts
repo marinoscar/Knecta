@@ -14,7 +14,7 @@ import type {
   ObjectMapping,
   ReferentMapping,
 } from '../../../services/businessOntology';
-import { BUILTIN_VALUE_TYPES, STATUS_HELP, STATUS_LABELS } from './businessGraphModel';
+import { BUILTIN_VALUE_TYPES, STATUS_HELP, STATUS_LABELS, fillSentence } from './businessGraphModel';
 
 export { STATUS_HELP, STATUS_LABELS };
 
@@ -68,6 +68,29 @@ export function humanize(name: string): string {
 /** The name a person reads for a concept. */
 export function conceptLabel(detail: Pick<ConceptDetail, 'name' | 'displayName'>): string {
   return detail.displayName || detail.name;
+}
+
+/** The name of another concept in words, when only its technical name is known: "RiskAssessment" → "Risk assessment", "HSEPlan" → "HSE plan". */
+export function conceptNameInWords(name: string): string {
+  const words = name
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .trim()
+    .split(/\s+/)
+    .map((w, i) => (i === 0 || /^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase()))
+    .join(' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A relationship as a person reads it beside its concept ("is signed with Supplier"): its first sentence without the concept that starts it. */
+export function relationshipLabel(rel: ConceptRelationshipView, detail: Pick<ConceptDetail, 'name' | 'displayName'>): string {
+  const display = (name: string) => (name === detail.name ? conceptLabel(detail) : conceptNameInWords(name));
+  const sentence = rel.verbalizes[0];
+  if (!sentence) return [humanize(rel.name), ...rel.concepts.map(display)].join(' · ');
+  const start = /^\s*\{([^}:]+)(?::[^}]+)?\}\s*/.exec(sentence);
+  const rest = start && start[1].trim() === detail.name ? sentence.slice(start[0].length) : sentence;
+  return fillSentence(rest, display);
 }
 
 /** The value type of an attribute: the concept of its one additional role. */
@@ -133,6 +156,36 @@ export function reasonText(status: MappingStatus | null | undefined, reason: Map
   if (reason) return REASON_TEXT[reason] ?? null;
   if (status === 'none') return 'Nothing in the data fills this in yet.';
   return null;
+}
+
+const NOT_MAPPED_REASONS: ReadonlyArray<MappingStatusReason> = ['no_object_mapping', 'no_link_mapping'];
+
+/** One item of the Data tab, as far as `nothingMapped` needs it. */
+export interface MappedItem {
+  expressions: string[];
+  status: MappingStatus | null;
+  reason: MappingStatusReason | null;
+  calculated: boolean;
+}
+
+/**
+ * True when no item has a source and every one that is not calculated is "No
+ * data yet" because nothing maps it. Any other status or reason is worth its own row.
+ */
+export function nothingMapped(items: MappedItem[]): boolean {
+  const own = items.filter((i) => !i.calculated);
+  return (
+    own.length > 0 &&
+    items.every((i) => i.expressions.length === 0) &&
+    own.every((i) => i.status === 'none' && (i.reason === null || NOT_MAPPED_REASONS.includes(i.reason)))
+  );
+}
+
+/** Why there is no data, once for the whole concept. */
+export function nothingMappedText(detail: Pick<ConceptDetail, 'attributes' | 'flags' | 'links' | 'calculated'>): string {
+  const members = [detail.attributes.length + detail.flags.length > 0 && 'attributes', detail.links.length > 0 && 'relationships'].filter(Boolean).join(' and ');
+  if (detail.calculated) return `This concept is calculated. Nothing in the data fills in its ${members} yet.`;
+  return members ? `No dataset is mapped to this concept, so nothing fills in its ${members}.` : 'No dataset is mapped to this concept.';
 }
 
 /** Everything the concept owns that has a data status: attributes and flags, and links. */

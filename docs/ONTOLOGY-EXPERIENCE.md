@@ -320,6 +320,10 @@ The ontology page has a **Glossary** tab beside Graph and Verified queries (`?se
 | Data | Where each attribute and relationship comes from, and its status |
 | YAML | The concept as a document |
 
+The panel shows the whole name of the concept: a long name wraps, and Edit, Edit YAML and Download move under it when they do not fit beside it.
+
+While nothing of a concept is mapped, the Data tab shows one short block in place of the table: "No data yet" with the reason, then the names of its attributes, with the identifier marked, and of its relationships. A calculated item is still marked as calculated. As soon as one item is mapped, the table is back, with a status for each item.
+
 A concept that is not connected is shown above (the Relationships tab opens with the notice); the design mock is [12-full-description-unconnected.png](ux/mocks/ontology/12-full-description-unconnected.png). The panel says plainly what "not connected" means: people can still find and read the concept, but the Data Agent cannot combine it with others until a relationship is declared.
 
 ### 4.11 YAML: view and download

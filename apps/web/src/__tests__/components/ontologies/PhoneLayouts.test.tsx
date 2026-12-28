@@ -227,6 +227,12 @@ describe('Concept drawer on a phone', () => {
     expect(within(drawer).getByRole('tablist', { name: 'Concept sections' })).toBeInTheDocument();
   });
 
+  it('keeps Close before the actions in the keyboard order, each of them once (#1256)', async () => {
+    await renderDrawer('overview');
+    const header = screen.getByTestId('concept-header');
+    expect(within(header).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Close concept details', 'Download']);
+  });
+
   it('shows the YAML read-only with "Edit on a larger screen"', async () => {
     await renderDrawer('yaml');
     expect(await screen.findByTestId('yaml-view-concept')).toBeInTheDocument();

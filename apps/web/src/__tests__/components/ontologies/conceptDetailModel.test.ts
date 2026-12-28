@@ -13,6 +13,9 @@ import {
   parseConceptTab,
   reasonText,
   sentenceParts,
+  conceptNameInWords,
+  nothingMapped,
+  relationshipLabel,
 } from '../../../components/ontologies/business/conceptDetailModel';
 import { weatherDetail, wellDetail, wellMapping } from '../../fixtures/conceptDetail';
 
@@ -27,6 +30,35 @@ describe('conceptDetailModel', () => {
     expect(parseConceptTab('data')).toBe('data');
     expect(parseConceptTab('nope')).toBe('overview');
     expect(parseConceptTab(null)).toBe('overview');
+  });
+
+  it('writes the technical name of another concept in words', () => {
+    expect(conceptNameInWords('RiskAssessment')).toBe('Risk assessment');
+    expect(conceptNameInWords('risk_assessment')).toBe('Risk assessment');
+    expect(conceptNameInWords('HSEPlan')).toBe('HSE plan');
+    expect(conceptNameInWords('Supplier')).toBe('Supplier');
+  });
+
+  it('names a relationship by its sentence without the concept that starts it', () => {
+    const contract = { name: 'SupplierContract', displayName: 'Supplier contract' };
+    const rel = (sentence?: string) => ({ ...wellDetail.links[0], name: 'rated_by', concepts: ['RiskAssessment'], verbalizes: sentence ? [sentence] : [] });
+    expect(relationshipLabel(rel('{SupplierContract} is rated by {RiskAssessment}'), contract)).toBe('is rated by Risk assessment');
+    // Another concept that starts the sentence stays.
+    expect(relationshipLabel(rel('{RiskAssessment} covers {SupplierContract}'), contract)).toBe('Risk assessment covers Supplier contract');
+    expect(relationshipLabel(rel('{SupplierContract} replaces {SupplierContract:earlier}'), contract)).toBe('replaces Supplier contract (earlier)');
+    expect(relationshipLabel(rel(), contract)).toBe('Rated by · Risk assessment');
+  });
+
+  it('knows when nothing of a concept is mapped', () => {
+    const none = { expressions: [], status: 'none' as const, reason: 'no_link_mapping' as const, calculated: false };
+    const calculated = { ...none, status: null, reason: null, calculated: true };
+    expect(nothingMapped([none, calculated])).toBe(true);
+    expect(nothingMapped([none, { ...none, expressions: ['contracts.contract_no'] }])).toBe(false);
+    expect(nothingMapped([none, { ...none, status: 'mapped', reason: null }])).toBe(false);
+    // A mapping that names something missing is worth its own row, and a status nobody derived says nothing.
+    expect(nothingMapped([none, { ...none, reason: 'unknown_dataset' }])).toBe(false);
+    expect(nothingMapped([none, { ...none, status: null, reason: null }])).toBe(false);
+    expect(nothingMapped([calculated])).toBe(false);
   });
 
   it('says how many in words', () => {

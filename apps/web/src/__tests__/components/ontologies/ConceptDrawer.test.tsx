@@ -12,10 +12,10 @@ import { render } from '../../utils/test-utils';
 import { ConceptDrawer, type ConceptDrawerProps } from '../../../components/ontologies/business/ConceptDrawer';
 import type { ConceptTab } from '../../../components/ontologies/business/conceptDetailModel';
 import type { ConceptDetail } from '../../../services/businessOntology';
-import { LONG_6000, valueTypeDetails, weatherDetail, weatherMapping, wellDetail, wellMapping } from '../../fixtures/conceptDetail';
+import { LONG_6000, contractDetail, contractMapping, valueTypeDetails, weatherDetail, weatherMapping, wellDetail, wellMapping } from '../../fixtures/conceptDetail';
 
-const concepts: Record<string, Partial<ConceptDetail>> = { Well: wellDetail, WeatherReading: weatherDetail, ...valueTypeDetails };
-const mappings = { Well: wellMapping, WeatherReading: weatherMapping } as Record<string, unknown>;
+const concepts: Record<string, Partial<ConceptDetail>> = { Well: wellDetail, WeatherReading: weatherDetail, SupplierContract: contractDetail, ...valueTypeDetails };
+const mappings = { Well: wellMapping, WeatherReading: weatherMapping, SupplierContract: contractMapping } as Record<string, unknown>;
 
 beforeEach(() => {
   server.use(
@@ -119,6 +119,17 @@ describe('ConceptDrawer header', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('concept-summary')).not.toBeInTheDocument());
     expect(opener).toHaveFocus();
+  });
+
+  it('shows a long name whole: it wraps, and the actions may go under it (#1256)', async () => {
+    const { drawer } = await renderDrawer({ initialConcept: 'SupplierContract', onEdit: vi.fn() });
+    const heading = within(drawer).getByRole('heading', { name: 'Supplier contract' });
+    expect(heading).not.toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(heading).not.toHaveStyle({ textOverflow: 'ellipsis' });
+    const header = within(drawer).getByTestId('concept-header');
+    expect(header).toHaveStyle({ flexWrap: 'wrap' });
+    // Each action once, in the order of before, which is also the keyboard order.
+    expect(within(header).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Edit', 'Edit YAML', 'Download', 'Close concept details']);
   });
 
   it('the close button calls onClose', async () => {
@@ -321,6 +332,66 @@ describe('ConceptDrawer Data', () => {
     const table = within(drawer).getByRole('table', { name: 'Where it comes from' });
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('No mapping says which records of the data are this concept.');
     expect(within(drawer).queryByRole('button', { name: 'Edit mapping' })).not.toBeInTheDocument();
+  });
+
+  describe('with nothing mapped (#1256)', () => {
+    const names = (list: HTMLElement) => within(list).getAllByRole('listitem').map((li) => li.textContent);
+    const show = async (over: Partial<ConceptDetail> = {}, mapping: unknown = contractMapping) => {
+      server.use(
+        http.get('*/api/ontologies/:id/business/concepts/SupplierContract/mapping', () => HttpResponse.json({ data: mapping })),
+        http.get('*/api/ontologies/:id/business/concepts/SupplierContract', () => HttpResponse.json({ data: { ...contractDetail, ...over } })),
+      );
+      const { drawer } = await renderDrawer({ initialConcept: 'SupplierContract', initialTab: 'data', onOpenPhysical: vi.fn() });
+      await waitFor(() => expect(within(drawer).queryByText('Loading the mapping...')).not.toBeInTheDocument());
+      return within(drawer).getByRole('tabpanel');
+    };
+
+    it('says once that there is no data, and names each attribute and relationship once', async () => {
+      const panel = await show();
+      expect(within(panel).getAllByText('No data yet')).toHaveLength(1);
+      expect(within(panel).queryByRole('table')).not.toBeInTheDocument();
+      expect(within(panel).getAllByText('No dataset is mapped to this concept, so nothing fills in its attributes and relationships.')).toHaveLength(1);
+      expect(names(within(panel).getByRole('list', { name: 'Attributes' }))).toEqual([
+        'Contract number · identifier',
+        'Contract start date',
+        'Contract end date',
+        'Payment terms in days',
+        'Contract value',
+      ]);
+      expect(names(within(panel).getByRole('list', { name: 'Relationships' }))).toEqual(['is signed with Supplier', 'covers Product']);
+      for (const name of ['Contract number', 'Contract end date', 'covers Product']) expect(panel.textContent?.split(name)).toHaveLength(2);
+      // The mapping section stays.
+      expect(within(panel).getByRole('button', { name: 'Edit mapping' })).toBeEnabled();
+      expect(within(panel).getByRole('button', { name: 'Open in Physical view' })).toBeInTheDocument();
+    });
+
+    it('still shows a calculated item as calculated', async () => {
+      const [first, ...rest] = contractDetail.attributes;
+      const panel = await show({ attributes: [first, ...rest.slice(0, -1), { ...rest[rest.length - 1], calculated: true, status: null, statusReason: null }] });
+      expect(names(within(panel).getByRole('list', { name: 'Attributes' }))).toContain('Contract value · Calculated');
+      expect(within(panel).getAllByText('No data yet')).toHaveLength(1);
+    });
+
+    it('names an identifier that the concept inherits', async () => {
+      const panel = await show({
+        document: { ...contractDetail.document, identify_by: ['agreement_code'] },
+        inherited: [{ ...contractDetail.attributes[4], key: 'Agreement.agreement_code', name: 'agreement_code', concepts: ['String'], owner: 'Agreement' }],
+      });
+      expect(panel).toHaveTextContent('It is identified by Agreement code, which it inherits.');
+    });
+
+    it('shows the table as soon as one item is mapped', async () => {
+      const [first, ...rest] = contractDetail.attributes;
+      const panel = await show(
+        { status: 'partial', statusReason: 'unmapped_members', attributes: [{ ...first, status: 'mapped', statusReason: null }, ...rest] },
+        { concept: 'SupplierContract', version: 2, mapping: { concept: 'SupplierContract', object_mappings: [{ referent_mappings: [{ relationship: 'contract_number', expression: 'contracts.contract_no' }] }] } },
+      );
+      const table = within(panel).getByRole('table', { name: 'Where it comes from' });
+      expect(within(table).getAllByRole('row')).toHaveLength(9);
+      expect(table).toHaveTextContent('contracts.contract_no');
+      expect(within(table).getAllByText('No data yet')).toHaveLength(6);
+      expect(within(panel).queryByTestId('nothing-mapped')).not.toBeInTheDocument();
+    });
   });
 });
 

@@ -112,10 +112,53 @@ export const wellMapping: ConceptMappingResponse = {
   },
 };
 
-/** Value types of Well's attributes. */
+const contractRel = (name: string, kind: 'attribute' | 'link', concept: string, sentence: string) =>
+  rel({ name, kind, concepts: [concept], multiplicity: 'ManyToOne', verbalizes: [sentence], status: 'none', statusReason: 'no_link_mapping' }, 'SupplierContract');
+
+/** A concept of an ontology that has a semantic model, with nothing mapped (#1256). */
+export const contractDetail: ConceptDetail = {
+  name: 'SupplierContract',
+  type: 'EntityType',
+  version: 2,
+  origin: 'user',
+  reviewStatus: 'reviewed',
+  displayName: 'Supplier contract',
+  domain: 'Purchasing',
+  synonyms: [],
+  calculated: false,
+  document: { name: 'SupplierContract', type: 'EntityType', description: 'The terms agreed with a supplier.', identify_by: ['contract_number'] },
+  attributes: [
+    contractRel('contract_number', 'attribute', 'ContractNumber', '{SupplierContract} is identified by {ContractNumber}'),
+    contractRel('contract_start_date', 'attribute', 'Date', '{SupplierContract} starts on {Date}'),
+    contractRel('contract_end_date', 'attribute', 'Date', '{SupplierContract} ends on {Date}'),
+    contractRel('payment_terms_in_days', 'attribute', 'Integer', '{SupplierContract} is paid in {Integer}'),
+    contractRel('contract_value', 'attribute', 'Decimal', '{SupplierContract} is worth {Decimal}'),
+  ],
+  flags: [],
+  links: [
+    contractRel('signed_with', 'link', 'Supplier', '{SupplierContract} is signed with {Supplier}'),
+    contractRel('covers', 'link', 'Product', '{SupplierContract} covers {Product}'),
+  ],
+  rules: [],
+  kindOf: [],
+  subtypes: [],
+  inherited: [],
+  referencedBy: [],
+  hasMapping: false,
+  updatedAt: '2026-12-01T00:00:00Z',
+  status: 'none',
+  statusReason: 'no_object_mapping',
+  statusReasons: ['no_object_mapping'],
+  sources: [],
+};
+
+export const contractMapping: ConceptMappingResponse = { concept: 'SupplierContract', version: 2, mapping: null };
+
+/** Value types of the attributes above. */
 export const valueTypeDetails: Record<string, Partial<ConceptDetail>> = {
   Uwi: { name: 'Uwi', type: 'ValueType', displayName: 'Unique well identifier', kindOf: ['String'] },
   SpudDate: { name: 'SpudDate', type: 'ValueType', displayName: 'Spud date', kindOf: ['Date'] },
+  ContractNumber: { name: 'ContractNumber', type: 'ValueType', displayName: 'Contract number', kindOf: ['String'] },
   WellStatus: { name: 'WellStatus', type: 'ValueType', displayName: null, kindOf: ['String'] },
 };
 

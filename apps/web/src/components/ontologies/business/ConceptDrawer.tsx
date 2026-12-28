@@ -295,6 +295,13 @@ export function ConceptDrawer({
       Edit
     </Button>
   );
+  const closeButton = (
+    <Tooltip title="Close">
+      <IconButton onClick={onClose} aria-label="Close concept details" edge="end" sx={{ position: 'absolute', top: 0, right: 0, minWidth: 44, minHeight: 44 }}>
+        <CloseIcon />
+      </IconButton>
+    </Tooltip>
+  );
   const attributeCount = shown ? shown.attributes.length + shown.flags.length : 0;
   const relationshipCount = shown ? shown.links.length : 0;
 
@@ -325,20 +332,24 @@ export function ConceptDrawer({
         <>
           {/* Header: never scrolls, never pushed off screen. */}
           <Box sx={{ flex: 'none', px: { xs: 2, sm: 3 }, pt: 2 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-              <Chip label={shown?.type === 'ValueType' ? 'Value type' : 'Concept'} color="primary" size="small" sx={{ flex: 'none' }} />
-              <Typography
-                ref={headingRef}
-                tabIndex={-1}
-                variant="h5"
-                component="h2"
-                title={shown ? conceptLabel(shown) : conceptName}
-                sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', outline: 'none' }}
-              >
-                {shown ? conceptLabel(shown) : conceptName}
-              </Typography>
-              <Box sx={{ display: { xs: 'none', sm: 'flex' }, gap: 1, flex: 'none' }}>
-                {!isPhone && editButton}
+            {/* The name comes first: it wraps, and the actions stand beside it only when both fit the panel (#1256).
+                Close is out of the flow, at the top right, so it keeps its place in the keyboard order. */}
+            <Box data-testid="concept-header" sx={{ position: 'relative', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 2, rowGap: { xs: 1, sm: 0 }, pr: 5, minWidth: 0 }}>
+              <Box sx={{ flex: '1 1 auto', maxWidth: '100%', minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+                <Chip label={shown?.type === 'ValueType' ? 'Value type' : 'Concept'} color="primary" size="small" sx={{ flex: 'none', mt: '10px' }} />
+                <Typography
+                  ref={headingRef}
+                  tabIndex={-1}
+                  variant="h5"
+                  component="h2"
+                  sx={{ flex: '1 1 auto', minWidth: 0, py: '6px', lineHeight: '32px', overflowWrap: 'anywhere', outline: 'none' }}
+                >
+                  {shown ? conceptLabel(shown) : conceptName}
+                </Typography>
+              </Box>
+              {isPhone && closeButton}
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, minHeight: 44, maxWidth: '100%' }}>
+                {editButton}
                 {canEdit && !editingYaml && (
                   <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown}>
                     Edit YAML
@@ -352,30 +363,12 @@ export function ConceptDrawer({
                   disabled={!onDownload || !shown}
                   aria-haspopup="menu"
                   aria-expanded={downloadAnchor ? 'true' : undefined}
+                  sx={{ minHeight: { xs: 44, sm: 'auto' } }}
                 >
                   Download
                 </Button>
               </Box>
-              <Tooltip title="Close">
-                <IconButton onClick={onClose} aria-label="Close concept details" edge="end" sx={{ flex: 'none', minWidth: 44, minHeight: 44 }}>
-                  <CloseIcon />
-                </IconButton>
-              </Tooltip>
-            </Box>
-            {/* On a phone the actions take their own line. */}
-            <Box sx={{ display: { xs: 'flex', sm: 'none' }, gap: 1, mt: 1 }}>
-              {isPhone && editButton}
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<DownloadIcon />}
-                onClick={openDownloads}
-                disabled={!onDownload || !shown}
-                aria-haspopup="menu"
-                sx={{ minHeight: 44 }}
-              >
-                Download
-              </Button>
+              {!isPhone && closeButton}
             </Box>
             {shown && (
               <Box
