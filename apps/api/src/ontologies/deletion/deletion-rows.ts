@@ -2,7 +2,7 @@
  * Deletes the PostgreSQL rows of an ontology that is being deleted, in batches
  * (#747). The one place besides the owning services that removes concepts,
  * verified queries, value index rows, Doctor history, usage records,
- * suggestion dismissals, change history and chats:
+ * suggestion dismissals, Excel jobs, change history and chats:
  * it deletes, and creates or changes nothing (test/architecture/ontology-deletion.spec.ts).
  */
 import { BUSINESS_HISTORY_ROWS } from '../../change-history/history-rows';
@@ -12,6 +12,8 @@ import type { PrismaService } from '../../prisma/prisma.service';
 /** Traces hold whole prompts, messages whole answers: fewer per transaction. */
 export const TRACE_BATCH_ROWS = 200;
 export const MESSAGE_BATCH_ROWS = 200;
+/** An Excel job can hold a file of megabytes. */
+export const EXCEL_JOB_BATCH_ROWS = 50;
 /** Chats per transaction. */
 export const CHAT_BATCH = 10;
 
@@ -80,6 +82,12 @@ const REST: readonly RowTable[] = [
     count: (p, ontologyId) => p.ontologyDoctorRun.count({ where: { ontologyId } }),
     ids: (p, ontologyId) => p.ontologyDoctorRun.findMany(page(ontologyId)),
     remove: (p, id) => p.ontologyDoctorRun.deleteMany({ where: { id } }),
+  },
+  // Excel jobs (#1260); their files and reports go with them
+  {
+    count: (p, ontologyId) => p.excelJob.count({ where: { ontologyId } }),
+    ids: (p, ontologyId) => p.excelJob.findMany({ ...page(ontologyId), take: EXCEL_JOB_BATCH_ROWS }),
+    remove: (p, id) => p.excelJob.deleteMany({ where: { id } }),
   },
   ...BUSINESS_HISTORY_ROWS,
 ];

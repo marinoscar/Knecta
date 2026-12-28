@@ -55,6 +55,13 @@ export interface PageActionChoice {
   onClick?: () => void;
   to?: string;
   disabled?: boolean;
+  /** A mark before the label, and its colour in the theme (`success.main`). */
+  Icon?: ElementType;
+  iconColor?: string;
+  /** A second line under the label. Not shown in the phone's "More" menu. */
+  secondary?: string;
+  /** A line after this choice. */
+  divider?: boolean;
 }
 
 export interface PageHeaderProps {
@@ -247,13 +254,20 @@ function MenuButton({ action }: { action: PageAction }) {
             <MenuItem
               key={c.key}
               disabled={c.disabled}
+              divider={c.divider}
+              sx={c.secondary ? { minHeight: 44 } : undefined}
               {...target(c)}
               onClick={() => {
                 setAnchor(null);
                 c.onClick?.();
               }}
             >
-              {c.label}
+              {c.Icon && (
+                <ListItemIcon sx={{ color: c.iconColor }}>
+                  <c.Icon fontSize="small" />
+                </ListItemIcon>
+              )}
+              {c.secondary ? <ListItemText primary={c.label} secondary={c.secondary} /> : c.label}
             </MenuItem>
           ))}
         </Menu>

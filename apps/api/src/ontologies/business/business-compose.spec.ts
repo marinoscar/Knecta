@@ -8,6 +8,7 @@ import {
   ComposeInvalid,
   composeNew,
   layerContext,
+  LayerDraft,
   type ComposeBody,
   type ComposedConcept,
   type Composition,
@@ -189,6 +190,31 @@ describe('a concept as a form', () => {
     expect(composeNew(layer, { ...blank, displayName: 'Date' }).name).toBe('DateConcept');
     expect(composeNew(layer, { ...blank, displayName: '客户' }).name).toBe('客户');
     expect(errorsOf(layerOf(composeNew(layer, { ...blank, displayName: '3PL partner' })))).toEqual([]);
+  });
+
+  it('composes many edits on a draft as one at a time on the documents, a refused one claiming no name', () => {
+    const start = layerOf(composeNew(empty(), { ...blank, domain: 'Sales', attributes: [{ displayName: 'Code', valueKind: 'text' }] }));
+    const given = structuredClone(start);
+    const bodies: ComposeBody[] = [
+      { ...blank, displayName: 'Order', domain: 'sales', relationships: [{ verb: 'is for', concept: 'client', createIfMissing: true }] },
+      { ...blank, displayName: 'Order date', attributes: [{ displayName: 'Total', valueKind: 'decimal' }] },
+      { ...blank, displayName: 'Invoice', attributes: [{ displayName: 'Date', valueKind: 'date' }] },
+    ];
+    const refused: ComposeBody = { ...blank, displayName: 'Delivery', attributes: [{ displayName: 'Day', valueKind: 'date' }, { displayName: '?', valueKind: 'text' }] };
+
+    const draft = new LayerDraft(start);
+    let layer: Layer = start;
+    for (const b of bodies) {
+      expect(() => composeNew(draft, refused)).toThrow(ComposeInvalid);
+      const together = composeNew(draft, b);
+      layer = layerOf(composeNew(layer, b));
+      expect(together.ontology).toEqual(layer.ontology);
+      expect(together.mappings).toEqual(layer.mappings);
+    }
+    const day = composeNew(draft, { ...blank, displayName: 'Delivery', attributes: [{ displayName: 'Day', valueKind: 'date' }] });
+    expect(day.ontology.concepts.map((c) => c.name)).toContain('DeliveryDay');
+    expect(conceptOf(layer, 'Order').annotations).toMatchObject({ 'knecta:domain': 'Sales' });
+    expect(start).toEqual(given);
   });
 
   describe('problems point into the body', () => {

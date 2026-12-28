@@ -1109,7 +1109,7 @@ Behaviour:
 - `back` is a real link (router `Link`), min height 44 px on phone. Never `navigate(-1)`.
 - `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
-- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px. The ontology page does so with **Export to RDF** and **Import business model**, beside **Connect data**, **Rebuild** and **Delete**.
+- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px.
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
 - An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
 - An action with `renderMenu` has the same button and opens the menu it renders (**Export** of AI usage, §9.7n). On a phone it is one "More" item, and its menu opens at the More button.
@@ -1562,7 +1562,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | KPI | A `secondary.main` pill joined by a dashed accent line to the concept it is measured on (metric → dataset → the concept mapped to it). |
 | Not connected | A side panel "Not connected to anything · N" (below the canvas on a phone) lists the first few; a tap draws that concept alone. "Show all" opens Browse filtered to the unconnected concepts. |
 | No business model | `EmptyState` "No business model yet" with **Create from the semantic model** for `ontologies:write`, and a "Show the Physical view" button for everyone. |
-| Business only (no semantic model, #1229) | Chips "Business only" and "No data connected", the banner "No data is connected yet". What needs data is an `EmptyState` "Starts when data is connected" with one sentence and no button (`WaitsForData`). No concepts: `EmptyState` "No concepts yet" with **New concept** and, second, **Import business model**. |
+| Business only (no semantic model, #1229) | Chips "Business only" and "No data connected", the banner "No data is connected yet". What needs data is an `EmptyState` "Starts when data is connected" with one sentence and no button (`WaitsForData`). No concepts: `EmptyState` "No concepts yet" with **New concept**, second **Start from Excel**, and under them "Download a blank template" (`footer`). |
 
 - **Card text is HTML over the canvas** (`business/CardLabelLayer.tsx`): a canvas label has one font and colour, a card needs three. The layer draws only the cards in view, scaled with the zoom, and follows every render and viewport change; it takes no pointer events. Card size is computed in code from the same fonts, so the layout knows it. Below zoom 0.5 the layer hides and the canvas draws each card's title alone.
 - **Mapping view.** Same layout and elements; cards are tinted by status (fill `alpha(status, 0.1–0.16)`, border the status colour), the description is replaced by the mapped sources in monospace (two at most, then `+N`), and every line's label adds its status ("contains · Partly mapped").
@@ -1625,7 +1625,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 **YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).
 
 - **One editor.** Every YAML in the app uses `ui/YamlCodeEditor` (CodeMirror, YAML highlighting, theme mode, line marks in the gutter with the line tinted `error`/`warning` at low alpha). Never add a second editor library.
-- **YAML tab.** A scope switch "This concept" / "Whole ontology" / "Its mapping", read-only, with Copy. The whole ontology is read-only here and says so: whole-document changes go through **Import business model** (page action, `ontologies:write`): pick the ontology file (and optionally the mapping), Merge or Replace, **Check** runs a dry run listing added, changed and removed concepts and the problems; **Import** stays disabled until a check without errors for the same files and mode.
+- **YAML tab.** A scope switch "This concept" / "Whole ontology" / "Its mapping", read-only, with Copy. The whole ontology is read-only here and says so: whole-document changes go through **Import business model** (page action, `ontologies:write`), **YAML or JSON** in its first choice: pick the ontology file (and optionally the mapping), Merge or Replace, **Check** runs a dry run listing added, changed and removed concepts and the problems; **Import** stays disabled until a check without errors for the same files and mode.
 - **Editing** (`ontologies:write`; "Edit YAML" in the header, or Edit in the tab). A `warning` banner "Editing YAML · Unsaved changes · checked against the ontology spec as you type". 400 ms after the last keystroke the text is parsed (a syntax error is flagged on its line and never sent) and checked with `POST /business/validate`; problems of this concept are flagged on the line of their `conceptPath`, and listed below ("1 problem · line 28", the message with the suggested name). Save is disabled while there is an error; warnings do not block. Under the buttons: "Saving changes the business model only. The data mapping is not touched." A stale version (409) shows "Someone else changed this concept" with Reload and Keep my text. Leaving with unsaved edits (another card, close, another tab or view) asks through `useConfirm` ("Discard your changes?"). After a save a toast says what happened, with the number of other concepts a rename rewrote, and the drawer and graph reload. **Edit mapping** on the Data tab opens the same editor on the concept mapping.
 - **Download** (header button) is a menu: "This concept" as YAML or JSON, then "Whole model, as YAML | JSON": Ontology, Mapping, Semantic model. Each item shows the file it saves (`Customer.yaml`, `<model>.ontology.yaml`, `<model>.mapping.yaml`, `<semantic model>.semantic_model.yaml`). Viewers can view and download, not edit.
 
@@ -2177,7 +2177,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`.
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. Excel export, check and import of a workbook (epic #1257) follow this section, for semantic models and ontologies, and so does a new semantic model from a workbook. Mocks in [`docs/ux/mocks/excel-workbooks/`](ux/mocks/excel-workbooks/), spec [`specs/EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md).
 
 | Work | Card | Words |
 |---|---|---|
@@ -2188,6 +2188,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Synonym suggestions for many fields | `SynonymJobCard` | `synonymJob.ts` |
 | Rebuild of the question usage | `RebuildUsage` | `rebuildText.ts` |
 | Data import | `ImportProgressCard` | `importText.ts` |
+| Excel export, check and import of a semantic model or an ontology, and a new model from a workbook | `ExcelExportCard`, `ExcelImportDialog`, `NewModelExcelDialog` | `excel/excelText.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
 The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
@@ -2211,6 +2212,8 @@ The refresh of the value index has the compact form only. An answer benchmark is
 - `modelJobStatus` (`components/semantic-models/deletion/deletionText.ts`): the deletion of a model, on the semantic models list. A row with a model that is being deleted shows the deletion, never a run.
 - `suiteJobStatus` (`components/benchmarks/jobs/benchmarkJobText.ts`): an operation on a benchmark suite, on the Benchmarks page.
 - `doctorJobStatus` (`doctorProgressText.ts`): a running check-up in the ontology page header: only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
+
+The Excel reminder of a job whose dialog is closed (`useExcelPanel`, **See progress** or **See the result**) uses it too. The shared Excel parts take their routes from a base path (`ExcelRoutes`) and their words from the subject (`ExcelSubject`); one hook, `useExcelPanel`, gives a page the menu action, the dialog and the cards.
 
 The Data imports list (a live import), the synonym banner of the Datasets tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
 

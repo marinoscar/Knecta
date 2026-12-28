@@ -210,6 +210,8 @@ test.describe('change history of a semantic model', () => {
       osi.metrics[0].description = 'Descripción del archivo importado';
       await page.goto(`/semantic-models/${MODEL}`);
       await page.getByRole('button', { name: 'Import', exact: true }).click();
+      // The kind of file comes first; an Excel workbook unless the person says otherwise (#1266)
+      await page.getByRole('button', { name: 'YAML or JSON' }).click();
       const dialog = page.getByRole('dialog', { name: 'Import an Ossie document' });
       await dialog.getByRole('button', { name: 'Paste text' }).click();
       await dialog.getByRole('textbox', { name: 'Ossie document text' }).fill(JSON.stringify(document));

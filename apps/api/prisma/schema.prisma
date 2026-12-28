@@ -47,6 +47,7 @@ model User {
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
   semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
+  excelJobs                   ExcelJob[]                   @relation("UserExcelJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
@@ -695,6 +696,7 @@ model SemanticModel {
   contextParts  SemanticModelContextPart[]
   deletion      SemanticModelDeletion?
   suggestionJobs SemanticModelSuggestionJob[]
+  excelJobs      ExcelJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -798,6 +800,78 @@ model SemanticModelSuggestionJob {
   @@index([semanticModelId, userId, startedAt(sort: Desc)])
   @@index([finishedAt])
   @@map("semantic_model_suggestion_jobs")
+}
+
+// #1260 (epic #1257): a background job of the Excel workbooks. Exactly one of
+// semanticModelId, ontologyId and newModelName is set: a CHECK in the
+// migration. So are the partial unique indexes that allow one running job per
+// person and subject (Prisma cannot declare them).
+enum ExcelJobKind {
+  export
+  check
+  import
+}
+
+enum ExcelJobStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+model ExcelJob {
+  id                String         @id @default(uuid()) @db.Uuid
+  kind              ExcelJobKind
+  status            ExcelJobStatus @default(running)
+  semanticModelId   String?        @map("semantic_model_id") @db.Uuid
+  ontologyId        String?        @map("ontology_id") @db.Uuid
+  // A model that does not exist yet; cleared by the write that creates it
+  newModelName      String?        @map("new_model_name") @db.VarChar(200)
+  userId            String         @map("user_id") @db.Uuid
+  // The check an import applies
+  checkJobId        String?        @map("check_job_id") @db.Uuid
+  mode              String?        @db.VarChar(10) // merge | replace
+  // Model or layer version the job read
+  subjectVersion    Int?           @map("subject_version")
+  fileVersion       Int?           @map("file_version")
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json           @db.JsonB
+  // Numbers and flags only, never a name or a text
+  counts            Json           @default("{}") @db.JsonB
+  errorCode         String?        @map("error_code") @db.VarChar(60)
+  cancelRequestedAt DateTime?      @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime       @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?        @map("claim_token") @db.Uuid
+  startedAt         DateTime       @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?      @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel?   @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  ontology      Ontology?        @relation("OntologyExcelJobs", fields: [ontologyId], references: [id], onDelete: Cascade)
+  user          User             @relation("UserExcelJobs", fields: [userId], references: [id], onDelete: Cascade)
+  checkJob      ExcelJob?        @relation("ExcelJobCheck", fields: [checkJobId], references: [id], onDelete: SetNull)
+  imports       ExcelJob[]       @relation("ExcelJobCheck")
+  content       ExcelJobContent?
+
+  @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([ontologyId, userId, startedAt(sort: Desc)])
+  @@index([userId, startedAt(sort: Desc)])
+  @@index([finishedAt])
+  @@map("excel_jobs")
+}
+
+// The file and the report of an Excel job, apart from its row so that a list of
+// jobs never reads a file. Content: never logged or audited.
+model ExcelJobContent {
+  jobId    String  @id @map("job_id") @db.Uuid
+  file     Bytes?
+  fileName String? @map("file_name") @db.VarChar(200)
+  report   Json?   @db.JsonB
+
+  job ExcelJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@map("excel_job_contents")
 }
 
 // #638: the sources (connection and database) a semantic model reads.
@@ -970,6 +1044,7 @@ model Ontology {
   answerUsage          DataAgentAnswerUsage[]        @relation("OntologyAnswerUsage")
   usageRebuilds        DataAgentUsageRebuild[]       @relation("OntologyUsageRebuilds")
   querySuggestionDismissals DataAgentQuerySuggestionDismissal[] @relation("OntologyQuerySuggestionDismissals")
+  excelJobs              ExcelJob[]                      @relation("OntologyExcelJobs")
   doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")

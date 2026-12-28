@@ -71,8 +71,8 @@ export class MyJobsService {
 
   private async read(type: string, mine: MyJobsReader, userId: string, since: Date): Promise<MyJob[]> {
     const rows = await mine.listMine({ userId, since, take: MY_JOBS_LIMIT });
-    return rows.flatMap(({ id, subject, progress, href }) =>
-      progress ? [{ type, id, subject: { kind: subject.kind, id: subject.id, name: subject.name }, progress: plainProgress(progress), href }] : [],
+    return rows.flatMap(({ type: own, id, subject, progress, href }) =>
+      progress ? [{ type: own ?? type, id, subject: { kind: subject.kind, id: subject.id, name: subject.name }, progress: plainProgress(progress), href }] : [],
     );
   }
 }

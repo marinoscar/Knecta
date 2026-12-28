@@ -101,11 +101,11 @@ And three ways in, because a large ontology cannot be shown at once:
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
-**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Import business model**.
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Start from Excel**, with "Download a blank template" (§4.11b).
 
 <table>
 <tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
-<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and the import, phone, dark"></td></tr>
+<tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and a start from Excel, phone, dark"></td></tr>
 </table>
 
 ### 4.2 Open a concept
@@ -335,6 +335,16 @@ A concept that is not connected is shown above (the Relationships tab opens with
 </table>
 
 Download offers the concept as YAML or JSON, and the whole ontology, mapping or semantic model.
+
+### 4.11b Excel: export and import
+
+**Built (#1267).** The same screens as a semantic model ([EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), "Web behaviour"), for filling in and checking the business layer with people who work in Excel.
+
+- **Export**, in the page header, has **Excel workbook** first and, for an ontology with a data graph, **Export to RDF** after it.
+- **Import business model** first asks **Excel workbook** (default) or **YAML or JSON** (the dialog of §4.12, unchanged). It is not offered while the ontology is built or deleted, and the page says why. A viewer without `ontologies:write` sees Export only.
+- **No concepts yet:** **New concept**, **Start from Excel** and "Download a blank template". The template has example rows, and the screen says to replace them.
+- **Preview:** grouped by concept, so a renamed concept and its new attributes read as one thing. A heading says `Renamed, was “Salesperson”` or "New concept"; the title counts both ("3 concepts, 7 changes"). At most 500 changes are listed, and it says so. A concept that has data already keeps its data columns: a warning names it and leads to it.
+- After an import the graph, the Glossary and the concept drawer read the layer again, and the card "Imported n changes" leads to the version in History.
 
 ### 4.12 YAML: edit
 

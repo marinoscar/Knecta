@@ -13,6 +13,9 @@
 // `--suite business-first` runs tests/e2e/specs/business-first.spec.ts (#1237) on
 // data of its own: a suite with a `<suite>-setup.mjs` gets that in place of the
 // sample suite.
+// `--suite excel-workbooks` runs tests/e2e/specs/excel-workbooks.spec.ts (#1268):
+// its set-up installs the sample data, and the stack is served through a real
+// nginx with the repository's infra/nginx/nginx.conf (nginx must be installed).
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -60,6 +63,10 @@ const MODEL_PORT = Number(env.E2E_MODEL_PORT || 4384);
 const S3_PORT = Number(env.E2E_S3_PORT || 4385);
 const PROXY_PORT = Number(env.E2E_PROXY_PORT || 4386);
 const BASE_URL = `http://localhost:${WEB_PORT}`;
+/** Behind nginx, the built web app is served here and nginx takes WEB_PORT. */
+const STATIC_PORT = Number(env.E2E_STATIC_PORT || 4387);
+/** The only tables a test may lock, to hold a job in the middle. */
+const LOCKABLE = ['semantic_model_elements'];
 const ADMIN_EMAIL = 'ana.morales@example.com';
 const SUITE = 'knecta-fixture';
 const rebuild = process.argv.includes('--build');
@@ -80,6 +87,8 @@ const log = (message) => console.log(`[e2e-long] ${message}`);
 const research = { subQuestions: [], answers: scripted };
 let apiProcess = null;
 let webServer = null;
+let nginxProcess = null;
+let lockClient = null;
 let stubs = null;
 let token = null;
 
@@ -156,7 +165,7 @@ async function startApi() {
     // preload redirects; the AWS SDK reads its endpoint itself.
     E2E_STAND_IN_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
     E2E_REFUSED_FILE: refusedFile,
-    E2E_ALLOWED_HOSTS: [pg.host, env.NEO4J_HOST].filter(Boolean).join(','),
+    E2E_ALLOWED_HOSTS: [pg.host, env.NEO4J_HOST, ...(setup?.outboundHosts ?? [])].filter(Boolean).join(','),
     LLM_DEFAULT_PROVIDER: 'openai',
     OPENAI_API_KEY: 'sk-stub',
     OPENAI_MODEL: 'gpt-4o',
@@ -174,7 +183,8 @@ async function startApi() {
   rmSync(refusedFile, { force: true });
   const guard = join(root, 'scripts/e2e/api-outbound-guard.cjs');
   apiProcess = spawn(process.execPath, ['--require', guard, 'dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-  const out = createWriteStream(apiLogFile);
+  // Appended: a test may restart the API, and the log of both runs is wanted
+  const out = createWriteStream(apiLogFile, { flags: 'a' });
   apiProcess.stdout.pipe(out, { end: false });
   apiProcess.stderr.pipe(out, { end: false });
   await until('the API to answer', async () => {
@@ -197,12 +207,51 @@ const MIME = {
 /** Outside hosts the API tried to reach, as written by its preload. */
 const refusedHosts = () => (existsSync(refusedFile) ? [...new Set(readFileSync(refusedFile, 'utf8').split('\n').filter(Boolean))] : []);
 
+async function stopApi() {
+  if (!apiProcess || apiProcess.exitCode !== null) return;
+  const exited = new Promise((r) => apiProcess.once('exit', r));
+  apiProcess.kill('SIGTERM');
+  const kill = setTimeout(() => apiProcess.kill('SIGKILL'), 10_000);
+  await exited;
+  clearTimeout(kill);
+}
+
+async function unlockTable() {
+  const client = lockClient;
+  lockClient = null;
+  if (!client) return;
+  await client.query('ROLLBACK');
+  await client.end();
+}
+
+/** Holds every read and write of one table of the API's database until `unlockTable`. */
+async function lockTable(table) {
+  if (!LOCKABLE.includes(table)) throw new Error(`the table ${table} may not be locked`);
+  await unlockTable();
+  const { Client } = require('pg');
+  lockClient = new Client({ ...pg, database: DB });
+  await lockClient.connect();
+  await lockClient.query('BEGIN');
+  await lockClient.query(`LOCK TABLE "${table}" IN ACCESS EXCLUSIVE MODE`);
+}
+
+/** What a test asks of the stack itself: POST /__e2e/<what>. */
+async function control(url) {
+  if (url.pathname === '/__e2e/lock') await lockTable(url.searchParams.get('table'));
+  else if (url.pathname === '/__e2e/unlock') await unlockTable();
+  else if (url.pathname === '/__e2e/restart-api') {
+    // As a deployment does: SIGTERM, then a new process
+    await stopApi();
+    await startApi();
+  } else throw new Error(`unknown control ${url.pathname}`);
+}
+
 /**
  * The built web app with `/api` proxied to the API, and the SPA fallback.
  * `POST /__e2e/cut` drops every open proxied request: a real network that goes
  * away also breaks the streams that are open, the browser's offline mode does not.
  */
-function startWeb() {
+function startWeb(port) {
   const dist = join(webDir, 'dist');
   const open = new Set();
   webServer = http.createServer((req, res) => {
@@ -210,6 +259,13 @@ function startWeb() {
     if (url.pathname === '/__e2e/cut') {
       open.forEach((socket) => socket.destroy());
       return res.writeHead(204).end();
+    }
+    if (url.pathname.startsWith('/__e2e/')) {
+      control(url).then(
+        () => res.writeHead(204).end(),
+        (error) => res.writeHead(500, { 'content-type': 'text/plain' }).end(error.message),
+      );
+      return undefined;
     }
     if (url.pathname.startsWith('/api')) {
       const upstream = http.request(
@@ -235,7 +291,43 @@ function startWeb() {
     createReadStream(file).pipe(res);
     return undefined;
   });
-  return new Promise((listening) => webServer.listen(WEB_PORT, '127.0.0.1', listening));
+  return new Promise((listening) => webServer.listen(port, '127.0.0.1', listening));
+}
+
+/**
+ * A real nginx on WEB_PORT with the repository's own configuration: only the
+ * upstream addresses, the listen port and the files it writes are changed.
+ */
+async function startNginx() {
+  const dir = join(work, 'nginx');
+  mkdirSync(dir, { recursive: true });
+  const temp = ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map((n) => `    ${n}_temp_path ${join(dir, n)};`).join('\n');
+  const changes = [
+    ['server api:3000;', `server 127.0.0.1:${API_PORT};`],
+    ['server web:5173;', `server 127.0.0.1:${STATIC_PORT};`],
+    ['listen 80;', `listen 127.0.0.1:${WEB_PORT};`],
+    ['/var/log/nginx/error.log', join(dir, 'error.log')],
+    ['/var/log/nginx/access.log', join(dir, 'access.log')],
+    ['/var/run/nginx.pid', join(dir, 'nginx.pid')],
+    ['http {', `http {\n${temp}`],
+  ];
+  let conf = readFileSync(join(root, 'infra/nginx/nginx.conf'), 'utf8');
+  for (const [from, to] of changes) {
+    if (!conf.includes(from)) throw new Error(`infra/nginx/nginx.conf no longer has "${from}"`);
+    conf = conf.replace(from, to);
+  }
+  // As root the workers would run as nobody and could not write here
+  if (typeof process.getuid === 'function' && process.getuid() === 0) conf = `user root;\n${conf}`;
+  writeFileSync(join(dir, 'nginx.conf'), conf);
+  log(`starting nginx on port ${WEB_PORT}`);
+  nginxProcess = spawn(env.E2E_NGINX_BIN || 'nginx', ['-p', dir, '-e', join(dir, 'error.log'), '-c', join(dir, 'nginx.conf'), '-g', 'daemon off;'], { stdio: 'inherit' });
+  let failure = null;
+  nginxProcess.on('error', (error) => (failure = error));
+  await until('nginx to answer', async () => {
+    if (failure) throw new Error(`nginx did not start: ${failure.message}`);
+    if (nginxProcess.exitCode !== null) throw new Error(`nginx exited with code ${nginxProcess.exitCode}`);
+    return (await fetch(`http://127.0.0.1:${WEB_PORT}/nginx-health`).catch(() => null))?.ok;
+  });
 }
 
 async function until(what, read, timeoutMs = 180_000) {
@@ -368,18 +460,20 @@ async function removeGraphs() {
 
 async function teardown() {
   stubs?.close(); // releases whatever is still held
+  await unlockTable().catch(() => undefined);
+  // What a suite made outside the throwaway databases, through the product
+  if (token && setup?.cleanup) await setup.cleanup({ api, until }).catch((error) => log(`not cleaned up: ${error.message}`));
   await removeGraphs();
+  if (nginxProcess && nginxProcess.exitCode === null) {
+    const exited = new Promise((r) => nginxProcess.once('exit', r));
+    nginxProcess.kill('SIGQUIT');
+    await exited;
+  }
   if (webServer) {
     webServer.closeAllConnections();
     webServer.close();
   }
-  if (apiProcess && apiProcess.exitCode === null) {
-    const exited = new Promise((r) => apiProcess.once('exit', r));
-    apiProcess.kill('SIGTERM');
-    const kill = setTimeout(() => apiProcess.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(kill);
-  }
+  await stopApi();
   await dropDatabases().catch((error) => log(`could not drop ${DB}: ${error.message}`));
 }
 
@@ -388,16 +482,20 @@ const started = Date.now();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => teardown().finally(() => process.exit(130)));
 try {
   buildIfNeeded();
+  rmSync(apiLogFile, { force: true }); // appended to from here on, over a restart too
   await prepareDatabase();
   stubs = await startStubs({ modelPort: MODEL_PORT, s3Port: S3_PORT, proxyPort: PROXY_PORT, postgres: pg, research });
   await startApi();
-  await startWeb();
+  if (setup?.nginx) {
+    await startWeb(STATIC_PORT);
+    await startNginx();
+  } else await startWeb(WEB_PORT);
   let sample;
   if (setup) {
     await signInAdministrator();
     log(`preparing the data of ${suite}`);
     await withAdminClient((client) => client.query(`CREATE DATABASE "${DATA_DB}"`));
-    sample = await withAdminClient((client) => setup.prepare({ api, client, database: DATA_DB, connection: pg }), DATA_DB);
+    sample = await withAdminClient((client) => setup.prepare({ api, client, database: DATA_DB, connection: pg, until }), DATA_DB);
   } else sample = await installSample();
   log(`stack ready in ${Math.round((Date.now() - started) / 1000)} s`);
   if (process.argv.includes('--serve')) {

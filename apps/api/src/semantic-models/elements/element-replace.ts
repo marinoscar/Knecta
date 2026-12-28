@@ -1,6 +1,7 @@
 /**
  * #620: replace one element of a semantic model and follow its references.
- * Pure: no database, no logging, and the given document is never changed.
+ * Pure: no database, no logging, and the given document is never changed,
+ * unless the caller asks for `in_place` (see `ReplaceMode`).
  *
  * What names a dataset or a field, and what happens to it:
  * - relationships name both, and a dataset's keys name its fields: rewritten;
@@ -14,7 +15,17 @@
 import { sameSourceText } from '../sources/dataset-source';
 import { metricColumnSpans } from '../agent/metrics/metric-expression';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
-import { ElementKind, definitionOf, extractElements, metricKey, replaceElement, stableJson } from './element-document';
+import {
+  ElementKind,
+  definitionOf,
+  elementAt,
+  extractElements,
+  metricElements,
+  metricKey,
+  replaceElement,
+  replaceElementInPlace,
+  stableJson,
+} from './element-document';
 import { ColumnRewrite, Reading, columnSql, mentions, referencedDataset, rewriteFormula } from './field-remap';
 import { sourceColumnOf } from './source-columns';
 
@@ -62,6 +73,16 @@ interface ColumnChange {
   readsAnother: boolean;
 }
 
+/**
+ * What a plan may do with the given document. A caller that plans many
+ * replaces on one large model must not copy it each time (#1279).
+ * - `copy`: the default; the given document is not changed.
+ * - `in_place`: the document is the caller's own, and is changed and returned.
+ * - `dependents`: only the dependents are wanted; nothing is changed, and
+ *   `document` of the plan is the given one, without the replace.
+ */
+export type ReplaceMode = 'copy' | 'in_place' | 'dependents';
+
 /** Stands for "another column" where only the fact that a formula names the old one matters. */
 const UNKNOWN_COLUMN = 'knecta_unknown_column';
 
@@ -71,9 +92,27 @@ export function planElementReplace(
   key: string,
   fragment: Obj,
   databaseType: string | null = null,
+  mode: ReplaceMode = 'copy',
 ): ElementReplacePlan {
-  const next = replaceElement(document, kind, key, fragment);
-  const element = extractElements(document).find((e) => e.kind === kind && e.key === key);
+  let next: Obj;
+  let element: { name: string; dataset?: string; fragment: Obj } | null | undefined;
+  // The datasets as they were: what formulas are read against
+  let oldDatasets: Obj[] = [];
+  if (mode === 'copy') {
+    next = replaceElement(document, kind, key, fragment);
+    element = extractElements(document).find((e) => e.kind === kind && e.key === key) as typeof element;
+    oldDatasets = objects(definitionOf(document)?.datasets);
+  } else {
+    element = elementAt(document, kind, key);
+    oldDatasets = objects(definitionOf(document)?.datasets);
+    if (mode === 'in_place') {
+      // The one dataset whose list of fields is about to change keeps a copy of the old list
+      if (kind === 'field') {
+        oldDatasets = oldDatasets.map((d) => (d.name === element?.dataset ? { ...d, fields: [...objects(d.fields)] } : d));
+      }
+      next = replaceElementInPlace(document as Obj, kind, key, fragment);
+    } else next = document as Obj;
+  }
   const name = typeof fragment.name === 'string' && fragment.name !== '' ? fragment.name : null;
   const plan: ElementReplacePlan = { document: next, newKey: null, renames: [], rename: null, dependents: [], removedFields: [] };
   if (!element) return plan;
@@ -84,7 +123,6 @@ export function planElementReplace(
   }
   if (kind !== 'dataset' && kind !== 'field') return plan;
 
-  const oldDatasets = objects(definitionOf(document)?.datasets);
   const oldDataset = oldDatasets.find((d) => d.name === element.dataset)!;
   const datasetName = { from: String(oldDataset.name), to: kind === 'dataset' && name !== null ? name : String(oldDataset.name) };
   const pairs: [Obj, Obj][] = [];
@@ -117,20 +155,31 @@ export function planElementReplace(
   const moved = new Set(changes.filter((c) => c.readsAnother).map((c) => lc(c.field.name)));
 
   if (kind === 'field' && plan.rename) {
-    const own = objects(definitionOf(next)?.datasets).find((d) => d.name === datasetName.from);
+    let own = objects(definitionOf(next)?.datasets).find((d) => d.name === datasetName.from);
+    if (mode === 'dependents' && own) own = { ...own };
     if (own && renameInFragment('dataset', own, rename)) {
       plan.dependents.push({ kind: 'dataset', key: datasetName.from, change: 'rewritten', needsEdit: false });
     }
   }
-  for (const r of objects(definitionOf(next)?.relationships)) {
-    if (typeof r.name !== 'string') continue;
+  for (const stored of objects(definitionOf(next)?.relationships)) {
+    // Only a relationship with an end on the dataset can be reset or rewritten
+    if (typeof stored.name !== 'string' || (stored.from !== datasetName.from && stored.to !== datasetName.from)) continue;
+    const r: Obj = mode === 'dependents' && plan.rename !== null ? (JSON.parse(JSON.stringify(stored)) as Obj) : stored;
     const joins = (end: unknown, columns: unknown) =>
       end === datasetName.from && (sourceChanged || (Array.isArray(columns) && columns.some((c) => moved.has(lc(c)))));
     const reset = joins(r.from, r.from_columns) || joins(r.to, r.to_columns);
     const rewritten = plan.rename !== null && renameInFragment('relationship', r, rename);
     if (reset || rewritten) plan.dependents.push({ kind: 'relationship', key: r.name, change: reset ? 'check_reset' : 'rewritten', needsEdit: false });
   }
-  plan.dependents.push(...followInMetrics(next, { oldDatasets, oldDataset, datasetName, sourceChanged, changes, databaseType }));
+  const def = definitionOf(next);
+  let datasets: unknown = def?.datasets;
+  // Without the replace, the metrics of the replaced dataset are those of the fragment
+  if (mode === 'dependents' && kind === 'dataset') {
+    datasets = objects(datasets).map((d) => (d === oldDataset ? { name: datasetName.to, metrics: fragment.metrics ?? d.metrics } : d));
+  }
+  const metrics = metricElements(datasets, def?.metrics);
+  const follow = { oldDatasets, oldDataset, datasetName, sourceChanged, changes, databaseType };
+  plan.dependents.push(...followInMetrics(metrics, follow, mode !== 'dependents'));
   return plan;
 }
 
@@ -191,10 +240,10 @@ interface MetricFollow {
   databaseType: string | null;
 }
 
-function followInMetrics(next: Obj, f: MetricFollow): ReplaceDependent[] {
+function followInMetrics(metrics: ReturnType<typeof metricElements>, f: MetricFollow, write: boolean): ReplaceDependent[] {
   const out: ReplaceDependent[] = [];
   if (f.datasetName.from === f.datasetName.to && !f.sourceChanged && f.changes.length === 0) return out;
-  for (const m of extractElements(next).filter((e) => e.kind === 'metric')) {
+  for (const m of metrics) {
     // A dataset metric's own dataset, as it was: the readers compare with the old datasets
     const own = m.dataset === undefined ? null : (f.oldDatasets.find((d) => d.name === (m.dataset === f.datasetName.to ? f.datasetName.from : m.dataset)) ?? null);
     const entries = objects((m.fragment as Obj).expression?.dialects).filter((d) => typeof d.expression === 'string');
@@ -206,7 +255,7 @@ function followInMetrics(next: Obj, f: MetricFollow): ReplaceDependent[] {
       continue;
     }
     const rewritten = results.some((r, i) => r.text !== entries[i].expression);
-    entries.forEach((d, i) => (d.expression = results[i].text));
+    if (write) entries.forEach((d, i) => (d.expression = results[i].text));
     // An edited formula has to be checked again, also when it means the same
     if (rewritten || reset) out.push({ kind: 'metric', key: m.key, change: 'check_reset', needsEdit: false });
   }

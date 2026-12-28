@@ -57,6 +57,8 @@ import type {
   ConceptRowData,
 } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
+import { overlayOntology, type OntologyOverlayResult } from './excel/ontology-overlay';
+import type { OntologyWorkbookWrite, OntologyWorkbookWritten } from './excel/ontology-workbook-write';
 import { seedDescriptionHash, seededDescriptionState } from './business-seed';
 import { isValid, validateBusinessModel } from './business-validator';
 import {
@@ -308,6 +310,11 @@ class LayerConflict extends Error {}
 
 /** Thrown inside a transaction when the body of an edit says what is stored: nothing is written, and there is no version. */
 class NothingToChange extends Error {}
+
+/** A workbook import that is not written: a row or the resulting documents have an error. */
+export class WorkbookRefused extends Error {
+  override readonly name = 'WorkbookRefused';
+}
 
 /** SQLSTATE of a unique violation in a raw statement (Prisma reports P2010 for every one of those). */
 const UNIQUE_VIOLATION = '23505';
@@ -723,6 +730,68 @@ export class BusinessOntologyService {
     }
     const { diff, ...rest } = result;
     return { ...rest, ...diff };
+  }
+
+  /**
+   * The check (`dryRun`) and the import of a workbook (XL.8, #1265): the file
+   * is laid over the layer read in the transaction and written as one version.
+   * A file that changes nothing writes nothing. Throws `WorkbookRefused` when
+   * the import has an error left, and the conflict of a stale layer as every
+   * write does.
+   */
+  async importWorkbook(
+    ontologyId: string,
+    request: OntologyWorkbookWrite,
+    expectedLayerVersion: number,
+    userId: string,
+  ): Promise<OntologyWorkbookWritten> {
+    let overlay!: OntologyOverlayResult;
+    let baseVersion = expectedLayerVersion;
+    let result: WriteResult | null = null;
+    try {
+      result = await this.write(
+        ontologyId,
+        {
+          userId,
+          history: { action: 'imported', fileName: request.fileName },
+          origin: 'import',
+          reviewStatus: 'reviewed',
+          dryRun: request.dryRun,
+          expectedLayerVersion,
+          invalid: () => new WorkbookRefused(),
+        },
+        async (layer) => {
+          baseVersion = layer.model?.version ?? 0;
+          overlay = await overlayOntology({ layer, workbook: request.workbook, mode: request.mode });
+          if (!request.dryRun) {
+            if (overlay.problems.some((p) => p.severity === 'error')) throw new WorkbookRefused();
+            if (overlay.changes.length === 0) throw new NothingToChange();
+          }
+          await request.onStep(request.dryRun ? 'check_document' : 'save');
+          return { ontology: overlay.ontology, mappings: overlay.mappings, renames: overlay.renames };
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof NothingToChange)) throw error;
+    }
+    if (result && !result.dryRun) {
+      // The layer is saved: the graph is refreshed also when the audit or the job's progress fails (#1279)
+      try {
+        await this.audit(userId, 'ontology.business_imported', ontologyId, {
+          ontologyId,
+          mode: request.mode,
+          format: 'xlsx',
+          added: result.diff.added.length,
+          changed: result.diff.changed.length,
+          removed: result.diff.removed.length,
+          warnings: overlay.problems.length + result.problems.length,
+        });
+        await request.onStep('update_graph');
+      } finally {
+        await this.refresh(ontologyId, result.diff, Object.keys(overlay.renames));
+      }
+    }
+    return { overlay, problems: result?.problems ?? [], baseVersion, layerVersion: result?.layerVersion ?? baseVersion };
   }
 
   /**

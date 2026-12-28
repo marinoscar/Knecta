@@ -37,6 +37,12 @@ const ROWS: Partial<Record<ModelDeletionStepKey, readonly RowTable[]>> = {
       ids: (p, semanticModelId) => p.semanticModelRun.findMany(page(semanticModelId, CONTEXT_BATCH_ROWS)),
       remove: (p, id) => p.semanticModelRun.deleteMany({ where: { id } }),
     },
+    // Excel jobs (#1260); their files and reports go with them
+    {
+      count: (p, semanticModelId) => p.excelJob.count({ where: { semanticModelId } }),
+      ids: (p, semanticModelId) => p.excelJob.findMany(page(semanticModelId, CONTEXT_BATCH_ROWS)),
+      remove: (p, id) => p.excelJob.deleteMany({ where: { id } }),
+    },
     // Of suggestions and drafts
     {
       count: (p, semanticModelId) => p.llmTrace.count({ where: { semanticModelId } }),

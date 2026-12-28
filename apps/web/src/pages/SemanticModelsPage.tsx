@@ -45,6 +45,9 @@ import { useConnectionNames } from '../components/semantic-models/runs/useConnec
 import { runErrorText, runJobStatus } from '../components/semantic-models/runs/runText';
 import { useLiveRuns } from '../components/semantic-models/runs/useLiveRuns';
 import { NewModelFromFileDialog } from '../components/semantic-models/interchange/NewModelFromFileDialog';
+import { useExcelPanel } from '../components/excel/useExcelPanel';
+import { NewModelExcelDialog } from '../components/excel/NewModelExcelDialog';
+import { newModelExcelSubject } from '../components/excel/excelSubject';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -105,6 +108,16 @@ export default function SemanticModelsPage() {
   // #958: a model from a file; its datasets are put on connections the person can read
   const canImport = hasPermission('semantic_models:write') && hasPermission('connections:read');
   const [importing, setImporting] = useState(false);
+  // #1266: the same from a workbook, checked and created in the background
+  const excel = useExcelPanel(newModelExcelSubject, {
+    enabled: canImport,
+    canImport,
+    Dialog: NewModelExcelDialog,
+    onYaml: () => setImporting(true),
+    onImported: (job) => {
+      if (job.semanticModelId) navigate(`/semantic-models/${job.semanticModelId}`);
+    },
+  });
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -574,7 +587,7 @@ export default function SemanticModelsPage() {
   const modelsEmpty = firstLoadDone && !isLoading && rows.length === 0;
   const runsEmpty = runsLoaded && !runsLoading && runs.length === 0;
 
-  const fromFile: PageAction = { key: 'from-file', label: 'From a file', Icon: FileIcon, onClick: () => setImporting(true), hidden: !canImport };
+  const fromFile: PageAction = { key: 'from-file', label: 'From a file', Icon: FileIcon, onClick: excel.openImport, hidden: !canImport };
 
   return (
     <PageContainer width="wide">
@@ -590,6 +603,8 @@ export default function SemanticModelsPage() {
           hidden: !canGenerate,
         }}
       />
+
+      {excel.status}
 
       <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Tab label="Models" />
@@ -752,6 +767,7 @@ export default function SemanticModelsPage() {
       )}
 
       {importing && <NewModelFromFileDialog onClose={() => setImporting(false)} onCreated={(model) => navigate(`/semantic-models/${model.id}`)} />}
+      {excel.dialog}
       {inUseDialog}
 
       <Snackbar

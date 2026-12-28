@@ -10,7 +10,7 @@
  * cannot show is named by `notShown` and kept.
  */
 import { capitalize } from './business-seed';
-import { cleanDomainName, conceptDomain, existingSpelling, withDomain } from './business-domains';
+import { cleanDomainName, conceptDomain, withDomain } from './business-domains';
 import { conceptReferences, renameConcept, type BusinessProblem } from './business-edit';
 import { usesRelationship } from './business-links';
 import { closestName, knectaAnnotations } from './business-validator';
@@ -137,6 +137,8 @@ export interface Composition {
   changed: boolean;
   /** Where in the body a problem of the resulting documents comes from; `''` when it cannot be told. */
   bodyPathOf: (problem: BusinessProblem) => string;
+  /** Of a deferred edit: the value types its removed attributes had, still in the documents. */
+  removedValueTypes?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +171,7 @@ function snakeName(display: string): string | null {
 }
 
 /** The first candidate not taken, else the first one with 2, 3, ... */
-function claim(taken: Set<string>, candidates: string[], separator = ''): string {
+function claim(taken: Pick<Set<string>, 'has' | 'add'>, candidates: string[], separator = ''): string {
   let name = candidates.find((c) => !taken.has(c));
   for (let n = 2; name === undefined; n++) if (!taken.has(`${candidates[0]}${separator}${n}`)) name = `${candidates[0]}${separator}${n}`;
   taken.add(name);
@@ -409,24 +411,207 @@ function findsBy(mapping: ConceptMapping, concept: string, relationship: string)
 }
 
 // ---------------------------------------------------------------------------
+// The layer being composed
+// ---------------------------------------------------------------------------
+
+/** `concept`, then a relationship as a mapping may name it. */
+const findKey = (concept: string, relationship: string): string => `${concept}\u0000${relationship}`;
+
+/** Every `findKey` for which `findsBy(mapping, ...)` is true. */
+function findKeys(mapping: ConceptMapping): Set<string> {
+  const keys = new Set<string>();
+  const inObject = (om: ObjectMapping | undefined) => {
+    if (om?.concept === undefined) return;
+    const prefix = `${om.concept}.`;
+    for (const { relationship } of om.referent_mappings ?? []) {
+      if (relationship === undefined) continue;
+      keys.add(findKey(om.concept, relationship));
+      if (relationship.startsWith(prefix)) keys.add(findKey(om.concept, relationship.slice(prefix.length)));
+    }
+  };
+  const inLink = (l: LinkMapping) => {
+    inObject(l.object_mapping);
+    l.children?.forEach(inLink);
+  };
+  mapping.object_mappings?.forEach(inObject);
+  mapping.link_mappings?.forEach(inLink);
+  return keys;
+}
+
+const count = <K>(counts: Map<K, number>, key: K, by: number): void => {
+  const next = (counts.get(key) ?? 0) + by;
+  if (next > 0) counts.set(key, next);
+  else counts.delete(key);
+};
+
+/**
+ * A copy of a layer with the lookups a composition needs, for many edits in a
+ * row: given to `composeNew` and `composeEdit` in place of the layer, it takes
+ * their result, so that no edit reads the whole layer again. The given
+ * documents are not changed.
+ */
+export class LayerDraft {
+  private readonly concepts: ConceptDocument[];
+  private readonly mappings: ConceptMapping[];
+  private readonly byName = new Map<string, ConceptDocument>();
+  private readonly positions = new Map<string, number>();
+  /** Built-in names and those of the concepts. */
+  private readonly names = new Set<string>(BUILT_IN_CONCEPTS);
+  /** How many `extends` entries and how many roles name a concept. */
+  private readonly extended = new Map<string, number>();
+  private readonly roled = new Map<string, number>();
+  /** Positions of the entity concepts, by display name in lower case. */
+  private readonly displayed = new Map<string, Set<number>>();
+  /** Domain in lower case -> each spelling and how many concepts write it so. */
+  private readonly domains = new Map<string, Map<string, number>>();
+  private readonly mappingPositions = new Map<string, number>();
+  /** `findKey` -> the places of the mappings that find a concept that way; built on the first question. */
+  private finds: Map<string, Set<number>> | null = null;
+
+  constructor(private readonly layer: { ontology: OntologyDocument; mappings: ConceptMapping[] }) {
+    this.concepts = [...layer.ontology.concepts];
+    this.mappings = [...layer.mappings];
+    this.concepts.forEach((c, i) => this.index(c, i, 1));
+    this.mappings.forEach((m, i) => {
+      if (!this.mappingPositions.has(m.concept)) this.mappingPositions.set(m.concept, i);
+    });
+  }
+
+  get ontology(): OntologyDocument {
+    return { ...this.layer.ontology, concepts: this.concepts };
+  }
+
+  get mappingList(): ConceptMapping[] {
+    return this.mappings;
+  }
+
+  conceptOf(name: string): ConceptDocument | undefined {
+    return this.byName.get(name);
+  }
+
+  isTaken(name: string): boolean {
+    return this.names.has(name);
+  }
+
+  mappingOf(concept: string | null): ConceptMapping | null {
+    const at = concept === null ? undefined : this.mappingPositions.get(concept);
+    return at === undefined ? null : this.mappings[at];
+  }
+
+  /** As `sharedValueTypes` says it of the whole layer. */
+  isShared(name: string): boolean {
+    return this.extended.has(name) || (this.roled.get(name) ?? 0) > 1;
+  }
+
+  /** The first entity concept with this display name, letter case ignored. */
+  entityDisplayed(display: string): ConceptDocument | undefined {
+    const at = this.displayed.get(lc(display));
+    return at && this.concepts[[...at].reduce((a, b) => Math.min(a, b))];
+  }
+
+  /** As `existingSpelling` over the whole layer. */
+  domainSpelling(name: string): string {
+    const spellings = this.domains.get(lc(name));
+    return !spellings || spellings.has(name) ? name : [...spellings.keys()].sort()[0];
+  }
+
+  entityNames(): string[] {
+    return this.concepts.filter((c) => c.type === 'EntityType').map((c) => c.name);
+  }
+
+  /** The concepts other than `owner` whose mapping finds `owner` by the relationship, in mapping order. */
+  foundBy(owner: string, relationship: string): string[] {
+    if (!this.finds) {
+      this.finds = new Map();
+      this.mappings.forEach((m, i) => this.indexFinds(m, i));
+    }
+    const at = [...(this.finds.get(findKey(owner, relationship)) ?? [])].sort((a, b) => a - b);
+    return at.map((i) => this.mappings[i].concept).filter((concept) => concept !== owner);
+  }
+
+  /** Puts concepts in the place of those of the same name, and new ones at the end. */
+  put(replaced: Iterable<ConceptDocument>, added: ConceptDocument[] = []): void {
+    for (const concept of replaced) {
+      const at = this.positions.get(concept.name) as number;
+      this.index(this.concepts[at], at, -1);
+      this.concepts[at] = concept;
+      this.index(concept, at, 1);
+    }
+    for (const concept of added) this.index(concept, this.concepts.push(concept) - 1, 1);
+  }
+
+  putMapping(mapping: ConceptMapping): void {
+    const at = this.mappingPositions.get(mapping.concept) as number;
+    const old = this.mappings[at];
+    if (old === mapping) return;
+    this.mappings[at] = mapping;
+    if (!this.finds) return;
+    for (const key of findKeys(old)) this.finds.get(key)?.delete(at);
+    this.indexFinds(mapping, at);
+  }
+
+  private indexFinds(mapping: ConceptMapping, at: number): void {
+    for (const key of findKeys(mapping)) {
+      const set = this.finds!.get(key);
+      if (set) set.add(at);
+      else this.finds!.set(key, new Set([at]));
+    }
+  }
+
+  /** Adds (`by` 1) or takes away (-1) what the concept at `at` says. */
+  private index(concept: ConceptDocument, at: number, by: 1 | -1): void {
+    if (by > 0) {
+      this.byName.set(concept.name, concept);
+      this.positions.set(concept.name, at);
+      this.names.add(concept.name);
+    }
+    for (const name of concept.extends ?? []) count(this.extended, name, by);
+    for (const r of concept.relationships ?? []) for (const role of r.roles ?? []) count(this.roled, role.concept, by);
+    if (concept.type === 'EntityType') {
+      const key = lc(conceptDisplayName(concept));
+      const places = this.displayed.get(key) ?? new Set<number>();
+      if (by > 0) places.add(at);
+      else places.delete(at);
+      if (places.size > 0) this.displayed.set(key, places);
+      else this.displayed.delete(key);
+    }
+    const domain = conceptDomain(concept);
+    if (domain === null) return;
+    const spellings = this.domains.get(lc(domain)) ?? new Map<string, number>();
+    count(spellings, domain, by);
+    if (spellings.size > 0) this.domains.set(lc(domain), spellings);
+    else this.domains.delete(lc(domain));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Form to documents
 // ---------------------------------------------------------------------------
 
+type ComposeLayer = { ontology: OntologyDocument; mappings: ConceptMapping[] } | LayerDraft;
+
 /** The layer with a new concept from the body. */
-export function composeNew(layer: { ontology: OntologyDocument; mappings: ConceptMapping[] }, body: ComposeBody): Composition {
-  return new Composer(layer, null, body).run();
+export function composeNew(layer: ComposeLayer, body: ComposeBody): Composition {
+  return new Composer(layer instanceof LayerDraft ? layer : new LayerDraft(layer), null, body).run();
 }
 
-/** The layer with the concept `name`, which it has, changed to what the body says. */
-export function composeEdit(layer: { ontology: OntologyDocument; mappings: ConceptMapping[] }, name: string, body: ComposeBody): Composition {
-  return new Composer(layer, name, body).run();
+/**
+ * The layer with the concept `name`, which it has, changed to what the body says.
+ * `deferred`, for many edits in a row: the rename and the removal of unused value
+ * types, each a pass over the whole layer, are only reported (`renames`,
+ * `removedValueTypes`) for the caller to make once (`renameConcepts`,
+ * `withoutUnused`); until then the concept keeps its old technical name. An edit
+ * of a `LayerDraft` is always deferred.
+ */
+export function composeEdit(layer: ComposeLayer, name: string, body: ComposeBody, options: { deferred?: boolean } = {}): Composition {
+  const draft = layer instanceof LayerDraft ? layer : new LayerDraft(layer);
+  return new Composer(draft, name, body).run(options.deferred || layer instanceof LayerDraft);
 }
 
 class Composer {
   private readonly problems: BusinessProblem[] = [];
-  private readonly concepts: ConceptDocument[];
-  private readonly byName: Map<string, ConceptDocument>;
-  private readonly taken: Set<string>;
+  /** The names of the draft and those this composition claimed; the draft gets none of a refused one. */
+  private readonly taken: Pick<Set<string>, 'has' | 'add'>;
   /** Replaced and added concepts by name, in the order they are added. */
   private readonly replaced = new Map<string, ConceptDocument>();
   private readonly added: ConceptDocument[] = [];
@@ -443,18 +628,17 @@ class Composer {
   private mapping: ConceptMapping | null;
 
   constructor(
-    private readonly layer: { ontology: OntologyDocument; mappings: ConceptMapping[] },
+    private readonly draft: LayerDraft,
     private readonly storedName: string | null,
     private readonly body: ComposeBody,
   ) {
-    this.concepts = layer.ontology.concepts;
-    this.byName = new Map(this.concepts.map((c) => [c.name, c]));
-    this.taken = new Set([...BUILT_IN_CONCEPTS, ...this.byName.keys()]);
-    this.base = (storedName !== null && this.byName.get(storedName)) || { name: '', type: 'EntityType' };
-    this.mapping = layer.mappings.find((m) => m.concept === storedName) ?? null;
+    const claimed = new Set<string>();
+    this.taken = { has: (n) => draft.isTaken(n) || claimed.has(n), add: (n) => claimed.add(n) };
+    this.base = (storedName !== null && draft.conceptOf(storedName)) || { name: '', type: 'EntityType' };
+    this.mapping = draft.mappingOf(storedName);
   }
 
-  run(): Composition {
+  run(deferred = false): Composition {
     const { base } = this;
     refuseValueType(base);
     this.nameConcept();
@@ -469,12 +653,11 @@ class Composer {
     if (this.storedName === null) this.added.unshift(concept);
     else if (concept !== base) this.replaced.set(owner, concept);
 
-    let ontology: OntologyDocument = {
-      ...this.layer.ontology,
-      concepts: [...this.concepts.map((c) => this.replaced.get(c.name) ?? c), ...this.added],
-    };
-    let mappings = this.layer.mappings.map((m) => (m.concept === this.storedName && this.mapping ? this.mapping : m));
-    for (const name of this.removedValueTypes) {
+    this.draft.put(this.replaced.values(), this.added);
+    if (this.mapping) this.draft.putMapping(this.mapping);
+    let ontology = this.draft.ontology;
+    let mappings = this.draft.mappingList;
+    for (const name of deferred ? [] : this.removedValueTypes) {
       if (conceptReferences(ontology, mappings, name).length > 0) continue;
       ontology = { ...ontology, concepts: ontology.concepts.filter((c) => c.name !== name) };
       mappings = mappings.filter((m) => m.concept !== name);
@@ -482,6 +665,10 @@ class Composer {
     const renamed = this.storedName !== null && this.newName !== this.storedName;
     const changed = renamed || this.added.length > 0 || this.replaced.size > 0;
     const composition = { name: this.newName, createdConcepts: this.created, changed, bodyPathOf: (p: BusinessProblem) => this.bodyPathOf(p, concept) };
+    if (deferred) {
+      const renames = renamed ? { [owner]: this.newName } : undefined;
+      return { ontology, mappings, ...composition, renames, removedValueTypes: this.removedValueTypes };
+    }
     if (!renamed) return { ontology, mappings, ...composition };
     const after = renameConcept(ontology, mappings, owner, this.newName);
     return { ontology: after.ontology, mappings: after.mappings, renames: { [owner]: this.newName }, ...composition };
@@ -510,10 +697,8 @@ class Composer {
 
   /** The entity concept a person means by a name: its technical name, else its display name in any letter case. */
   private entityNamed(display: string, name: string | null): ConceptDocument | undefined {
-    const known = name === null ? undefined : this.byName.get(name);
-    if (known?.type === 'EntityType') return known;
-    const wanted = lc(display);
-    return this.concepts.find((c) => c.type === 'EntityType' && lc(conceptDisplayName(c)) === wanted);
+    const known = name === null ? undefined : this.draft.conceptOf(name);
+    return known?.type === 'EntityType' ? known : this.draft.entityDisplayed(display);
   }
 
   private texts(concept: ConceptDocument): ConceptDocument {
@@ -531,7 +716,7 @@ class Composer {
     if (wanted !== conceptDomain(concept)) {
       const domain = wanted === null ? null : cleanDomainName(wanted);
       if (wanted !== null && domain === null) this.problem('domain', 'shape', 'A domain name has 1 to 60 characters and cannot be "Unassigned".');
-      else out = withDomain(out, domain === null ? null : existingSpelling(this.concepts, domain));
+      else out = withDomain(out, domain === null ? null : this.draft.domainSpelling(domain));
     }
     return out;
   }
@@ -540,7 +725,11 @@ class Composer {
 
   private parts(concept: ConceptDocument, owner: string): ConceptDocument {
     const { body } = this;
-    const { parts } = read(this.base, layerContext(this.layer.ontology, this.layer.mappings, this.base));
+    const { parts } = read(this.base, {
+      conceptOf: (name) => this.draft.conceptOf(name),
+      isShared: (name) => this.draft.isShared(name),
+      mapping: this.draft.mappingOf(this.base.name),
+    });
     const attributes = new Map(parts.flatMap((p) => (p.kind === 'attribute' ? [[p.rel.name, p] as const] : [])));
     const links = new Map(parts.flatMap((p) => (p.kind === 'link' ? [[p.rel.name, p] as const] : [])));
     const names = new Set(parts.map((p) => p.rel.name));
@@ -680,12 +869,12 @@ class Composer {
   /** The technical name of the other concept; null when there is a problem with it. */
   private target(r: ComposeBody['relationships'][number], at: string, owner: string): string | null {
     const path = `${at}.concept`;
-    const known = this.byName.get(r.concept);
+    const known = this.draft.conceptOf(r.concept);
     if (known?.type === 'EntityType') return known.name;
     if (!r.createIfMissing) {
       if (known) this.problem(path, 'unknown_reference', `"${r.concept}" is a kind of value. Add it as an attribute.`);
       else {
-        const suggestion = closestName(r.concept, this.concepts.filter((c) => c.type === 'EntityType').map((c) => c.name));
+        const suggestion = closestName(r.concept, this.draft.entityNames());
         this.problem(path, 'unknown_reference', `There is no concept "${r.concept}".${suggestion ? ` Did you mean "${suggestion}"?` : ''}`, suggestion);
       }
       return null;
@@ -707,7 +896,7 @@ class Composer {
   }
 
   private addLink(owner: string, names: Set<string>, r: ComposeBody['relationships'][number], verb: string, target: string): RelationshipDocument {
-    const other = target === owner ? this.displayName : conceptDisplayName(this.byName.get(target) ?? (this.added.find((c) => c.name === target) as ConceptDocument));
+    const other = target === owner ? this.displayName : conceptDisplayName(this.draft.conceptOf(target) ?? (this.added.find((c) => c.name === target) as ConceptDocument));
     const name = claim(names, [snakeName(`${verb} ${other}`) ?? snakeName(target) ?? 'relates_to'], '_');
     const description = text(r.description);
     // A concept related to itself plays two roles: the second one needs a name
@@ -743,7 +932,7 @@ class Composer {
 
   /** Takes a relationship out of the mapping of the concept. */
   private unmap(owner: string, name: string, path: string, label: string, done: string): void {
-    const others = this.layer.mappings.filter((m) => m.concept !== owner && findsBy(m, owner, name)).map((m) => m.concept);
+    const others = this.draft.foundBy(owner, name);
     if (others.length > 0) {
       const last = others.length > 3 ? ` and ${others.length - 3} more` : '';
       this.problem(path, 'unknown_mapping_target', `"${label}" cannot be ${done}: the data of ${others.slice(0, 3).map((o) => `"${o}"`).join(', ')}${last} finds "${owner}" by it.`);
