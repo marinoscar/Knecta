@@ -665,7 +665,7 @@ describe('Semantic Models (Integration)', () => {
       prisma.semanticModelDeletion.updateMany.mockImplementation((async ({ data }: any) => (Object.assign(deletion, data), { count: 1 })) as any);
       const tables = [
         prisma.semanticModelElement, prisma.changeItem, prisma.changeSnapshot, prisma.changeVersion, prisma.changeBlob,
-        prisma.semanticModelRun, prisma.llmTrace, prisma.semanticModelContextPart,
+        prisma.semanticModelRun, prisma.llmTrace, prisma.semanticModelContextPart, prisma.excelJob,
       ];
       for (const table of tables as any[]) {
         table.count.mockResolvedValue(0);

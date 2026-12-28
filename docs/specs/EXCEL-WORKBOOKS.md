@@ -448,8 +448,6 @@ A change of the subject **between the check and the import** is different: the i
 
 ## 7. Jobs
 
-*Not built yet (#1260).*
-
 The jobs use the job code of `apps/api/src/common/jobs/` (`docs/ARCHITECTURE.md`, "Background Jobs"), in the shape of the synonym suggestion jobs, in `apps/api/src/excel-jobs/`. A person can leave the page, close the browser or lose the connection. Each job runs once from start to end; nothing waits for a person inside a job.
 
 | Kind | Does | Starts from |
@@ -480,18 +478,20 @@ Percent comes from the weights.
 | `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
 | `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
 
-An import reads the stored file again and repeats all checks. It trusts nothing from the report.
+An import reads the stored file again and repeats all checks. It trusts nothing from the report. The stored file is a copy, made when the `import` starts, of the file of its `check` (which must be a completed job of the same person and subject, else 409 `CHECK_NOT_COMPLETED` or 404 `EXCEL_JOB_NOT_FOUND`); its `mode` is the check's. A second `check` can name an earlier one in place of an upload.
 
 ### Job error codes
 
 `workbook_unreadable`, `workbook_too_large`, `workbook_too_complex`, `workbook_process_stopped`, `workbook_too_slow`, `workbook_not_knecta`, `workbook_wrong_kind`, `version_stale`, `subject_deleting`, `source_unavailable`, `import_refused`, `write_too_slow`, `internal`, `interrupted`.
+
+A step a completed job did not need (a check that stops at problems) is `skipped` with `not_needed`.
 
 ### Behaviour
 
 - `ExcelJobsService` knows no semantic model and no ontology and imports neither module: the caller gives the `work` function and the guard that refuses a subject being deleted (inside the transaction that inserts the row). This keeps `business-ontology.spec.ts` true: only the business controller calls a write of the business layer.
 - One job type per subject kind is registered (`semantic_models:read`, `ontologies:read`), `onAbandoned: 'interrupt'`: a job whose process died ends `interrupted`.
 - A second job of the same person on the same subject is 409 `EXCEL_JOB_RUNNING` with `details.jobId`.
-- Stop: 202; not possible once `save` runs; not running is 409 `EXCEL_JOB_NOT_RUNNING`.
+- Stop: 202; not possible once `save` runs (409 `EXCEL_JOB_NOT_RUNNING` too, with a message that says it is saving); not running is 409 `EXCEL_JOB_NOT_RUNNING`.
 - An unknown job, a job of another subject or of another person is 404 `EXCEL_JOB_NOT_FOUND`.
 - **Retention**: an hourly task (UTC) deletes jobs that ended more than 24 hours ago, contents included. A running job is never deleted.
 - The deletion of a semantic model or an ontology deletes its jobs.
@@ -622,7 +622,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 ## 11. Security
 
-*Not built yet (#1259, #1260, #1262, #1265, #1268).*
+*Not built yet (#1259, #1262, #1265, #1268).*
 
 **The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
 

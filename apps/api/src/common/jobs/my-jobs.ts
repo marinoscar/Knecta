@@ -23,6 +23,8 @@ export interface JobSubject {
 
 /** One job of a type, as its read gives it. */
 export interface MyJobRow {
+  /** `type` of this job in the answer, where one job type lists several (the Excel jobs). */
+  type?: string;
   /** Unique within its type: the id of its row, or of the ontology for a table with one row per ontology. */
   id: string;
   subject: JobSubject;
