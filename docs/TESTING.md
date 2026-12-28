@@ -624,6 +624,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
+| Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -1554,6 +1555,29 @@ It edits a metric and reads the new version on the History tab and on its page; 
 For the business layer it edits a concept and reads who, when and what in the ontology's History tab and the version panel; deletes a mapped concept that other concepts name (through the API, since the web app has no delete: first the other concepts' relationships and their link mappings), restores it from the version that deleted it, and compares definition, mapping and relationships of all three concepts through the API (the other concepts' relationships and their links in the mappings come back with it; a relationship that the sample's import had replaced earlier does not); and checks that a person without `ontologies:write` is offered no restore. Times are compared by the `datetime` attribute, so neither the hour nor the time zone matters.
 
 Retention followed by a restore is an API test, `apps/api/test/change-history-retention-restore.pg.integration.spec.ts` (`CHANGE_HISTORY_IT_DATABASE`; the retention job deletes across the whole tables, so give it a throwaway database). CI runs it with the other change history specs, and the browser test in part 2 of the `long-running-e2e` job.
+
+### In the browser: Excel workbooks (#1268)
+
+`tests/e2e/specs/excel-workbooks.spec.ts` is the journey of [EXCEL-WORKBOOKS.md](specs/EXCEL-WORKBOOKS.md), on the same kind of throwaway stack, with the same ports and `E2E_*` variables as "Long-running Work", served through a real nginx with `infra/nginx/nginx.conf` (only the upstreams, the listen port and its files are changed):
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite excel-workbooks
+```
+
+It needs `nginx` on the path (`E2E_NGINX_BIN` overrides) and reaches `raw.githubusercontent.com`: `scripts/e2e/excel-workbooks-setup.mjs` installs the sample data, whose files are checked against their SHA-256, and removes it at the end. Embeddings come from the stand-in; no chat model is called.
+
+| Step | Asserted |
+|---|---|
+| The sample model is exported and changed with `exceljs` | A field renamed, a description edited, a metric added, one required cell emptied |
+| The broken file, then the fixed one | The row is listed with its sheet and row and nothing is written; then one version with exactly the three changes |
+| Reload while a check is held in the middle | The same job is still running, and ends with its report |
+| The ontology workbook | A concept renamed, a concept added with a relationship |
+| A new ontology "From the business" | The blank template, filled, makes its concepts |
+| The API is restarted while an export is held | The job ends `interrupted`, and "Try again" makes the workbook |
+
+To hold a job, the stack locks `semantic_model_elements` (`POST /__e2e/lock`, `/__e2e/unlock`); `POST /__e2e/restart-api` stops the API with SIGTERM and starts it again. ExcelJS cannot read a table with a calculated column, so the spec takes that definition out of the exported file before it opens it.
+
+**CI:** the `excel-workbooks-e2e` job, on the pushes and pull requests that get `full` and touch the API, the web app or these files.
 
 ### In the browser: business-first journey (#1237)
 
