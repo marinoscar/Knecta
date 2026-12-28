@@ -311,7 +311,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
         {view === 'checking' && (
           <StepProgressCard
             label="Check of the workbook"
-            notice={check.failing ? <ConnectionNotice>This does not stop the import. {CATCHES_UP}</ConnectionNotice> : undefined}
+            notice={check.failing ? <ConnectionNotice>This does not stop the check. {CATCHES_UP}</ConnectionNotice> : undefined}
             lastUpdateAt={check.lastSuccessAt}
             title="Checking your workbook"
             status={stepOf(job!.progress)}

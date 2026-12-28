@@ -213,6 +213,22 @@ describe('Excel export', () => {
     for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(await screen.findByText(/This does not stop the export\./)).toBeInTheDocument();
   });
+
+  it('says that a lost connection does not stop the check, in the check view', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = checkJob({ progress: progress({ kind: 'excel_check' }, CHECK_KEYS) }, null);
+    server.use(
+      http.get(`${BASE}/jobs/latest`, ({ request }) => (request.url.includes('kind=check') ? HttpResponse.json({ data: running }) : notFound())),
+      http.get(`${BASE}/jobs/c-1`, () => HttpResponse.error()),
+    );
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'See progress' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import into Ventas' });
+    for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await within(dialog).findByText(/This does not stop the check\./)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('does not stop the import');
+  });
 });
 
 describe('Excel import', () => {
@@ -706,6 +722,8 @@ describe('what a screen reader is told', () => {
     show();
     const card = await screen.findByRole('region', { name: label });
     expect(within(card).getByRole('status')).toHaveTextContent(text);
+    // The card's title stays a heading: the live region is around it, not instead of it
+    expect(within(card).getByRole('heading', { level: 2 })).toBeInTheDocument();
   });
 
   it('reads a refused export as an alert', async () => {
