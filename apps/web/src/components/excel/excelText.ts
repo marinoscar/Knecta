@@ -145,6 +145,10 @@ export const PROBLEM_CODES: Record<string, string> = {
   NO_SEMANTIC_MODEL: 'This ontology has no semantic model, so data columns are not used.',
   UNKNOWN_FIELD: 'There is no field with this name.',
   UNKNOWN_RELATIONSHIP: 'There is no relationship with this name.',
+  SCHEMA_INVALID: 'This value does not fit the format of a semantic model.',
+  MODEL_INVALID: 'The model would not be valid with this row. Check its values.',
+  FORMULA_NEEDS_EDIT: 'This metric formula may still use an old name. Check it.',
+  ALREADY_IN_MODEL: 'The model already had this problem before this file.',
 };
 
 export const UNKNOWN_PROBLEM = 'This row has a problem. Check it and try again.';
