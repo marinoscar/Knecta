@@ -484,6 +484,7 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 - `ExcelJobsService` knows no semantic model and no ontology and imports neither module: the caller gives the `work` function and the guard that refuses a subject being deleted (inside the transaction that inserts the row). This keeps `business-ontology.spec.ts` true: only the business controller calls a write of the business layer.
 - One job type per subject kind is registered (`semantic_models:read`, `ontologies:read`), `onAbandoned: 'interrupt'`: a job whose process died ends `interrupted`.
 - A second job of the same person on the same subject is 409 `EXCEL_JOB_RUNNING` with `details.jobId`.
+- A person has at most 2 running Excel jobs over all subjects, so that nobody fills the line for the two reader processes: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null. The count and the insert run under one advisory lock per person.
 - Stop: 202; not possible once `save` runs (409 `EXCEL_JOB_NOT_RUNNING` too, with a message that says it is saving); not running is 409 `EXCEL_JOB_NOT_RUNNING`.
 - An unknown job, a job of another subject or of another person is 404 `EXCEL_JOB_NOT_FOUND`.
 - **Retention**: an hourly task (UTC) deletes jobs that ended more than 24 hours ago, contents included. A running job is never deleted.
@@ -601,11 +602,21 @@ The report of an `import` job also has `modelVersion` (the new version) and `nee
 | Uploaded file | 10 MB, `.xlsx` |
 | Rows | 20,000 per sheet, 60,000 in all |
 | Cell | 32,767 characters; longer stored text is cut with `CUT_MARK` |
+| All the text read from a file (cells, ids and `_knecta`) | 40,000,000 characters |
+| Keys of the `_knecta` sheet | 100 |
+| What the parts of the file unpack to, together | 256 MB, in at most 1,000 parts |
+| Excel jobs one person has running | 2 |
+| "Did you mean" in a check | not for a name over 256 characters; at most 100 different unknown names |
 | Writing or reading a workbook | 60 s each, in a forked process with a memory limit, at most two at a time |
 | Changes and problems listed in a report | 500 each, with the totals |
 | Authors named on an outdated file | 5 |
 | Exports, checks, imports | 10 per user per minute |
 | Files and reports kept | 24 hours |
+
+A file over the text, `_knecta` or unpacked limits is `workbook_too_large`.
+
+- **Text.** A file can store one long text once and show it in every cell, so a small file can hold hundreds of millions of characters, each copied into the reply of the reader process. The reader counts what it returns and stops at the limit. 40,000,000 characters is over 650 characters on every one of 60,000 rows.
+- **Unpacked size.** A `.xlsx` file is a zip archive, and the spreadsheet library unpacks every part into memory that the memory limit of the process does not cover. Before the library sees the file, the reader unpacks each part itself, never past what is left of the limit, so a false declared size changes nothing (`common/excel/zip-sizes.ts`).
 
 The 1,000,000 character limit of a document import is a limit of reading text and does not apply to a workbook; the limit on the number of values in a document does.
 
@@ -632,9 +643,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 ## 11. Security
 
-*Not built yet (#1268).*
-
-**The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
+**The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each, with the limits of §9. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
 
 **Formulas.** Stored text is always written as a string cell, so a value starting with `=`, `+`, `-` or `@` stays text. No formula is built from stored text. On reading, no formula is run; a formula in a text cell gives its stored result as text. The Check column and formatting of an uploaded file are ignored; the server checks everything again.
 

@@ -775,17 +775,21 @@ export class BusinessOntologyService {
       if (!(error instanceof NothingToChange)) throw error;
     }
     if (result && !result.dryRun) {
-      await this.audit(userId, 'ontology.business_imported', ontologyId, {
-        ontologyId,
-        mode: request.mode,
-        format: 'xlsx',
-        added: result.diff.added.length,
-        changed: result.diff.changed.length,
-        removed: result.diff.removed.length,
-        warnings: overlay.problems.length + result.problems.length,
-      });
-      await request.onStep('update_graph');
-      await this.refresh(ontologyId, result.diff, Object.keys(overlay.renames));
+      // The layer is saved: the graph is refreshed also when the audit or the job's progress fails (#1279)
+      try {
+        await this.audit(userId, 'ontology.business_imported', ontologyId, {
+          ontologyId,
+          mode: request.mode,
+          format: 'xlsx',
+          added: result.diff.added.length,
+          changed: result.diff.changed.length,
+          removed: result.diff.removed.length,
+          warnings: overlay.problems.length + result.problems.length,
+        });
+        await request.onStep('update_graph');
+      } finally {
+        await this.refresh(ontologyId, result.diff, Object.keys(overlay.renames));
+      }
     }
     return { overlay, problems: result?.problems ?? [], baseVersion, layerVersion: result?.layerVersion ?? baseVersion };
   }

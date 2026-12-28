@@ -352,6 +352,7 @@ describe('Real responses match the API reference', () => {
       // The job itself runs on after the 202; its work is covered by the PostgreSQL spec
       db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
       db.semanticModel.findUnique.mockResolvedValue({ status: 'ready', model: { semantic_model: [] } });
+      db.excelJob.findMany.mockResolvedValue([]);
       db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
       await matches('post', '/api/semantic-models/{id}/excel/export', 202, { params: { id: ID } });
     });
@@ -383,6 +384,7 @@ describe('Real responses match the API reference', () => {
       db.excelJob.findFirst.mockResolvedValue(job());
       db.excelJob.findUnique.mockResolvedValue(job());
       db.excelJob.findUniqueOrThrow.mockResolvedValue(job());
+      db.excelJob.findMany.mockResolvedValue([]);
       db.excelJob.create.mockResolvedValue(job({ kind: 'import', status: 'running', finishedAt: null }));
       mockPrismaTransaction();
 
@@ -417,6 +419,7 @@ describe('Real responses match the API reference', () => {
       db.excelJob.findFirst.mockResolvedValue(job());
       db.excelJob.findUnique.mockResolvedValue(job());
       db.excelJob.findUniqueOrThrow.mockResolvedValue(job());
+      db.excelJob.findMany.mockResolvedValue([]);
       db.excelJob.create.mockResolvedValue(job({ kind: 'import', status: 'running', finishedAt: null }));
       mockPrismaTransaction();
 
@@ -707,6 +710,7 @@ describe('Real responses match the API reference', () => {
       db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
       db.ontology.findUnique.mockResolvedValue(ontology());
       db.ontologyConcept.count.mockResolvedValue(1);
+      db.excelJob.findMany.mockResolvedValue([]);
       db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
       await matches('post', `${base}/export`, 202, { params: { id: ID } });
     });

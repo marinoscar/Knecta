@@ -31,7 +31,7 @@ import {
   type ModelWorkbookReport,
   type ReportChange,
 } from './model-report';
-import { overlayModel, type ModelOverlayResult } from './model-overlay';
+import { overlayModelYielding, type ModelOverlayResult } from './model-overlay';
 import { MODEL_FORMAT } from './model-workbook';
 import { changedSince } from './workbook-outdated';
 import { readModelWorkbook } from './read-model-workbook';
@@ -228,7 +228,7 @@ export class SemanticModelExcelImportService {
     const sheets = sameSubject
       ? workbook.sheets
       : Object.fromEntries(Object.entries(workbook.sheets).map(([key, s]) => [key, { ...s, rows: s.rows.map((r) => ({ ...r, id: null })) }]));
-    const overlay = overlayModel({
+    const overlay = await overlayModelYielding({
       stored: modelDocumentOr(model.document, model.name),
       ids: model.ids,
       sources,

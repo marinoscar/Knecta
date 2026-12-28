@@ -10,13 +10,16 @@ import { CELL_MAX, readCellText } from './cell-text';
 import {
   ID_HEADER,
   MAX_FILE_BYTES,
+  MAX_META_ROWS,
   MAX_ROWS,
+  MAX_TOTAL_CHARACTERS,
   MAX_TOTAL_ROWS,
   META_SHEET,
   WorkbookError,
   type ReadWorkbook,
   type SheetSpec,
 } from './workbook.types';
+import { assertUnpackedSize } from './zip-sizes';
 
 /** The header row is one of the first ten. */
 const HEADER_SEARCH_ROWS = 10;
@@ -45,6 +48,18 @@ function textOf(cell: XLSX.CellObject | undefined): string | null {
   else text = cell.w ?? String(cell.v).toUpperCase();
   if (text.length > CELL_MAX) throw new WorkbookError('workbook_too_large');
   return readCellText(text);
+}
+
+/** Counts the text that goes back to the caller; throws once it is more than a workbook may hold. */
+type Keep = <T extends string | null>(text: T) => T;
+
+function textBudget(): Keep {
+  let left = MAX_TOTAL_CHARACTERS;
+  return (text) => {
+    left -= text?.length ?? 0;
+    if (left < 0) throw new WorkbookError('workbook_too_large');
+    return text;
+  };
 }
 
 const cellAt = (sheet: XLSX.WorkSheet, r: number, c: number): XLSX.CellObject | undefined =>
@@ -76,7 +91,7 @@ function findHeader(sheet: XLSX.WorkSheet, range: XLSX.Range, spec: SheetSpec): 
   return { missing };
 }
 
-function readSheet(sheet: XLSX.WorkSheet, spec: SheetSpec): ReadWorkbook['sheets'][string] {
+function readSheet(sheet: XLSX.WorkSheet, spec: SheetSpec, keep: Keep): ReadWorkbook['sheets'][string] {
   const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
   const { header, missing } = findHeader(sheet, range, spec);
   if (!header) return { missingColumns: missing, rows: [] };
@@ -93,20 +108,22 @@ function readSheet(sheet: XLSX.WorkSheet, spec: SheetSpec): ReadWorkbook['sheets
     if (rows.length === MAX_ROWS) throw new WorkbookError('workbook_too_large');
     rows.push({
       row: r + 1,
-      id: idAt === undefined ? null : textOf(cellAt(sheet, r, idAt)),
-      cells: Object.fromEntries(found.flatMap((column, index) => (column.kind === 'information' ? [] : [[column.key, texts[index]]]))),
+      id: idAt === undefined ? null : keep(textOf(cellAt(sheet, r, idAt))),
+      cells: Object.fromEntries(found.flatMap((column, index) => (column.kind === 'information' ? [] : [[column.key, keep(texts[index])]]))),
     });
   }
   return { missingColumns: [], rows };
 }
 
-function readMeta(sheet: XLSX.WorkSheet | undefined): Record<string, string> {
+function readMeta(sheet: XLSX.WorkSheet | undefined, keep: Keep): Record<string, string> {
   if (!sheet?.['!ref']) return {};
   const { e } = XLSX.utils.decode_range(sheet['!ref']);
   const entries: [string, string][] = [];
   for (let r = 0; r <= e.r; r++) {
     const key = textOf(cellAt(sheet, r, 0));
-    if (key !== null) entries.push([key, textOf(cellAt(sheet, r, 1)) ?? '']);
+    if (key === null) continue;
+    if (entries.length === MAX_META_ROWS) throw new WorkbookError('workbook_too_large');
+    entries.push([keep(key), keep(textOf(cellAt(sheet, r, 1)) ?? '')]);
   }
   return Object.fromEntries(entries);
 }
@@ -119,20 +136,23 @@ export function readWorkbook(bytes: Buffer, specs: SheetSpec[]): ReadWorkbook {
   if (bytes.length > MAX_FILE_BYTES) throw new WorkbookError('workbook_too_large');
   if (!bytes.subarray(0, ZIP_START.length).equals(ZIP_START)) throw new WorkbookError('workbook_unreadable');
 
+  assertUnpackedSize(bytes);
+
   const names = [...specs.map((spec) => spec.name), META_SHEET];
   let book = parse(bytes, names, SHEET_ROWS);
   // Formatting alone can make a sheet long. Never drop rows: read it all and count those with text
   if (names.some((name) => isCut(book.Sheets[name]))) book = parse(bytes, names);
   if (!Array.isArray(book.SheetNames) || book.SheetNames.length === 0) throw new WorkbookError('workbook_unreadable');
 
+  const keep = textBudget();
   let total = 0;
   const sheets: ReadWorkbook['sheets'] = {};
   for (const spec of specs) {
     const sheet = book.Sheets[spec.name];
     if (!sheet) continue;
-    sheets[spec.key] = readSheet(sheet, spec);
+    sheets[spec.key] = readSheet(sheet, spec, keep);
     total += sheets[spec.key].rows.length;
     if (total > MAX_TOTAL_ROWS) throw new WorkbookError('workbook_too_large');
   }
-  return { meta: readMeta(book.Sheets[META_SHEET]), sheets };
+  return { meta: readMeta(book.Sheets[META_SHEET], keep), sheets };
 }
