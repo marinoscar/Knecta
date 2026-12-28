@@ -956,7 +956,7 @@ A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
-- "Export to RDF" on the ontology detail page, in the "More" menu when there are other lesser actions
+- "Export to RDF" on the ontology detail page, in the header's "Export" menu, after "Excel workbook"
 - Visible when ontology status is `ready`
 - Downloads `.ttl` file with ontology name
 
@@ -2040,7 +2040,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
 | "Available in the Data Agent" | On from the start, and can be switched: the Data Agent explains the concepts and says what has no data yet |
 | Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
-| Graph, Business with no concepts | "No concepts yet" with **New concept** and, second, **Import business model** (`ontologies:write`) |
+| Graph, Business with no concepts | "No concepts yet" with **New concept**, second **Start from Excel**, and "Download a blank template" (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
 | Glossary, Data gaps, Review, History | As for any ontology |
 

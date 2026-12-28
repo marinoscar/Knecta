@@ -3,9 +3,9 @@
  * business ontology differ only in this: the routes, the words and where the
  * history of a version is.
  */
-import { modelExcelRoutes, newModelExcelRoutes, type ExcelRoutes } from '../../services/excelWorkbooks';
-import { modelHistoryPaths } from '../history/historyPaths';
-import type { ExcelStepWords } from './excelText';
+import { modelExcelRoutes, newModelExcelRoutes, ontologyExcelRoutes, type ExcelRoutes } from '../../services/excelWorkbooks';
+import { businessHistoryPaths, modelHistoryPaths } from '../history/historyPaths';
+import { ONTOLOGY_CODES, ONTOLOGY_STEPS, type ExcelStepWords } from './excelText';
 
 export interface ExcelSubject {
   routes: ExcelRoutes;
@@ -18,6 +18,10 @@ export interface ExcelSubject {
   /** Where the changes of a version are shown. */
   versionPath?: (version: number) => string;
   stepWords?: Record<string, ExcelStepWords>;
+  /** Sentences of codes that differ from the semantic model's. */
+  codeWords?: Record<string, string>;
+  /** Set for a business ontology: changes are shown grouped by concept, each with where the concept is. */
+  concepts?: { href: (technicalName: string) => string };
 }
 
 export const modelExcelSubject = (id: string, name: string): ExcelSubject => ({
@@ -28,3 +32,13 @@ export const modelExcelSubject = (id: string, name: string): ExcelSubject => ({
 });
 
 export const newModelExcelSubject: ExcelSubject = { routes: newModelExcelRoutes, noun: 'model', name: '', isNew: true };
+
+export const ontologyExcelSubject = (id: string, name: string): ExcelSubject => ({
+  routes: ontologyExcelRoutes(id),
+  noun: 'ontology',
+  name,
+  versionPath: (version) => businessHistoryPaths(id).version(version),
+  stepWords: ONTOLOGY_STEPS,
+  codeWords: ONTOLOGY_CODES,
+  concepts: { href: (technicalName) => `/ontologies/${id}?concept=${encodeURIComponent(technicalName)}` },
+});

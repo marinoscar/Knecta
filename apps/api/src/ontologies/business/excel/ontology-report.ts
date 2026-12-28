@@ -8,7 +8,7 @@ import { MAX_REPORTED, orderChanges, orderProblems, type KindCounts } from '../.
 import type { RowChange, RowProblem } from '../../../common/excel/row-types';
 import { outdatedSince, type Outdated } from '../../../excel-jobs/outdated';
 import type { BusinessProblem } from '../business-edit';
-import type { OverlayLayer, OntologyChangeKind, OntologyOverlayResult, OntologyRowChange } from './ontology-overlay';
+import type { OverlayLayer, OntologyChangeKind, OntologyOverlayResult, OntologyRowChange, OntologyRowProblem } from './ontology-overlay';
 
 export type OntologyReportChange = OntologyRowChange & { changedSince: boolean };
 
@@ -21,7 +21,7 @@ export interface OntologyWorkbookReport {
   counts: Record<OntologyChangeKind, KindCounts>;
   changes: OntologyReportChange[];
   changesTotal: number;
-  problems: RowProblem[];
+  problems: OntologyRowProblem[];
   problemsTotal: number;
   /** Of an `import` job: the version of the business layer after it. */
   modelVersion?: number;

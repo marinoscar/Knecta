@@ -1,7 +1,8 @@
 /**
  * Every word of the Excel screens (epic #1257): the steps, the job codes, the
  * row problems, the kinds of element. A code is never shown; an unknown one
- * gets a plain sentence. An ontology (XL.10) passes its own words over these.
+ * gets a plain sentence. An ontology passes its own words (`ONTOLOGY_STEPS`,
+ * `ONTOLOGY_CODES`) over these.
  */
 import { ApiError } from '../../services/api';
 import type { ExcelJob, ExcelJobKind, ExcelRowChange, ExcelRowProblem, ExcelKindCounts, ExcelReport } from '../../services/excelWorkbooks';
@@ -30,6 +31,17 @@ export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the model', detail: 'What would be added, changed and removed' },
   save: { title: 'Save the changes' },
   update_graph: { title: 'Update the graph' },
+};
+
+/** The steps of an ontology that are worded unlike the semantic model's. */
+/** Said beside "Download a blank template" of an ontology, which comes with example rows. */
+export const TEMPLATE_EXAMPLES = 'The template has example rows, such as Sales order, Customer and Product. Replace them with your own.';
+
+export const ONTOLOGY_STEPS: Record<string, ExcelStepWords> = {
+  read_content: { title: 'Read the ontology', detail: 'Concepts, attributes and relationships', unit: 'item' },
+  read_file: { title: 'Read the workbook', detail: 'Concepts, attributes and relationships', unit: 'row' },
+  check_document: { title: 'Check the whole ontology', detail: 'Everything fits together' },
+  compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
 };
 
 export const UNKNOWN_STEP = 'Work on the workbook';
@@ -73,25 +85,42 @@ export const EXCEL_CODES: Record<string, string> = {
   EXCEL_JOB_RUNNING: 'A workbook of yours is still being worked on. Wait for it to end, or stop it.',
   SOURCE_NOT_DISCOVERABLE: 'The tables of this connection cannot be listed. Choose another connection.',
   QUERY_DATASETS_DISABLED: 'Datasets from a query are switched off.',
+  LAYER_VERSION_STALE: 'The ontology changed after the check, so nothing was saved. Check the file again.',
+  ONTOLOGY_BUILDING: 'The ontology is being built. Try again when the build has ended.',
+  ONTOLOGY_DELETING: 'This ontology is being deleted.',
+  BUSINESS_MODEL_EMPTY: 'This ontology has no concepts to export yet. Download a blank template instead.',
+};
+
+/** The codes whose sentence names the semantic model, said of an ontology. */
+export const ONTOLOGY_CODES: Record<string, string> = {
+  workbook_not_knecta: 'This is not a Knecta workbook: none of its sheets is known. Export the ontology or download the blank template.',
+  version_stale: EXCEL_CODES.LAYER_VERSION_STALE,
+  WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
 };
 
 export const UNKNOWN_CODE = 'The work could not be finished. Try again.';
 
-export const codeText = (code: string | null | undefined): string =>
-  code && Object.prototype.hasOwnProperty.call(EXCEL_CODES, code) ? EXCEL_CODES[code] : UNKNOWN_CODE;
+const sentenceOf = (code: string, overrides?: Record<string, string>): string | undefined => {
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, code)) return overrides[code];
+  return Object.prototype.hasOwnProperty.call(EXCEL_CODES, code) ? EXCEL_CODES[code] : undefined;
+};
+
+export const codeText = (code: string | null | undefined, overrides?: Record<string, string>): string =>
+  (code ? sentenceOf(code, overrides) : undefined) ?? UNKNOWN_CODE;
 
 /** What to say for a request that failed: the sentence of its code, else what the API said. */
-export function errorText(err: unknown): string {
+export function errorText(err: unknown, overrides?: Record<string, string>): string {
   const code = (err as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(EXCEL_CODES, code)) return EXCEL_CODES[code];
+  const sentence = typeof code === 'string' ? sentenceOf(code, overrides) : undefined;
+  if (sentence) return sentence;
   if (err instanceof ApiError && err.status === 413) return EXCEL_CODES.workbook_too_large;
   if (err instanceof ApiError && err.status === 429) return 'Too many tries in one minute. Wait a moment and try again.';
   return err instanceof Error && err.message ? err.message : UNKNOWN_CODE;
 }
 
 /** Why a job failed: the code of the job, else of its failed step. */
-export const jobFailureText = ({ errorCode, steps }: JobProgressView): string =>
-  codeText(errorCode ?? steps.find((s) => s.state === 'failed')?.errorCode);
+export const jobFailureText = ({ errorCode, steps }: JobProgressView, overrides?: Record<string, string>): string =>
+  codeText(errorCode ?? steps.find((s) => s.state === 'failed')?.errorCode, overrides);
 
 export const PROBLEM_CODES: Record<string, string> = {
   NAME_MISSING: 'This row has no name.',
@@ -106,10 +135,12 @@ export const PROBLEM_CODES: Record<string, string> = {
   COLUMNS_MISSING: 'A column of this sheet is missing. Do not rename or delete columns.',
   SHEET_EMPTY: 'This sheet has no rows.',
   NAME_TOO_LONG: 'This name is too long.',
+  TEXT_TOO_LONG: 'The text in this cell is too long.',
+  ONTOLOGY_INVALID: 'The ontology would not be valid with this row. Check it and try again.',
   OTHER_DIALECTS_REMOVED: 'The other SQL dialects of this expression are removed, because the workbook holds one.',
   FROM_ANOTHER_MODEL: 'This file was exported from another model, so names are used to match its rows.',
   UNKNOWN_CONCEPT: 'There is no concept with this name.',
-  SEVERAL_DATASETS: 'Several datasets match. Choose one.',
+  SEVERAL_DATASETS: 'A concept reads one dataset. Use fields of one dataset only.',
   ALREADY_CONNECTED: 'This concept is already connected to data. It is not changed.',
   NO_SEMANTIC_MODEL: 'This ontology has no semantic model, so data columns are not used.',
   UNKNOWN_FIELD: 'There is no field with this name.',
@@ -211,6 +242,23 @@ export function changeDetail(change: ExcelRowChange): string {
 }
 
 export const CHANGE_WORDS: Record<ExcelRowChange['change'], string> = { added: 'Added', changed: 'Changed', renamed: 'Renamed', removed: 'Removed' };
+
+/** "Attribute “Start date” · Date", without the concept that heads the group. */
+export function conceptChangeText(change: ExcelRowChange): { text: string; verb?: string } {
+  const own = change.title?.split(' › ').pop() ?? change.key.split('/').pop() ?? change.key;
+  const fields = change.fields.map(fieldWords).join(', ');
+  if (change.kind === 'concept') return { text: change.fields.filter((f) => f !== 'Concept').map(fieldWords).join(', ') };
+  if (change.kind === 'relationship') {
+    const text = [`${change.concept ?? ''} ${own}`.trim(), change.change === 'changed' ? fields : null].filter(Boolean).join(' · ');
+    return { text, verb: change.verb ?? undefined };
+  }
+  const was = change.change === 'renamed' ? change.previousTitle?.split(' › ').pop() : undefined;
+  const rest = fieldsWithout(change, 'Attribute');
+  return { text: [`Attribute “${own}”${was ? `, was “${was}”` : ''}`, change.valueKind, rest].filter(Boolean).join(' · ') };
+}
+
+const fieldsWithout = (change: ExcelRowChange, name: string): string =>
+  change.change === 'added' || change.change === 'removed' ? '' : change.fields.filter((f) => f !== name).map(fieldWords).join(', ');
 
 export type ExcelTotals = Omit<ExcelKindCounts, 'unchanged'> & { total: number };
 
