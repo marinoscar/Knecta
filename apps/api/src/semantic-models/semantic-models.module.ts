@@ -62,6 +62,7 @@ import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { SemanticModelExcelController } from './excel/semantic-model-excel.controller';
 import { SemanticModelExcelService } from './excel/semantic-model-excel.service';
 import { SemanticModelExcelImportService } from './excel/semantic-model-excel-import.service';
+import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
@@ -125,6 +126,7 @@ import { SemanticModelExcelImportService } from './excel/semantic-model-excel-im
     HistoryPinsService,
     SemanticModelExcelService,
     SemanticModelExcelImportService,
+    SemanticModelExcelNewModelService,
   ],
   exports: [
     SemanticModelsService,

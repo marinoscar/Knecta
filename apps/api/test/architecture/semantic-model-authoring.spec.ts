@@ -55,6 +55,8 @@ describe('element authoring is a person\'s action (architecture)', () => {
     const found = files.filter((f) => /model-from-file\.service['"]|\bModelFromFileService\b/.test(f.text)).map((f) => f.path);
     expect(found.sort()).toEqual([
       'sample-data/sample-data.service.ts',
+      // A new model from a workbook (#1263) is a person's action too: the controller passes the call as the job's work
+      'semantic-models/excel/semantic-model-excel.controller.ts',
       'semantic-models/interchange/model-from-file.service.ts',
       'semantic-models/semantic-models.controller.ts',
       'semantic-models/semantic-models.module.ts',

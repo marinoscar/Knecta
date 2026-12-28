@@ -32,8 +32,9 @@ import {
   type ReportChange,
 } from './model-report';
 import { overlayModel, type ModelOverlayResult } from './model-overlay';
-import { MODEL_FORMAT, modelSheetSpecs } from './model-workbook';
+import { MODEL_FORMAT } from './model-workbook';
 import { changedSince } from './workbook-outdated';
+import { readModelWorkbook } from './read-model-workbook';
 
 interface ReadModel {
   name: string;
@@ -192,12 +193,7 @@ export class SemanticModelExcelImportService {
   }
 
   private async readFile(job: ExcelJob): Promise<{ file: ExcelJobFile; workbook: ReadWorkbook }> {
-    const file = await job.readFile();
-    const workbook = await this.workbooks.read(file.bytes, Object.values(modelSheetSpecs()), job.signal);
-    // Before the sheets: an ontology workbook has a sheet of the same name
-    if (workbook.meta.format?.startsWith('knecta.ontology.')) throw new ExcelJobError('workbook_wrong_kind');
-    if (Object.keys(workbook.sheets).length === 0) throw new ExcelJobError('workbook_not_knecta');
-    return { file, workbook };
+    return readModelWorkbook(job, this.workbooks);
   }
 
   private async readModel(semanticModelId: string): Promise<ReadModel> {

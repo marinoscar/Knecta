@@ -5,8 +5,10 @@
  */
 import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import { elementAtPointer, type LocatedProblem } from '../interchange/import-document';
+import type { SourceTarget } from '../interchange/file-sources';
 import type { SourceCheck } from '../interchange/import-checks';
 import { definitionOf, elementId } from '../elements/element-document';
+import type { ModelSource } from '../sources/source-rows';
 import type { ModelChangeKind, ModelOverlayResult } from './model-overlay';
 import { modelRows, modelSheetSpecs, type ModelSheetKey } from './model-workbook';
 import type { Outdated } from './workbook-outdated';
@@ -42,6 +44,25 @@ export interface ModelWorkbookReport {
   modelVersion?: number;
   /** Of an `import` job: how many new elements wait for a review. */
   needsReview?: number;
+
+  // ─── A new model only (#1263) ──────────────────────────────────────────────
+
+  /** What the check was asked, which the import takes when its body gives nothing else. */
+  choices?: NewModelChoices;
+  /** The sources of the file that have no connection yet: none of them is a problem. `key` is '' for datasets that name none. */
+  unmapped?: { key: string; datasets: string[]; databases: string[] }[];
+  /** Names that stand for several databases and were given one. */
+  severalDatabases?: { key: string; databases: string[] }[];
+  /** The sources of the model to be, and the source each dataset goes to. */
+  modelSources?: ModelSource[];
+  sourceMapping?: { dataset: string; sourceKey: string }[];
+  databasesChanged?: { from: string; to: string; datasets: number }[];
+}
+
+export interface NewModelChoices {
+  name: string;
+  sourceMap?: Record<string, SourceTarget>;
+  defaultSource?: SourceTarget;
 }
 
 const SHEET: Record<ModelChangeKind, ModelSheetKey> = {
