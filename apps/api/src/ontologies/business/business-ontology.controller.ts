@@ -25,6 +25,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, businessExportFileName, fileStem, serializeDocument } from './business-ontology-read.service';
+import { ontologyStarter } from './ontology-starter';
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
 import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
@@ -48,6 +49,7 @@ import {
   RestoreBusinessLayerDto,
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
+  StarterOntologyQueryDto,
   ImportBusinessDto,
   SeedBusinessDto,
   ValidateBusinessDto,
@@ -1078,5 +1080,24 @@ export class OntologyExcelTemplateController {
   @ApiDownload({ [XLSX_CONTENT_TYPE]: 'binary' }, { description: 'knecta-ontology-template.xlsx' })
   async template(@Res() res: FastifyReply) {
     sendWorkbook(res, await this.excel.template());
+  }
+
+  @Get('business/template')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Download a starter ontology file',
+    description:
+      'An Ossie 0.3 ontology with the examples of the Excel template, to edit and import. format=yaml (default, with a comment that explains the words) or json (the same text as the description). Sent as an attachment; no job.',
+  })
+  @ApiDownload(
+    { 'application/yaml': null, 'application/json': openObject('An Ossie 0.3 ontology document: its schema is that of the Ossie specification.') },
+    { description: 'knecta-ontology-starter.yaml or knecta-ontology-starter.json' },
+  )
+  async starter(@Query() query: StarterOntologyQueryDto, @Res() res: FastifyReply) {
+    const file = ontologyStarter(query.format ?? 'yaml');
+    res
+      .header('Content-Type', file.contentType)
+      .header('Content-Disposition', `attachment; filename="${file.fileName}"`)
+      .send(file.body);
   }
 }
