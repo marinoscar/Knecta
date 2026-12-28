@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export and the blank template of a semantic model and of an ontology. Not built yet (#1262, #1263, #1265, #1266, #1267).*
+*Built so far: the export and the blank template of a semantic model and of an ontology, and the check and import of a semantic model. Not built yet (#1263, #1265, #1266, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -311,7 +311,7 @@ A Kind of cell is not checked in Excel (it can hold several names); the server c
 
 ## 3. How a row finds its element
 
-*Not built yet (#1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 A row is matched by its hidden **Knecta ID**, then by name, else it is a new element. So a renamed row is a rename and not a delete and an add.
 
@@ -330,7 +330,7 @@ A row is matched by its hidden **Knecta ID**, then by name, else it is a new ele
 
 ## 4. How a cell becomes a change
 
-*Not built yet (#1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 **A cell is a change only when it differs from what the export writes for the stored element.**
 
@@ -372,6 +372,10 @@ The result goes through the existing import: the same checks (document, dataset 
 
 **One difference from a document import, on purpose.** A workbook is a person editing, as in the web editor: elements are synced with the renames and `markEdits: true`, and are **not** all reset to "needs review". An accepted field whose description changed stays accepted and is marked edited; a changed join or formula goes back to `not_checked`; a new element has origin `imported` and needs review. YAML and JSON imports behave as before.
 
+**What else follows from an edit**, as after `PUT elements/:id`: a relationship or metric that reads what an edited field or source now reads differently goes back to `not_checked`, as does a dataset whose query or primary key changed; one that only follows a rename keeps its check. Rejected elements and waiting regenerated versions follow a rename. Only an added dataset is placed on a source (`Source key` or its database); one in no source is `UNKNOWN_SOURCE_KEY`.
+
+**Problems the model already has.** The import checks run on the whole document, so a stored model that already fails one (for example a metric kept inside a dataset, which the Ossie 0.1.1 schema does not take) would block every edit. Such a problem is a warning with the code `ALREADY_IN_MODEL`; only what the file brings is refused. A file that changes nothing runs no document check and writes no version. The check adds no default `ai_context` to the stored document.
+
 **Row problems**, all with sheet and row: `NAME_MISSING`, `NAME_DUPLICATE`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `UNKNOWN_DATASET`, `UNKNOWN_DOMAIN`, `UNKNOWN_SOURCE_KEY`, `COLUMN_COUNT_DIFFERS`, `VALUE_NOT_ALLOWED` (for example Time field "Maybe"), `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_TOO_LONG`. The messages of `UNKNOWN_DATASET`, `UNKNOWN_DOMAIN` and `UNKNOWN_SOURCE_KEY` suggest a close name ("Did you mean ...?"; `closestName`, moved to `apps/api/src/common/` and shared with the business validator). Yes and No also accept `TRUE`, `FALSE`, `Sí` and `Si`, in any letter case.
 
 Problems of the existing checks point into the document; they are given a sheet and a row with `elementAtPointer` and the origin of each element. With no row, `sheet` and `row` are null and the message names the element.
@@ -394,7 +398,7 @@ The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer
 
 ## 5. Merge and Replace
 
-*Not built yet (#1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 The person chooses; **Merge** is the default.
 
@@ -413,7 +417,7 @@ Removals come first in the preview and are confirmed with their counts. Change h
 
 ## 6. An outdated file
 
-*Not built yet (#1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 The file knows the subject and version it came from (`_knecta`).
 
@@ -495,26 +499,28 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 
 ## 8. API
 
-*Not built yet (#1262, #1263, #1265).*
+*Not built yet (#1263, #1265).*
 
 Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
 
 ### Semantic models
 
-Controller `semantic-model-excel.controller.ts`, tag "Import and export" of Semantic models. *The `check` and `import` routes are not built yet (#1262).*
+Controller `semantic-model-excel.controller.ts`, tag "Import and export" of Semantic models.
 
 | Route | Permission | Body | Answer |
 |---|---|---|---|
 | `GET /api/semantic-models/excel/template` | `semantic_models:read` | | Attachment `knecta-semantic-model-template.xlsx` |
 | `POST /api/semantic-models/:id/excel/export` | `semantic_models:read` | | 202; 404; 409 `MODEL_EMPTY`, `EXCEL_JOB_RUNNING`, `SEMANTIC_MODEL_DELETING`; 429 over 10 per user per minute |
 | `POST /api/semantic-models/:id/excel/check` | `semantic_models:write` | multipart: `file`, `mode` (`merge` default, `replace`) | 202; 400 not `.xlsx`; 413 over 10 MB; 409 `EXCEL_JOB_RUNNING`, `SEMANTIC_MODEL_DELETING`; 429 over 10 per user per minute |
-| `POST /api/semantic-models/:id/excel/import` | `semantic_models:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS`; 429 over 10 per user per minute |
+| `POST /api/semantic-models/:id/excel/import` | `semantic_models:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
 | `GET /api/semantic-models/:id/excel/jobs/latest?kind=` | `semantic_models:read` | | 404 `EXCEL_JOB_NOT_FOUND` |
 | `GET /api/semantic-models/:id/excel/jobs/:jobId` | `semantic_models:read` | | 404 `EXCEL_JOB_NOT_FOUND` |
 | `POST /api/semantic-models/:id/excel/jobs/:jobId/cancel` | `semantic_models:read` | | 202; 409 `EXCEL_JOB_NOT_RUNNING` |
 | `GET /api/semantic-models/:id/excel/jobs/:jobId/file` | `semantic_models:read` | | The workbook; 404 `EXCEL_JOB_NOT_FOUND`; 409 `EXCEL_FILE_NOT_READY` |
 
 The export's file name comes from `semantic-models/export-file-name.ts` with `.xlsx`. A completed export is audited `semantic_model.exported` with `format: 'xlsx'` and counts. 429 has the code `RATE_LIMITED` and `details.retryAfterSeconds`. A download is sent with `Cache-Control: no-store`.
+
+**Check and import** (`semantic-model-excel-import.service.ts`). The check completes also when it finds problems (`valid: false`). The import repeats the check on the stored file and ends `version_stale` when the model changed, `import_refused` when a row or the document has a problem. It is allowed while a generation run of the model is live, as a YAML or JSON import is. Problem codes besides those of §4: `FROM_ANOTHER_MODEL`, `ALREADY_IN_MODEL`, `SCHEMA_INVALID`, `MODEL_INVALID`, the query codes of an import and `SOURCE_CHECK_INCONCLUSIVE` or the other source warnings of a dry run.
 
 The parts both subjects share are in `excel-jobs/`: the steps of an export and the blank template (`excel-export.ts`), the download (`workbook-download.ts`), the answers' schemas (`excel-jobs.responses.ts`), the `?kind=` query and the rate limit.
 
@@ -576,11 +582,11 @@ type RowChange = {
 type RowProblem = { severity, code, sheet, row: number | null, column: string | null, message };
 ```
 
-The report of an `import` job also has the new version and how many new elements wait for a review. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.
+The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.
 
 ## 9. Limits
 
-*Not built yet (#1259, #1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 | Limit | Value |
 |---|---|
@@ -601,7 +607,7 @@ The 1,000,000 character limit of a document import is a limit of reading text an
 
 ## 10. What the workbook does not show, and why
 
-*Not built yet (#1262, #1265).*
+*Ontology: not built yet (#1265).*
 
 Whatever has no column stays as it is when the file is imported over the same item.
 
@@ -620,7 +626,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 ## 11. Security
 
-*Not built yet (#1259, #1262, #1265, #1268).*
+*Not built yet (#1265, #1268).*
 
 **The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
 

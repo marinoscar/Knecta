@@ -2581,6 +2581,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
 | GET | `/semantic-models/excel/template` | `semantic_models:read` | A blank Excel workbook as an attachment; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | POST | `/semantic-models/:id/excel/export` | `semantic_models:read` | 202: write the model as an Excel workbook in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
+| POST | `/semantic-models/:id/excel/check`, `.../excel/import` | `semantic_models:write` | 202: check an edited workbook, then apply it, in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | GET | `/semantic-models/:id/excel/jobs/latest`, `.../jobs/:jobId`, `.../jobs/:jobId/file`; POST `.../jobs/:jobId/cancel` | `semantic_models:read` | The caller's own Excel jobs and the workbook of an export |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
 | POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
@@ -2716,18 +2717,22 @@ Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `
 
 #### Excel workbook of a semantic model (#1261)
 
-The model as a formatted `.xlsx` with the sheets Datasets, Fields, Relationships, Metrics and Domains, written in the background. Columns and rules: [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#22-semantic-model-workbook). Importing one is not built yet.
+The model as a formatted `.xlsx` with the sheets Datasets, Fields, Relationships, Metrics and Domains, written in the background. Columns and rules: [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#22-semantic-model-workbook). Edit it and import it again with the two routes below.
 
 | Method | Path | Answer |
 |--------|------|--------|
 | GET | `/semantic-models/excel/template` | 200 attachment `knecta-semantic-model-template.xlsx`: the same sheets with a small example, no ids and no version. No job |
 | POST | `/semantic-models/:id/excel/export` | 202 `{ jobId, progress }`. No body. 404 unknown model; 409 `MODEL_EMPTY` (no document), `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 exports per user per minute |
+| POST | `/semantic-models/:id/excel/check` | `semantic_models:write`. multipart: `file` (`.xlsx`, at most 10 MB), `mode` (`merge` default, `replace`). 202 `{ jobId, progress }`. 400 no file, not `.xlsx` or another `mode`; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 `RATE_LIMITED` over 10 per user per minute |
+| POST | `/semantic-models/:id/excel/import` | `semantic_models:write`. `{ "checkJobId": "<uuid>", "acceptOutdated": false }`. 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED` (`details.fileVersion`, `currentVersion`), `MODEL_VERSION_STALE` (`details.modelVersion`), `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
 | GET | `/semantic-models/:id/excel/jobs/latest?kind=export\|check\|import` | The caller's latest job on the model, as by its id; 404 `EXCEL_JOB_NOT_FOUND` |
 | GET | `/semantic-models/:id/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`; `file` is `{ name, size, version, availableUntil }` of a completed export, else `null`; `report` is `null` for an export. 404 `EXCEL_JOB_NOT_FOUND` |
 | POST | `/semantic-models/:id/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
 | GET | `/semantic-models/:id/excel/jobs/:jobId/file` | 200 the workbook, attachment `<model name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
 
-All need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
+All but the check and the import need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
+
+**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
 
 #### POST /semantic-models/import
 
