@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { cutText } from '../../common/excel/cell-text';
 import { csvCell, type CsvCell } from '../../common/utils/csv';
 import type { AnswerSummary } from './answers.types';
 import type { AnswersExportFormat } from './dto/answers-query.dto';
@@ -67,16 +68,11 @@ function toCsv(table: CsvCell[][]): Buffer {
   return Buffer.from(`\uFEFF${table.map((cells) => cells.map(csvCell).join(',') + '\r\n').join('')}`, 'utf8');
 }
 
-/** Excel holds at most this many UTF-16 units per cell; the `xlsx` package throws above it. */
-const XLSX_CELL_MAX = 32_767;
 const XLSX_CUT_NOTE = '… [cut: too long for an Excel cell, the CSV file has the whole text]';
 
 /** A text cell Excel can open: cut with a note when it is too long, without the two characters XML refuses. */
 function xlsxText(text: string): string {
-  const clean = text.replace(/[\uFFFE\uFFFF]/g, '\uFFFD');
-  if (clean.length <= XLSX_CELL_MAX) return clean;
-  // Never half of a surrogate pair
-  return clean.slice(0, XLSX_CELL_MAX - XLSX_CUT_NOTE.length).replace(/[\uD800-\uDBFF]$/, '') + XLSX_CUT_NOTE;
+  return cutText(text.replace(/[\uFFFE\uFFFF]/g, '\uFFFD'), XLSX_CUT_NOTE);
 }
 
 /** Text is written as string cells (`t: 's'`), so nothing in the file is a formula. */
