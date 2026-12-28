@@ -98,9 +98,18 @@ function addSheet(book: ExcelJS.Workbook, name: string, title: string, subtitle:
   return sheet;
 }
 
-/** The nested `IF`s of the Check column. */
-const checkFormula = (spec: SheetSpec) =>
-  spec.check.reduceRight((rest, { when, message }) => `IF(${when},${quoted(message)},${rest})`, quoted(TEXT.ok));
+/** A column header inside a structured reference: Excel escapes these with an apostrophe. */
+const inReference = (header: string) => header.replace(/['#[\]]/g, "'$&");
+
+/**
+ * The nested `IF`s of the Check column. A row with nothing in any column, such
+ * as the one of an empty table, stays blank.
+ */
+const checkFormula = (spec: SheetSpec) => {
+  const checks = spec.check.reduceRight((rest, { when, message }) => `IF(${when},${quoted(message)},${rest})`, quoted(TEXT.ok));
+  const blank = spec.columns.map((column) => `${spec.table}[[#This Row],[${inReference(column.header)}]]=""`).join(',');
+  return `IF(AND(${blank}),"",${checks})`;
+};
 
 /** How many lines of text a cell of this width shows. */
 function linesOf(text: string, column: ColumnSpec): number {
@@ -165,17 +174,19 @@ function addDataSheet(book: ExcelJS.Workbook, { spec, rows }: Sheet): void {
   ];
 
   const formula = checkFormula(spec);
-  const result = rows.length === 0 ? (spec.check[0]?.message ?? TEXT.ok) : TEXT.ok;
   for (let index = 0; index < count; index++) {
     const row = sheet.getRow(FIRST_ROW + index);
     const values = rows[index];
     for (let column = 1; column <= width; column++) row.getCell(column).style = styles[column - 1];
-    row.getCell(1).value = { formula, result };
     let lines = 1;
+    let filled = false;
     spec.columns.forEach((column, at) => {
       const text = put(row.getCell(at + 2), values?.cells[column.key]);
-      if (text) lines = Math.max(lines, linesOf(text, column));
+      if (!text) return;
+      filled = true;
+      lines = Math.max(lines, linesOf(text, column));
     });
+    row.getCell(1).value = { formula, result: filled ? TEXT.ok : '' };
     put(row.getCell(width), values?.id);
     row.height = Math.min(Math.max(ROW_HEIGHT.min, ROW_HEIGHT.line * lines + ROW_HEIGHT.padding), ROW_HEIGHT.max);
   }
@@ -264,14 +275,11 @@ function addStartSheet(book: ExcelJS.Workbook, input: WorkbookInput): void {
   });
 
   const first = row + 1;
-  let allToFix = 0;
   for (const entry of sheets) {
     const { spec, rows, description, countColumn } = entry;
     row++;
     const counted = columnOf(entry, countColumn).header;
     const filled = rows.filter((values) => textForCell(values.cells[countColumn] ?? '') !== '').length;
-    const toFix = rows.length === 0 && spec.check.length > 0 ? 1 : 0;
-    allToFix += toFix;
 
     const link = `#'${spec.name.replace(/'/g, "''")}'!A${HEADER_ROW}`;
     sheet.getCell(row, 2).value = { formula: `HYPERLINK(${quoted(link)},${quoted(spec.name)})`, result: spec.name };
@@ -280,7 +288,7 @@ function addStartSheet(book: ExcelJS.Workbook, input: WorkbookInput): void {
     sheet.getCell(row, 3).font = font();
     sheet.getCell(row, 4).value = { formula: `COUNTA(${spec.table}[${counted}])`, result: filled };
     sheet.getCell(row, 4).font = font();
-    sheet.getCell(row, 5).value = { formula: `SUMPRODUCT(--(LEN(${spec.table}[${CHECK_HEADER}])>2))`, result: toFix };
+    sheet.getCell(row, 5).value = { formula: `SUMPRODUCT(--(LEN(${spec.table}[${CHECK_HEADER}])>2))`, result: 0 };
     sheet.getCell(row, 5).font = font({ bold: true });
     for (let column = 2; column <= last; column++) {
       const cell = sheet.getCell(row, column);
@@ -297,7 +305,7 @@ function addStartSheet(book: ExcelJS.Workbook, input: WorkbookInput): void {
   sheet.getCell(row, 2).font = font({ bold: true });
   sheet.getCell(row, 3).value = {
     formula: `IF(${sum}=0,${quoted(TEXT.readyYes)},${quoted(TEXT.readyNo[0])}&${sum}&${quoted(TEXT.readyNo[1])})`,
-    result: allToFix === 0 ? TEXT.readyYes : `${TEXT.readyNo[0]}${allToFix}${TEXT.readyNo[1]}`,
+    result: TEXT.readyYes,
   };
   sheet.getCell(row, 3).font = font({ bold: true });
   sheet.mergeCells(row, 3, row, last);

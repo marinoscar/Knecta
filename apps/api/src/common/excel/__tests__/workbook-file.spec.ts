@@ -40,9 +40,21 @@ it('has a table per sheet whose Check column is calculated', () => {
   expect(tables[0]).toContain('name="TableStyleLight1"');
   expect(tables[0]).toContain('showRowStripes="0"');
   expect(unescape(/<tableColumn id="1" name="Check"><calculatedColumnFormula>(.*?)<\/calculatedColumnFormula>/.exec(tables[0])![1])).toBe(
-    'IF(tblThings[[#This Row],[Name]]="","Name is missing",IF(COUNTIF(tblThings[Name],tblThings[[#This Row],[Name]])>1,"Name is used ""twice""","OK"))',
+    'IF(AND(tblThings[[#This Row],[Name]]="",tblThings[[#This Row],[Description]]="",tblThings[[#This Row],[Kind]]="",tblThings[[#This Row],[Formula]]="",tblThings[[#This Row],[Used by]]=""),"",IF(tblThings[[#This Row],[Name]]="","Name is missing",IF(COUNTIF(tblThings[Name],tblThings[[#This Row],[Name]])>1,"Name is used ""twice""","OK")))',
   );
   expect(tables[1]).toContain('<calculatedColumnFormula>');
+});
+
+it('leaves Check blank and counts nothing to fix for a sheet without rows', async () => {
+  const input = exampleInput();
+  input.sheets[1].rows = [];
+  const read = XLSX.read(await writeWorkbook(input), { type: 'buffer' });
+
+  expect(read.Sheets['Parts of things'].A6).toMatchObject({ f: expect.stringMatching(/^IF\(AND\(.*\),"",IF\(/) });
+  expect(read.Sheets['Parts of things'].A6.v ?? '').toBe('');
+  const start = Object.values(read.Sheets['Start here']) as XLSX.CellObject[];
+  expect(start.filter((cell) => cell.f?.startsWith('SUMPRODUCT')).map((cell) => cell.v)).toEqual([0, 0]);
+  expect(start.find((cell) => cell.f?.startsWith('IF('))?.v).toBe('Yes: no row needs fixing. Knecta checks everything again before it saves.');
 });
 
 it('writes the Check formula with its result, and text as text', () => {

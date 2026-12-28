@@ -2,7 +2,7 @@
 
 Export a semantic model or an ontology as a formatted Excel workbook, edit it, and import it again. Epic [#1257](https://github.com/marinoscar/knecta/issues/1257). This is the design of record: every issue of the epic builds from it.
 
-**Nothing described here is built yet.** A section, or a part of one, says `Not built yet (#n)` until issue `#n` is merged; that issue removes the line.
+A section, or a part of one, says `Not built yet (#n)` until issue `#n` is merged; that issue removes the line.
 
 Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](../ux/mocks/excel-workbooks/). Where a mock and this text differ in layout or words, the mock wins; for columns, codes and rules, this text wins. Labels of buttons that exist today stay as they are.
 
@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Not built yet (#1261, #1262, #1263, #1264, #1265, #1266, #1267).*
+*Built so far: the export and the blank template of a semantic model. Not built yet (#1262, #1263, #1264, #1265, #1266, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -146,7 +146,7 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 - Text is always a string cell. A formula is never built from stored text.
 - A formula is written with its result (`OK` for a stored row), so that a viewer that does not calculate shows it.
 - A table formula uses the full form `tblFields[[#This Row],[Field]]`, never `[@Field]`.
-- A table with no rows gets one empty row.
+- A table with no rows gets one empty row. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked.
 - Only functions that exist since Excel 2007 (`IF`, `COUNTIF`, `COUNTIFS`, `LEN`, `SUBSTITUTE`, `ISNUMBER`, `FIND`).
 - `COUNTIF` reads `*`, `?` and `~` as wildcards and compares only 255 characters: it is used for names only.
 - A text longer than a cell is cut at a whole character and ends with `CUT_MARK`, `[cut by Knecta: too long for a cell]`. Characters XML cannot hold are dropped (the cell code of the Answers export moves to `common/excel/cell-text.ts`; that download does not change).
@@ -163,8 +163,6 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 - The reader takes the row limit (§9) plus 11 rows of each sheet, so that a header found as low as row 10 does not cut data rows off silently. More rows than the limit is `workbook_too_large`.
 
 ### 2.2 Semantic model workbook
-
-*Not built yet (#1261).*
 
 Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an element into cells**, for the export and for the comparison of the import.
 
@@ -499,13 +497,13 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 
 ## 8. API
 
-*Not built yet (#1261, #1262, #1263, #1264, #1265).*
+*Not built yet (#1262, #1263, #1264, #1265).*
 
 Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
 
 ### Semantic models
 
-*Not built yet (#1261, #1262).* Controller `semantic-model-excel.controller.ts`, tag "Import and export" of Semantic models.
+Controller `semantic-model-excel.controller.ts`, tag "Import and export" of Semantic models. *The `check` and `import` routes are not built yet (#1262).*
 
 | Route | Permission | Body | Answer |
 |---|---|---|---|
@@ -518,7 +516,9 @@ Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `..
 | `POST /api/semantic-models/:id/excel/jobs/:jobId/cancel` | `semantic_models:read` | | 202; 409 `EXCEL_JOB_NOT_RUNNING` |
 | `GET /api/semantic-models/:id/excel/jobs/:jobId/file` | `semantic_models:read` | | The workbook; 404 `EXCEL_JOB_NOT_FOUND`; 409 `EXCEL_FILE_NOT_READY` |
 
-The export's file name comes from `semantic-models/export-file-name.ts` with `.xlsx`. A completed export is audited `semantic_model.exported` with `format: 'xlsx'` and counts.
+The export's file name comes from `semantic-models/export-file-name.ts` with `.xlsx`. A completed export is audited `semantic_model.exported` with `format: 'xlsx'` and counts. 429 has the code `RATE_LIMITED` and `details.retryAfterSeconds`. A download is sent with `Cache-Control: no-store`.
+
+The parts both subjects share are in `excel-jobs/`: the steps of an export and the blank template (`excel-export.ts`), the download (`workbook-download.ts`), the answers' schemas (`excel-jobs.responses.ts`), the `?kind=` query and the rate limit.
 
 ### A new model from a workbook
 
@@ -603,7 +603,7 @@ The 1,000,000 character limit of a document import is a limit of reading text an
 
 ## 10. What the workbook does not show, and why
 
-*Not built yet (#1261, #1262, #1264, #1265).*
+*Not built yet (#1262, #1264, #1265).*
 
 Whatever has no column stays as it is when the file is imported over the same item.
 
