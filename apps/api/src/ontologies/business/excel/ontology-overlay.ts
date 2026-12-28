@@ -1061,7 +1061,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     const taken = new Set<string>();
     const removed = new Set<string>();
     const rowByKey = new Map<string, number>();
-    const unchanged = { ontology: layer.document, renames, taken, removed, rowByKey };
+    /** By new name: the row of a rename whose own Description cell gave the resulting description. */
+    const redescribed = new Map<string, number>();
+    const unchanged = { ontology: layer.document, renames, taken, removed, rowByKey, redescribed };
     if (!present.has('domains')) return unchanged;
 
     const stored = domainsBefore.map((d) => ({ ...d, id: domainRowId(d.name), row: undefined as Row | undefined }));
@@ -1164,17 +1166,39 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       }
       edited = true;
       const others = [...(target ? [target.name] : []), ...sources.map((e) => e.from!.name)];
-      if (others.length > 1) {
-        const names = others.map((n) => `“${n}”`).join(' and ');
-        problem('DOMAINS_MERGED', 'domains', sources[0].row.row, 'domain', `${names} become one domain, “${name}”.`, 'warning');
-      }
       for (const { from, row } of sources) renames.set(domainKey(from!.name), { from: from!.name, to: name, row: row.row });
-      const source = was.get(domainKey(sources[0].from!.name));
+      const olds = sources.map((e) => was.get(domainKey(e.from!.name)));
       const own = target ? was.get(key) : undefined;
-      const merged = { ...source, ...own, name } as ListedDomain;
-      const changed = native[0]?.description !== undefined ? native[0].description : own?.description ? undefined : sources[0].description;
-      const entry = describe(merged, changed);
-      if (source || own || entry.description) list.set(key, entry);
+
+      // One description is left: one the person typed, else the first one there is (the kept domain's first)
+      const rows = [...native.slice(0, 1), ...sources];
+      const typed = rows.filter((e) => e.description !== undefined);
+      const winner = typed.find((e) => e.description);
+      const kept: { name: string; description: unknown }[] = [];
+      if (target && !native[0]?.known) kept.push({ name: target.name, description: own?.description });
+      for (const e of rows) {
+        if (e.description !== undefined || (!e.from && !e.known)) continue;
+        const stored = e.from ? was.get(domainKey(e.from.name)) : own;
+        kept.push({ name: e.from?.name ?? name, description: stored?.description });
+      }
+      const description = winner?.description ?? (kept.find((k) => k.description)?.description as string | undefined) ?? null;
+      const dropped = [...typed.map((e) => ({ name: e.from?.name ?? name, description: e.description })), ...kept]
+        .filter((c) => c.description && c.description !== description)
+        .map((c) => c.name);
+      const changer = winner ?? (description === null ? typed[0] : undefined);
+      if (changer?.from) redescribed.set(key, changer.row.row);
+
+      const merges = others.length > 1;
+      if (merges || dropped.length > 0) {
+        const names = others.map((n) => `“${n}”`).join(' and ');
+        const lost = [...new Set(dropped)].map((n) => ` A description of “${n}” is not kept.`).join('');
+        const told = merges ? `${names} become one domain, “${name}”.${lost}` : `Only one description is kept for “${name}”.${lost}`;
+        problem('DOMAINS_MERGED', 'domains', sources[0].row.row, 'domain', told, 'warning');
+      }
+      // What the entries hold besides name and description: the kept domain's first
+      const merged = Object.assign({}, ...olds.slice().reverse(), own, { name }) as ListedDomain;
+      const entry = describe(merged, description);
+      if (own || olds.some(Boolean) || entry.description) list.set(key, entry);
     }
 
     if (replace) {
@@ -1234,14 +1258,13 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     for (const { from, to, row } of laid.renames.values()) {
       const is = now.get(domainKey(to));
       if (!is) continue;
-      const old = before.get(domainKey(from))!;
       renamedTo.add(domainKey(to));
       out.push({
         ...entry(is.name, row),
         previousKey: from,
         previousTitle: from,
         change: 'renamed',
-        fields: [header('domains', 'domain'), ...(old.description !== is.description ? [header('domains', 'description')] : [])],
+        fields: [header('domains', 'domain'), ...(laid.redescribed.get(domainKey(to)) === row ? [header('domains', 'description')] : [])],
       });
     }
     for (const [key, is] of now) {
@@ -1254,7 +1277,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
         const concept = row === null ? rowsOf.concepts.find((r) => domainKey(cell(r, 'domain') ?? '') === key) : undefined;
         const at = concept ? { ...entry(is.name, concept.row), sheet: sheetName('concepts') } : entry(is.name, row);
         out.push({ ...at, change: 'added', fields: [], description: is.description });
-      } else if (old.description !== is.description) {
+      } else if (old.description !== is.description && !laid.redescribed.has(key)) {
         out.push({ ...entry(is.name, row), change: 'changed', fields: [header('domains', 'description')] });
       }
     }

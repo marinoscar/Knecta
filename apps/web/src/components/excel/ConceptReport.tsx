@@ -118,7 +118,7 @@ function DomainChanges({ changes }: { changes: readonly ExcelRowChange[] }) {
           const { text, color } = domainWords(change);
           const where = [change.sheet, change.row === null ? null : `row ${change.row}`].filter(Boolean).join(', ');
           return (
-            <Box component="li" key={`${change.key} ${change.change}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1.5, px: 2, py: 1.25, borderTop: 1, borderColor: 'divider' }}>
+            <Box component="li" key={`${change.key} ${change.change} ${change.previousKey ?? ''}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1.5, px: 2, py: 1.25, borderTop: 1, borderColor: 'divider' }}>
               <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                 {change.title ?? change.key}
               </Typography>

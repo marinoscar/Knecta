@@ -205,6 +205,16 @@ describe('the preview of domains (#1293)', () => {
     expect(groupByConcept(changes).map((g) => g.concept)).toEqual(['Sales representative']);
   });
 
+  it('lists two domains that become one without giving React the same key twice', () => {
+    const merged = (previousTitle: string) =>
+      change({ kind: 'domain', key: 'Commerce', title: 'Commerce', concept: '', change: 'renamed', previousKey: previousTitle, previousTitle, sheet: 'Domains', fields: ['Domain'] });
+    const errors = vi.spyOn(console, 'error');
+    render(<ConceptReport changes={[merged('Orders'), merged('Selling')]} total={2} />);
+    expect(within(screen.getByRole('region', { name: 'Domains' })).getAllByRole('listitem')).toHaveLength(2);
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it('shows what will be added by domain on an ontology with no concept, with "Not now" and "Import everything"', async () => {
     serve({ checked: allNew() });
     const user = userEvent.setup();

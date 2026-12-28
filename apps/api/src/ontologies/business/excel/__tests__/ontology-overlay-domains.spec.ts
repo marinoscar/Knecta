@@ -135,6 +135,101 @@ describe('a rename', () => {
   });
 });
 
+describe('descriptions when domains become one', () => {
+  const warnings = (result: { problems: { code: string; message: string }[] }) => result.problems.map((p) => [p.code, p.message]);
+
+  it('keeps the first one there is when two are renamed to a new name', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    rowOf(sheets, 'people').cells.domain = 'Commerce';
+    rowOf(sheets, 'Sale').cells.domain = 'Commerce';
+
+    const result = await overlay(stored, sheets);
+
+    expect(listed(result.ontology)).toContainEqual(['Commerce', 'What we sell.']);
+    expect(warnings(result)).toEqual([['DOMAINS_MERGED', '“Sale” and “people” become one domain, “Commerce”.']]);
+  });
+
+  it('keeps it when two are renamed onto a domain without one', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    rowOf(sheets, 'people').cells.domain = 'Stock';
+    rowOf(sheets, 'Sale').cells.domain = 'Stock';
+
+    const result = await overlay(stored, sheets);
+
+    expect(listed(result.ontology)).toContainEqual(['Stock', 'What we sell.']);
+  });
+
+  it('names the domain whose stored description has to be dropped', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    rowOf(sheets, 'Sale').cells.domain = 'Empty';
+
+    const result = await overlay(stored, sheets);
+
+    expect(listed(result.ontology)).toContainEqual(['Empty', 'Nothing yet.']);
+    expect(warnings(result)).toEqual([['DOMAINS_MERGED', '“Empty” and “Sale” become one domain, “Empty”. A description of “Sale” is not kept.']]);
+  });
+
+  it.each([
+    ['onto a described domain', 'Empty', 'Sale'],
+    ['on the second of two renamed rows', 'Commerce', 'people'],
+  ])('lets the description typed in the file win, %s', async (_name, target, edited) => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    const rows = { Sale: rowOf(sheets, 'Sale'), people: rowOf(sheets, 'people') };
+    rows.Sale.cells.domain = target;
+    if (edited === 'people') rows.people.cells.domain = target;
+    rows[edited as keyof typeof rows].cells.description = 'Typed now.';
+
+    const result = await overlay(stored, sheets);
+
+    expect(listed(result.ontology)).toContainEqual([target, 'Typed now.']);
+    expect(result.problems[0].message).toContain('is not kept.');
+    const told = result.changes.filter((c) => c.kind === 'domain' && c.fields.includes('Description'));
+    expect(told).toHaveLength(1);
+  });
+
+  it('warns when two typed descriptions conflict, and keeps the first', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    Object.assign(rowOf(sheets, 'Stock').cells, { domain: 'Commerce', description: 'First.' });
+    Object.assign(rowOf(sheets, 'people').cells, { domain: 'Commerce', description: 'Second.' });
+
+    const result = await overlay(stored, sheets);
+
+    expect(listed(result.ontology)).toContainEqual(['Commerce', 'First.']);
+    expect(result.problems[0].message).toContain('A description of “people” is not kept.');
+  });
+});
+
+describe('what a merge or a rename reports', () => {
+  it('does not say the description changed for a plain rename onto a described domain', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    rowOf(sheets, 'people').cells.domain = 'Sale';
+
+    const result = await overlay(stored, sheets);
+
+    expect(domainChanges(result.changes)).toEqual([['renamed', 'Sale', 'people', ['Domain']]]);
+  });
+
+  it('tells two sources of one name apart by their old names', async () => {
+    const stored = layer();
+    const sheets = sheetsOf(stored);
+    rowOf(sheets, 'people').cells.domain = 'Commerce';
+    rowOf(sheets, 'Sale').cells.domain = 'Commerce';
+
+    const result = await overlay(stored, sheets);
+
+    expect(domainChanges(result.changes).map((c) => c.slice(0, 4))).toEqual([
+      ['renamed', 'Commerce', 'Sale', ['Domain']],
+      ['renamed', 'Commerce', 'people', ['Domain']],
+    ]);
+  });
+});
+
 describe('a new row', () => {
   it('with a new name makes a domain', async () => {
     const stored = layer();
