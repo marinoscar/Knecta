@@ -34,7 +34,7 @@ export function excelExportWork<C extends ExcelExportContent>(
     await job.stepEnded('read_content', 'done');
 
     await job.stepStarted('write_workbook');
-    const bytes = await workbooks.write(content.workbook, signal);
+    const bytes = await workbooks.write(content.workbook, signal, job.info.userId);
     await job.stepEnded('write_workbook', 'done');
 
     await job.stepStarted('store_file');

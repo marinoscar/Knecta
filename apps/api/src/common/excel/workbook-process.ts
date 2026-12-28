@@ -1,7 +1,8 @@
 /**
  * Writes and reads workbooks outside the API process (XL.2, #1259), each in a
  * process of its own with a bounded heap, as the import file reader does
- * (`data-imports/import-file-reader.service.ts`). At most two at a time.
+ * (`data-imports/import-file-reader.service.ts`). At most two at a time, and at
+ * most one for the work of one person.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import { fork, type ChildProcess } from 'child_process';
@@ -32,6 +33,21 @@ const WORKER_ARGV = EXTENSION === '.ts' ? ['-r', 'ts-node/register/transpile-onl
 /** Of the whole API process, however many services there are. */
 const turn = createConcurrencyLimiter(2);
 
+/** One person's work waits here, not in the line for the two processes (#1286); an entry lives while it has work. */
+const owners = new Map<string, { turn: ReturnType<typeof createConcurrencyLimiter>; calls: number }>();
+
+async function inTurnOf<T>(owner: string | undefined, work: () => Promise<T>): Promise<T> {
+  if (owner === undefined) return turn(work);
+  const own = owners.get(owner) ?? { turn: createConcurrencyLimiter(1), calls: 0 };
+  owners.set(owner, own);
+  own.calls++;
+  try {
+    return await own.turn(() => turn(work));
+  } finally {
+    if (--own.calls === 0) owners.delete(owner);
+  }
+}
+
 /** The processes that work now. They end with the API. */
 const running = new Set<ChildProcess>();
 const killAll = () => running.forEach((child) => child.kill('SIGKILL'));
@@ -43,21 +59,24 @@ export class WorkbookProcess {
   heapMb = readerHeapMb();
   workerFile = WORKER_FILE;
 
-  /** `writeWorkbook` in a process of its own. Fails with a `WorkbookError`, or the reason of `signal`. */
-  async write(input: WorkbookInput, signal?: AbortSignal): Promise<Buffer> {
-    const bytes = await this.run({ type: 'write', input }, signal);
+  /**
+   * `writeWorkbook` in a process of its own. Fails with a `WorkbookError`, or the
+   * reason of `signal`. `owner`: the person the work is for.
+   */
+  async write(input: WorkbookInput, signal?: AbortSignal, owner?: string): Promise<Buffer> {
+    const bytes = await this.run({ type: 'write', input }, signal, owner);
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
   /** `readWorkbook` in a process of its own. Fails with a `WorkbookError`, or the reason of `signal`. */
-  async read(bytes: Buffer, specs: SheetSpec[], signal?: AbortSignal): Promise<ReadWorkbook> {
+  async read(bytes: Buffer, specs: SheetSpec[], signal?: AbortSignal, owner?: string): Promise<ReadWorkbook> {
     if (bytes.length > MAX_FILE_BYTES) throw new WorkbookError('workbook_too_large');
-    return this.run({ type: 'read', bytes, specs }, signal);
+    return this.run({ type: 'read', bytes, specs }, signal, owner);
   }
 
-  private run<R extends WorkbookRequest>(request: R, signal?: AbortSignal): Promise<WorkbookResults[R['type']]> {
+  private run<R extends WorkbookRequest>(request: R, signal?: AbortSignal, owner?: string): Promise<WorkbookResults[R['type']]> {
     // `async`: a throw must reject, or the limiter loses the turn
-    const work = turn(async () => {
+    const work = inTurnOf(owner, async () => {
       signal?.throwIfAborted();
       return this.ask(request, signal);
     });

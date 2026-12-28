@@ -387,7 +387,7 @@ Problems of the existing checks point into the document; they are given a sheet 
 
 Over many concepts, `composeEdit` only reports each rename and each value type left unused (`deferred`); both are made once, in one pass over the layer (`renameConcepts`, `withoutUnused`), so the time does not grow with the number of renames times the size of the layer. As every write of the layer, an import stores the relationships and the mapping of a changed concept anew (they are followed by name in history); the concept rows stay.
 
-The check runs the same write as a dry run. The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. The overlay runs inside that transaction (60 s); measured on 3,000 concepts it takes a few seconds (§9). It yields to the event loop between concepts; validation is never skipped.
+The check runs the same write as a dry run. The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. The overlay runs inside that transaction (60 s); measured on 3,000 concepts it takes about a second (§9). It yields to the event loop between concepts; validation is never skipped.
 
 ## 5. Merge and Replace
 
@@ -480,7 +480,7 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 - `ExcelJobsService` knows no semantic model and no ontology and imports neither module: the caller gives the `work` function and the guard that refuses a subject being deleted (inside the transaction that inserts the row). This keeps `business-ontology.spec.ts` true: only the business controller calls a write of the business layer.
 - One job type per subject kind is registered (`semantic_models:read`, `ontologies:read`), `onAbandoned: 'interrupt'`: a job whose process died ends `interrupted`.
 - A second job of the same person on the same subject is 409 `EXCEL_JOB_RUNNING` with `details.jobId`.
-- A person has at most 2 running Excel jobs over all subjects, so that nobody fills the line for the two reader processes: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null. The count and the insert run under one advisory lock per person.
+- A person has at most 2 running Excel jobs over all subjects, so that nobody fills the line for the two reader processes: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null. The count and the insert run under one advisory lock per person. Of those jobs, one person holds at most one reader or writer process at a time: the other job stays `running` and waits its turn, and the second process stays free for other people. This turn is kept per API process (`WorkbookProcess`).
 - Stop: 202; not possible once `save` runs (409 `EXCEL_JOB_NOT_RUNNING` too, with a message that says it is saving); not running is 409 `EXCEL_JOB_NOT_RUNNING`.
 - An unknown job, a job of another subject or of another person is 404 `EXCEL_JOB_NOT_FOUND`.
 - **Retention**: an hourly task (UTC) deletes jobs that ended more than 24 hours ago, contents included. A running job is never deleted.
@@ -602,6 +602,7 @@ The report of an `import` job also has `modelVersion` (the new version) and `nee
 | Keys of the `_knecta` sheet | 100 |
 | What the parts of the file unpack to, together | 256 MB, in at most 1,000 parts; no iWork (`.iwa`) part |
 | Excel jobs one person has running | 2 |
+| Reader or writer processes one person holds | 1 per API process; their other job waits |
 | "Did you mean" in a check | not for a name over 256 characters; at most 100 different unknown names; at most 50 million units of work per file (cells of the distance table and characters of the names compared), then no more suggestions |
 | Writing or reading a workbook | 60 s each, in a forked process with a memory limit, at most two at a time |
 | Changes and problems listed in a report | 500 each, with the totals |
@@ -620,6 +621,8 @@ The 1,000,000 character limit of a document import is a limit of reading text an
 **Proxy.** nginx has its 1 MB default on `/api`, so the three upload routes (`.../excel/check` of a model, of a new model and of an ontology) are listed in the 20 MB location of `infra/nginx/nginx.conf`, as `apps/api/test/architecture/large-body-routes.spec.ts` expects, and are tested through nginx.
 
 **Targets** to measure, with the time in the PR: 5,000 fields export in under 30 s; 3,000 concepts with 10,000 attributes export in under 60 s while the API still answers `GET /api/health/live`; 3,000 changed concepts import in under 120 s. Measured (#1265, 4 shared cores, local PostgreSQL, no Neo4j; 3,000 concepts with one attribute and one relationship each, end to end through the API): check and import of 3,000 new concepts 10 s and 11 s, of 3,000 changed descriptions 9 s and 13 s, of 3,000 renames 13 s and 18 s.
+
+Many edits are composed on one indexed copy of the layer (`LayerDraft`, #1286), so the time of the overlay grows with the number of rows, not with rows times concepts. Measured on the same PostgreSQL test after that change: check and import of 3,000 new concepts 1 s and 2 s, of 3,000 changed descriptions 2 s and 7 s, of 3,000 renames 2 s and 6 s. The overlay alone on 4,000 concepts takes 0.2 to 0.35 s (before: 10 to 19 s).
 
 ## 10. What the workbook does not show, and why
 
@@ -643,7 +646,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 **The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread. One process does one question and is then killed. Each has:
 
 - a V8 heap limit (35% of the container's memory, at least 512 MB, at most 4 GB; `common/utils/child-process.ts`);
-- 60 seconds, not counting the wait for its turn (at most two such processes at a time per API process);
+- 60 seconds, not counting the wait for its turn (at most two such processes at a time per API process, and one for the jobs of one person);
 - an environment with `TZ` and `LD_LIBRARY_PATH` only, so no secret of the API's environment;
 - no output kept, and on Linux it is the process the kernel ends first when memory runs out.
 

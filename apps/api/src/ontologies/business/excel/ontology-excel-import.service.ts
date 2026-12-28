@@ -188,7 +188,7 @@ export class OntologyExcelImportService {
 
   private async readFile(job: ExcelJob, ontologyId: string): Promise<Read> {
     const file = await job.readFile();
-    const workbook = await this.workbooks.read(file.bytes, Object.values(ontologySheetSpecs()), job.signal);
+    const workbook = await this.workbooks.read(file.bytes, Object.values(ontologySheetSpecs()), job.signal, job.info.userId);
     // Before the sheets: a semantic model workbook has a sheet of the same name
     const { meta } = workbook;
     if (meta.format?.startsWith('knecta.semantic')) throw new ExcelJobError('workbook_wrong_kind');
