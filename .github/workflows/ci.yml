@@ -849,12 +849,12 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
-      # The export of a semantic model as an Excel workbook (#1261), through the
-      # API: the file cell by cell, the audit and the 5,000 field time limit. The
-      # spec creates, migrates and drops its own database.
+      # The export of a semantic model (#1261) and of an ontology (#1264) as an
+      # Excel workbook, through the API: the file cell by cell, the audit and the
+      # time limits. Each spec creates, migrates and drops its own database.
       - name: Run the Excel export specs
         if: matrix.part == 1
-        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg'
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
         working-directory: apps/api
         env:
           EXCEL_EXPORT_IT_DATABASE: excel_export
