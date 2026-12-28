@@ -18,7 +18,8 @@ import { closestName } from '../../common/utils/closest-name';
 import { datasetLabel, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { MAX_DOMAIN_DESCRIPTION, MAX_DOMAIN_NAME, readDomains, writeDomains, type DomainEntry } from '../domains/domain-document';
 import { ElementKind, definitionOf, elementId, extractElements, metricKey, metricLabel } from '../elements/element-document';
-import { planElementReplace, type ElementReplacePlan } from '../elements/element-replace';
+import { queryCheckOutdated } from '../elements/candidate-fragment';
+import { planElementReplace, type ElementReplacePlan, type ReferenceRename } from '../elements/element-replace';
 import { SOURCE_KEYS_VALUE, SOURCE_KEY_VALUE, SOURCE_KIND_VALUE, isQueryDataset } from '../sources/dataset-source';
 import { MODEL_SHEET_KEYS, modelRows, modelSheetSpecs, type ModelRows, type ModelSheetKey, type SourceInfo } from './model-workbook';
 
@@ -49,6 +50,8 @@ export interface ModelOverlayInput {
   databaseType: string | null;
   workbook: ReadWorkbook;
   mode: 'merge' | 'replace';
+  /** The SQL engine of the formulas over one dataset; `databaseType` when it gives none. */
+  engineOf?: (dataset: unknown) => string | null;
 }
 
 export interface ElementRename {
@@ -66,7 +69,19 @@ export interface ModelOverlayResult {
   problems: RowProblem<ModelRowProblemCode>[];
   /** By `elementId(kind, key)` of the new document, and `domain:<name>`: the row that stands for it. */
   origin: Map<string, { sheet: string; row: number }>;
+  /** The stored document with the renames of this file and none of its other edits. */
+  previous: Record<string, unknown>;
+  /** Each rename of a dataset or a field, in the order made, for the fragments kept outside the document. */
+  proposalRenames: ReferenceRename[];
+  /**
+   * What an edit of this file makes stale, as the replace of one element would:
+   * by key after the import. `evidence` says why.
+   */
+  stale: { kind: ElementKind; key: string; evidence: string }[];
 }
+
+/** Names that hold the place of an element while two names are swapped. */
+const TEMPORARY = 'knecta_tmp_';
 
 /** The width of `semantic_model_elements.key`. */
 const MAX_KEY = 500;
@@ -454,6 +469,8 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
 
   // ─── 2. Renames ────────────────────────────────────────────────────────────
 
+  const proposalRenames: ReferenceRename[] = [];
+
   const datasetAt = (at: number) => named(definition().datasets)[at];
   const fieldAt = (at: number) => named(definition().datasets).flatMap((d) => named(d.fields).map((f) => ({ dataset: d, field: f })))[at];
 
@@ -461,15 +478,10 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   const renamedFields = fields.filter((f) => !f.removed && f.name !== f.oldName);
   const temporary = new Map<Item, string>();
   let temporaries = 0;
-  const temporaryName = () => `knecta_tmp_${++temporaries}`;
+  const temporaryName = () => `${TEMPORARY}${++temporaries}`;
 
   // A removed element gives its name up first, when a rename takes it
   const takes = (renamed: Item[], i: Item) => renamed.some((r) => r.parent === i.parent && lc(r.name) === lc(i.oldName));
-  const aside: Obj[] = [
-    ...datasets.filter((d) => d.removed && takes(renamedDatasets, d)).map((d) => datasetAt(d.at)),
-    ...fields.filter((f) => f.removed && takes(renamedFields, f)).map((f) => fieldAt(f.at).field),
-  ];
-  for (const element of aside) element.name = temporaryName();
 
   const followers = new Map<Item, { relationships: Set<string>; metrics: Set<string> }>();
   const needsEdit = new Set<string>();
@@ -477,8 +489,11 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   function rename(i: Item, to: string) {
     const current = i.kind === 'dataset' ? datasetAt(i.at) : fieldAt(i.at).field;
     const key = i.kind === 'dataset' ? current.name : `${fieldAt(i.at).dataset.name}.${current.name}`;
-    const plan: ElementReplacePlan = planElementReplace(document, i.kind, key, { ...current, name: to }, databaseType);
+    const dataset = i.kind === 'dataset' ? current : fieldAt(i.at).dataset;
+    const engine = input.engineOf?.(dataset) ?? databaseType;
+    const plan: ElementReplacePlan = planElementReplace(document, i.kind, key, { ...current, name: to }, engine);
     document = plan.document;
+    if (plan.rename) proposalRenames.push(plan.rename);
     const found = followers.get(i) ?? { relationships: new Set<string>(), metrics: new Set<string>() };
     followers.set(i, found);
     for (const d of plan.dependents) {
@@ -488,14 +503,39 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     }
   }
 
-  // Datasets first, then fields; names that are swapped or chained go through a temporary one
-  for (const group of [renamedDatasets, renamedFields]) {
-    for (const i of group) {
-      if (group.some((o) => o !== i && o.parent === i.parent && lc(o.oldName) === lc(i.name))) temporary.set(i, temporaryName());
+  function applyRenames() {
+    const aside: Obj[] = [
+      ...datasets.filter((d) => d.removed && takes(renamedDatasets, d)).map((d) => datasetAt(d.at)),
+      ...fields.filter((f) => f.removed && takes(renamedFields, f)).map((f) => fieldAt(f.at).field),
+    ];
+    for (const element of aside) element.name = temporaryName();
+    temporary.clear();
+    // Datasets first, then fields; names that are swapped or chained go through a temporary one
+    for (const group of [renamedDatasets, renamedFields]) {
+      for (const i of group) {
+        if (group.some((o) => o !== i && o.parent === i.parent && lc(o.oldName) === lc(i.name))) temporary.set(i, temporaryName());
+      }
+      for (const i of group) rename(i, temporary.get(i) ?? i.name);
+      for (const i of group) if (temporary.has(i)) rename(i, i.name);
     }
-    for (const i of group) rename(i, temporary.get(i) ?? i.name);
-    for (const i of group) if (temporary.has(i)) rename(i, i.name);
   }
+
+  // The renames alone, on the stored document: what an edit is compared with when rows are synced
+  const edited = document;
+  document = clone(isObj(stored) ? stored : {}) as Obj;
+  applyRenames();
+  const previous = document;
+  const root = definitionOf(previous);
+  const kept = (list: unknown) => (Array.isArray(list) ? list.filter((e: Obj) => !String(e?.name).startsWith(TEMPORARY)) : list);
+  if (root) {
+    for (const d of named(root.datasets)) if (d.fields !== undefined) d.fields = kept(d.fields) as unknown[];
+    if (root.datasets !== undefined) (root as Obj).datasets = kept(root.datasets);
+  }
+  document = edited;
+  proposalRenames.length = 0;
+  followers.clear();
+  needsEdit.clear();
+  applyRenames();
 
   for (const m of allMetrics) {
     // Left naming the old name, and not written by this file
@@ -974,6 +1014,31 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
     if (id !== undefined && to !== undefined && to !== from) renames.push({ kind: element.kind, elementId: id, from, to });
   }
 
+  // ─── What an edit makes stale ──────────────────────────────────────────────
+
+  // As the replace of one element (`PUT elements/:id`) says it, one edited dataset or field at a time
+  const stale: ModelOverlayResult['stale'] = [];
+  const edits = (i: Item, sheet: ModelSheetKey, keys: string[]) => keys.some((k) => changedColumns.get(i)?.includes(header(sheet, k)));
+  const staleOf = (i: Item, key: string, engine: string | null, fragment: Obj) => {
+    for (const d of planElementReplace(previous, i.kind, key, fragment, engine).dependents) {
+      if (d.change === 'check_reset' && d.kind !== 'field') stale.push({ kind: d.kind, key: d.key, evidence: 'referenceChanged' });
+    }
+  };
+  for (const d of datasets) {
+    if (d.removed || !edits(d, 'datasets', ['source', 'sourceKey', 'primaryKey'])) continue;
+    const element = objectOf(d);
+    const was = named(definitionOf(previous)?.datasets).find((x) => x.name === d.name);
+    if (!was) continue;
+    staleOf(d, d.name, input.engineOf?.(element) ?? databaseType, element);
+    const outdated = queryCheckOutdated(was, element);
+    if (outdated) stale.push({ kind: 'dataset', key: d.name, evidence: outdated });
+  }
+  for (const f of fields) {
+    if (f.removed || !edits(f, 'fields', ['expression', 'dataType'])) continue;
+    const dataset = objectOf(f.parent!);
+    staleOf(f, `${f.parent!.name}.${f.name}`, input.engineOf?.(dataset) ?? databaseType, objectOf(f));
+  }
+
   // ─── 6. Remove ─────────────────────────────────────────────────────────────
 
   const gone = new Set<Obj>([...allDatasets, ...allFields, ...allRelationships, ...allMetrics].filter((i) => i.removed).map(objectOf));
@@ -990,7 +1055,7 @@ export function overlayModel(input: ModelOverlayInput): ModelOverlayResult {
   const addedToDomain = addedDatasets.some((d) => !d.refused && assignments[d.name]?.domain);
   if (domainsChanged || domainMoved || addedToDomain) document = writeDomains(document, domains, assignments) as Obj;
 
-  return { document, renames, changes, problems, origin };
+  return { document, renames, changes, problems, origin, previous, proposalRenames, stale };
 }
 
 // ─── Values of one element ───────────────────────────────────────────────────

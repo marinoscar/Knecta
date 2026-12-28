@@ -356,6 +356,43 @@ describe('Real responses match the API reference', () => {
       await matches('post', '/api/semantic-models/{id}/excel/export', 202, { params: { id: ID } });
     });
 
+    it('Excel workbook check and import (#1262)', async () => {
+      const report = { kind: 'semantic_model', mode: 'merge', valid: true, outdated: null };
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'check',
+          status: 'completed',
+          semanticModelId: ID,
+          ontologyId: null,
+          newModelName: null,
+          userId: admin.id,
+          mode: 'merge',
+          subjectVersion: 1,
+          steps: [{ key: 'compare', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { changes: 0 },
+          fileVersion: 1,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.semanticModel.findUnique.mockResolvedValue({ status: 'ready', modelVersion: 1 });
+      db.excelJobContent.findUnique.mockResolvedValue({ report, fileName: 'sales.xlsx', file: Buffer.from('PK') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+      db.excelJob.findUnique.mockResolvedValue(job());
+      db.excelJob.findUniqueOrThrow.mockResolvedValue(job());
+      db.excelJob.create.mockResolvedValue(job({ kind: 'import', status: 'running', finishedAt: null }));
+      mockPrismaTransaction();
+
+      const read = await matches('get', '/api/semantic-models/{id}/excel/jobs/{jobId}', 200, { params: { id: ID, jobId: ID } });
+      expect(read.data.report).toEqual(report);
+      await matches('post', '/api/semantic-models/{id}/excel/import', 202, { params: { id: ID }, body: { checkJobId: ID } });
+      // The upload itself is covered by the PostgreSQL spec: this client sends JSON
+      await matches('post', '/api/semantic-models/{id}/excel/check', 400, { params: { id: ID }, body: {} });
+    });
+
     it('unknown model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });

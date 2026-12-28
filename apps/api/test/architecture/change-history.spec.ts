@@ -32,7 +32,7 @@ const textOf = (path: string) => files.find((f) => f.path === path)!.text;
 const VERB = '(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)';
 const WRITES = new RegExp(`\\bsemanticModel(?:Element|ContextPart)?\\s*\\.${VERB}\\(`, 'g');
 /** Helpers that write element rows, context parts or a proposal with the client of their caller. */
-const HELPERS = /(?<!function )\b(?:syncElements|applyReconcilePlan|writeGenerationRows|createFirstRows|keyRejectedDatasets)\(/g;
+const HELPERS = /(?<!function )\b(?:syncElements|applyReconcilePlan|writeGenerationRows|createFirstRows|keyRejectedDatasets|moveRejectedChildren|renameInProposals)\(/g;
 const RECORDS = /(?<!function )\b(?:withModelHistory|recordModelCreated)\(/g;
 const IMPORTS = /from '[./]*(?:\.\.|\.)\/change-history\/model-history'/;
 
@@ -77,6 +77,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion: status `deleting`, then the model itself',
   // Helpers that write with the client of their caller, whose transaction is recorded (HELPERS above)
   'semantic-models/elements/element-sync.ts': 'helper',
+  'semantic-models/elements/rejected-rows.ts': 'helper: rejected elements and waiting versions follow a rename',
   'semantic-models/elements/generation-elements.ts': 'helper',
   'semantic-models/sources/run-sources.ts': 'helper',
   'semantic-models/sources/source-rows.ts': 'helper: `connectionId` and `databaseName` of the first source, which are not in a version',

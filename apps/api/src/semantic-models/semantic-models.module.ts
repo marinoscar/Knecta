@@ -61,6 +61,7 @@ import { SemanticModelHistoryService } from './history/semantic-model-history.se
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { SemanticModelExcelController } from './excel/semantic-model-excel.controller';
 import { SemanticModelExcelService } from './excel/semantic-model-excel.service';
+import { SemanticModelExcelImportService } from './excel/semantic-model-excel-import.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
@@ -123,6 +124,7 @@ import { SemanticModelExcelService } from './excel/semantic-model-excel.service'
     ModelRestoreService,
     HistoryPinsService,
     SemanticModelExcelService,
+    SemanticModelExcelImportService,
   ],
   exports: [
     SemanticModelsService,

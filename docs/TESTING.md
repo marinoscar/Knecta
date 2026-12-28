@@ -1075,6 +1075,12 @@ cd apps/api
 EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js 'semantic-model-excel\.pg'
 ```
 
+`apps/api/test/semantic-model-excel-import.pg.integration.spec.ts` edits exported workbooks and checks and imports them (#1262). It runs when `EXCEL_IMPORT_IT_DATABASE` names such a database; `EXCEL_IMPORT_IT_EVIDENCE=<file>` keeps the report of the Adventure Works check.
+
+```bash
+EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js 'semantic-model-excel-import\.pg'
+```
+
 #### Browser test (headful)
 
 The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (no provider, so password sign-in is on; `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
