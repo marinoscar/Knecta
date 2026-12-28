@@ -1571,8 +1571,9 @@ It needs `nginx` on the path (`E2E_NGINX_BIN` overrides) and reaches `raw.github
 | The sample model is exported and changed with `exceljs` | A field renamed, a description edited, a metric added, one required cell emptied |
 | The broken file, then the fixed one | The row is listed with its sheet and row and nothing is written; then one version with exactly the three changes |
 | Reload while a check is held in the middle | The same job is still running, and ends with its report |
-| The ontology workbook | A concept renamed, a concept added with a relationship |
-| A new ontology "From the business" | The blank template, filled, makes its concepts |
+| The ontology workbook | A concept renamed, a concept added with a relationship; the open concept list shows both without a reload, and the business graph centred on the new concept draws it with its related one |
+| A new ontology "From the business" (no semantic model) | The blank template, filled, makes its concepts |
+| That ontology is exported, changed, checked and imported | A concept renamed, a description edited, an attribute added: the check writes nothing, the import makes one version, and the list and graph show it |
 | The API is restarted while an export is held | The job ends `interrupted`, and "Try again" makes the workbook |
 
 To hold a job, the stack locks `semantic_model_elements` (`POST /__e2e/lock`, `/__e2e/unlock`); `POST /__e2e/restart-api` stops the API with SIGTERM and starts it again. ExcelJS cannot read a table with a calculated column, so the spec takes that definition out of the exported file before it opens it.
