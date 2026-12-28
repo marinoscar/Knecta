@@ -130,6 +130,7 @@ export const PROBLEM_CODES: Record<string, string> = {
   UNKNOWN_DATASET: 'There is no dataset with this name.',
   UNKNOWN_DOMAIN: 'There is no domain with this name.',
   UNKNOWN_SOURCE_KEY: 'The model has no connection with this key.',
+  SOURCE_SEVERAL_DATABASES: 'This source covers several databases and cannot become one. Choose its connection, and it keeps its databases.',
   COLUMN_COUNT_DIFFERS: 'The two column lists must have the same number of columns.',
   VALUE_NOT_ALLOWED: 'This value is not one of the choices in the list.',
   COLUMNS_MISSING: 'A column of this sheet is missing. Do not rename or delete columns.',

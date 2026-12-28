@@ -3348,19 +3348,63 @@ const XL_PROBLEMS = { ...XL_REPORT, valid: false, changes: [], problemsTotal: 4,
   xlProblem('Metrics', 9, 'Name', 'NAME_DUPLICATE', 'Another row has the name "Net sales".'),
 ] };
 const XL_OUTDATED = { ...XL_REPORT, file: { ...XL_REPORT.file, exportedAt: ago(60 * 24 * 6) }, outdated: { fileVersion: 7, currentVersion: 9, changedByTotal: 2, marked: true, changedBy: [{ displayName: 'María López', at: ago(60 * 24 * 3) }, { displayName: 'Javier Castillo', at: ago(60 * 24 * 2) }] }, changes: XL_REPORT.changes.map((c, i) => (i === 1 ? { ...c, changedSince: true } : c)) };
+const XL_MODES = ['light', 'dark'];
 const xlShot = (name, job, extra) => ({
-  name: `excel-${name}`, path: `/semantic-models/m-1?excel=${job.jobId}`, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+  name: `excel-${name}`, path: `/semantic-models/m-1?excel=${job.jobId}`, viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500,
   respond: (method, path) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : undefined), ...extra,
 });
+const XL_EXPORT_FAILED = {
+  ...XL_EXPORT_READY, file: null,
+  progress: xlProgress('excel_export', 'failed', XL_EXPORT_STEPS(['done', 'failed', 'skipped']), { percent: 25, errorCode: 'workbook_too_slow' }),
+};
+const XL_IMPORTED = {
+  jobId: 'x-3', kind: 'import', file: null, report: { ...XL_REPORT, modelVersion: 8, needsReview: 1 },
+  progress: xlProgress('excel_import', 'completed', ['read_file', 'check_document', 'look_up_tables', 'save'].map((k) => xlStep(k, 'done'))),
+};
+// #1263: a new model from a workbook. Its sources are not known until the person says them.
+const XL_NEW_CHOICES = { name: 'Adventure Works sales' };
+const XL_NEW_PREVIEW = {
+  ...XL_REPORT, file: { name: 'adventure-works-sales.xlsx', rows: 168 }, choices: XL_NEW_CHOICES,
+  counts: { dataset: xlCounts(3, 0, 0, 0), field: xlCounts(24, 0, 0, 0), metric: xlCounts(2, 0, 0, 0) },
+  changes: [
+    xlChange('dataset', 'Sales order', 'added', 2, { sheet: 'Datasets' }),
+    xlChange('dataset', 'Customer', 'added', 3, { sheet: 'Datasets' }),
+    xlChange('field', 'Sales order.Order total', 'added', 4),
+    xlChange('metric', 'Average order value', 'added', 2),
+  ],
+  changesTotal: 29,
+};
+const XL_NEW_SOURCES = {
+  ...XL_NEW_PREVIEW, valid: false, changes: [], changesTotal: 0,
+  unmapped: [{ key: 'adventure_works', datasets: ['Sales order', 'Customer', 'Product'], databases: ['adventure_works'] }],
+};
+const xlNewShot = (name, report) => {
+  const job = { ...xlCheck(report), jobId: `x-n-${name}` };
+  return xlShot(`new-${name}`, job, { path: `/semantic-models?excel=${job.jobId}`, dialog: true });
+};
 const EXCEL_SHOTS = [
   xlShot('export-running', XL_EXPORT_RUNNING),
   xlShot('export-ready', XL_EXPORT_READY),
-  { name: 'excel-export-menu', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } },
-  { name: 'excel-import-pick', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p, vp) => { await headerAction(p, vp, 'Import'); await p.waitForTimeout(500); } },
-  xlShot('import-checking', xlCheck(null, 'running')),
-  xlShot('import-preview', xlCheck(XL_REPORT), { modes: ['light', 'dark'] }),
-  xlShot('import-problems', xlCheck(XL_PROBLEMS)),
-  xlShot('import-outdated', xlCheck(XL_OUTDATED)),
+  xlShot('export-failed', XL_EXPORT_FAILED),
+  xlShot('export-connection-lost', XL_EXPORT_RUNNING, connectionLost(/\/excel\/jobs\/x-1$/)),
+  { name: 'excel-export-menu', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } },
+  { name: 'excel-import-pick', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, dialog: true, action: async (p, vp) => { await headerAction(p, vp, 'Import'); await p.waitForTimeout(500); } },
+  xlShot('import-checking', xlCheck(null, 'running'), { dialog: true }),
+  xlShot('import-connection-lost', xlCheck(null, 'running'), { dialog: true, ...connectionLost(/\/excel\/jobs\/x-2$/) }),
+  xlShot('import-preview', xlCheck(XL_REPORT), { dialog: true }),
+  xlShot('import-problems', xlCheck(XL_PROBLEMS), { dialog: true }),
+  xlShot('import-outdated', xlCheck(XL_OUTDATED), { dialog: true }),
+  xlShot('imported', XL_IMPORTED),
+  {
+    name: 'excel-new-pick', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, dialog: true,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'From a file');
+      await p.locator('input[type="file"][accept=".xlsx"]').setInputFiles({ name: 'adventure-works-sales.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('sample') });
+      await p.waitForTimeout(500);
+    },
+  },
+  xlNewShot('sources', XL_NEW_SOURCES),
+  xlNewShot('preview', XL_NEW_PREVIEW),
 ];
 
 // #1267: the same on an ontology; the preview is grouped by concept (mocks 10 and 11).
@@ -3388,17 +3432,21 @@ const XL_ONTOLOGY_REPORT = {
   problems: [{ severity: 'warning', sheet: 'Relationships', row: 18, column: 'Data relationship', code: 'ALREADY_CONNECTED', concept: 'Product', conceptKey: 'Product', message: 'Change the data of this concept in Knecta.' }],
   problemsTotal: 1,
 };
-const xlOntologyShot = (name, path, extra) => ({ name: `excel-ontology-${name}`, path, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond, ...extra });
+const xlOntologyShot = (name, path, extra) => ({ name: `excel-ontology-${name}`, path, viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 2500, respond: BUSINESS_FIRST.respond, ...extra });
 const xlOntologyJob = (name, job, extra) =>
   xlOntologyShot(name, `/ontologies/o-supply?excel=${job.jobId}`, {
     respond: (method, path, body) => (method === 'GET' && new RegExp(`/excel/jobs/${job.jobId}$`).test(path) ? job : BUSINESS_FIRST.respond(method, path, body)), ...extra,
   });
 const EXCEL_ONTOLOGY_SHOTS = [
-  xlOntologyShot('empty', '/ontologies/o-new', { modes: ['light', 'dark'], tall: 'phone' }),
+  xlOntologyShot('empty', '/ontologies/o-new', { tall: 'phone' }),
   xlOntologyShot('export-menu', '/ontologies/o-supply', { action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } }),
-  xlOntologyShot('import-pick', '/ontologies/o-new', { modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Start from Excel' }).click(); await p.waitForTimeout(500); } }),
-  xlOntologyJob('import-checking', xlOntologyCheck(null, 'running')),
-  xlOntologyJob('import-preview', xlOntologyCheck(XL_ONTOLOGY_REPORT), { modes: ['light', 'dark'] }),
+  xlOntologyShot('import-pick', '/ontologies/o-new', { dialog: true, action: async (p) => { await p.getByRole('button', { name: 'Start from Excel' }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyJob('import-checking', xlOntologyCheck(null, 'running'), { dialog: true }),
+  xlOntologyJob('import-preview', xlOntologyCheck(XL_ONTOLOGY_REPORT), { dialog: true }),
+  xlOntologyJob('imported', {
+    jobId: 'o-i', kind: 'import', file: null, report: { ...XL_ONTOLOGY_REPORT, modelVersion: 5 },
+    progress: xlProgress('excel_import', 'completed', ['read_file', 'check_document', 'save', 'update_graph'].map((k) => xlStep(k, 'done'))),
+  }),
 ];
 
 const SHOTS = [
@@ -4558,6 +4606,16 @@ try {
         if (size.width < DESKTOP.width) {
           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
           if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
+        }
+        // #1286: an Excel dialog scrolls inside itself, so the page check above does not see it.
+        if (shot.dialog && size.width <= PHONE.width) {
+          const boxes = await p.evaluate(() =>
+            [...document.querySelectorAll('.MuiDialog-paper, .MuiDialogContent-root, .MuiDialogActions-root')].map((el) => ({ part: el.classList[0], scroll: el.scrollWidth, client: el.clientWidth })),
+          );
+          const wide = boxes.filter((b) => b.scroll > b.client);
+          if (boxes.length === 0) overflowing.push(`${file}: no dialog is open`);
+          for (const b of wide) overflowing.push(`${file}: ${b.part} is ${b.scroll}px wide in ${b.client}px`);
+          if (boxes.length > 0 && wide.length === 0) console.log(`dialog fits at ${size.width}px: ${file}`);
         }
         if (AXE) {
           // Optional audit (UX_SCREENS_AXE=<path to axe.min.js>): accessibility violations and horizontal overflow.

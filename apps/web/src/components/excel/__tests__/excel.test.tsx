@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
 import { render } from '../../../__tests__/utils/test-utils';
 import { server } from '../../../__tests__/mocks/server';
+import { apiJobCodes, apiRefusalCodes, apiRowProblemCodes } from '../../../__tests__/utils/apiCodes';
 import { saveBlob } from '../../../utils/saveBlob';
 import type { ExcelJob, ExcelReport } from '../../../services/excelWorkbooks';
 import type { JobProgressView } from '../../../types/jobProgress';
@@ -215,6 +216,22 @@ describe('Excel export', () => {
 });
 
 describe('Excel import', () => {
+  it('opens the file chooser from the keyboard, with Enter and with Space', async () => {
+    serve({});
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole('button', { name: 'do import' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import into Ventas' });
+    const opened = vi.spyOn(screen.getByLabelText<HTMLInputElement>('Excel workbook file'), 'click');
+    const button = within(dialog).getByRole('button', { name: 'Choose a file' });
+    for (let i = 0; i < 20 && document.activeElement !== button; i++) await user.tab();
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(opened).toHaveBeenCalledTimes(1);
+    await user.keyboard(' ');
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
   it('asks for the kind of file, the file and the mode, then shows the check', async () => {
     serve({});
     const sent = vi.fn();
@@ -659,25 +676,84 @@ describe('a new model from a workbook: what the API can answer', () => {
   });
 });
 
+describe('what a screen reader is told', () => {
+  it('reads the progress of an export, and of a check and an import, as a status', async () => {
+    serve({ export: exportJob(), check: checkJob({ progress: progress({ kind: 'excel_check' }, CHECK_KEYS) }, null) });
+    const user = userEvent.setup();
+    show();
+    const card = await screen.findByRole('region', { name: 'Excel export' });
+    expect(within(card).getByRole('status')).toHaveTextContent('Step 2 of 3: Write the workbook');
+    await user.click(await screen.findByRole('button', { name: 'See progress' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import into Ventas' });
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Step 2 of 5: Check each row');
+  });
+
+  it('reads the progress of an import as a status', async () => {
+    serve({ import: { jobId: 'i-1', kind: 'import', progress: progress({ kind: 'excel_import' }, ['read_file', 'save']), report: null, file: null } });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'See progress' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import into Ventas' });
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Step 2 of 2: Save the changes');
+  });
+
+  it.each([
+    ['a ready workbook', { export: exportJob({ progress: ended('completed'), file: FILE }) }, 'Excel export', 'Your workbook is ready'],
+    ['a failed export', { export: exportJob({ progress: ended('failed', { errorCode: 'internal' }) }) }, 'Excel export', EXCEL_CODES.internal],
+    ['an import', { import: { jobId: 'i-1', kind: 'import' as const, progress: ended('completed', { kind: 'excel_import' }, ['save']), report: report(), file: null } }, 'Excel import', 'Imported 3 changes'],
+  ])('reads the outcome of %s as a status', async (_what, jobs, label, text) => {
+    serve(jobs);
+    show();
+    const card = await screen.findByRole('region', { name: label });
+    expect(within(card).getByRole('status')).toHaveTextContent(text);
+  });
+
+  it('reads a refused export as an alert', async () => {
+    serve({});
+    server.use(http.post(`${BASE}/export`, () => HttpResponse.json({ code: 'MODEL_EMPTY', message: 'x' }, { status: 409 })));
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole('button', { name: 'do export' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(EXCEL_CODES.MODEL_EMPTY);
+  });
+
+  it('reads a wrong file and a refused check as alerts', async () => {
+    serve({});
+    server.use(http.post(`${BASE}/check`, () => HttpResponse.json({ code: 'EXCEL_JOB_RUNNING', message: 'x' }, { status: 409 })));
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole('button', { name: 'do import' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import into Ventas' });
+    pick('data.csv');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Choose an .xlsx file.');
+    pick();
+    await user.click(within(dialog).getByRole('button', { name: 'Check the file' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(EXCEL_CODES.EXCEL_JOB_RUNNING));
+  });
+
+  it.each([
+    ['a failed check', checkJob({ progress: ended('failed', { errorCode: 'workbook_unreadable' }, CHECK_KEYS) }, null), EXCEL_CODES.workbook_unreadable],
+    ['rows to fix', checkJob({}, report({ valid: false, problems: [{ severity: 'error', code: 'CELL_REQUIRED', sheet: 'Fields', row: 2, column: 'Name', message: '' }], problemsTotal: 1 })), '1 row needs fixing'],
+  ])('reads %s as an alert', async (_what, check, text) => {
+    serve({ check });
+    show('/semantic-models/m-1?excel=c-1');
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Ventas' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(text);
+  });
+});
+
 describe('the words', () => {
   it('has a sentence for every step, code and row problem, and shows none as it is', () => {
     for (const key of ['read_content', 'write_workbook', 'store_file', 'read_file', 'check_rows', 'check_document', 'look_up_tables', 'compare', 'save', 'update_graph']) {
       expect(excelStepTitle(key)).not.toBe(UNKNOWN_STEP);
     }
-    for (const code of [
-      'workbook_unreadable', 'workbook_too_large', 'workbook_too_complex', 'workbook_process_stopped', 'workbook_too_slow', 'workbook_not_knecta', 'workbook_wrong_kind',
-      'version_stale', 'subject_deleting', 'source_unavailable', 'import_refused', 'write_too_slow', 'not_needed', 'internal', 'interrupted',
-    ]) {
-      expect(codeText(code)).not.toBe(UNKNOWN_CODE);
-      expect(codeText(code)).not.toContain('_');
+    // The API's own lists (`__tests__/utils/apiCodes.ts`)
+    for (const code of [...apiJobCodes(), ...apiRefusalCodes('semantic_model')]) {
+      if (code !== 'internal') expect(codeText(code), code).not.toBe(UNKNOWN_CODE);
+      expect(codeText(code), code).not.toContain('_');
     }
-    for (const code of [
-      'NAME_MISSING', 'NAME_DUPLICATE', 'CELL_REQUIRED', 'CELL_WAS_CUT', 'UNKNOWN_DATASET', 'UNKNOWN_DOMAIN', 'UNKNOWN_SOURCE_KEY', 'COLUMN_COUNT_DIFFERS', 'VALUE_NOT_ALLOWED',
-      'COLUMNS_MISSING', 'SHEET_EMPTY', 'NAME_TOO_LONG', 'OTHER_DIALECTS_REMOVED', 'FROM_ANOTHER_MODEL', 'UNKNOWN_CONCEPT', 'SEVERAL_DATASETS', 'ALREADY_CONNECTED',
-      'NO_SEMANTIC_MODEL', 'UNKNOWN_FIELD', 'UNKNOWN_RELATIONSHIP',
-      'SCHEMA_INVALID', 'MODEL_INVALID', 'FORMULA_NEEDS_EDIT', 'ALREADY_IN_MODEL',
-    ]) {
-      expect(problemText({ code, message: '' })).not.toBe(UNKNOWN_PROBLEM);
+    for (const code of apiRowProblemCodes()) {
+      expect(problemText({ code, message: '' }), code).not.toBe(UNKNOWN_PROBLEM);
     }
     expect(codeText('constructor')).toBe(UNKNOWN_CODE);
     expect(excelStepTitle('toString')).toBe(UNKNOWN_STEP);
