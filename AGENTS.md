@@ -965,7 +965,7 @@ Read `docs/specs/EXCEL-WORKBOOKS.md` before changing `apps/api/src/common/excel/
 - **The Check column, formulas and formatting of an uploaded file are never trusted.**
 - **Text is never written as a formula.**
 - **Only `common/excel/` imports `exceljs`, and an uploaded workbook is parsed only in its forked process** (`WorkbookProcess`): `xlsx` 0.18.5 has published advisories (CVE-2023-30533, CVE-2024-22363).
-- **Limits:** 10 MB, 20,000 rows a sheet and 60,000 in all, 40,000,000 characters, 256 MB unpacked, 60 s, two processes, 2 running jobs and 10 requests a minute per kind per person, files kept 24 hours. No switch and no environment variable.
+- **Limits:** 10 MB, 20,000 rows a sheet and 60,000 in all, 40,000,000 characters, 256 MB unpacked, 60 s, two reader processes (one person holds at most one of them at a time, per API process), 2 running jobs and 10 requests a minute per kind per person, files kept 24 hours. No switch and no environment variable.
 - **An upload route is `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.**
 - **Never log or audit a cell, text, expression, query, element name or file name**, nor keep one in a job's steps or counts.
 - **A job, its file and its report are visible only to the person who started it.**

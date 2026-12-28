@@ -9,8 +9,9 @@ import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import { server } from '../mocks/server';
+import { apiJobCodes, apiOntologyRowCodes, apiRefusalCodes } from '../utils/apiCodes';
 import { ConceptReport, groupByConcept } from '../../components/excel/ConceptReport';
-import { codeText, errorText, excelStepTitle, jobFailureText, ONTOLOGY_CODES, ONTOLOGY_STEPS, problemText } from '../../components/excel/excelText';
+import { codeText, errorText, excelStepTitle, jobFailureText, ONTOLOGY_CODES, ONTOLOGY_STEPS, problemText, UNKNOWN_CODE, UNKNOWN_PROBLEM } from '../../components/excel/excelText';
 import { ontologyExcelSubject } from '../../components/excel/excelSubject';
 import { stepLine } from '../../components/shell/workInProgressText';
 import type { ExcelJob, ExcelReport, ExcelRowChange } from '../../services/excelWorkbooks';
@@ -120,16 +121,17 @@ describe('words of an ontology', () => {
   });
 
   it('has a sentence for each code, and never says "semantic model"', () => {
-    const codes = ['workbook_not_knecta', 'version_stale', 'WORKBOOK_OUTDATED', 'LAYER_VERSION_STALE', 'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING', 'BUSINESS_MODEL_EMPTY', 'subject_deleting', 'import_refused', 'write_too_slow', 'workbook_wrong_kind', 'CHECK_HAS_PROBLEMS', 'EXCEL_JOB_RUNNING'];
+    // The API's own lists; the last two come from the guards of a write, not from the Excel code
+    const codes = [...apiJobCodes(), ...apiRefusalCodes('ontology'), 'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING'];
     for (const code of codes) {
       const text = codeText(code, ONTOLOGY_CODES);
-      expect(text).not.toBe(codeText('nothing_known'));
+      if (code !== 'internal') expect(text, code).not.toBe(UNKNOWN_CODE);
       expect(text).not.toMatch(/semantic model|The model/i);
       expect(errorText({ code }, ONTOLOGY_CODES)).toBe(text);
     }
     expect(jobFailureText({ errorCode: 'version_stale', steps: [] } as never, ONTOLOGY_CODES)).toContain('The ontology changed after the check');
-    for (const code of ['TEXT_TOO_LONG', 'ONTOLOGY_INVALID']) {
-      expect(problemText({ severity: 'error', code, sheet: null, row: null, column: null, message: '' })).not.toBe('Something is not right in this row.');
+    for (const code of apiOntologyRowCodes()) {
+      expect(problemText({ code, message: '' }), code).not.toBe(UNKNOWN_PROBLEM);
     }
   });
 

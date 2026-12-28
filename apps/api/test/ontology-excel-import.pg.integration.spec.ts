@@ -76,6 +76,8 @@ function richDocument() {
     { name: 'Sku', type: 'ValueType', extends: ['String'], description: 'A code of our own.' },
   );
   concept('Product').relationships.push({ name: 'has_sku', roles: [{ concept: 'Sku' }], verbalizes: ['{Product} has {Sku}'] });
+  // A flag: a relationship of the concept alone
+  concept('Product').relationships.push({ name: 'is_discontinued', roles: [], verbalizes: ['{Product} is discontinued'] });
   concept('Order').relationships.push({
     name: 'ships_from_with',
     roles: [{ concept: 'Store' }, { concept: 'Product' }],
@@ -235,7 +237,7 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     expect(replaced.report).toMatchObject({ valid: true, changesTotal: 0 });
   });
 
-  it('writes nothing for rules, a calculated concept, three roles, custom value types, two concepts of one name and no data', async () => {
+  it('writes nothing for rules, a calculated concept, three roles, a flag, custom value types, two concepts of one name and no data', async () => {
     await roundTrip(await makeRich('rich'));
   });
 

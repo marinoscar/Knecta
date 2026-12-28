@@ -38,6 +38,7 @@ describe('overlayOntology (#1265)', () => {
     const product = concepts.find((c) => c.name === 'Product')!;
     product.annotations = { ...product.annotations, 'other:tool': 'kept' } as never;
     product.requires = ['Product has Price'];
+    product.relationships!.push({ name: 'is_discontinued', roles: [], verbalizes: ['{Product} is discontinued'] } as never);
     docs.ontology.concepts.push({
       name: 'ExpensiveProduct',
       type: 'EntityType',
@@ -82,7 +83,18 @@ describe('overlayOntology (#1265)', () => {
   });
 
   it('carries a rename to the references, keeping the row', async () => {
-    const layer = layerOf(shop());
+    const docs = shop();
+    const stored = docs.ontology.concepts.find((c) => c.name === 'Order')!;
+    stored.requires = ['Order contains Product'];
+    stored.relationships![0].requires = ['Order contains Product'];
+    docs.ontology.requires = ['Order contains Product'];
+    docs.ontology.concepts.push({
+      name: 'ProductOrder',
+      type: 'EntityType',
+      extends: ['Order'],
+      derived_by: ['Order where Order contains Product'],
+    } as never);
+    const layer = layerOf(docs);
     const sheets = sheetsOf(layer);
     const row = sheets.concepts.find((r) => r.cells.concept === 'Product')!;
     row.cells.concept = 'Article';
@@ -104,6 +116,11 @@ describe('overlayOntology (#1265)', () => {
     ]);
     const order = result.ontology.concepts.find((c) => c.name === 'Order')!;
     expect(order.relationships!.some((r) => r.roles?.[0]?.concept === 'Article')).toBe(true);
+    // The rules that name the concept are rewritten too
+    expect(order.requires).toEqual(['Order contains Article']);
+    expect(order.relationships!.find((r) => r.requires)!.requires).toEqual(['Order contains Article']);
+    expect(result.ontology.requires).toEqual(['Order contains Article']);
+    expect(result.ontology.concepts.find((c) => c.name === 'ProductOrder')!.derived_by).toEqual(['Order where Order contains Article']);
     expect(await problemsOf(result)).toEqual([]);
   });
 

@@ -3,7 +3,7 @@
  * look at every change, import. The check and the import are background jobs
  * held by the page, so closing this window stops nothing.
  */
-import { useEffect, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -105,6 +105,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -255,10 +256,11 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                 An .xlsx file of at most 10 MB
               </Typography>
-              <Button component="label" variant="outlined" sx={{ minHeight: 44 }}>
+              {/* A real button: a label around a hidden input does not answer Enter or Space */}
+              <Button variant="outlined" onClick={() => inputRef.current?.click()} sx={{ minHeight: 44 }}>
                 Choose a file
-                <input hidden type="file" accept=".xlsx" aria-label="Excel workbook file" onChange={fileInput} />
               </Button>
+              <input ref={inputRef} hidden type="file" accept=".xlsx" aria-label="Excel workbook file" onChange={fileInput} />
             </Box>
             {!subject.isNew && (
               <Box>
@@ -309,7 +311,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
         {view === 'checking' && (
           <StepProgressCard
             label="Check of the workbook"
-            notice={check.failing ? <ConnectionNotice>This does not stop the import. {CATCHES_UP}</ConnectionNotice> : undefined}
+            notice={check.failing ? <ConnectionNotice>This does not stop the check. {CATCHES_UP}</ConnectionNotice> : undefined}
             lastUpdateAt={check.lastSuccessAt}
             title="Checking your workbook"
             status={stepOf(job!.progress)}

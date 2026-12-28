@@ -1,8 +1,9 @@
 /**
  * Excel workbooks in the browser (#1268, epic #1257): export the sample data's
  * semantic model and ontology, change the downloaded files with `exceljs`,
- * check and import them, fill the blank template of an ontology, and see what a
- * restart of the API does to a running export.
+ * check and import them (the ontology's list and graph show the import), fill
+ * the blank template of an ontology without a semantic model and take it round
+ * the same way, and see what a restart of the API does to a running export.
  *
  * Run by `scripts/e2e/long-running.mjs --suite excel-workbooks`: the real API,
  * PostgreSQL, Neo4j and web app behind a real nginx. No model is called but the
@@ -159,6 +160,20 @@ async function confirmImport(page: Page, dialog: Locator, button: RegExp): Promi
   const done = page.getByRole('region', { name: 'Excel import' }).or(page.getByLabel('Excel import', { exact: true }));
   await expect(done.getByText(/^Imported \d+ changes?$/)).toBeVisible();
   return done;
+}
+
+/** The concepts as the ontology page lists them; this never reloads the page. */
+const conceptList = (page: Page) => page.getByRole('table', { name: 'Concepts' });
+
+/**
+ * The business graph centred on a concept: it draws the centre and what one hop
+ * away is related to it. The canvas is named after the centre and says how many
+ * concepts it shows.
+ */
+async function expectInGraph(page: Page, ontology: string, centre: { name: string; displayName: string }, shown: number, total: number): Promise<void> {
+  await page.goto(`/ontologies/${ontology}?entry=explore&centre=${encodeURIComponent(centre.name)}`);
+  await expect(page.getByRole('img', { name: `Business graph centred on ${centre.name}: Showing ${shown} of ${total} concepts` })).toBeVisible();
+  await expect(page.getByText(`Centred on ${centre.displayName}`)).toBeVisible();
 }
 
 async function openModel(page: Page): Promise<void> {
@@ -319,6 +334,11 @@ test('4. a concept renamed and a concept with a relationship added in the ontolo
   const changed = test.info().outputPath('ontology-changed.xlsx');
   await book.xlsx.writeFile(changed);
 
+  // The list stays open behind the import, to see that it reads the layer again
+  await page.goto(`/ontologies/${ONTOLOGY}?entry=browse`);
+  await expect(conceptList(page)).toBeVisible();
+  await expect(conceptList(page).getByRole('row').filter({ hasText: added })).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Import business model' }).click();
   const dialog = importDialog(page, ONTOLOGY_NAME);
   await checkFile(dialog, changed);
@@ -336,9 +356,20 @@ test('4. a concept renamed and a concept with a relationship added in the ontolo
   const form = await read(page.request, `/ontologies/${ONTOLOGY}/business/concepts/${encodeURIComponent(desk.name)}/compose`);
   const links = (form.concept ?? form).relationships;
   expect(links.map((r: any) => r.verb)).toEqual(['atiende a']);
+
+  // On screen: the list behind the import, without a reload, then the graph around the new concept
+  const search = page.getByRole('searchbox', { name: 'Find a concept by name' });
+  for (const name of [added, to]) {
+    await search.fill(name);
+    await expect(conceptList(page).getByRole('row').filter({ hasText: name })).toHaveCount(1);
+  }
+  await expectInGraph(page, ONTOLOGY, { name: desk.name, displayName: added }, 2, total + 1);
 });
 
-// ─── 5. An ontology from the business, filled from the template ──────────────
+// ─── 5 and 6. An ontology from the business, without a semantic model ────────
+
+/** The ontology made in step 5. */
+let businessOntology = { id: '', name: '' };
 
 test('5. a new ontology "From the business" is filled from the template', async ({ page }) => {
   await signIn(page);
@@ -382,11 +413,60 @@ test('5. a new ontology "From the business" is filled from the template', async 
 
   const list = await read(page.request, `/ontologies/${id}/business/concepts?type=entity`);
   expect(list.items.map((c: any) => c.displayName ?? c.name).sort()).toEqual(['Cliente del taller', 'Orden de trabajo']);
+  businessOntology = { id, name };
 });
 
-// ─── 6. A restart of the API during an export ────────────────────────────────
+test('6. that ontology is exported, changed, checked and imported again', async ({ page }) => {
+  await signIn(page);
+  const { id, name } = businessOntology;
+  const business = `/ontologies/${id}/business`;
+  await page.goto(`/ontologies/${id}?entry=browse`);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  const book = await openWorkbook(await exportWorkbook(page, 'business-only.xlsx'));
+  const concepts = sheetOf(book, 'Concepts');
+  const attributes = sheetOf(book, 'Attributes');
+  const relationships = sheetOf(book, 'Relationships');
 
-test('6. a restart of the API ends a running export as interrupted, and it can be started again', async ({ page }) => {
+  const rowOf = (concept: string) => concepts.rows().find((r) => concepts.get(r, 'Concept') === concept)!;
+  const description = 'Un trabajo que Gabriela Morales acepta.';
+  const renamedTo = 'Cliente frecuente';
+  concepts.set(rowOf('Orden de trabajo'), 'Description', description);
+  concepts.set(rowOf('Cliente del taller'), 'Concept', renamedTo);
+  relationships.rows()
+    .filter((r) => relationships.get(r, 'Related concept') === 'Cliente del taller')
+    .forEach((r) => relationships.set(r, 'Related concept', renamedTo));
+  attributes.add({ Concept: 'Orden de trabajo', Attribute: 'Fecha de entrega', 'Kind of value': 'Date' });
+  const changed = test.info().outputPath('business-only-changed.xlsx');
+  await book.xlsx.writeFile(changed);
+
+  const before = await read(page.request, `${business}/history`);
+  await page.getByRole('button', { name: 'Import business model' }).click();
+  const dialog = importDialog(page, name);
+  await checkFile(dialog, changed);
+  const report = dialog.getByRole('region', { name: 'What will change' });
+  await expect(report.getByText('Renamed, was “Cliente del taller”')).toBeVisible();
+  await expect(report.getByRole('region', { name: 'Orden de trabajo', exact: true })).toContainText('Fecha de entrega');
+  // A check changes nothing
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion);
+  await confirmImport(page, dialog, /^Import \d+ changes?$/);
+
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion + 1);
+  const list = await read(page.request, `${business}/concepts?type=entity`);
+  const named = new Map<string, string>(list.items.map((c: any) => [c.displayName ?? c.name, c.name]));
+  expect([...named.keys()].sort()).toEqual([renamedTo, 'Orden de trabajo']);
+  const form = await read(page.request, `${business}/concepts/${encodeURIComponent(named.get('Orden de trabajo')!)}/compose`);
+  const order = form.concept ?? form;
+  expect(order.description).toBe(description);
+  expect(order.attributes.map((a: any) => a.displayName).sort()).toEqual(['Fecha de entrega', 'Número de orden']);
+  expect(order.relationships.map((r: any) => [r.verb, r.concept])).toEqual([['es pedida por', named.get(renamedTo)]]);
+
+  for (const concept of [renamedTo, 'Orden de trabajo']) await expect(conceptList(page).getByRole('row').filter({ hasText: concept })).toHaveCount(1);
+  await expectInGraph(page, id, { name: named.get('Orden de trabajo')!, displayName: 'Orden de trabajo' }, 2, 2);
+});
+
+// ─── 7. A restart of the API during an export ────────────────────────────────
+
+test('7. a restart of the API ends a running export as interrupted, and it can be started again', async ({ page }) => {
   test.setTimeout(240_000);
   await signIn(page);
   await openModel(page);

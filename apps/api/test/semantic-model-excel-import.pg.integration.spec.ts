@@ -220,6 +220,28 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     expect(result).toMatchObject({ modelVersion: before.model.modelVersion + 1, needsReview: 0 });
   });
 
+  it('renames an accepted field: the same element row, still accepted, and its history', async () => {
+    const id = await makeModel('field rename', rich(), ['shop', 'support']);
+    const bytes = await exported(id);
+    const row = await rowOf(id, 'field', 'orders.amount');
+    await db.semanticModelElement.update({ where: { id: row.id }, data: { reviewStatus: 'accepted' } });
+    await api('get', `/${id}/history`).expect(200);
+    const before = await stateOf(id);
+
+    const { jobId, report } = await checked(id, new Book(bytes).edit('Fields', 'Field', 'amount', 'Field', 'total_amount').bytes());
+    expect(report.valid).toBe(true);
+    expect(report.counts.field).toMatchObject({ renamed: 1, added: 0, removed: 0 });
+    await imported(id, jobId);
+
+    expect(await rowOf(id, 'field', 'orders.total_amount')).toMatchObject({ id: row.id, reviewStatus: 'accepted', editedByUser: true });
+    const after = await stateOf(id);
+    expect(after.elements).toHaveLength(before.elements.length);
+    expect(after.versions).toBe(before.versions + 1);
+    const history = (await api('get', `/${id}/elements/${row.id}/history`).expect(200)).body.data;
+    expect(JSON.stringify(history)).toContain('orders.amount');
+    expect(JSON.stringify(history)).toContain('orders.total_amount');
+  });
+
   it('keeps the element rows, reviews and history of a rename, and follows it', async () => {
     const id = await makeModel('Adventure Works renamed', adventureWorks());
     const bytes = await exported(id);
@@ -397,6 +419,30 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     expect(report.problems[0]).toMatchObject({ severity: 'error', sheet: 'Fields', row: expect.any(Number) });
     const res = await api('post', `/${id}/excel/import`).send({ checkJobId: jobId }).expect(409);
     expect(res.body.code).toBe('CHECK_HAS_PROBLEMS');
+  });
+
+  it('takes no notice of the Check column: a wrong formula, a deleted column or "OK" on a bad row', async () => {
+    const id = await makeModel('check column', rich(), ['shop', 'support']);
+    const bytes = await exported(id);
+    // One good edit and one bad row, so that there is something for Check to be wrong about
+    const file = () =>
+      new Book(bytes)
+        .edit('Fields', 'Field', 'number', 'Description', 'Edited.')
+        .edit('Fields', 'Field', 'year', 'Expression', '');
+    const result = async (book: Book) => {
+      const { report } = await checked(id, book.bytes());
+      const { valid, counts, changes, changesTotal, problems } = report;
+      return { valid, counts, changes, changesTotal, problems };
+    };
+    const bad = file().find('Fields', 'Field', 'year');
+    const expected = await result(file());
+    expect(expected.valid).toBe(false);
+    expect(expected.problems[0]).toMatchObject({ severity: 'error', sheet: 'Fields' });
+
+    const good = file().find('Fields', 'Field', 'number');
+    expect(await result(file().formula('Fields', good, 'Check', '"Fix: wrong"', 'Fix: wrong'))).toEqual(expected);
+    expect(await result(file().drop('Fields', 'Check'))).toEqual(expected);
+    expect(await result(file().set('Fields', bad, 'Check', 'OK'))).toEqual(expected);
   });
 
   describe('a file of an older version', () => {

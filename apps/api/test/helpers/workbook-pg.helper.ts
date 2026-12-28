@@ -33,6 +33,19 @@ export class Book {
     this.book.Sheets[sheet][this.cellOf(sheet, column, row)] = { t: 's', v: value };
     return this;
   }
+  /** Puts a formula with a stored result in a cell. */
+  formula(sheet: string, row: number, column: string, formula: string, result: string): this {
+    this.book.Sheets[sheet][this.cellOf(sheet, column, row)] = { t: 's', v: result, f: formula };
+    return this;
+  }
+  /** Takes a whole column out of a sheet, its header too. */
+  drop(sheet: string, column: string): this {
+    const { c } = XLSX.utils.decode_cell(this.cellOf(sheet, column, HEADER));
+    for (const address of Object.keys(this.book.Sheets[sheet])) {
+      if (!address.startsWith('!') && XLSX.utils.decode_cell(address).c === c) delete this.book.Sheets[sheet][address];
+    }
+    return this;
+  }
   edit(sheet: string, key: string, name: string, column: string, value: string): this {
     return this.set(sheet, this.find(sheet, key, name), column, value);
   }

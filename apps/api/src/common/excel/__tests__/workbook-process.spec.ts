@@ -1,5 +1,5 @@
 /** The real process, forked as in production (from TypeScript, through ts-node). */
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { WorkbookProcess } from '../workbook-process';
@@ -69,6 +69,40 @@ it('gives workbook_process_stopped when the process ends by itself', async () =>
   await expect(service({ workerFile: worker('exit', 'process.exit(3);') }).write(exampleInput())).rejects.toMatchObject({
     code: 'workbook_process_stopped',
   });
+});
+
+it('holds one process at most for one person; their other work waits and another person goes on', async () => {
+  const marks = join(folder, 'owners');
+  const workbooks = service({
+    workerFile: worker('owner', `require('fs').appendFileSync(${JSON.stringify(marks)}, 'x'); setInterval(() => {}, 1000);`),
+  });
+  const started = () => (existsSync(marks) ? readFileSync(marks, 'utf8').length : 0);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+  const controllers = [new AbortController(), new AbortController(), new AbortController()];
+  const write = (at: number, owner: string) => workbooks.write(exampleInput(), controllers[at].signal, owner).catch((error) => error);
+
+  const first = write(0, 'ana');
+  const second = write(1, 'ana');
+  while (started() < 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle();
+  expect(started()).toBe(1);
+
+  // The second process is free for someone else
+  const other = write(2, 'luis');
+  while (started() < 2) await new Promise((resolve) => setTimeout(resolve, 50));
+
+  // The waiting one starts when the first of the same person ends
+  controllers[0].abort(new Error('first'));
+  await first;
+  while (started() < 3) await new Promise((resolve) => setTimeout(resolve, 50));
+
+  controllers[1].abort(new Error('second'));
+  controllers[2].abort(new Error('third'));
+  expect((await second).message).toBe('second');
+  expect((await other).message).toBe('third');
+
+  // The turn of the person is free again
+  await expect(service().write(exampleInput(), undefined, 'ana')).resolves.toBeInstanceOf(Buffer);
 });
 
 it('runs two at most; an abort ends a running and a waiting one', async () => {

@@ -19,6 +19,7 @@ import { nameSuggester } from '../../../common/utils/closest-name';
 import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
 import {
   ComposeInvalid,
+  LayerDraft,
   composeEdit,
   composeNew,
   conceptDisplayName,
@@ -712,6 +713,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   const newNames = new Set<string>();
   const unused = new Set<string>();
   const places = new Map<string, ProblemPlace>();
+  /** The layer the edits are made on, built for the first one: without an edit the documents stay the stored ones. */
+  let draft: LayerDraft | undefined;
+  const drafted = () => (draft ??= new LayerDraft(current));
   const storedConcepts = new Map(layer.document.concepts.map((c) => [c.name, c]));
   let finalIndex: Map<string, ConceptDocument> | undefined;
   const place = (sheet: OntologySheetKey, row: Row): ProblemPlace => ({ sheet: sheetName(sheet), row: row.row });
@@ -763,7 +767,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   for (const item of newItems) {
     const body = bodyOf(item, { displayName: item.label, domain: null, description: null, synonyms: [] });
     try {
-      const composed = composeNew(current, body);
+      const composed = composeNew(drafted(), body);
       current = { ontology: composed.ontology, mappings: composed.mappings };
       item.name = composed.name;
       item.view = { name: composed.name, displayName: item.label, domain: body.domain ?? null, description: body.description ?? null, synonyms: body.synonyms, attributes: [], relationships: [], notShown: [] };
@@ -800,7 +804,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     };
     let composed: Composition;
     try {
-      composed = composeEdit(current, item.name, body, { deferred: true });
+      composed = composeEdit(drafted(), item.name, body);
     } catch (error) {
       composeProblem(item, error, { attributes, relationships });
       item.refused = true;
@@ -815,7 +819,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     }
     current = { ontology: composed.ontology, mappings: composed.mappings };
     for (const name of composed.removedValueTypes ?? []) unused.add(name);
-    nameNewParts(item, composed.ontology, attributes, relationships);
+    nameNewParts(item, drafted(), attributes, relationships);
     if (composed.name !== item.name) {
       newNames.add(composed.name);
       renamed.set(composed.name, item);
@@ -837,11 +841,11 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   }
 
   /** The technical names the composer gave the new entries, in the order it added them. */
-  function nameNewParts(item: Item, ontology: OntologyDocument, attributes: Part[], relationships: Part[]): void {
+  function nameNewParts(item: Item, layerNow: LayerDraft, attributes: Part[], relationships: Part[]): void {
     const newA = attributes.filter((p) => p.name === undefined);
     const newR = relationships.filter((p) => p.name === undefined);
     if (newA.length + newR.length === 0) return;
-    const concept = ontology.concepts.find((c) => c.name === item.name)!;
+    const concept = layerNow.conceptOf(item.name)!;
     const before = item.stored === null ? undefined : storedConcepts.get(item.stored);
     const known = new Set((before?.relationships ?? []).map((r) => r.name));
     // A relationship names an entity concept; an attribute a value type of its own

@@ -21,9 +21,12 @@ export function DoneCard({ label, title, line, second, footer, actions, children
         <Box sx={{ display: 'flex', gap: 2, flex: 1, minWidth: 0 }}>
           <CheckCircleIcon color="success" aria-hidden sx={{ fontSize: 40, flex: 'none' }} />
           <Box sx={{ minWidth: 0 }}>
-            <Typography component="h2" role="status" sx={{ fontSize: { xs: 20, sm: 22 }, fontWeight: 600, lineHeight: 1.3 }}>
-              {title}
-            </Typography>
+            {/* The live region wraps the heading: the role on the h2 itself would hide that it is one */}
+            <div role="status">
+              <Typography component="h2" sx={{ fontSize: { xs: 20, sm: 22 }, fontWeight: 600, lineHeight: 1.3 }}>
+                {title}
+              </Typography>
+            </div>
             {line && (
               <Typography color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
                 {line}
