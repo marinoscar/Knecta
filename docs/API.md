@@ -2732,6 +2732,8 @@ The model as a formatted `.xlsx` with the sheets Datasets, Fields, Relationships
 | POST | `/semantic-models/:id/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
 | GET | `/semantic-models/:id/excel/jobs/:jobId/file` | 200 the workbook, attachment `<model name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
 
+A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null.
+
 All but the check and the import need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
 
 **Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
@@ -4184,6 +4186,8 @@ The business concepts as a formatted `.xlsx` with the sheets Concepts, Attribute
 | GET | `/ontologies/:id/business/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`, as for [a semantic model](#excel-workbook-of-a-semantic-model-1261); 404 `EXCEL_JOB_NOT_FOUND` |
 | POST | `/ontologies/:id/business/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
 | GET | `/ontologies/:id/business/excel/jobs/:jobId/file` | 200 the workbook, attachment `<ontology name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
+
+A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EXCEL_JOB_RUNNING` with `details.jobId` null.
 
 All but the check and the import need `ontologies:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. The `kind` of an export job is `excel_export` and its steps `read_content`, `write_workbook`, `store_file`. An export reads the layer as it stood at one moment and changes nothing. A completed export is audited `ontology.business_exported` with `{ ontologyId, format: "xlsx", concepts, attributes, relationships }` (counts of rows; never content).
 

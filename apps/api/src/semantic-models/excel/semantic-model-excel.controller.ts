@@ -70,7 +70,7 @@ export class SemanticModelExcelController {
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job that checks the file' })
   @ApiResponse({ status: 400, description: 'A field is not valid, the file is not an .xlsx workbook, or there is both or neither of `file` and `checkJobId`' })
   @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
-  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN, CHECK_NOT_COMPLETED, or EXCEL_JOB_RUNNING (`details.jobId`): you have a new model job running' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN, CHECK_NOT_COMPLETED, or EXCEL_JOB_RUNNING (`details.jobId`): you have a new model job running, or 2 Excel jobs (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The workbook is larger than 10 MB' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 checks of new models in one minute' })
@@ -98,7 +98,7 @@ export class SemanticModelExcelController {
   @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
   @ApiResponse({
     status: 409,
-    description: 'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, SEMANTIC_MODEL_NAME_TAKEN, or EXCEL_JOB_RUNNING (`details.jobId`)',
+    description: 'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, SEMANTIC_MODEL_NAME_TAKEN, or EXCEL_JOB_RUNNING (`details.jobId`; null when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 imports of new models in one minute' })
@@ -169,7 +169,7 @@ export class SemanticModelExcelController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_EMPTY, SEMANTIC_MODEL_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this model runs (details.jobId)' })
+  @ApiResponse({ status: 409, description: 'MODEL_EMPTY, SEMANTIC_MODEL_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this model runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 exports per minute (details.retryAfterSeconds)' })
   async export(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.service.export(id, userId);
@@ -193,7 +193,7 @@ export class SemanticModelExcelController {
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 400, description: 'No file, not an .xlsx file, or a mode that is neither merge nor replace' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this model runs (details.jobId)' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this model runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async check(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
@@ -219,7 +219,7 @@ export class SemanticModelExcelController {
     status: 409,
     description:
       'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, WORKBOOK_OUTDATED (details.fileVersion, currentVersion), MODEL_VERSION_STALE, ' +
-      'SEMANTIC_MODEL_DELETING or EXCEL_JOB_RUNNING',
+      'SEMANTIC_MODEL_DELETING or EXCEL_JOB_RUNNING (also when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
   async import(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser('id') userId: string) {

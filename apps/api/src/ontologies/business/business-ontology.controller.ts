@@ -878,7 +878,7 @@ export class BusinessOntologyController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'BUSINESS_MODEL_EMPTY: no concepts; ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId)' })
+  @ApiResponse({ status: 409, description: 'BUSINESS_MODEL_EMPTY: no concepts; ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 exports per minute (details.retryAfterSeconds)' })
   async exportExcel(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.excel.export(id, userId);
@@ -911,7 +911,7 @@ export class BusinessOntologyController {
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
   @ApiResponse({ status: 400, description: 'No file, not an .xlsx file, or a mode that is neither merge nor replace' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING, ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId)' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING, ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
@@ -938,7 +938,7 @@ export class BusinessOntologyController {
     status: 409,
     description:
       'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, WORKBOOK_OUTDATED (details.fileVersion, currentVersion), LAYER_VERSION_STALE, ' +
-      'ONTOLOGY_BUILDING, ONTOLOGY_DELETING or EXCEL_JOB_RUNNING',
+      'ONTOLOGY_BUILDING, ONTOLOGY_DELETING or EXCEL_JOB_RUNNING (also when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
   async importExcel(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser('id') userId: string) {

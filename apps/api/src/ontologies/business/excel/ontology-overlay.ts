@@ -15,7 +15,7 @@ import { CUT_MARK, readCellText, textForCell } from '../../../common/excel/cell-
 import { splitList } from '../../../common/excel/cell-list';
 import type { RowChange, RowProblem } from '../../../common/excel/row-types';
 import type { CellText, ReadWorkbook, SheetRow } from '../../../common/excel/workbook.types';
-import { closestName } from '../../../common/utils/closest-name';
+import { nameSuggester } from '../../../common/utils/closest-name';
 import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
 import {
   ComposeInvalid,
@@ -445,6 +445,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     byLabel.set(lc(i.label), i);
   }
   const labelList = () => live.map((i) => i.label);
+  const suggest = nameSuggester();
   /**
    * The concept a cell names. The old name of a concept renamed in this file
    * means its new name, unless a new row took that name.
@@ -452,11 +453,29 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   const conceptNamed = (value: string): Item | undefined => byLabel.get(lc(value)) ?? byOldLabel.get(lc(value));
 
   const unknownConcept = (sheet: OntologySheetKey, row: number, column: string, value: string) => {
-    const close = closestName(value, labelList());
+    const close = suggest('concepts', value, labelList);
     problem('UNKNOWN_CONCEPT', sheet, row, column, `“${value}” is not on the Concepts sheet.${close ? ` Did you mean “${close}”?` : ''}`);
   };
 
   // ─── Attributes and relationships ──────────────────────────────────────────
+
+  // The first item of each id and of each stored name: no scan of every concept per row
+  const orderOfId = new Map<string, number>();
+  const byStored = new Map<string, Item>();
+  items.forEach((i, at) => {
+    if (i.id !== '' && !orderOfId.has(i.id)) orderOfId.set(i.id, at);
+    if (i.stored !== null && !byStored.has(i.stored)) byStored.set(i.stored, i);
+  });
+
+  /** The first concept whose id, with a `/`, starts the id of a row. */
+  function ownerOfId(id: string): Item | undefined {
+    let first = Infinity;
+    for (let cut = id.indexOf('/'); cut >= 0; cut = id.indexOf('/', cut + 1)) {
+      const at = orderOfId.get(id.slice(0, cut));
+      if (at !== undefined && at < first) first = at;
+    }
+    return items[first];
+  }
 
   /** The rows of a sheet by the concept their Concept cell names; rows of an unknown one get a problem. */
   function byConcept(sheet: 'attributes' | 'relationships'): Map<Item, Row[]> {
@@ -464,7 +483,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     for (const row of rowsOf[sheet]) {
       const value = cell(row, 'concept')?.trim();
       // A row whose Concept cell was emptied still belongs to the concept of its id
-      const owner = value ? conceptNamed(value) : items.find((i) => row.id?.startsWith(`${i.id}/`) && i.id !== '');
+      const owner = value ? conceptNamed(value) : row.id === null ? undefined : ownerOfId(row.id);
       if (!value) emptyRequired(sheet, row, 'concept');
       else if (!owner) unknownConcept(sheet, row.row, 'concept', value);
       if (!owner) continue;
@@ -619,7 +638,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       const related = changedRequired(sheet, row, 'related', before.related);
       if (related !== undefined) {
         const found = relatedTo(row, related);
-        const oldTarget = items.find((i) => i.stored === part.body.concept);
+        const oldTarget = byStored.get(part.body.concept);
         if (found && found !== oldTarget) {
           part.related = found;
           part.fields.push(header(sheet, 'related'));
@@ -631,7 +650,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
         part.fields.push(header(sheet, 'description'));
       }
       part.edited = part.fields.length > 0;
-      const target = part.related ?? items.find((i) => i.stored === part.body.concept);
+      const target = part.related ?? byStored.get(part.body.concept);
       if (target?.removed) unknownConcept(sheet, row.row, 'related', target.oldLabel);
       part.title = `${part.body.verb} ${target?.label ?? before.related}`;
       if (part.title !== oldTitle) part.previousTitle = oldTitle;
@@ -1040,12 +1059,16 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       mappings: before.mappings,
       items: wanted,
     });
+    const firstRowOf = new Map<string, { sheet: OntologySheetKey; row: Row; column: string }>();
+    for (const [key, where] of rowOf) {
+      const concept = key.slice(0, key.indexOf('/'));
+      if (!firstRowOf.has(concept)) firstRowOf.set(concept, where);
+    }
     const bad = new Set<string>();
     for (const found of built.problems) {
       const part = found.attribute ?? found.relationship;
       const where =
-        (part === undefined ? undefined : rowOf.get(`${found.concept}/${part}`)) ??
-        [...rowOf].find(([k]) => k.startsWith(`${found.concept}/`))?.[1];
+        (part === undefined ? undefined : rowOf.get(`${found.concept}/${part}`)) ?? firstRowOf.get(found.concept);
       const code: OntologyRowProblemCode = found.code.startsWith('RELATIONSHIP') || found.code === 'TARGET_NOT_CONNECTED'
         ? 'UNKNOWN_RELATIONSHIP'
         : 'UNKNOWN_FIELD';
@@ -1070,12 +1093,17 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     return { ontology: { ...before.ontology, concepts }, mappings };
   }
 
+  let itemByName: Map<string, Item> | undefined;
   /** Where a problem of the validator comes from. */
   function locate(found: BusinessProblem): ProblemPlace | null {
     if (found.concept === undefined) return null;
     const value = places.get(found.concept);
     if (value) return value;
-    const item = items.find((i) => !i.removed && i.name === found.concept);
+    if (!itemByName) {
+      itemByName = new Map();
+      for (const i of items) if (!i.removed && !itemByName.has(i.name)) itemByName.set(i.name, i);
+    }
+    const item = itemByName.get(found.concept);
     if (!item) return null;
     const own = item.row ? place('concepts', item.row) : null;
     const at = /^\/relationships\/(\d+)/.exec(found.conceptPath ?? '');

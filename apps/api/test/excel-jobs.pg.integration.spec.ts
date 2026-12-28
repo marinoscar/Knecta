@@ -265,6 +265,8 @@ describeIfDb('Excel jobs (PostgreSQL, #1260)', () => {
     const wait = gate();
     const work = () => wait.opened;
     for (const subject of [model(), ontology(), { newModelName: SECRET.name }] as ExcelJobSubject[]) {
+      userId = await newUser();
+      otherId = await newUser();
       const results = await Promise.allSettled([start(a, { subject, work }), start(api(db2), { subject, work })]);
       const won = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.jobId] : []));
       const lost = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
@@ -273,6 +275,22 @@ describeIfDb('Excel jobs (PostgreSQL, #1260)', () => {
       // Another person is not held up
       await start(a, { subject, userId: otherId, work });
     }
+    wait.open();
+  });
+
+  it('lets one person have 2 jobs running over all subjects, also when the starts come at once (#1279)', async () => {
+    const a = api();
+    const wait = gate();
+    const work = () => wait.opened;
+    const subjects: ExcelJobSubject[] = [model(), ontology(), { newModelName: SECRET.name }, { semanticModelId: await newModel() }];
+    const results = await Promise.allSettled(subjects.map((subject, i) => start(i % 2 ? api(db2) : a, { subject, work })));
+    const lost = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
+
+    expect(await db.excelJob.count({ where: { userId, status: 'running' } })).toBe(2);
+    expect(lost).toHaveLength(2);
+    expect(await refusal(Promise.reject(lost[0]))).toEqual({ status: 409, code: 'EXCEL_JOB_RUNNING', details: { jobId: null } });
+    // Another person has a line of their own
+    await start(a, { userId: otherId, work });
     wait.open();
   });
 

@@ -9,7 +9,7 @@ import { readKnectaExtension } from '../../agent/osi/knecta-extensions';
 import { readDomains } from '../../domains/domain-document';
 import { elementId, extractElements } from '../../elements/element-document';
 import { checkDocument } from '../../interchange/import-document';
-import { overlayModel, type ModelOverlayResult } from '../model-overlay';
+import { overlayModel, overlayModelYielding, type ModelOverlayResult } from '../model-overlay';
 import { MODEL_SHEET_KEYS, modelSheetSpecs, modelWorkbook, templateWorkbook, type ModelSheetKey, type SourceInfo } from '../model-workbook';
 
 jest.setTimeout(120_000);
@@ -772,4 +772,50 @@ it('lays 5,000 fields with one renamed dataset over the document quickly', async
   process.stdout.write(`5,000 fields overlaid in ${Date.now() - started} ms\n`);
   expect(result.changes).toHaveLength(1);
   expect(Date.now() - started).toBeLessThan(20_000);
+});
+
+describe('a large workbook (#1279)', () => {
+  const column = (name: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } });
+  const large = () => ({
+    version: '0.1.1',
+    semantic_model: [
+      {
+        name: 'large',
+        datasets: Array.from({ length: 100 }, (_, d) => ({
+          name: `table_${d}`,
+          source: `shop.public.table_${d}`,
+          fields: Array.from({ length: 100 }, (_, f) => column(`column_${f}`)),
+        })),
+        metrics: [{ name: 'total', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(table_0.column_0)' }] } }],
+      },
+    ],
+  });
+
+  it('applies 2,000 renames and keeps every row', async () => {
+    const stored = large();
+    const wb = await exported(stored);
+    for (const row of wb.sheets.fields.rows.slice(0, 2_000)) row.cells.field = `renamed_${row.cells.field}`;
+    const started = Date.now();
+
+    const result = await overlayModelYielding({ stored, ids: idsOf(stored), sources: ONE, databaseType: 'postgresql', workbook: wb, mode: 'merge' });
+
+    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(result.problems.filter((p) => p.severity === 'error')).toEqual([]);
+    expect(fld(result.document, 'table_19', 'renamed_column_99')).toBeDefined();
+    // A formula names the column, which a new field name does not change
+    expect(def(result.document).metrics[0].expression.dialects[0].expression).toBe('SUM(table_0.column_0)');
+    expect(stored).toEqual(large());
+  });
+
+  it('names many unknown datasets in bounded time', async () => {
+    const stored = large();
+    const wb = await exported(stored);
+    for (let i = 0; i < 5_000; i++) addRow(wb, 'fields', { dataset: `${'x'.repeat(30_000)}${i % 500}`, field: `new_${i}` });
+    const started = Date.now();
+
+    const result = overlay(stored, wb);
+
+    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(result.problems.filter((p) => p.code === 'UNKNOWN_DATASET')).toHaveLength(5_000);
+  });
 });

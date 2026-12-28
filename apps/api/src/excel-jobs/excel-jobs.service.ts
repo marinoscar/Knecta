@@ -31,6 +31,13 @@ export const EXCEL_ONTOLOGY_JOB = 'excel_job_ontology';
 /** A job, its file and its report are deleted this long after it ended. */
 export const EXCEL_JOB_KEPT_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Excel jobs one person may have running, over all subjects. Two processes
+ * read and write workbooks for the whole API, and the others wait in line: so
+ * no person has more than this in the line (#1279).
+ */
+export const EXCEL_JOBS_PER_PERSON = 2;
+
 /** `varchar(200)` counts characters. */
 const FILE_NAME_MAX = 200;
 
@@ -120,7 +127,8 @@ function toProgress(row: ViewRow): JobProgressView {
  * (only the business controller may call a write of the business layer).
  *
  * Only the person who started a job sees it: its file and report hold content.
- * A person has at most one running job per subject. A job whose process stopped
+ * A person has at most one running job per subject, and
+ * `EXCEL_JOBS_PER_PERSON` in all. A job whose process stopped
  * is ended as interrupted. Logs hold ids, codes and kinds only.
  */
 @Injectable()
@@ -181,7 +189,8 @@ export class ExcelJobsService {
   /**
    * Inserts the job and starts its work in the background. Throws what the
    * guard throws; 409 `EXCEL_JOB_RUNNING` with `details.jobId` while a job of
-   * this person on this subject runs; 404 `EXCEL_JOB_NOT_FOUND` for a
+   * this person on this subject runs, and with `details.jobId` null while
+   * `EXCEL_JOBS_PER_PERSON` jobs of theirs run elsewhere; 404 `EXCEL_JOB_NOT_FOUND` for a
    * `checkJobId` that is not their check of this subject, 409
    * `CHECK_NOT_COMPLETED` when it has not completed.
    */
@@ -386,6 +395,7 @@ export class ExcelJobsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await guard?.(tx);
+        await this.assertRoom(tx, data.userId, subject);
         return tx.excelJob.create({ data, select: VIEW_SELECT });
       });
     } catch (error) {
@@ -400,6 +410,29 @@ export class ExcelJobsService {
         details: { jobId: live?.id ?? null },
       });
     }
+  }
+
+  /** A job on the same subject is left to the unique index, which names it. */
+  private async assertRoom(tx: Prisma.TransactionClient, userId: string, subject: ExcelJobSubject): Promise<void> {
+    // Held until the transaction ends: two requests of one person are counted one after the other
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 1279))`;
+    const live = await tx.excelJob.findMany({
+      where: { userId, status: 'running' },
+      select: { semanticModelId: true, ontologyId: true, newModelName: true },
+    });
+    const here = live.some((job) =>
+      'semanticModelId' in subject
+        ? job.semanticModelId === subject.semanticModelId
+        : 'ontologyId' in subject
+          ? job.ontologyId === subject.ontologyId
+          : job.newModelName !== null,
+    );
+    if (here || live.length < EXCEL_JOBS_PER_PERSON) return;
+    throw new ConflictException({
+      code: 'EXCEL_JOB_RUNNING',
+      message: `You have ${EXCEL_JOBS_PER_PERSON} Excel jobs running. Wait for one to end.`,
+      details: { jobId: null },
+    });
   }
 
   /** The row went with its subject or its person. False when the database does not say. */

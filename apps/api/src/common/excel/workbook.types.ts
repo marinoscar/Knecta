@@ -7,6 +7,16 @@
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_ROWS = 20_000;
 export const MAX_TOTAL_ROWS = 60_000;
+/**
+ * All the text that is read from a file: cells, ids and `_knecta`. A file can
+ * show one long text in every cell, and the reply to the API holds a copy for
+ * each (#1279). Over 650 characters on every one of `MAX_TOTAL_ROWS` rows.
+ */
+export const MAX_TOTAL_CHARACTERS = 40_000_000;
+/** Keys of the `_knecta` sheet; Knecta writes fewer than ten. */
+export const MAX_META_ROWS = 100;
+/** What the parts of the file unpack to, together (#1279). */
+export const MAX_UNPACKED_BYTES = 256 * 1024 * 1024;
 
 /** The columns the writer adds to every sheet, first and last. */
 export const CHECK_HEADER = 'Check';
@@ -86,7 +96,7 @@ export type WorkbookErrorCode =
 
 const ERROR_MESSAGE: Record<WorkbookErrorCode, string> = {
   workbook_unreadable: 'This file could not be read. Check that it is an Excel workbook (.xlsx) that opens in Excel, and try again.',
-  workbook_too_large: `This workbook is too large: at most 10 MB, ${MAX_ROWS.toLocaleString('en-US')} rows on a sheet and ${MAX_TOTAL_ROWS.toLocaleString('en-US')} rows in all.`,
+  workbook_too_large: `This workbook is too large: at most 10 MB, ${MAX_ROWS.toLocaleString('en-US')} rows on a sheet and ${MAX_TOTAL_ROWS.toLocaleString('en-US')} rows in all, and ${MAX_TOTAL_CHARACTERS / 1_000_000} million characters of text.`,
   workbook_too_complex: 'This workbook needs too much memory to work with. Make it smaller and try again.',
   workbook_process_stopped: 'Working with the workbook stopped unexpectedly. Try again.',
   workbook_too_slow: 'Working with the workbook took too long. Make it smaller and try again.',

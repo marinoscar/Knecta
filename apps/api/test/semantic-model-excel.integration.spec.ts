@@ -118,6 +118,7 @@ describe('Semantic model workbook (Integration, #1261)', () => {
 
   it('answers 409 EXCEL_JOB_RUNNING with the job that runs', async () => {
     db.excelJob.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('live', { code: 'P2002', clientVersion: 'test' }));
+    db.excelJob.findMany.mockResolvedValue([]);
     db.excelJob.findFirst.mockResolvedValue({ id: JOB });
 
     const response = await post(`/${ID}/excel/export`).expect(409);
