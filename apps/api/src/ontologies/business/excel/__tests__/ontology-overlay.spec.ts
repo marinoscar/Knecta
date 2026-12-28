@@ -334,4 +334,29 @@ describe('overlayOntology (#1265)', () => {
     const result = await overlayOntology({ layer, workbook, mode: 'merge' });
     expect(result.problems.map((p) => p.code)).toEqual(expect.arrayContaining(['COLUMNS_MISSING']));
   });
+
+  it('spends little on a Knecta ID made of slashes, on many rows (#1282)', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    sheets.attributes = Array.from({ length: 100 }, (_, i) => ({ id: '/'.repeat(32_760) + i, row: i + 6, cells: { concept: null, attribute: 'a' } }));
+    const started = Date.now();
+
+    const result = await overlay(layer, sheets);
+
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(result.problems.filter((p) => p.code === 'CELL_REQUIRED')).toHaveLength(100);
+  });
+
+  it('gives a row without a Concept cell to the concept of its Knecta ID', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    const row = sheets.attributes.find((r) => r.cells.attribute === 'Price')!;
+    row.cells.concept = null;
+    row.cells.attribute = 'Unit price';
+
+    const result = await overlay(layer, sheets);
+
+    expect(codes(result)).toEqual([['CELL_REQUIRED', 'Attributes', row.row, 'Concept']]);
+    expect(result.changes.map((c) => [c.kind, c.change, c.title])).toEqual([['attribute', 'renamed', 'Product \u203a Unit price']]);
+  });
 });
