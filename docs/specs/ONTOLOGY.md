@@ -1655,6 +1655,10 @@ For every `ready` ontology that has a business model: `node scripts/backfill-bus
 - **`add_missing` does not repair this.** It reports such a dataset as `unmapped_concept` and leaves its concept as it is. A renamed concept is not recognised, so its dataset gets a second concept.
 - A concept that is still skipped can be mapped by hand (`PUT /business/concepts/:name/mapping`, or the Data tab of the concept).
 
+### Starter files (OSD.6)
+
+`GET /api/ontologies/business/template?format=yaml|json` (`ontologies:read`) gives a file to start from, as `GET /api/ontologies/excel/template` does for Excel. `business/ontology-starter.ts` builds it from `exampleLayer()` of `excel/ontology-workbook.ts`, the one source of the examples (Sales order, Customer, Product), adds the listed domain `Sales` with a description, and writes it with `serializeDocument`, as the export does. It imports into an empty ontology with no problem and no warning. The YAML explains the words in a comment; JSON has no comments, so the same text is its `description`, which an import stores on the business record. No mapping file, no job, no audit.
+
 ### Domains (SMQ.20)
 
 A domain groups concepts by area of the business (Sales, Purchasing, Production). Ossie has no domain, so Knecta stores it as the annotation `knecta:domain` on a concept (see [Storage](#storage)). `ontology_concepts.domain` is a read copy, and the projection and the slices read it. Pure helpers are in `business-domains.ts`.

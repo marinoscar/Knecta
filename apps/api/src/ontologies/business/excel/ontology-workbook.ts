@@ -544,12 +544,18 @@ const EXAMPLE: ComposeBody[] = [
   }),
 ];
 
-export function ontologyTemplate(): WorkbookInput {
+/** The business layer of the example: the template and the starter files (`ontology-starter.ts`) hold it. */
+export function exampleLayer(): { ontology: OntologyDocument; mappings: ConceptMapping[] } {
   let layer: { ontology: OntologyDocument; mappings: ConceptMapping[] } = {
     ontology: { name: 'Example', concepts: [] },
     mappings: [],
   };
   for (const body of EXAMPLE) layer = composeNew(layer, body);
+  return layer;
+}
+
+export function ontologyTemplate(): WorkbookInput {
+  const layer = exampleLayer();
   const rows = ontologyRows({
     ontology: {},
     concepts: layer.ontology.concepts.map((document) => ({ id: '', document, mapping: null })),
