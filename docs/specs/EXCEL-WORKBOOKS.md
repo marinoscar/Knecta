@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export and the blank template of a semantic model and of an ontology, and the check and import of a semantic model. Not built yet (#1263, #1265, #1266, #1267).*
+*Built so far: the export and the blank template of a semantic model and of an ontology, the check and import of a semantic model, and a new model from a workbook. Not built yet (#1265, #1266, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -499,7 +499,7 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 
 ## 8. API
 
-*Not built yet (#1263, #1265).*
+*Not built yet (#1265).*
 
 Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
 
@@ -526,15 +526,23 @@ The parts both subjects share are in `excel-jobs/`: the steps of an export and t
 
 ### A new model from a workbook
 
-*Not built yet (#1263).* Both `semantic_models:write` **and** `connections:read`.
+All five need the person's session or token; the check and the import need `semantic_models:write` **and** `connections:read`, the job routes `semantic_models:read`.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /api/semantic-models/excel/check` | multipart: `file` (or `checkJobId` of an earlier check in its place), `name`, `sourceMap?` and `defaultSource?` as JSON text | 202; 409 `SEMANTIC_MODEL_NAME_TAKEN` |
-| `POST /api/semantic-models/excel/import` | `{ checkJobId, name?, sourceMap?, defaultSource? }` | 202; 409 `SEMANTIC_MODEL_NAME_TAKEN` |
+| `POST /api/semantic-models/excel/check` | multipart: `file` (or `checkJobId` of your earlier completed check in its place, never both), `name`, `sourceMap?` and `defaultSource?` as JSON text | 202; 400; 404 job or connection; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `CHECK_NOT_COMPLETED`, `EXCEL_JOB_RUNNING`; 413; 422 `SOURCE_NOT_DISCOVERABLE`; 429 over 10 per user per minute |
+| `POST /api/semantic-models/excel/import` | `{ checkJobId, name?, sourceMap?, defaultSource? }`; what is left out is as the check was asked | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `SEMANTIC_MODEL_NAME_TAKEN`, `EXCEL_JOB_RUNNING`; 422; 429 |
 | `GET /api/semantic-models/excel/jobs/latest`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | | As for a model; they also find the job after its model was created |
 
-The rows are laid over an empty document; the model's name comes from the request (name, description and instructions of a model are not in the file). Sources are resolved as for a YAML or JSON file (`ModelFromFileService`, `sourceMap`, `defaultSource`), with the same checks, history (`recordModelCreated`, with the file name) and audit `semantic_model.created_from_file` with `format: 'xlsx'`. A source not yet chosen is no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets }]`; a second check takes `checkJobId`, so nobody uploads twice. Only the listing that exists today touches a data source; connections are never guessed. A cancelled or failed import leaves no model.
+The rows are laid over an empty document (`excel/model-from-rows.ts`); the model's name comes from the request (name, description and instructions of a model are not in the file). Knecta IDs are ignored: every row is new. Sources are resolved as for a YAML or JSON file (`ModelFromFileService.createFromRead`, `sourceMap`, `defaultSource`), with the same checks, history (`recordModelCreated`, with the file name) and audit `semantic_model.created_from_file` with `format: 'xlsx'`. Only the controller passes that call to the job (`semantic-model-excel-new-model.service.ts` receives it): a new model from a file is a person's action.
+
+- **Sources not yet chosen** are no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets, databases }]`. `key` is the name to map (the `Source key` of the rows, or the database of their `Source`); `""` stands for datasets that name neither, which `defaultSource` takes. A second check takes `checkJobId`, so nobody uploads twice. A source that covers several databases and is mapped to one is reported as `severalDatabases` and the problem `SOURCE_SEVERAL_DATABASES`.
+- **Document problems come first.** While the document fails its checks (Ossie schema, Knecta rules), sources are not resolved, and the report has no `unmapped`.
+- A name taken is 409 at the check and at the import; taken while a job runs, the job ends `import_refused`.
+- The report's `choices` keeps `{ name, sourceMap?, defaultSource? }`; the import starts from it.
+- Only the listing that exists today touches a data source; connections are never guessed.
+- A cancelled or failed import leaves no model. The job row gets `semantic_model_id` in the transaction that creates the model, and the job view has `semanticModelId`.
+- The `Source key` column holds one value, so a query dataset over several connections (from an exported workbook) keeps one of its sources only.
 
 ### Ontologies
 
@@ -566,7 +574,11 @@ The export's file name is the ontology's, as for its Ossie export (`fileStem`), 
   changes: RowChange[], changesTotal,     // at most 500
   problems: RowProblem[], problemsTotal,  // at most 500, errors first
   sources,                                // semantic model: as the existing dry run
-  unmapped,                               // new model only
+  // new model only:
+  choices: { name, sourceMap?, defaultSource? },
+  unmapped?: { key: string, datasets: string[], databases: string[] }[],
+  severalDatabases?: { key: string, databases: string[] }[],
+  modelSources?, sourceMapping?, databasesChanged?,   // as in a dry run of a new model from a file
 }
 
 type RowChange = {
