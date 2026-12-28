@@ -849,6 +849,31 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # The export of a semantic model (#1261) and of an ontology (#1264) as an
+      # Excel workbook, through the API: the file cell by cell, the audit and the
+      # time limits. Each spec creates, migrates and drops its own database.
+      - name: Run the Excel export specs
+        if: matrix.part == 1
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+        working-directory: apps/api
+        env:
+          EXCEL_EXPORT_IT_DATABASE: excel_export
+          AUTH_E2E_PG_HOST: 127.0.0.1
+          AUTH_E2E_PG_PORT: '5432'
+          AUTH_E2E_PG_USER: postgres
+          AUTH_E2E_PG_PASSWORD: postgres
+
+      - name: Run the Excel import specs
+        if: matrix.part == 1
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg'
+        working-directory: apps/api
+        env:
+          EXCEL_IMPORT_IT_DATABASE: excel_import
+          AUTH_E2E_PG_HOST: 127.0.0.1
+          AUTH_E2E_PG_PORT: '5432'
+          AUTH_E2E_PG_USER: postgres
+          AUTH_E2E_PG_PASSWORD: postgres
+
       # The work in progress of one person (#830): the query of each job type.
       # `migrate deploy` creates the database.
       - name: Run the work in progress spec

@@ -88,6 +88,7 @@ const HTTP_CODES: Record<string, ExcelJobCode> = {
   ONTOLOGY_DELETING: 'subject_deleting',
   MODEL_VERSION_STALE: 'version_stale',
   LAYER_VERSION_STALE: 'version_stale',
+  BULK_TIMEOUT: 'write_too_slow',
 };
 
 export function excelJobCodeOf(error: unknown): ExcelJobCode | 'internal' {

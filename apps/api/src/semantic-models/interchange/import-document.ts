@@ -89,6 +89,9 @@ function countNodes(value: unknown, max: number): number {
   return count;
 }
 
+/** The document holds more values than an import takes. */
+export const tooManyValues = (document: unknown): boolean => countNodes(document, MAX_IMPORT_DOCUMENT_NODES) > MAX_IMPORT_DOCUMENT_NODES;
+
 /**
  * Parse an import document: an object, or YAML or JSON text. `format: json`
  * reads the text as strict JSON; otherwise YAML (which reads JSON too), with
@@ -241,6 +244,32 @@ export function checkDocument(input: Obj): DocumentCheck {
     fixedIssues: structural.fixedIssues,
     structuralValid: structural.isValid,
   };
+}
+
+/**
+ * A copy of `checked` whose model, datasets and fields have the `ai_context` of
+ * `given`, or none where `given` has none: the defaults `checkDocument` adds are
+ * not written (#1262, a workbook changes only what a person changed). `given`
+ * is the document before the check, with the same lists in the same order.
+ */
+export function withGivenAiContext(checked: Obj, given: Obj): Obj {
+  const out = clone(checked);
+  const restore = (to: unknown, from: unknown) => {
+    if (!isObj(to) || !isObj(from)) return;
+    if (from.ai_context === undefined) delete to.ai_context;
+    else to.ai_context = clone(from.ai_context);
+  };
+  const def = definitionOf(out);
+  const givenDef = definitionOf(given);
+  if (!def || !givenDef) return out;
+  restore(def, givenDef);
+  (Array.isArray(def.datasets) ? def.datasets : []).forEach((dataset: unknown, i: number) => {
+    const own = (Array.isArray(givenDef.datasets) ? givenDef.datasets : [])[i];
+    restore(dataset, own);
+    if (!isObj(dataset) || !isObj(own) || !Array.isArray(dataset.fields)) return;
+    dataset.fields.forEach((field: unknown, j: number) => restore(field, (own.fields as unknown[] | undefined)?.[j]));
+  });
+  return out;
 }
 
 /** Merge a list by `name`: an entry of `incoming` replaces the entry of the same name, new names are appended. */

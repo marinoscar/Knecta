@@ -46,6 +46,25 @@ const sourceTarget = z.object({
   database: z.string().min(1).max(255).nullable(),
 });
 
+/** Where each database or `source_key` of the document is. A name the document does not use is ignored. */
+export const newModelSourceMapSchema = z
+  .record(z.string().min(1).max(255), sourceTarget)
+  .refine((map) => Object.keys(map).length <= 100, 'At most 100 entries')
+  .refine((map) => new Set(Object.keys(map).map((name) => name.trim().toLowerCase())).size === Object.keys(map).length, 'A name is listed twice (letter case is ignored)');
+
+export const newModelSourceTargetSchema = sourceTarget;
+
+/** A new model reads at most as many connections as a generation run. */
+export function refineConnections(
+  { sourceMap = {}, defaultSource }: { sourceMap?: z.infer<typeof newModelSourceMapSchema>; defaultSource?: z.infer<typeof sourceTarget> },
+  ctx: z.RefinementCtx,
+): void {
+  const targets = [...Object.values(sourceMap), ...(defaultSource ? [defaultSource] : [])];
+  if (new Set(targets.map((t) => t.connectionId.toLowerCase())).size > MAX_RUN_CONNECTIONS) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceMap'], message: `At most ${MAX_RUN_CONNECTIONS} connections` });
+  }
+}
+
 /** `POST /api/semantic-models/import` (#958): a new semantic model from a document. */
 export const importNewModelSchema = z
   .object({
@@ -57,21 +76,12 @@ export const importNewModelSchema = z
     format: z.enum(['yaml', 'json']).optional(),
     dryRun: z.boolean().optional().default(false),
     /** Where each database or `source_key` of the document is. A name the document does not use is ignored. */
-    sourceMap: z
-      .record(z.string().min(1).max(255), sourceTarget)
-      .refine((map) => Object.keys(map).length <= 100, 'At most 100 entries')
-      .refine((map) => new Set(Object.keys(map).map((name) => name.trim().toLowerCase())).size === Object.keys(map).length, 'A name is listed twice (letter case is ignored)')
-      .optional(),
+    sourceMap: newModelSourceMapSchema.optional(),
     /** Where the datasets are that name neither a source key nor a database. */
     defaultSource: sourceTarget.optional(),
     /** The name of the file the document came from; change history shows it. A dry run ignores it. */
     fileName,
   })
-  .superRefine(({ sourceMap = {}, defaultSource }, ctx) => {
-    const targets = [...Object.values(sourceMap), ...(defaultSource ? [defaultSource] : [])];
-    if (new Set(targets.map((t) => t.connectionId.toLowerCase())).size > MAX_RUN_CONNECTIONS) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceMap'], message: `At most ${MAX_RUN_CONNECTIONS} connections` });
-    }
-  });
+  .superRefine(refineConnections);
 
 export class ImportNewModelDto extends createZodDto(importNewModelSchema) {}

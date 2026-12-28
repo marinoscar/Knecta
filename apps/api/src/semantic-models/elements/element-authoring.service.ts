@@ -32,7 +32,8 @@ import {
 } from './candidate-fragment';
 import { chunked, runBulkTransaction } from './element-batch';
 import { DocElement, ElementKind, ElementProposal, elementId, extractElements, replaceElement } from './element-document';
-import { ElementReplacePlan, ReplaceDependent, droppedFieldDependents, planElementReplace, renameInFragment } from './element-replace';
+import { ElementReplacePlan, ReplaceDependent, droppedFieldDependents, planElementReplace } from './element-replace';
+import { childrenOutOfModel, deleteRows, moveRejectedChildren, renameInProposals } from './rejected-rows';
 import { syncElements } from './element-sync';
 import type { PreparedWrite, PrepareWrite } from './prepared-write';
 import { recheckedElement } from './recheck-response';
@@ -614,57 +615,8 @@ async function writePreparedRows(tx: Tx, semanticModelId: string, prepared: Prep
   }
 }
 
-/** Rows of fields and metrics that left the model with a dataset of this name, or were rejected in it. */
-async function childrenOutOfModel(tx: Tx, semanticModelId: string, dataset: string): Promise<SemanticModelElement[]> {
-  const rows = await tx.semanticModelElement.findMany({
-    where: {
-      semanticModelId,
-      inModel: false,
-      OR: [
-        { kind: 'field', key: { startsWith: `${dataset}.` } },
-        { kind: 'metric', key: { startsWith: `${dataset}::` } },
-      ],
-    },
-  });
-  if (rows.length === 0) return [];
-  // A dataset name can hold a dot: a child of `sales.eu` is not one of `sales`
-  const longer = await tx.semanticModelElement.findMany({ where: { semanticModelId, kind: 'dataset', key: { startsWith: `${dataset}.` } } });
-  return rows.filter((r) => r.kind !== 'field' || !longer.some((d) => r.key.startsWith(`${d.key}.`)));
-}
-
 /** Children of an earlier dataset of the same name that nothing can restore: they have no fragment of their own. */
 async function deleteOrphans(tx: Tx, semanticModelId: string, dataset: string, kept: ReadonlySet<string>): Promise<void> {
   const rows = await childrenOutOfModel(tx, semanticModelId, dataset);
   await deleteRows(tx, semanticModelId, rows.filter((r) => !kept.has(r.id) && !(r.proposal as unknown as ElementProposal | null)?.fragment));
-}
-
-async function deleteRows(tx: Tx, semanticModelId: string, rows: readonly SemanticModelElement[]): Promise<void> {
-  for (const ids of chunked(rows.map((r) => r.id))) {
-    await tx.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: ids } } });
-  }
-}
-
-/** A renamed dataset keeps its rejected fields and metrics; those of an earlier dataset with the new name go. */
-async function moveRejectedChildren(tx: Tx, semanticModelId: string, rename: { from: string; to: string }): Promise<void> {
-  await deleteRows(tx, semanticModelId, await childrenOutOfModel(tx, semanticModelId, rename.to));
-  for (const row of await childrenOutOfModel(tx, semanticModelId, rename.from)) {
-    const key = rename.to + row.key.slice(rename.from.length);
-    const proposal = row.proposal as unknown as ElementProposal | null;
-    await tx.semanticModelElement.update({
-      where: { id: row.id },
-      data: { key, ...(proposal ? { proposal: { ...proposal, key, dataset: rename.to } as unknown as Prisma.InputJsonValue } : {}) },
-    });
-  }
-}
-
-/** Rejected relationships and waiting versions name datasets and fields too; accepting one later has to find them. */
-async function renameInProposals(tx: Tx, semanticModelId: string, rename: NonNullable<ElementReplacePlan['rename']>): Promise<void> {
-  const rows = await tx.semanticModelElement.findMany({ where: { semanticModelId, kind: { in: ['relationship', 'dataset'] } } });
-  for (const row of rows) {
-    const proposal = row.proposal as unknown as ElementProposal | null;
-    if (!proposal?.fragment || (row.kind === 'dataset' && row.key !== rename.dataset.from)) continue;
-    const fragment = JSON.parse(JSON.stringify(proposal.fragment)) as Obj;
-    if (!renameInFragment(row.kind as 'relationship' | 'dataset', fragment, rename)) continue;
-    await tx.semanticModelElement.update({ where: { id: row.id }, data: { proposal: { ...proposal, fragment } as unknown as Prisma.InputJsonValue } });
-  }
 }
