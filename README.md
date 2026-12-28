@@ -462,7 +462,7 @@ cd apps/web && npm test
 **Specs** (`docs/specs/`)
 
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md), [Question usage](docs/specs/QUESTION-USAGE.md)
-- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Business-first ontology](docs/specs/BUSINESS-FIRST-ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
+- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Business-first ontology](docs/specs/BUSINESS-FIRST-ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Excel workbooks](docs/specs/EXCEL-WORKBOOKS.md) (not built yet), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history](docs/specs/CHANGE-HISTORY.md), [Time zones](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
