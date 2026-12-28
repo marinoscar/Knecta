@@ -3,6 +3,7 @@
  * #1262; `docs/specs/EXCEL-WORKBOOKS.md` section 8). Pure. A report holds
  * content: it is kept with the job only.
  */
+import { MAX_REPORTED, orderChanges, orderProblems, type KindCounts } from '../../common/excel/report';
 import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import { elementAtPointer, type LocatedProblem } from '../interchange/import-document';
 import type { SourceTarget } from '../interchange/file-sources';
@@ -13,20 +14,11 @@ import type { ModelChangeKind, ModelOverlayResult } from './model-overlay';
 import { modelRows, modelSheetSpecs, type ModelSheetKey } from './model-workbook';
 import type { Outdated } from './workbook-outdated';
 
-/** Most changes and most problems a report lists. */
-export const MAX_REPORTED = 500;
+export { MAX_REPORTED, orderChanges, orderProblems, type KindCounts };
 
 export const CHANGE_KINDS = ['dataset', 'field', 'relationship', 'metric', 'domain'] as const;
 
 export type ReportChange = RowChange<ModelChangeKind> & { changedSince: boolean };
-
-export interface KindCounts {
-  added: number;
-  changed: number;
-  renamed: number;
-  removed: number;
-  unchanged: number;
-}
 
 export interface ModelWorkbookReport {
   kind: 'semantic_model';
@@ -94,16 +86,6 @@ export function countChanges(stored: unknown, changes: readonly ReportChange[]):
     }),
   ) as Record<ModelChangeKind, KindCounts>;
 }
-
-/** Removals first, then what was also changed in Knecta, then the rest, each in the order of the sheets. */
-export function orderChanges(changes: readonly ReportChange[]): ReportChange[] {
-  const rank = (c: ReportChange) => (c.change === 'removed' ? 0 : c.changedSince ? 1 : 2);
-  return [...changes].sort((a, b) => rank(a) - rank(b));
-}
-
-/** Errors first. */
-export const orderProblems = (problems: readonly RowProblem[]): RowProblem[] =>
-  [...problems].sort((a, b) => Number(a.severity !== 'error') - Number(b.severity !== 'error'));
 
 /**
  * The problems of the import checks, which point into the document, at the

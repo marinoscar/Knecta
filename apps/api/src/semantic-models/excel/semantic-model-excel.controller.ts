@@ -1,17 +1,16 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, PayloadTooLargeException, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBody, ApiConsumes, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { createZodDto, ZodValidationException } from 'nestjs-zod';
-import { z } from 'zod';
+import { ZodValidationException } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { AcceptsLargeBody } from '../../common/body-limit/large-body';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
-import { MAX_FILE_BYTES } from '../../common/excel/workbook.types';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { ExcelJobKindQueryDto } from '../../excel-jobs/excel-job-kind.dto';
 import { ExcelJobSchema, ExcelJobStartedSchema } from '../../excel-jobs/excel-jobs.responses';
 import { sendWorkbook, XLSX_CONTENT_TYPE } from '../../excel-jobs/workbook-download';
+import { assertWorkbook, ExcelImportDto, readParts, readWorkbookUpload, WORKBOOK_UPLOAD_SCHEMA } from '../../excel-jobs/workbook-upload';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { ModelFromFileService } from '../interchange/model-from-file.service';
@@ -28,42 +27,6 @@ const JOB_DESCRIPTION =
   'workbook_not_knecta, workbook_wrong_kind, version_stale, subject_deleting, import_refused, write_too_slow, interrupted, internal';
 const NO_JOB = 'EXCEL_JOB_NOT_FOUND: no such job of yours on this model';
 const NO_NEW_JOB = 'EXCEL_JOB_NOT_FOUND: no such job of yours for a new model';
-
-export class ExcelImportDto extends createZodDto(z.object({ checkJobId: z.string().uuid(), acceptOutdated: z.boolean().optional() })) {}
-
-/** The parts of a multipart body: at most one file, and the other fields by name. */
-async function readParts(req: FastifyRequest): Promise<{ file?: { bytes: Buffer; name: string }; fields: Record<string, unknown> }> {
-  if (!req.isMultipart?.()) throw new BadRequestException('Send the workbook as multipart/form-data, in the field file');
-  let file: { bytes: Buffer; name: string } | undefined;
-  const fields: Record<string, unknown> = {};
-  try {
-    for await (const part of req.parts({ limits: { fileSize: MAX_FILE_BYTES, files: 1 } })) {
-      if (part.type === 'file') file = { bytes: await part.toBuffer(), name: part.filename };
-      else fields[part.fieldname] = part.value;
-    }
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'FST_REQ_FILE_TOO_LARGE') throw error;
-    throw new PayloadTooLargeException('The workbook is larger than 10 MB');
-  }
-  return { file, fields };
-}
-
-/** An .xlsx file is a zip archive. */
-function assertWorkbook(file: { bytes: Buffer; name: string }): void {
-  if (!file.name.toLowerCase().endsWith('.xlsx') || file.bytes.subarray(0, 4).toString('latin1') !== 'PK\x03\x04') {
-    throw new BadRequestException('Only an Excel workbook (.xlsx) can be imported');
-  }
-}
-
-/** The file and the `mode` of a check, in any order of the parts. */
-async function readUpload(req: FastifyRequest): Promise<{ file: { bytes: Buffer; name: string }; mode: 'merge' | 'replace' }> {
-  const { file, fields } = await readParts(req);
-  const mode = fields.mode ?? 'merge';
-  if (!file) throw new BadRequestException('No file provided in the request');
-  assertWorkbook(file);
-  if (mode !== 'merge' && mode !== 'replace') throw new BadRequestException('mode must be merge or replace');
-  return { file, mode };
-}
 
 /** XL.4 (#1261): the Excel workbook of a semantic model (`docs/specs/EXCEL-WORKBOOKS.md`). */
 @ApiTag('MODEL_DOCUMENTS')
@@ -217,16 +180,7 @@ export class SemanticModelExcelController {
   @HttpCode(HttpStatus.ACCEPTED)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['file'],
-      properties: {
-        file: { type: 'string', format: 'binary', description: 'The workbook (.xlsx, at most 10 MB)' },
-        mode: { type: 'string', enum: ['merge', 'replace'], default: 'merge' },
-      },
-    },
-  })
+  @ApiBody({ schema: WORKBOOK_UPLOAD_SCHEMA })
   @ApiOperation({
     summary: 'Check an edited Excel workbook',
     description:
@@ -244,7 +198,7 @@ export class SemanticModelExcelController {
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async check(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
     this.importer.assertMayCheck(userId);
-    const { file, mode } = await readUpload(req);
+    const { file, mode } = await readWorkbookUpload(req);
     return this.importer.check(id, file, mode, userId);
   }
 
