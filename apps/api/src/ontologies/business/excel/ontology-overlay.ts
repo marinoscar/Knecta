@@ -70,6 +70,8 @@ export type OntologyRowProblemCode =
 export const MAX_NAME_CELL = 500;
 export const MAX_DESCRIPTION_CELL = 20_000;
 export const MAX_SYNONYMS = 1000;
+/** Rows of a sheet between two turns of the event loop. */
+const ROWS_PER_TURN = 500;
 
 export type OntologyRowChange = RowChange<OntologyChangeKind> & {
   /** Display name of the concept of the row: the preview groups by concept. */
@@ -478,20 +480,25 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     if (i.stored !== null && !byStored.has(i.stored)) byStored.set(i.stored, i);
   });
 
+  // No longer prefix of a row's id can be an id: a cell of slashes is not cut at each (#1282)
+  const longestId = items.reduce((longest, i) => Math.max(longest, i.id.length), 0);
+
   /** The first concept whose id, with a `/`, starts the id of a row. */
   function ownerOfId(id: string): Item | undefined {
     let first = Infinity;
-    for (let cut = id.indexOf('/'); cut >= 0; cut = id.indexOf('/', cut + 1)) {
-      const at = orderOfId.get(id.slice(0, cut));
+    const head = id.slice(0, longestId + 1);
+    for (let cut = head.indexOf('/'); cut >= 0; cut = head.indexOf('/', cut + 1)) {
+      const at = orderOfId.get(head.slice(0, cut));
       if (at !== undefined && at < first) first = at;
     }
     return items[first];
   }
 
   /** The rows of a sheet by the concept their Concept cell names; rows of an unknown one get a problem. */
-  function byConcept(sheet: 'attributes' | 'relationships'): Map<Item, Row[]> {
+  async function byConcept(sheet: 'attributes' | 'relationships'): Promise<Map<Item, Row[]>> {
     const out = new Map<Item, Row[]>();
-    for (const row of rowsOf[sheet]) {
+    for (const [at, row] of rowsOf[sheet].entries()) {
+      if (at % ROWS_PER_TURN === ROWS_PER_TURN - 1) await yieldToEventLoop();
       const value = cell(row, 'concept')?.trim();
       // A row whose Concept cell was emptied still belongs to the concept of its id
       const owner = value ? conceptNamed(value) : row.id === null ? undefined : ownerOfId(row.id);
@@ -505,8 +512,8 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     return out;
   }
 
-  const attributeRows = byConcept('attributes');
-  const relationshipRows = byConcept('relationships');
+  const attributeRows = await byConcept('attributes');
+  const relationshipRows = await byConcept('relationships');
 
   /** A required cell of a stored entry: its new text, undefined when unchanged. */
   function changedRequired(sheet: OntologySheetKey, row: Row, key: string, stored: CellText | undefined): string | undefined {

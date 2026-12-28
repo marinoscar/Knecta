@@ -32,3 +32,32 @@ it('asks once for each unknown name, and stops after the most one file gets', ()
   expect(suggest('datasets', 'produkt', candidates)).toBeUndefined();
   expect(candidates).toHaveBeenCalledTimes(MAX_SUGGESTIONS_PER_FILE);
 });
+
+/** 256 characters, all candidates of one length, so that none is skipped (#1282). */
+const long = (mark: string, i: number) => 'a'.repeat(240) + String(i).padStart(16, mark);
+
+it('bounds the work of all the suggestions of one file, however many names there are', () => {
+  const names = Array.from({ length: 19_000 }, (_, i) => long('b', i));
+  const suggest = nameSuggester();
+  const candidates = jest.fn(() => names);
+  const started = Date.now();
+
+  for (let i = 0; i < MAX_SUGGESTIONS_PER_FILE; i++) suggest('datasets', long('c', i), candidates);
+
+  // Under jest a few seconds; without the budget it is well over a minute
+  expect(Date.now() - started).toBeLessThan(20_000);
+  // Once the work is used up, the list is not even built
+  expect(candidates.mock.calls.length).toBeLessThan(10);
+  expect(suggest('datasets', long('d', 1), candidates)).toBeUndefined();
+  // The function without a budget finds what it found before
+  expect(closestName(long('b', 7), names)).toBe(long('b', 7));
+});
+
+it('still suggests for every wrong name of a file of ordinary size', () => {
+  const names = Array.from({ length: 2_000 }, (_, i) => `customer_table_${i}`);
+  const suggest = nameSuggester();
+
+  for (let i = 0; i < MAX_SUGGESTIONS_PER_FILE; i++) {
+    expect(suggest('datasets', `custmer_table_${i}`, () => names)).toBe(`customer_table_${i}`);
+  }
+});
