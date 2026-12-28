@@ -24,7 +24,7 @@ export function useBusinessCounts(ontologyId: string | undefined, active: boolea
     }
     let current = true;
     getBusinessSummary(ontologyId).then(
-      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links, domains: s.domains.filter((d) => d.name !== UNASSIGNED_DOMAIN).length, withoutData: s.status.none }),
+      (s) => current && setCounts({ concepts: s.concepts, relationships: s.links, domains: (s.domains ?? []).filter((d) => d.name !== UNASSIGNED_DOMAIN).length, withoutData: s.status.none }),
       () => current && setCounts(null),
     );
     return () => {
