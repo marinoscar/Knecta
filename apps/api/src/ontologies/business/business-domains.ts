@@ -89,9 +89,9 @@ export function withDomain(doc: ConceptDocument, domain: string | null): Concept
   return (Object.keys(annotations).length > 0 ? { ...rest, annotations } : rest) as ConceptDocument;
 }
 
-const domainKey = (name: string) => lc(name.trim());
+const domainKey = (name: string) => lc(name.replace(/\s+/g, ' ').trim());
 
-/** Whether two names are the same domain: letter case and outer spaces ignored. */
+/** Whether two names are the same domain: letter case, outer and repeated spaces ignored. */
 export function sameDomain(a: string, b: string): boolean {
   return domainKey(a) === domainKey(b);
 }
@@ -128,6 +128,12 @@ export function documentDomains(document: DomainDocument): DocumentDomain[] {
   return [...out.values()].sort((a, b) => byName(a.name, b.name));
 }
 
+/** The name to show for a concept's domain: the listed spelling when it is listed, else as written. */
+export function shownDomains(listed: readonly string[]): (domain: string) => string {
+  const spelling = new Map(listed.map((name) => [domainKey(name), name]));
+  return (domain) => spelling.get(domainKey(domain)) ?? domain;
+}
+
 /** A copy with the list in name order; without the key when the list is empty, and without `annotations` when nothing is left. */
 export function withListedDomains<T extends { annotations?: Record<string, unknown> }>(document: T, list: readonly ListedDomain[]): T {
   const annotations: Record<string, unknown> = { ...(document.annotations ?? {}) };
@@ -151,7 +157,7 @@ export function keepDomains(before: DomainDocument, after: OntologyDocument): On
   if (lost.length === 0) return after;
   const was = new Map(listedDomains(before).map((l) => [domainKey(l.name), l]));
   const list = listedDomains(after);
-  const added = lost.map((d) => was.get(domainKey(d.name)) ?? { name: d.name }).slice(0, Math.max(0, MAX_LISTED_DOMAINS - list.length));
+  const added = lost.map((d) => was.get(domainKey(d.name)) ?? { name: cleanDomainName(d.name)! }).slice(0, Math.max(0, MAX_LISTED_DOMAINS - list.length));
   return withListedDomains(after, [...list, ...added]);
 }
 

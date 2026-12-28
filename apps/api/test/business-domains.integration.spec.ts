@@ -751,6 +751,46 @@ describe('Business domains (Integration, SMQ.20)', () => {
       await send('seed', {}, null).expect(409);
     });
 
+    it('every slice shows the listed spelling of a domain a concept writes in another case', async () => {
+      await concept('Order', 'SALES');
+      await concept('Invoice', 'sales');
+      await send('domains/describe', { domain: 'Sales', description: 'orders' }).expect(200);
+      const [{ name }] = await domains();
+      await useGraph();
+      expect((await get('/summary')).domains.map((d: any) => [d.name, d.concepts])).toEqual([[name, 2]]);
+      expect((await get('/overview')).domains).toEqual([name]);
+      const rows = (await get(`/concepts?domain=${encodeURIComponent(name)}`)).items;
+      expect(rows.map((r: any) => [r.name, r.domain])).toEqual([['Invoice', name], ['Order', name]]);
+    });
+
+    it('an imported name with outer spaces can be renamed and removed', async () => {
+      const ontology = { version: '0.3.0.dev0', name: 'retail', annotations: { 'knecta:domains': [{ name: ' Sales ' }, { name: 'Ops  team ' }] }, concepts: [] };
+      await send('import', { mode: 'merge', ontology }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      expect(await names()).toEqual(['Ops team', 'Sales']);
+      await send('domains/rename', { from: 'Sales', to: 'Money' }).expect(200);
+      await send('domains/remove', { domain: 'Ops team' }).expect(200);
+      expect(await names()).toEqual(['Money']);
+    });
+
+    it('a concept that writes a listed name with repeated spaces is in that domain, and does not block writes', async () => {
+      await send('domains', { name: 'A B' }, 0).expect(201);
+      await concept('Order', 'A  B');
+      expect(await domains()).toEqual([{ name: 'A B', concepts: 1, description: null }]);
+      await send('domains/assign', { concepts: ['Order'], domain: null }).expect(200);
+      expect(await domains()).toEqual([{ name: 'A B', concepts: 0, description: null }]);
+    });
+
+    it('does not take a layer for unseeded when part of its history is gone', async () => {
+      await concept('Order');
+      await call('delete', 'concepts/Order', conceptRow('Order').version).expect((r) => expect([200, 204]).toContain(r.status));
+      await send('domains', { name: 'Finance' }).expect(201);
+      // Retention: only the version of the domain is left
+      store.versions.splice(0, store.versions.length - 1);
+      await context.module.get(BusinessSeedService).seedAtCreation(ontologyId, user.id);
+      await context.module.get(BusinessSeedService).afterRebuild(ontologyId, user.id);
+      expect(store.concepts).toHaveLength(0);
+    });
+
     it('the build seeds a layer that only had domains worked on', async () => {
       await send('domains', { name: 'Finance' }, 0).expect(201);
       await context.module.get(BusinessSeedService).seedAtCreation(ontologyId, user.id);

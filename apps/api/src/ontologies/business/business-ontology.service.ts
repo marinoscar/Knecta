@@ -56,6 +56,7 @@ import type {
   ConceptMappingRowData,
   ConceptRowData,
 } from './business.types';
+import { KNECTA_ANNOTATION } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
 import { overlayOntology, type OntologyOverlayResult } from './excel/ontology-overlay';
 import type { OntologyWorkbookWrite, OntologyWorkbookWritten } from './excel/ontology-workbook-write';
@@ -100,6 +101,7 @@ import {
   type DomainChanges,
   type DomainCount,
   type ListedDomain,
+  isListedDomain,
 } from './business-domains';
 import { RequestTimedOutException, commitWithinBudget, requestBudgetSignal, transactionLimits, waitWithinBudget } from '../../common/request-budget';
 import { isTransactionTimeout } from '../../semantic-models/elements/element-batch';
@@ -1395,6 +1397,14 @@ export class BusinessOntologyService {
     }
     delete imported.ontology_mappings;
     delete imported.version;
+    // Listed names are stored as the routes write them, or no route could name "Sales " again (#1291)
+    const listed = isObject(imported.annotations) ? imported.annotations[KNECTA_ANNOTATION.domains] : undefined;
+    if (Array.isArray(listed)) {
+      imported.annotations = {
+        ...imported.annotations,
+        [KNECTA_ANNOTATION.domains]: listed.map((l) => (isListedDomain(l) ? { ...l, name: cleanDomainName(l.name) ?? l.name } : l)),
+      };
+    }
     if (mode === 'replace') {
       const names = new Set(imported.concepts.map((c) => (isObject(c) ? c.name : undefined)));
       const mappings = importedMappings ?? layer.mappings.filter((m) => names.has(m.concept));

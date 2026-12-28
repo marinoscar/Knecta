@@ -219,7 +219,7 @@ export class BusinessSeedService {
     if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
     const exists = layer.model !== null || layer.concepts.length > 0;
     // A layer that only had its domains worked on seeds, over the version read, and keeps them (#1291)
-    if (exists && mode === 'initial' && !(layer.concepts.length === 0 && (await hasOnlyDomainVersions(this.prisma, ontologyId)))) {
+    if (exists && mode === 'initial' && !(layer.concepts.length === 0 && (await hasOnlyDomainVersions(this.prisma, ontologyId, layer.model!.version)))) {
       throw new ConflictException({
         message: 'This ontology already has a business model; use mode "add_missing" to add concepts for unmapped datasets',
         details: { reason: 'exists' },
@@ -568,7 +568,7 @@ export class BusinessSeedService {
     if (concepts.length > 0) return false;
     if (model === null) return true;
     if (!this.hasDatasets(ontology.semanticModel)) return false;
-    return (await wasJustConnected(this.prisma, ontologyId)) || (await hasOnlyDomainVersions(this.prisma, ontologyId));
+    return (await wasJustConnected(this.prisma, ontologyId)) || (await hasOnlyDomainVersions(this.prisma, ontologyId, model.version));
   }
 
   /**

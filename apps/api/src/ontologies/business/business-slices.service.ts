@@ -29,7 +29,7 @@ import {
   type SliceConceptRow,
   type SliceRelationshipRow,
 } from './business-slices';
-import { listedDomains } from './business-domains';
+import { listedDomains, shownDomains } from './business-domains';
 
 /**
  * Safety limit of one ontology's index (#699), above the size the product
@@ -142,6 +142,14 @@ function interner(): <T extends string | null>(v: T) => T {
 }
 
 type Intern = ReturnType<typeof interner>;
+
+/** Concepts carry the listed spelling of their domain, so every slice groups and filters by it (#1291). */
+function withShownDomains(index: SliceIndex, listed: readonly string[]): SliceIndex {
+  if (listed.length === 0) return index;
+  const shown = shownDomains(listed);
+  for (const c of index.concepts) if (c.domain !== null) c.domain = shown(c.domain);
+  return index;
+}
 
 function conceptRow(r: Neo4jRecord, one: Intern): SliceConceptRow {
   const sources = strings(r.get('sources'));
@@ -324,7 +332,7 @@ export class BusinessSlicesService {
     if (underWay?.key === key) return underWay.entry;
 
     const keep = !stale && !this.projection.isRefreshing(ontologyId);
-    const load = { key, entry: this.load(ontologyId).then((index): CacheEntry => ({ key, version, index, listed })) };
+    const load = { key, entry: this.load(ontologyId).then((index): CacheEntry => ({ key, version, index: withShownDomains(index, listed), listed })) };
     this.loading.set(ontologyId, load);
     try {
       const entry = await load.entry;
