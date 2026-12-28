@@ -595,6 +595,46 @@ describe('Real responses match the API reference', () => {
       expect((await matches('post', '/api/ontologies', 201, { body: { name: 'Ventas' } })).data).toMatchObject({ semanticModelId: null, build: null });
     });
 
+    it('Excel workbook export and its jobs (#1264)', async () => {
+      const job = (values = {}) =>
+        heldRow('ExcelJob', {
+          id: ID,
+          kind: 'export',
+          status: 'completed',
+          semanticModelId: null,
+          ontologyId: ID,
+          newModelName: null,
+          userId: admin.id,
+          steps: [{ key: 'write_workbook', state: 'done', done: null, total: null, errorCode: null }],
+          counts: { fileBytes: 3 },
+          fileVersion: 2,
+          finishedAt: new Date(),
+          cancelRequestedAt: null,
+          user: { id: admin.id, displayName: 'Lucía Herrera', providerDisplayName: null },
+          ...values,
+        });
+      const base = '/api/ontologies/{id}/business/excel';
+      const params = { id: ID, jobId: ID };
+      db.excelJobContent.findUnique.mockResolvedValue({ report: null, fileName: 'ventas.xlsx', file: Buffer.from('abc') });
+      db.excelJob.findFirst.mockResolvedValue(job());
+
+      expect((await matches('get', `${base}/jobs/{jobId}`, 200, { params })).data.file).toMatchObject({ name: 'ventas.xlsx', size: 3, version: 2 });
+      await matches('get', `${base}/jobs/latest`, 200, { params: { id: ID }, query: '?kind=export' });
+
+      db.excelJob.findFirst.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      db.excelJob.updateMany.mockResolvedValue({ count: 1 });
+      db.excelJob.findUniqueOrThrow.mockResolvedValue({ steps: [] });
+      mockPrismaTransaction();
+      await matches('post', `${base}/jobs/{jobId}/cancel`, 202, { params });
+
+      // The job itself runs on after the 202; its work is covered by the PostgreSQL spec
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.ontologyConcept.count.mockResolvedValue(1);
+      db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
+      await matches('post', `${base}/export`, 202, { params: { id: ID } });
+    });
+
     it('get, with a build and with a deletion', async () => {
       const get = () => matches('get', '/api/ontologies/{id}', 200, { params: { id: ID } });
       db.ontology.findUnique.mockResolvedValue({ ...ontology(), status: 'creating', build: build() });

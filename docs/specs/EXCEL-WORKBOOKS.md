@@ -22,7 +22,7 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 
 ## 1. What it is, and who may use it
 
-*Built so far: the export and the blank template of a semantic model. Not built yet (#1262, #1263, #1264, #1265, #1266, #1267).*
+*Built so far: the export and the blank template of a semantic model and of an ontology. Not built yet (#1262, #1263, #1265, #1266, #1267).*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -250,8 +250,6 @@ A metric scoped to a dataset is not shown (it is kept).
 Labels, notes and Knecta values are read with `elements/element-document.ts` and `agent/osi/knecta-extensions.ts`; only `sources/dataset-source.ts` reads or writes a dataset `source`; domains through `domains/domain-document.ts`.
 
 ### 2.3 Ontology workbook
-
-*Not built yet (#1264).*
 
 Format `knecta.ontology.xlsx/v1`. **The words are those of the concept form, not of Ossie**: rows are built from `composedConcept` and `layerContext` (`business-compose.ts`), which decide what counts as an attribute and as a relationship. `ontologyRows` builds them, for the export and for the comparison of the import. An ontology without any data works the same.
 
@@ -497,7 +495,7 @@ A step a completed job did not need (a check that stops at problems) is `skipped
 
 ## 8. API
 
-*Not built yet (#1262, #1263, #1264, #1265).*
+*Not built yet (#1262, #1263, #1265).*
 
 Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
 
@@ -534,17 +532,17 @@ The rows are laid over an empty document; the model's name comes from the reques
 
 ### Ontologies
 
-*Not built yet (#1264, #1265).* In `business-ontology.controller.ts`, tag "Business import and export". The template route is a static path and must not be caught by `:id`.
+In `business-ontology.controller.ts`, tag "Business import and export". *The `check` and `import` routes are not built yet (#1265).* The template route is a static path, in a small controller of its own in the same file (`OntologyExcelTemplateController`), because the business controller is under `:id`.
 
 | Route | Permission | Body | Answer |
 |---|---|---|---|
-| `GET /api/ontologies/excel/template` | `ontologies:read` | | The template |
-| `POST /api/ontologies/:id/business/excel/export` | `ontologies:read` | | 202; 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 as for a model |
+| `GET /api/ontologies/excel/template` | `ontologies:read` | | Attachment `knecta-ontology-template.xlsx` |
+| `POST /api/ontologies/:id/business/excel/export` | `ontologies:read` | | 202; 404; 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 as for a model |
 | `POST /api/ontologies/:id/business/excel/check` | `ontologies:write` | multipart: `file`, `mode` | 202; 400, 413 as for a model; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` |
 | `POST /api/ontologies/:id/business/excel/import` | `ontologies:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `LAYER_VERSION_STALE`, `WORKBOOK_OUTDATED`, `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `EXCEL_JOB_RUNNING` |
 | `GET /api/ontologies/:id/business/excel/jobs/latest`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel`, `GET .../jobs/:jobId/file` | `ontologies:read` | | As for a model |
 
-A completed export is audited `ontology.business_exported` with ids, format and counts. An ontology without concepts takes a filled template: every row is new.
+The export's file name is the ontology's, as for its Ossie export (`fileStem`), with `.xlsx`. A completed export is audited `ontology.business_exported` with ids, format and counts. An ontology without concepts takes a filled template: every row is new.
 
 ### The report of a check
 
@@ -603,7 +601,7 @@ The 1,000,000 character limit of a document import is a limit of reading text an
 
 ## 10. What the workbook does not show, and why
 
-*Not built yet (#1262, #1264, #1265).*
+*Not built yet (#1262, #1265).*
 
 Whatever has no column stays as it is when the file is imported over the same item.
 
