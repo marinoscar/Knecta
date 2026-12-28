@@ -542,6 +542,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. No route starts one yet (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
 | Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
@@ -568,7 +569,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -773,6 +774,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers` |
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
 | Sample data | `sample_data_installs` |
+| Excel workbooks | `excel_jobs`, `excel_job_contents` |
 
 ### 6.2 JSONB Schema Definitions
 
