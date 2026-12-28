@@ -200,6 +200,23 @@ describe('New concept', () => {
     await waitFor(() => expect(writes[0]?.body.domain).toBe('Places'));
   });
 
+  it.each([
+    ['Enter', (user: UserEvent) => user.keyboard('{Enter}')],
+    ['the mouse', async (user: UserEvent) => user.click(await screen.findByRole('option', { name: 'Add “Places” as a new domain' }))],
+  ])('takes a domain named after "New domain…" with %s', async (_how, take) => {
+    const { user, form } = await open('New concept');
+    await user.type(nameField(form), 'Site');
+    const domain = within(form).getByRole('combobox', { name: 'Domain' });
+    await user.click(domain);
+    await user.click(await screen.findByRole('option', { name: 'New domain…' }));
+    expect(domain).toHaveValue('');
+    await user.type(domain, 'Places');
+    await take(user);
+    expect(domain).toHaveValue('Places');
+    await save(user, form);
+    await waitFor(() => expect(writes[0]?.body.domain).toBe('Places'));
+  });
+
   it('says what is missing at its field and sends nothing', async () => {
     const { user, form } = await open('New concept');
     await user.type(within(form).getByRole('textbox', { name: 'How they connect' }), 'holds');
