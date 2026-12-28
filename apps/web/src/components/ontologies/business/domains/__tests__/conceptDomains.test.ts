@@ -116,7 +116,7 @@ describe('error words', () => {
     expect(domainWriteError(api(422, 'CONCEPTS_NOT_FOUND', { unknown: ['A'] }))).toBe('1 concept is no longer in this ontology (A). Nothing was changed. Reload, then try again.');
     expect(domainWriteError(api(422, 'CONCEPTS_NOT_FOUND', { unknown: ['A', 'B', 'C', 'D'] }))).toContain('4 concepts are no longer in this ontology (A, B, C, …)');
     expect(domainWriteError(api(422, 'CONCEPTS_NOT_FOUND'))).toMatch(/Some of these concepts are no longer/);
-    expect(domainWriteError(api(404, 'DOMAIN_NOT_FOUND'))).toMatch(/No concept is in that domain any more/);
+    expect(domainWriteError(api(404, 'DOMAIN_NOT_FOUND'))).toMatch(/That domain is no longer in this ontology/);
     expect(domainWriteError(api(400, 'DOMAIN_UNCHANGED'))).toBe('That is the name the domain already has.');
     expect(domainWriteError(api(422, 'DOMAIN_NAME_INVALID'))).toMatch(/1 to 60 characters and cannot be "Unassigned"/);
     expect(domainWriteError(api(403))).toBe('You do not have permission to change domains.');

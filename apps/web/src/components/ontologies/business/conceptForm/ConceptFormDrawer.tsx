@@ -18,6 +18,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert, Box, Button, Checkbox, CircularProgress, Drawer, FormControlLabel, IconButton, Link, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
 import { Add as AddIcon, Close as CloseIcon, DeleteOutlined as DeleteIcon } from '@mui/icons-material';
 import { composeConcept, getBusinessDomains, getConceptForm, isStaleLayer, recomposeConcept } from '../../../../services/businessOntology';
+import type { BusinessDomain } from '../../../../services/businessOntology';
 import type { ConceptFormView, MappingStatus } from '../../../../services/businessOntology';
 import { ApiError } from '../../../../services/api';
 import { gotNoAnswer } from '../../../../services/http';
@@ -50,7 +51,7 @@ const TOUCH = { '& .MuiInputBase-root': { minHeight: 44 } };
 const TARGET = { minWidth: 44, minHeight: 44 };
 
 /** What the form is open for. */
-export type ConceptFormRequest = { mode: 'new' } | { mode: 'edit'; name: string; status?: MappingStatus | null };
+export type ConceptFormRequest = { mode: 'new'; /** The domain chosen when the form opens. */ domain?: string | null } | { mode: 'edit'; name: string; status?: MappingStatus | null };
 
 export interface ConceptFormSaved {
   concept: ConceptFormView;
@@ -113,10 +114,11 @@ function ConceptForm({
 }: ConceptFormDrawerProps & { titleId: string; leaveRef: React.MutableRefObject<() => void> }) {
   const confirm = useConfirm();
   const editing = request.mode === 'edit' ? request.name : null;
-  const [draft, setDraft] = useState<ConceptDraft | null>(() => (editing === null ? emptyDraft() : null));
-  const [baseline, setBaseline] = useState(() => (editing === null ? fingerprint(emptyDraft()) : ''));
+  const startDomain = request.mode === 'new' ? (request.domain ?? null) : null;
+  const [draft, setDraft] = useState<ConceptDraft | null>(() => (editing === null ? emptyDraft(startDomain) : null));
+  const [baseline, setBaseline] = useState(() => (editing === null ? fingerprint(emptyDraft(startDomain)) : ''));
   const [view, setView] = useState<ConceptFormView | null>(null);
-  const [domains, setDomains] = useState<string[]>([]);
+  const [domains, setDomains] = useState<BusinessDomain[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [problems, setProblems] = useState<FieldProblems>({});
@@ -142,7 +144,7 @@ function ConceptForm({
   const readLayer = useCallback(async (): Promise<number | null> => {
     try {
       const read = await getBusinessDomains(ontologyId);
-      setDomains(read.domains.map((d) => d.name));
+      setDomains(read.domains);
       return read.layerVersion;
     } catch {
       return null; // The form works without the list; a save that needs the version says so.

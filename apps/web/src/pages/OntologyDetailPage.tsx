@@ -631,6 +631,7 @@ export default function OntologyDetailPage() {
               <Chip icon={<BusinessIcon />} label={BUSINESS_ONLY} color="primary" variant="outlined" />
               {businessCounts && <Chip label={`Concepts: ${formatCount(businessCounts.concepts)}`} variant="outlined" />}
               {businessCounts && <Chip label={`Relationships: ${formatCount(businessCounts.relationships)}`} variant="outlined" />}
+              {businessCounts && <Chip label={`Domains: ${formatCount(businessCounts.domains)}`} variant="outlined" />}
               <Chip label={NO_DATA_CONNECTED} variant="outlined" />
               <Typography variant="body2" color="text.secondary">
                 Value index: {STARTS_WITH_DATA.toLowerCase()}

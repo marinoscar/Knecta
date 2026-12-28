@@ -115,6 +115,7 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies/:id/business/validate': ok({ body: { concept: { name: 'Tienda', type: 'EntityType' } }, holds: (d) => expect(d.valid).toBe(true) }),
   'GET /ontologies/:id/business/export': ok(),
   'GET /ontologies/excel/template': ok(),
+  'GET /ontologies/business/template': ok(),
   'POST /ontologies/:id/business/excel/export': { status: 202 },
   'GET /ontologies/:id/business/excel/jobs/latest': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
   'GET /ontologies/:id/business/excel/jobs/:jobId': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),

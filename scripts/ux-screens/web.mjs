@@ -996,6 +996,16 @@ async function headerAction(p, vp, name) {
   }
 }
 
+/** An action of a graph toolbar, which a phone keeps in its menu. */
+async function graphAction(p, vp, name) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More graph tools', exact: true }).click();
+    await p.getByRole('menuitem', { name }).click();
+  } else {
+    await p.getByRole('button', { name, exact: true }).click();
+  }
+}
+
 function smElements(q) {
   if (q.get('kind') === 'dataset' || q.get('kind') === 'field') return smDatasetElements(q);
   const all = [...SM_METRICS, ...SM_RELATIONSHIPS];
@@ -3141,7 +3151,7 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
-    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
+    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, description: null, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
     // #512: every concept of the small ontology, and the attributes its cards show.
     [/^\/ontologies\/([^/]+)\/business\/overview$/, () => SMALL_OVERVIEW],
@@ -4021,6 +4031,33 @@ const SHOTS = [
     },
   },
   { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  // #1292: domains of their own (mocks 05-08, 10 and 14 of ontology-start-and-domains).
+  { name: 'domains-empty-ontology', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
+  {
+    name: 'domains-add', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Add domain', exact: true }).click();
+      await p.getByRole('textbox', { name: 'Name' }).fill('Sites');
+      await p.getByRole('textbox', { name: 'What belongs here?' }).fill('The places where we work: offices, warehouses and yards.');
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'domains-without-concepts', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
+  {
+    name: 'domains-edit', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true, settle: 2500,
+    action: async (p, vp) => {
+      await graphAction(p, vp, 'Edit domains');
+      await p.waitForTimeout(500);
+    },
+  },
+  {
+    name: 'domains-list', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true, settle: 2500,
+    action: async (p, vp) => {
+      await graphAction(p, vp, 'New concept');
+      await p.getByRole('combobox', { name: 'Domain' }).click();
+      await p.waitForTimeout(500);
+    },
+  },
   { name: 'ontology-business-only-mapping', path: '/ontologies/o-supply?view=mapping', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
   { name: 'ontology-business-only-verified', path: '/ontologies/o-supply?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond },
   // #1235: what the business needs and the data does not have, and the same in a chat.

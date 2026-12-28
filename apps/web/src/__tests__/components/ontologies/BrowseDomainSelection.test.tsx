@@ -86,7 +86,7 @@ describe('Browse multi-select and Assign domain (SMQ.21)', () => {
     await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Assign a domain to 2 concepts' });
     await user.click(within(dialog).getByRole('combobox', { name: 'Domain' }));
-    await user.click(await screen.findByRole('option', { name: 'People' }));
+    await user.click(await screen.findByRole('option', { name: /^People\b/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
     await waitFor(() => expect(assigns).toHaveLength(1));
     expect(assigns[0].ifMatch).toBe('"4"');
@@ -175,7 +175,7 @@ describe('Browse multi-select and Assign domain (SMQ.21)', () => {
     await user.click(within(selectionBar()).getByRole('button', { name: 'Assign domain…' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('combobox', { name: 'Domain' }));
-    await user.click(await screen.findByRole('option', { name: 'Sales' }));
+    await user.click(await screen.findByRole('option', { name: /^Sales\b/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Assign' }));
     expect(await within(dialog).findByText(/Someone else changed this business model/)).toBeInTheDocument();
     // The dialog hides the page from the accessibility tree: look past it

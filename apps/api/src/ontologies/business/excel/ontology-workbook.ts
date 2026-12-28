@@ -578,15 +578,22 @@ const EXAMPLE: ComposeBody[] = [
   }),
 ];
 
-export function ontologyTemplate(): WorkbookInput {
+/** The business layer of the example: the template and the starter files (`ontology-starter.ts`) hold it. */
+export function exampleLayer(): { ontology: OntologyDocument; mappings: ConceptMapping[] } {
   let layer: { ontology: OntologyDocument; mappings: ConceptMapping[] } = {
     ontology: { name: 'Example', concepts: [] },
     mappings: [],
   };
   for (const body of EXAMPLE) layer = composeNew(layer, body);
+  const ontology = withListedDomains<OntologyDocument>(layer.ontology, [{ name: 'Sales', description: 'What we sell, and to whom.' }]);
+  return { ontology, mappings: layer.mappings };
+}
+
+export function ontologyTemplate(): WorkbookInput {
+  const layer = exampleLayer();
   const rows = ontologyRows({
     ontology: {},
-    document: withListedDomains<OntologyDocument>(layer.ontology, [{ name: 'Sales', description: 'What we sell, and to whom.' }]),
+    document: layer.ontology,
     concepts: layer.ontology.concepts.map((document) => ({ id: '', document, mapping: null })),
   });
   // Sales order first, as people read it; no ids: every row is new
