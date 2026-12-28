@@ -954,6 +954,24 @@ Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elem
 - **No prompt of a semantic model AI step holds a dataset's query text.** The dataset query draft, which sends the query in the editor, is the exception.
 - **The dataset query draft is a person's action.** No MCP tool and no Data Agent code reaches it (`apps/api/test/architecture/dataset-query-draft.spec.ts`). It stores no element and never runs a query, and its prompt takes catalog names only from the warehouse, never a value.
 
+## Excel workbook rules
+
+Read `docs/specs/EXCEL-WORKBOOKS.md` before changing `apps/api/src/common/excel/`, `excel-jobs/`, an `excel/` folder of `semantic-models/` or `ontologies/business/`, or `apps/web/src/components/excel/` (epic #1257).
+
+- **Export then import with no edit changes nothing** and stores no version.
+- **Nothing is saved without a check and a person's confirmation**, and an import reads the stored file again, on the version the check read.
+- **A cell is a change only when it differs from what the export writes**; one function per subject (`modelRows`, `ontologyRows`) builds the cells for both.
+- **A value the workbook does not show is never lost silently**: one that must go comes with a warning.
+- **The Check column, formulas and formatting of an uploaded file are never trusted.**
+- **Text is never written as a formula.**
+- **Only `common/excel/` imports `exceljs`, and an uploaded workbook is parsed only in its forked process** (`WorkbookProcess`): `xlsx` 0.18.5 has published advisories (CVE-2023-30533, CVE-2024-22363).
+- **Limits:** 10 MB, 20,000 rows a sheet and 60,000 in all, 40,000,000 characters, 256 MB unpacked, 60 s, two processes, 2 running jobs and 10 requests a minute per kind per person, files kept 24 hours. No switch and no environment variable.
+- **An upload route is `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.**
+- **Never log or audit a cell, text, expression, query, element name or file name**, nor keep one in a job's steps or counts.
+- **A job, its file and its report are visible only to the person who started it.**
+- **A check and an import are a person's action**: no MCP tool, OAuth code or Data Agent code; `excel-jobs/` knows neither subject (`apps/api/test/architecture/excel-workbooks.spec.ts`).
+- **`:read` exports, `:write` checks and imports**; a new model also needs `connections:read`.
+
 ## Change history rules
 
 Read `docs/specs/CHANGE-HISTORY.md` before changing `apps/api/src/change-history/`, a `history/` folder of `semantic-models/` or `ontologies/business/`, or adding a write of a semantic model or a business layer (epic #1146).

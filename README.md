@@ -26,6 +26,7 @@ No data for a process yet? Describe the business first and connect the data when
 - **Ask** in plain English, across connections too. Answers stream with charts, evidence and caveats.
 - **Research** bigger questions as a report with findings and evidence.
 - **Trace** every answer to its datasets, joins, filters and time windows.
+- **Edit in Excel**: export a semantic model or an ontology as a workbook, change it, and see every change before it is saved ([guide](docs/guides/EXCEL-WORKBOOKS.md)).
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 - **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
@@ -462,7 +463,7 @@ cd apps/web && npm test
 **Specs** (`docs/specs/`)
 
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md), [Answers](docs/specs/ANSWERS.md), [Question usage](docs/specs/QUESTION-USAGE.md)
-- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Business-first ontology](docs/specs/BUSINESS-FIRST-ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Excel workbooks](docs/specs/EXCEL-WORKBOOKS.md) (not built yet), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
+- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Business-first ontology](docs/specs/BUSINESS-FIRST-ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Excel workbooks](docs/specs/EXCEL-WORKBOOKS.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md), [Sample data](docs/specs/SAMPLE-DATA.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [AI usage and token budgets](docs/specs/AI-USAGE.md), [Change history](docs/specs/CHANGE-HISTORY.md), [Time zones](docs/specs/TIME-ZONES.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
@@ -470,7 +471,7 @@ cd apps/web && npm test
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)

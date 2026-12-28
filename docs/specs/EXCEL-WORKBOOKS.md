@@ -1,8 +1,8 @@
 # Excel workbooks
 
-Export a semantic model or an ontology as a formatted Excel workbook, edit it, and import it again. Epic [#1257](https://github.com/marinoscar/knecta/issues/1257). This is the design of record: every issue of the epic builds from it.
+Export a semantic model or an ontology as a formatted Excel workbook, edit it, and import it again. Epic [#1257](https://github.com/marinoscar/knecta/issues/1257). This is the design of record. For people who work in Excel: [the guide](../guides/EXCEL-WORKBOOKS.md).
 
-A section, or a part of one, says `Not built yet (#n)` until issue `#n` is merged; that issue removes the line.
+Not yet checked: nobody has opened the files in Excel itself (drop-downs, the Check column of a new row, colours, printing, no repair message), and the screens have not been run against a real API.
 
 Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](../ux/mocks/excel-workbooks/). Where a mock and this text differ in layout or words, the mock wins; for columns, codes and rules, this text wins. Labels of buttons that exist today stay as they are.
 
@@ -21,8 +21,6 @@ Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](.
 11. [Security](#11-security)
 
 ## 1. What it is, and who may use it
-
-*Built: the export, the blank template, the check and the import of a semantic model and of an ontology, a new model from a workbook, and the screens of both.*
 
 A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
 
@@ -91,8 +89,6 @@ The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-r
 
 #### Web behaviour
 
-*Built for semantic models (#1266) and ontologies (#1267).*
-
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 
 - **Export.** **Excel workbook** is first in the Export menu, above YAML and JSON. The card reads "Preparing your Excel workbook", with the steps "Read the semantic model", "Write the workbook", "Keep it ready for you", and **Stop** (asks first). When done: "Your workbook is ready", **Download**, "Kept until" and **Close**; if the person started it on this page and never left, the download starts by itself, once. When failed: the sentence for the code and **Try again**.
@@ -100,7 +96,7 @@ The shared screens are in `apps/web/src/components/excel/`; progress uses `StepP
 - **Preview.** The file with **Choose another file**; totals Added, Changed, Renamed, Removed; then "What will change", removals first, then the changes also made in Knecta. The first five rows, then **Show n more changes**. No change: "This workbook changes nothing." with only **Close**.
 - **Problems.** "n rows need fixing": row, column and sentence, grouped by sheet. **Import** is off with the reason beside it.
 - **Import.** **Import n changes** shows the step card with "Save the changes" (no Stop in that step). When it removes something, a confirmation names the counts first. Done: the dialog closes and the page shows "Imported n changes" with **See the changes** and **Close**.
-- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is not offered while the ontology is `creating` or `deleting`, and the page says why. Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first and then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
+- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is offered only while the ontology is `ready` with no build running; during a build the page says "You can import when the build has ended." Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first and then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
 - **Elsewhere.** The header's work in progress names `excel_export`, `excel_check` and `excel_import`; a click opens the page with `?excel=<jobId>`, which shows that job and then removes the parameter. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
 
 ## 2. The two workbooks
@@ -145,7 +141,7 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 - Text is always a string cell. A formula is never built from stored text.
 - A formula is written with its result (`OK` for a stored row), so that a viewer that does not calculate shows it.
 - A table formula uses the full form `tblFields[[#This Row],[Field]]`, never `[@Field]`.
-- A table with no rows gets one empty row. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked.
+- A table with no rows gets one empty row. A data row with nothing in any column has a blank Check: it is not counted in To fix or in "Ready to import?". A row a person types in is checked.
 - Only functions that exist since Excel 2007 (`IF`, `COUNTIF`, `COUNTIFS`, `LEN`, `SUBSTITUTE`, `ISNUMBER`, `FIND`).
 - `COUNTIF` reads `*`, `?` and `~` as wildcards and compares only 255 characters: it is used for names only.
 - A text longer than a cell is cut at a whole character and ends with `CUT_MARK`, `[cut by Knecta: too long for a cell]`. Characters XML cannot hold are dropped (the cell code of the Answers export moves to `common/excel/cell-text.ts`; that download does not change).
@@ -643,10 +639,33 @@ Whatever has no column stays as it is when the file is imported over the same it
 
 ## 11. Security
 
-**The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each, with the limits of §9. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
+**The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread. One process does one question and is then killed. Each has:
 
-**Formulas.** Stored text is always written as a string cell, so a value starting with `=`, `+`, `-` or `@` stays text. No formula is built from stored text. On reading, no formula is run; a formula in a text cell gives its stored result as text. The Check column and formatting of an uploaded file are ignored; the server checks everything again.
+- a V8 heap limit (35% of the container's memory, at least 512 MB, at most 4 GB; `common/utils/child-process.ts`);
+- 60 seconds, not counting the wait for its turn (at most two such processes at a time per API process);
+- an environment with `TZ` and `LD_LIBRARY_PATH` only, so no secret of the API's environment;
+- no output kept, and on Linux it is the process the kernel ends first when memory runs out.
 
-**What is never logged or audited.** Cell text, descriptions, expressions, query text, file names and element names: not in a log line, an audit row, or a job's steps and counts. Audit meta holds ids, format, mode and counts. The `report` and `file` of a job hold content; they are visible only to the person who started the job and live at most 24 hours. Names of people in a report are not logged.
+It is not a sandbox: the process runs as the same user as the API, and its file system and network access are not restricted.
 
-**Boundaries.** No MCP tool, OAuth code or Data Agent code reaches `excel-jobs/` or an `excel/` folder of a subject (the Answers export shares only the cell code of `common/excel/`); only the business controller calls a write of the business layer (the controller passes the write into the job; no job imports the write service). `exceljs` is imported only in `common/excel/`, and its vulnerable dependencies are replaced by `overrides` in the root `package.json`. An architecture test, `apps/api/test/architecture/excel-workbooks.spec.ts`, holds these.
+**Checks before and during the read.** The check routes take one file of at most 10 MB, with the extension `.xlsx` and the signature of a zip archive; nginx allows a body of 20 MB on these three routes. The reader measures what the parts unpack to before the spreadsheet library sees the file, and counts rows, characters and `_knecta` keys (§9, added by #1279). A failure is a `workbook_*` code (§7).
+
+**The spreadsheet library.** Workbooks are read with `xlsx` (SheetJS) 0.18.5, the version installed from the npm registry. It has two published advisories: [CVE-2023-30533](https://nvd.nist.gov/vuln/detail/CVE-2023-30533) (prototype pollution when reading a crafted file) and [CVE-2024-22363](https://nvd.nist.gov/vuln/detail/CVE-2024-22363) (regular expression denial of service). Neither is fixed here. They are contained, not removed, for workbooks: the library parses an uploaded workbook only in the reader process, so a polluted prototype ends with that process and a slow expression ends at the 60 second limit.
+
+**Files made to harm** (`common/excel/__tests__/hostile-workbooks.spec.ts`, tests of the reader):
+
+| File | Result |
+|---|---|
+| A zip bomb, also one that declares false sizes | `workbook_too_large` |
+| A header of 1 MB | `workbook_too_large` |
+| A macro workbook renamed to `.xlsx` | Read as cells; no macro is run |
+| A formula, also a link to another workbook | Its stored result, as text; nothing is worked out or fetched |
+| A sheet named `__proto__` | Ignored |
+
+**Formulas.** Stored text is always written as a string cell, so a value starting with `=`, `+`, `-` or `@` stays text. No formula is built from stored text. On reading, no formula is run. The Check column and formatting of an uploaded file are ignored; the server checks everything again.
+
+**What is logged and audited.** Log lines of the jobs and the reader process hold ids, job kinds, error codes, error classes, exit codes and counts, never the message of an error thrown by the work. The audit events (`semantic_model.exported`, `.imported`, `.created_from_file`, `ontology.business_exported`, `.business_imported`, each with `format: 'xlsx'`) hold ids, the format, codes and counts. Cell text, descriptions, expressions, query text, file names and element names are in no log line, audit row, or job's steps and counts.
+
+**What is stored.** The file, its name and the report of a job hold content, and a report can name the people who changed the subject. They are visible only to the person who started the job, a download is sent with `Cache-Control: no-store`, and an hourly task deletes them once the job ended more than 24 hours ago. The name of an imported file is also kept in the change history of that import, as for a YAML or JSON import.
+
+**Boundaries.** No MCP tool, OAuth code or Data Agent code imports `excel-jobs/` or an `excel/` folder of a subject (the Answers export shares only the cell code of `common/excel/`); only the business controller calls the write of the business layer and passes it into the job. `exceljs` is imported only in `common/excel/`, and two of its dependencies (`uuid`, `unzipper`) are replaced by newer versions through `overrides` in the root `package.json`. Tests: `apps/api/test/architecture/excel-workbooks.spec.ts` and, for a semantic model, `semantic-model-authoring.spec.ts`.
