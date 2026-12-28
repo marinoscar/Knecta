@@ -2177,7 +2177,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 
 ### 9.9 Long-running work
 
-**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`.
+**What and why.** Work that runs on the server after the request that started it has answered. It looks and behaves the same everywhere: the person sees how far it is, a lost connection never reads as a failed job, and the page catches up by itself (epic #812). Mocks: `docs/ux/mocks/long-running-work/`. Excel export and import (epic #1257, not built yet) follows this section: mocks in [`docs/ux/mocks/excel-workbooks/`](ux/mocks/excel-workbooks/), spec [`specs/EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md).
 
 | Work | Card | Words |
 |---|---|---|

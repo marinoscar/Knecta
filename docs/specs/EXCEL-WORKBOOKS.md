@@ -1,0 +1,633 @@
+# Excel workbooks
+
+Export a semantic model or an ontology as a formatted Excel workbook, edit it, and import it again. Epic [#1257](https://github.com/marinoscar/knecta/issues/1257). This is the design of record: every issue of the epic builds from it.
+
+**Nothing described here is built yet.** A section, or a part of one, says `Not built yet (#n)` until issue `#n` is merged; that issue removes the line.
+
+Mocks, approved by the owner on 2026-12-28: [`docs/ux/mocks/excel-workbooks/`](../ux/mocks/excel-workbooks/). Where a mock and this text differ in layout or words, the mock wins; for columns, codes and rules, this text wins. Labels of buttons that exist today stay as they are.
+
+## Contents
+
+1. [What it is, and who may use it](#1-what-it-is-and-who-may-use-it)
+2. [The two workbooks](#2-the-two-workbooks)
+3. [How a row finds its element](#3-how-a-row-finds-its-element)
+4. [How a cell becomes a change](#4-how-a-cell-becomes-a-change)
+5. [Merge and Replace](#5-merge-and-replace)
+6. [An outdated file](#6-an-outdated-file)
+7. [Jobs](#7-jobs)
+8. [API](#8-api)
+9. [Limits](#9-limits)
+10. [What the workbook does not show, and why](#10-what-the-workbook-does-not-show-and-why)
+11. [Security](#11-security)
+
+## 1. What it is, and who may use it
+
+*Not built yet (#1261, #1262, #1263, #1264, #1265, #1266, #1267).*
+
+A person exports a workbook, edits it in Excel, and imports it. Knecta shows what would change before it saves anything. There are two workbooks: one for a semantic model, one for an ontology. A blank template of each starts a new one. All of it runs in the background with the same cards, menu and notices as the other long-running work in Knecta.
+
+Excel is a third format on a path that exists. YAML and JSON import and export do not change. New are the workbook, the reader, the overlay and the jobs; validation, history, audit and version checks are the ones Knecta has.
+
+```mermaid
+flowchart LR
+  A[Export job] --> B[Workbook]
+  B --> C[Person edits in Excel]
+  C --> D[Check job: read rows]
+  D --> E[Lay rows over the stored document]
+  E --> F[Existing checks and comparison]
+  F --> G[Preview]
+  G -->|person confirms| H[Import job]
+  H --> I[Existing write: one version of history]
+```
+
+### Rules that must hold
+
+1. Export then import, with no edit, changes nothing and stores no version.
+2. Nothing is saved without a check and a person's confirmation.
+3. What is saved is what was previewed: the same file, on the same version.
+4. What the workbook does not show is never lost, and never lost silently: a value that must go comes with a warning.
+5. The Check column, formulas and formatting of an uploaded file are never trusted.
+6. A workbook is read and written in a process of its own with limits on size, rows, memory and time.
+7. No cell text, description, expression or file name in a log line, an audit row or a job's steps and counts.
+8. Text is never written as a formula.
+9. Permissions stay: `:read` to export, `:write` to import. No MCP tool, no Data Agent code.
+10. YAML and JSON import and export do not change.
+11. No switch and no new environment variable.
+
+### Permissions
+
+| Action | Semantic model | Ontology |
+|---|---|---|
+| Download a blank template | `semantic_models:read` | `ontologies:read` |
+| Export, read a job, download the file, stop a job | `semantic_models:read` | `ontologies:read` |
+| Check an uploaded file, import | `semantic_models:write` | `ontologies:write` |
+| Create a model from a workbook (check, import) | `semantic_models:write` and `connections:read` | Not offered: no route creates an ontology from a file |
+
+A job, its file and its report are visible only to the person who started it, because they hold content. A viewer without the `write` permission sees Export and not Import.
+
+### Screens
+
+| Mock | Shows |
+|---|---|
+| [01](../ux/mocks/excel-workbooks/01-export-menu-dark.png) | Export menu with Excel workbook first |
+| [02](../ux/mocks/excel-workbooks/02-export-running-dark.png) | Export running |
+| [03](../ux/mocks/excel-workbooks/03-export-ready-dark.png) | Workbook ready to download |
+| [04](../ux/mocks/excel-workbooks/04-import-pick-dark.png) | Import: choose the file, Merge or Replace |
+| [05](../ux/mocks/excel-workbooks/05-import-checking-dark.png) | Import: the check runs |
+| [06](../ux/mocks/excel-workbooks/06-import-preview-dark.png) | Import: preview of every change |
+| [07](../ux/mocks/excel-workbooks/07-import-problems-dark.png) | Import: rows that need fixing |
+| [08](../ux/mocks/excel-workbooks/08-import-outdated-file-dark.png) | Import: the file is older than the model |
+| [09](../ux/mocks/excel-workbooks/09-import-done-dark.png) | Import done |
+| [10](../ux/mocks/excel-workbooks/10-ontology-start-from-excel-dark.png) | Empty ontology: start from Excel |
+| [11](../ux/mocks/excel-workbooks/11-ontology-preview-dark.png) | Ontology preview, grouped by concept |
+| [12](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png) | Semantic model workbook, Fields sheet |
+| [13](../ux/mocks/excel-workbooks/13-workbook-ontology-dark.png) | Ontology workbook, Concepts sheet |
+| [14](../ux/mocks/excel-workbooks/14-phone-export-dark.png) | Phone: export running |
+| [15](../ux/mocks/excel-workbooks/15-phone-import-preview-dark.png) | Phone: import preview |
+
+The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-run -a node build.mjs <output folder> <node_modules/@fontsource>`, never headless). A change to a mock is made there and needs the owner's approval.
+
+![Import preview: four totals and the list of what will change](../ux/mocks/excel-workbooks/06-import-preview-dark.png)
+
+#### Web behaviour
+
+*Not built yet (#1266, #1267).*
+
+The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
+
+- **Export.** **Excel workbook** is first in the Export menu, above YAML and JSON. The card reads "Preparing your Excel workbook", with the steps "Read the semantic model", "Write the workbook", "Keep it ready for you", and **Stop** (asks first). When done: "Your workbook is ready", **Download**, "Kept until" and **Close**; if the person started it on this page and never left, the download starts by itself, once. When failed: the sentence for the code and **Try again**.
+- **Import.** The first choice is **Excel workbook** (default) or **YAML or JSON** (today's dialog, unchanged). Pick or drop one `.xlsx`, choose **Merge** (default) or **Replace**; links **Export this model first** and **Download a blank template**. **Check the file**, then the step card in the dialog ("Read the workbook", "Check each row", "Check the whole model", "Look up the tables", "Compare with the model"), with **Stop** and **Close** (mock 05).
+- **Preview.** The file with **Choose another file**; totals Added, Changed, Renamed, Removed; then "What will change", removals first, then the changes also made in Knecta. The first five rows, then **Show n more changes**. No change: "This workbook changes nothing." with only **Close**.
+- **Problems.** "n rows need fixing": row, column and sentence, grouped by sheet. **Import** is off with the reason beside it.
+- **Import.** **Import n changes** shows the step card with "Save the changes" (no Stop in that step). When it removes something, a confirmation names the counts first. Done: the dialog closes and the page shows "Imported n changes" with **See the changes** and **Close**.
+- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is not offered while the ontology is `creating` or `deleting`, and the page says why. Never a technical name where there is a display name.
+- **Elsewhere.** The header's work in progress names `excel_export`, `excel_check` and `excel_import`; a click opens the page with `?excel=<jobId>`, which shows that job and then removes the parameter. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
+
+## 2. The two workbooks
+
+### 2.1 What both share
+
+*Not built yet (#1259).*
+
+One module, `apps/api/src/common/excel/`, writes a workbook from a plain description and reads one back as rows of text. It knows nothing about semantic models or ontologies. It writes with `exceljs` (plus `jszip` for what `exceljs` does not write) and reads with the `xlsx` library the API already uses.
+
+**Sheets.** `Start here` first, then one sheet per kind of thing, then the hidden sheets `_lists` (drop-down values) and `_knecta` (keys in column A, values in column B: the format and the version).
+
+**Header kinds.** In the tables below: **R** required (dark blue header), **O** optional (grey), **I** information (orange; a change there is ignored). "code" means a column set in Consolas 9.
+
+**Columns added by the writer.** Column A is `Check`, a calculated column (a new row gets it by itself): nested `IF`s from the sheet's messages, the first true one wins, else `OK`. The last column is `Knecta ID`, hidden. **The server never reads the Check column.**
+
+**Look**
+
+| Part | Value |
+|---|---|
+| Font | Arial 10; code columns Consolas 9; text `101828` |
+| Row 1 | Title, Arial 16 bold white on `0E4570`, height 30 |
+| Row 2 | Subtitle `CFE3F3` on `0E4570`, height 20 |
+| Rows 1-2 band | Only as wide as the table |
+| Row 3 | Arial 9 italic `556070`: `Dark blue = required \| Grey = optional \| Orange = information, a change here is ignored \| Several values: separate with a semicolon ( ; )` |
+| Row 5 | Headers, white bold, height 30, wrapped. Required `155E95`, optional `556070`, information and Check `C2410C`. Each has its help text as a note |
+| Row 6 on | Data. Thin borders `E0E5EC` right and bottom, wrapped, aligned top left with indent 1. Height by content, 18 to 190. First data column bold |
+| Table | Excel table, style `TableStyleLight1` with no stripes, filter buttons on |
+| Sheet | Gridlines off, tab colour `155E95` (`C2410C` for Start here), panes frozen under row 5 and after the frozen columns |
+| Print | Landscape, one page wide, any number tall, row 5 repeated, foot "Knecta" left and "Page x of y" right |
+| Column A `Check` | Width 22. Green `1E7A3C` on `E9F6ED` for OK, red `C62828` on `FDECEC` for anything else |
+| Column `Knecta ID` | Hidden |
+| Lists | Data validation through a defined name, on every data row and the spare rows under them (at least rows 6-2005). A strict list refuses another value; a list that is not strict shows no error |
+
+The styles, colours and fixed texts are constants in one file.
+
+**Start here.** "How to use this workbook" (steps), "What is in it" (each sheet with a link, what it holds, Rows, To fix), "Ready to import?" and "About this file". Rows is `COUNTA` of a column of the table, To fix is `SUMPRODUCT(--(LEN(table[Check])>2))`. "Ready to import?" says `Yes: no row needs fixing. Knecta checks everything again before it saves.` or `Not yet: n row(s) to fix. Filter the Check column on each sheet.`
+
+The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; **Removing something** ("A deleted row removes nothing in Merge. Choose Replace to remove what the file leaves out.").
+
+**Writing rules**
+
+- Text is always a string cell. A formula is never built from stored text.
+- A formula is written with its result (`OK` for a stored row), so that a viewer that does not calculate shows it.
+- A table formula uses the full form `tblFields[[#This Row],[Field]]`, never `[@Field]`.
+- A table with no rows gets one empty row.
+- Only functions that exist since Excel 2007 (`IF`, `COUNTIF`, `COUNTIFS`, `LEN`, `SUBSTITUTE`, `ISNUMBER`, `FIND`).
+- `COUNTIF` reads `*`, `?` and `~` as wildcards and compares only 255 characters: it is used for names only.
+- A text longer than a cell is cut at a whole character and ends with `CUT_MARK`, `[cut by Knecta: too long for a cell]`. Characters XML cannot hold are dropped (the cell code of the Answers export moves to `common/excel/cell-text.ts`; that download does not change).
+- **Lists in one cell** (synonyms, columns, questions, kinds) are joined with `; `. A value that itself holds a semicolon is written in double quotes, a quote inside it doubled (`joinList` and `splitList` in `common/excel/cell-list.ts`; `splitList(joinList(x))` equals `x`).
+
+**Reading rules**
+
+- The header row is the first of rows 1-10 that has every required header (trimmed, letter case ignored), so the title rows may be deleted. Not found: the missing columns are named.
+- Columns are found by header text, never by position. A moved or added column is fine; an unknown one is ignored.
+- Every cell is read as the text a person sees; numbers and booleans become text, a date its formatted text.
+- An empty cell, or only spaces, is no value. `\r\n`, `\r` and `_x000D_` become `\n`; spaces at the end are cut.
+- Check and information columns are left out. A row with no text outside Check and Knecta ID is skipped. A row keeps its Excel row number.
+- Formulas are not evaluated; styles are not read.
+- The reader takes the row limit (§9) plus 11 rows of each sheet, so that a header found as low as row 10 does not cut data rows off silently. More rows than the limit is `workbook_too_large`.
+
+### 2.2 Semantic model workbook
+
+*Not built yet (#1261).*
+
+Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an element into cells**, for the export and for the comparison of the import.
+
+![The Fields sheet of the semantic model workbook](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png)
+
+**Datasets** (`tblDatasets`, frozen after Name)
+
+| Column | Kind | From the document | List |
+|---|---|---|---|
+| Name | R | `name` | |
+| Label | O | Knecta value `label` | |
+| Domain | O | domain of the dataset | `DomainNames`, strict |
+| Description | O | `description` | |
+| Synonyms | O | `ai_context.synonyms` | |
+| Instructions | O | `ai_context.instructions` | |
+| Source key | O | source of the dataset. Column only when the model has two sources or more | `SourceKeys`, strict |
+| Source | R, code | `source` as text: `database.schema.table`, or the query | |
+| Primary key | O, code | `primary_key` | |
+
+**Fields** (`tblFields`, frozen after Field)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Dataset | R | | `DatasetNames`, strict |
+| Field | R | `name` | |
+| Label | O | `label` | |
+| Description | O | `description` | |
+| Synonyms | O | `ai_context.synonyms` | |
+| Data type | O | Knecta value `data_type` | `DataTypes`, not strict: `text`, `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp` |
+| Time field | O | `dimension.is_time`: Yes or No | `YesNo`, strict |
+| Expression | R, code | the expression the review screen shows | |
+
+**Relationships** (`tblRelationships`, frozen after Name)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Name | R | `name` | |
+| From dataset | R | `from` | `DatasetNames`, strict |
+| From columns | R, code | `from_columns` | |
+| To dataset | R | `to` | `DatasetNames`, strict |
+| To columns | R, code | `to_columns` | |
+| Cardinality | I | Knecta value `cardinality`: Many to one, One to one | |
+| Instructions | O | the note in `ai_context` | |
+
+**Metrics** (`tblMetrics`, frozen after Name)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Name | R | `name` | |
+| Label | O | label | |
+| Description | O | `description` | |
+| Synonyms | O | `ai_context.synonyms` | |
+| Example questions | O | `ai_context.examples` | |
+| Formula | R, code | formula | |
+
+A metric scoped to a dataset is not shown (it is kept).
+
+**Domains** (`tblDomains`)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Name | R | domain name, at most 60 characters | |
+| Description | O | at most 300 characters | |
+
+**Check messages** (first match wins)
+
+| Sheet | Messages |
+|---|---|
+| Datasets | Name is missing; Name is used twice; Source is missing; Unknown domain |
+| Fields | Dataset is missing; Field is missing; Unknown dataset; Field is there twice; Expression is missing |
+| Relationships | Name is missing; Name is used twice; Unknown From dataset; Unknown To dataset; Join columns missing; Column counts differ |
+| Metrics | Name is missing; Name is used twice; Formula is missing |
+| Domains | Name is missing; Name is used twice; Name is too long |
+
+"Column counts differ" counts semicolons; the server decides.
+
+**Knecta ID**: the id of the element's `semantic_model_elements` row (made first, as the elements route does). For a domain, its name.
+
+**`_knecta`**: `format`, `semantic_model_id`, `model_version`, `exported_at` (UTC, ISO), `other_sheets_note` (one sentence: do not edit).
+
+**Start here** facts: Model, Description, Exported (UTC), Version, and "Kept but not shown: anything Knecta stores that has no column here stays as it is."
+
+**Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain), no ids, no version, and "Example rows: replace them with yours." in the facts.
+
+Labels, notes and Knecta values are read with `elements/element-document.ts` and `agent/osi/knecta-extensions.ts`; only `sources/dataset-source.ts` reads or writes a dataset `source`; domains through `domains/domain-document.ts`.
+
+### 2.3 Ontology workbook
+
+*Not built yet (#1264).*
+
+Format `knecta.ontology.xlsx/v1`. **The words are those of the concept form, not of Ossie**: rows are built from `composedConcept` and `layerContext` (`business-compose.ts`), which decide what counts as an attribute and as a relationship. `ontologyRows` builds them, for the export and for the comparison of the import. An ontology without any data works the same.
+
+![The Concepts sheet of the ontology workbook](../ux/mocks/excel-workbooks/13-workbook-ontology-dark.png)
+
+**Concepts** (`tblConcepts`, frozen after Concept; entity concepts only)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Concept | R | display name | |
+| Domain | O | `domain` | `DomainNames`, not strict: a new name makes a new domain |
+| Kind of | O | `extends`: the entity concepts, by display name, several with `;` | `ConceptNames`, not strict |
+| Description | O | `description` | |
+| Synonyms | O | `synonyms` | |
+| Data | I | derived status (`deriveStatus`): Connected, Partly connected, Sources disagree, No data yet, Calculated | |
+
+**Attributes** (`tblAttributes`, frozen after Attribute)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Concept | R | display name | `ConceptNames`, strict |
+| Attribute | R | `displayName` | |
+| Kind of value | R | Text, Integer, Decimal, Yes or no, Date, Date and time | `ValueKinds`, strict |
+| Identifier | O | Yes, No | `YesNo`, strict |
+| Description | O | | |
+| Data field | O, code | `dataset.field` when the mapping of the attribute reads exactly one field, else empty | |
+
+**Relationships** (`tblLinks`, frozen after Related concept)
+
+| Column | Kind | From | List |
+|---|---|---|---|
+| Concept | R | display name | `ConceptNames`, strict |
+| Verb | R | `verb` | |
+| Related concept | R | `conceptDisplayName` | `ConceptNames`, strict |
+| Description | O | | |
+| Data relationship | O, code | name of the declared relationship of the semantic model the link uses, when it is exactly one, else empty | |
+
+**No Domains sheet**: a domain of an ontology is only a name on its concepts. The names go into `_lists`.
+
+**No technical name column**: Knecta makes the technical name, as the form does. When two concepts have the same display name (letter case ignored), both are written as `Product (ProductVariant)`, display name then technical name in parentheses, on every sheet.
+
+**Check messages** (first match wins)
+
+| Sheet | Messages |
+|---|---|
+| Concepts | Concept is missing; Concept is there twice |
+| Attributes | Concept is missing; Unknown concept; Attribute is missing; Attribute is there twice; Kind of value is missing; Write dataset.field |
+| Relationships | Concept is missing; Unknown concept; Verb is missing; Unknown related concept; Row is there twice |
+
+A Kind of cell is not checked in Excel (it can hold several names); the server checks it.
+
+**Knecta ID**: a concept has the id of its `ontology_concepts` row; an attribute and a relationship `<concept row id>/<relationship name>`.
+
+**`_knecta`**: `format`, `ontology_id`, `layer_version`, `exported_at`.
+
+**Start here** facts: Ontology, Description, Exported (UTC), Version, "No data needed: a concept can exist before any data does. Leave the data columns empty.", and "Kept but not shown" with the kinds this ontology really has, in words, from `notShown` (rules, calculated concepts, relationships of three concepts or more, and so on).
+
+**Template**: Sales order, Customer and Product with attributes and two relationships, data columns empty.
+
+## 3. How a row finds its element
+
+*Not built yet (#1262, #1265).*
+
+A row is matched by its hidden **Knecta ID**, then by name, else it is a new element. So a renamed row is a rename and not a delete and an add.
+
+| | Semantic model | Ontology |
+|---|---|---|
+| 1 | Knecta ID | Knecta ID |
+| 2 | Name (trimmed; exact, then ignoring letter case) | Display name (exact, then ignoring letter case) |
+| 3 | New | Technical name |
+| 4 | | New |
+
+- **A copied row** (the same Knecta ID on two rows): the row whose name equals the stored name keeps it; the others are new.
+- **A domain** of a model has its old name as its Knecta ID (`previousName`).
+- **A new row** needs no Knecta ID; leave it empty.
+- **A file of another model or ontology**: Knecta IDs are ignored and names are used (§6).
+- **A template, or a file without `_knecta`**: names are used.
+
+## 4. How a cell becomes a change
+
+*Not built yet (#1262, #1265).*
+
+**A cell is a change only when it differs from what the export writes for the stored element.**
+
+| Cell | Result |
+|---|---|
+| Same as exported | The stored value stays, with everything a cell cannot show |
+| Different | The file wins, for that value only |
+| Emptied (optional column) | The value is removed |
+| Emptied (required column) | Problem `CELL_REQUIRED` |
+| Row without a known ID or name | A new element |
+| Row missing | Nothing in Merge; removed in Replace (§5) |
+
+So exporting and importing again changes nothing. That is the first acceptance test of both imports.
+
+Both sides are normalized as the reader does. In a cell that names another element, the old name of an element renamed in this file means its new name. A cell holding `CUT_MARK` that was edited is the problem `CELL_WAS_CUT` (edit that text in Knecta); unchanged, it keeps the stored text. Information columns are ignored.
+
+### Semantic model
+
+`overlayModel` (`semantic-models/excel/model-overlay.ts`, pure) returns the whole document, the renames, the row changes, the row problems and, per element, its sheet and row. The order is fixed:
+
+1. **Match** rows (§3).
+2. **Renames.** For each dataset or field whose name differs, `planElementReplace` makes relationships, keys and metric formulas follow. Datasets first, then fields. Swapped names go through a temporary name.
+3. **Compare** with the cells `modelRows` gave **before** step 2; a cell that is equal is no change and the stored value, as step 2 left it, stays.
+4. **Set** only the changed values:
+
+| Changed cell | What happens |
+|---|---|
+| Label, data type, other Knecta values | `setKnectaValues` |
+| Synonyms, questions, instructions | Only that key of `ai_context`; the rest stays |
+| Expression, Formula | Replaces the shown dialect and removes the others, with the warning `OTHER_DIALECTS_REMOVED` when there were others |
+| Source, Source key | Through `sources/dataset-source.ts` |
+| Time field | `dimension.is_time`; the rest of `dimension` stays |
+
+5. **Add** new rows as minimal valid Ossie 0.1.1 elements. A new field goes last in its dataset.
+6. **Remove** (Replace only, §5).
+7. **Domains** last, with `writeDomains`.
+
+The result goes through the existing import: the same checks (document, dataset queries, sources), one transaction with `withModelHistory` (`action: 'imported'`, with the file name), `announceModelChange`, and the audit `semantic_model.imported` with `format: 'xlsx'`. The document is complete, so it replaces the stored one.
+
+**One difference from a document import, on purpose.** A workbook is a person editing, as in the web editor: elements are synced with the renames and `markEdits: true`, and are **not** all reset to "needs review". An accepted field whose description changed stays accepted and is marked edited; a changed join or formula goes back to `not_checked`; a new element has origin `imported` and needs review. YAML and JSON imports behave as before.
+
+**Row problems**, all with sheet and row: `NAME_MISSING`, `NAME_DUPLICATE`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `UNKNOWN_DATASET`, `UNKNOWN_DOMAIN`, `UNKNOWN_SOURCE_KEY`, `COLUMN_COUNT_DIFFERS`, `VALUE_NOT_ALLOWED` (for example Time field "Maybe"), `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_TOO_LONG`. The messages of `UNKNOWN_DATASET`, `UNKNOWN_DOMAIN` and `UNKNOWN_SOURCE_KEY` suggest a close name ("Did you mean ...?"; `closestName`, moved to `apps/api/src/common/` and shared with the business validator). Yes and No also accept `TRUE`, `FALSE`, `Sí` and `Si`, in any letter case.
+
+Problems of the existing checks point into the document; they are given a sheet and a row with `elementAtPointer` and the origin of each element. With no row, `sheet` and `row` are null and the message names the element.
+
+### Ontology
+
+`excel/ontology-overlay.ts` (pure) returns the same result plus `{ ontology, mappings }`. **`composeNew` and `composeEdit` do the edits**: they change what the form shows, keep the rest, and rename with every reference. Ossie is not written by hand here.
+
+1. **Match** rows (§3).
+2. **Compare** with `ontologyRows` of the stored layer. A concept with no changed cell and no changed attribute or relationship row is not touched.
+3. **New concepts first**, each with `composeNew` and only its own cells, so that relationships may name each other afterwards.
+4. **Changed concepts**, and new ones with attributes or relationships: one `composeEdit` each. Start from the body `composedConcept` gives for the concept as it is now, then set the changed cells. `composeEdit` removes what the body leaves out, so in Merge the body holds all stored attributes and relationships, also those with no row. An existing one keeps its `name`; a new one has none. A renamed concept's new technical name is carried through the rest of the loop.
+5. **Kind of** is not part of the form: `extends` is set directly, only when the cell changed. Entries that are not entity concepts stay. A circle is found by the validator.
+6. **Removed concepts** (Replace only, §5).
+7. **Data columns.** Connecting data is done by a person (`docs/specs/ONTOLOGY.md`). Only a concept with **no mapping** can be connected, through `buildMappings` (`mapping-suggestions/mapping-builder.ts`), which checks every field and declared relationship; a mapping is never written by hand. One concept reads one dataset. A changed data cell on a concept that has a mapping changes nothing and gives the warning `ALREADY_CONNECTED` ("Change the data of this concept in Knecta."). A filled data cell on an ontology without a semantic model is the problem `NO_SEMANTIC_MODEL`.
+
+`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`.
+
+The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. If the overlay is too slow for the transaction limit, it is computed before, on the version the check read, and the expected layer version guards it. The overlay yields to the event loop between concepts; validation is never skipped.
+
+## 5. Merge and Replace
+
+*Not built yet (#1262, #1265).*
+
+The person chooses; **Merge** is the default.
+
+| | Merge | Replace |
+|---|---|---|
+| Says | "Adds and changes. Removes nothing." | "Also removes what the file leaves out." |
+| Rows with changes | Applied | Applied |
+| New rows | Added | Added |
+| A stored element with no row | Stays | Removed |
+| A sheet that is not in the file | Removes nothing | Removes nothing |
+| Main sheet with no rows (Datasets, Concepts) | Nothing | Problem `SHEET_EMPTY`: never an empty model or ontology |
+
+In Replace, never removed for having no row: elements the workbook does not show (metrics scoped to one dataset), value types and calculated concepts. A removed concept goes with its mapping. An attribute or relationship without a row is removed from its concept.
+
+Removals come first in the preview and are confirmed with their counts. Change history can restore what was removed.
+
+## 6. An outdated file
+
+*Not built yet (#1262, #1265).*
+
+The file knows the subject and version it came from (`_knecta`).
+
+| File | Behaviour |
+|---|---|
+| Its version equals the current one | Normal |
+| Same subject, older version | The report has `outdated`. The import needs `acceptOutdated: true`, else 409 `WORKBOOK_OUTDATED`. The preview already shows what it would put back |
+| Another model's or ontology's id | Knecta IDs are ignored, names are used, warning `FROM_ANOTHER_MODEL` |
+| No `_knecta` sheet, or a template | Names are used |
+| `format` of the other kind of workbook | `workbook_wrong_kind` |
+| No known sheet | `workbook_not_knecta` |
+
+Knecta does not mix an outdated file with newer changes by itself.
+
+![The notice on a file that is older than the model](../ux/mocks/excel-workbooks/08-import-outdated-file-dark.png)
+
+For a file of the same subject that is older, the report also says who changed it since and which changes were made in both places. Both use `change-history/change-reads.ts`, with the model or the ontology as subject; the history services stay with their controllers.
+
+- **Who** (`versionsAfter` the file's version): one entry per person with their latest change, newest first, at most 5, and `changedByTotal`. A version without a person has `displayName: null`. Never an email.
+- **What** (`compareVersions` from the file's version to the current one, page by page): an element that differs only in `check_status` does not count. A row whose element (key, or previous key after a rename) also changed has `changedSince: true`.
+- **When the old version is gone or cannot be read**: `marked: false`, no row is marked, and the check goes on. The screen says "Knecta cannot tell which elements changed since." Never "not changed" for "not known".
+
+Names of people are in the report only, never in a log line, an audit row or a job's steps and counts.
+
+The screen shows the amber notice "The model changed after this file was exported" with both versions and the names and dates (more than five: "and 3 others"; no name: "someone"), a mark "also changed in Knecta since the export" on a change with `changedSince`, a button **Export the current version**, and the box "I looked at the changes below", which must be ticked to import.
+
+A change of the subject **between the check and the import** is different: the import applies only to the version the check read (`MODEL_VERSION_STALE`, `LAYER_VERSION_STALE`, or `version_stale` while the job runs). The person checks again.
+
+## 7. Jobs
+
+*Not built yet (#1260).*
+
+The jobs use the job code of `apps/api/src/common/jobs/` (`docs/ARCHITECTURE.md`, "Background Jobs"), in the shape of the synonym suggestion jobs, in `apps/api/src/excel-jobs/`. A person can leave the page, close the browser or lose the connection. Each job runs once from start to end; nothing waits for a person inside a job.
+
+| Kind | Does | Starts from |
+|---|---|---|
+| `export` | Writes the workbook and keeps it 24 hours | A person chooses Export |
+| `check` | Reads the uploaded file, compares, stores a report. Changes nothing | A person uploads a file |
+| `import` | Applies the file of one completed `check` | A person confirms the preview |
+
+A template is not a job. A check that finds problems **completes** with `valid: false`; `failed` is for a job that could not do its work.
+
+### Tables
+
+`excel_jobs`: `id`; `kind`; `status` `running|completed|failed|cancelled`; `semantic_model_id` (null, cascade); `ontology_id` (null, cascade); `new_model_name` (varchar(200), null: a model that does not exist yet); `user_id` (cascade); `check_job_id` (null, set null: an `import` names its `check`); `mode` (`merge|replace`, null); `subject_version` (the model or layer version the job read); `file_version`; `steps` (JSONB); `counts` (JSONB, default `{}`); `error_code`; `cancel_requested_at`, `heartbeat_at`, `claim_token`, `started_at`, `finished_at`, `updated_at`.
+
+`excel_job_contents`, a table of its own so that a list of jobs never reads a file: `job_id` (primary key, cascade); `file` (bytea); `file_name`; `report` (JSONB).
+
+Added by hand in the migration: a check that exactly one of `semantic_model_id`, `ontology_id` and `new_model_name` is set; partial unique indexes allowing one `running` job per model and user, per ontology and user, and per user for new models. Indexes on `finished_at`, and on each subject with `user_id` and `started_at`. When an import creates its model, the same write sets `semantic_model_id` and clears `new_model_name`.
+
+### Steps
+
+Percent comes from the weights.
+
+| Kind | Steps (weight) |
+|---|---|
+| `export` | `read_content` (25), `write_workbook` (65), `store_file` (10) |
+| `check`, semantic model | `read_file` (30), `check_rows` (20), `check_document` (15), `look_up_tables` (25), `compare` (10) |
+| `check`, ontology | the same without `look_up_tables` |
+| `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
+| `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
+
+An import reads the stored file again and repeats all checks. It trusts nothing from the report.
+
+### Job error codes
+
+`workbook_unreadable`, `workbook_too_large`, `workbook_too_complex`, `workbook_process_stopped`, `workbook_too_slow`, `workbook_not_knecta`, `workbook_wrong_kind`, `version_stale`, `subject_deleting`, `source_unavailable`, `import_refused`, `write_too_slow`, `internal`, `interrupted`.
+
+### Behaviour
+
+- `ExcelJobsService` knows no semantic model and no ontology and imports neither module: the caller gives the `work` function and the guard that refuses a subject being deleted (inside the transaction that inserts the row). This keeps `business-ontology.spec.ts` true: only the business controller calls a write of the business layer.
+- One job type per subject kind is registered (`semantic_models:read`, `ontologies:read`), `onAbandoned: 'interrupt'`: a job whose process died ends `interrupted`.
+- A second job of the same person on the same subject is 409 `EXCEL_JOB_RUNNING` with `details.jobId`.
+- Stop: 202; not possible once `save` runs; not running is 409 `EXCEL_JOB_NOT_RUNNING`.
+- An unknown job, a job of another subject or of another person is 404 `EXCEL_JOB_NOT_FOUND`.
+- **Retention**: an hourly task (UTC) deletes jobs that ended more than 24 hours ago, contents included. A running job is never deleted.
+- The deletion of a semantic model or an ontology deletes its jobs.
+- **Work in progress** (`GET /api/jobs/mine`): types `excel_export`, `excel_check`, `excel_import`; subject `semantic_model` or `ontology` (for a new model no id and the new name); `href` `/semantic-models/:id?excel=<jobId>`, `/ontologies/:id?excel=<jobId>`, `/semantic-models?excel=<jobId>`. It reads neither `file` nor `report`.
+
+## 8. API
+
+*Not built yet (#1261, #1262, #1263, #1264, #1265).*
+
+Job answers: a start is 202 `{ jobId, progress }`; `GET .../jobs/:jobId` and `.../jobs/latest` (own latest, `?kind=`) answer `{ jobId, kind, progress, report, file }`, with `file` `{ name, size, version, availableUntil }` for a completed export, else null. A job of a model created from a workbook also has `semanticModelId` once the model exists.
+
+### Semantic models
+
+*Not built yet (#1261, #1262).* Controller `semantic-model-excel.controller.ts`, tag "Import and export" of Semantic models.
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `GET /api/semantic-models/excel/template` | `semantic_models:read` | | Attachment `knecta-semantic-model-template.xlsx` |
+| `POST /api/semantic-models/:id/excel/export` | `semantic_models:read` | | 202; 404; 409 `MODEL_EMPTY`, `EXCEL_JOB_RUNNING`, `SEMANTIC_MODEL_DELETING`; 429 over 10 per user per minute |
+| `POST /api/semantic-models/:id/excel/check` | `semantic_models:write` | multipart: `file`, `mode` (`merge` default, `replace`) | 202; 400 not `.xlsx`; 413 over 10 MB; 409 `EXCEL_JOB_RUNNING`, `SEMANTIC_MODEL_DELETING`; 429 over 10 per user per minute |
+| `POST /api/semantic-models/:id/excel/import` | `semantic_models:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS`; 429 over 10 per user per minute |
+| `GET /api/semantic-models/:id/excel/jobs/latest?kind=` | `semantic_models:read` | | 404 `EXCEL_JOB_NOT_FOUND` |
+| `GET /api/semantic-models/:id/excel/jobs/:jobId` | `semantic_models:read` | | 404 `EXCEL_JOB_NOT_FOUND` |
+| `POST /api/semantic-models/:id/excel/jobs/:jobId/cancel` | `semantic_models:read` | | 202; 409 `EXCEL_JOB_NOT_RUNNING` |
+| `GET /api/semantic-models/:id/excel/jobs/:jobId/file` | `semantic_models:read` | | The workbook; 404 `EXCEL_JOB_NOT_FOUND`; 409 `EXCEL_FILE_NOT_READY` |
+
+The export's file name comes from `semantic-models/export-file-name.ts` with `.xlsx`. A completed export is audited `semantic_model.exported` with `format: 'xlsx'` and counts.
+
+### A new model from a workbook
+
+*Not built yet (#1263).* Both `semantic_models:write` **and** `connections:read`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/semantic-models/excel/check` | multipart: `file` (or `checkJobId` of an earlier check in its place), `name`, `sourceMap?` and `defaultSource?` as JSON text | 202; 409 `SEMANTIC_MODEL_NAME_TAKEN` |
+| `POST /api/semantic-models/excel/import` | `{ checkJobId, name?, sourceMap?, defaultSource? }` | 202; 409 `SEMANTIC_MODEL_NAME_TAKEN` |
+| `GET /api/semantic-models/excel/jobs/latest`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | | As for a model; they also find the job after its model was created |
+
+The rows are laid over an empty document; the model's name comes from the request (name, description and instructions of a model are not in the file). Sources are resolved as for a YAML or JSON file (`ModelFromFileService`, `sourceMap`, `defaultSource`), with the same checks, history (`recordModelCreated`, with the file name) and audit `semantic_model.created_from_file` with `format: 'xlsx'`. A source not yet chosen is no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets }]`; a second check takes `checkJobId`, so nobody uploads twice. Only the listing that exists today touches a data source; connections are never guessed. A cancelled or failed import leaves no model.
+
+### Ontologies
+
+*Not built yet (#1264, #1265).* In `business-ontology.controller.ts`, tag "Business import and export". The template route is a static path and must not be caught by `:id`.
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `GET /api/ontologies/excel/template` | `ontologies:read` | | The template |
+| `POST /api/ontologies/:id/business/excel/export` | `ontologies:read` | | 202; 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 as for a model |
+| `POST /api/ontologies/:id/business/excel/check` | `ontologies:write` | multipart: `file`, `mode` | 202; 400, 413 as for a model; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` |
+| `POST /api/ontologies/:id/business/excel/import` | `ontologies:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `LAYER_VERSION_STALE`, `WORKBOOK_OUTDATED`, `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `EXCEL_JOB_RUNNING` |
+| `GET /api/ontologies/:id/business/excel/jobs/latest`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel`, `GET .../jobs/:jobId/file` | `ontologies:read` | | As for a model |
+
+A completed export is audited `ontology.business_exported` with ids, format and counts. An ontology without concepts takes a filled template: every row is new.
+
+### The report of a check
+
+```ts
+{
+  kind: 'semantic_model' | 'ontology', mode, valid,
+  file: { name, exportedAt, version, sameSubject, rows },
+  outdated: {
+    fileVersion, currentVersion,
+    changedBy: { displayName: string | null, at: string }[],
+    changedByTotal: number,
+    marked: boolean,
+  } | null,
+  counts: Record<Kind, { added, changed, renamed, removed, unchanged }>,
+  changes: RowChange[], changesTotal,     // at most 500
+  problems: RowProblem[], problemsTotal,  // at most 500, errors first
+  sources,                                // semantic model: as the existing dry run
+  unmapped,                               // new model only
+}
+
+type RowChange = {
+  kind, key, previousKey?,
+  change: 'added' | 'changed' | 'renamed' | 'removed',
+  fields: string[],              // names of the changed fields, never their texts
+  sheet, row: number | null,
+  changedSince: boolean,
+  followed?: { relationships: number, metrics: number },  // renames
+  concept?: string,              // ontology: display name of the row's concept
+};
+
+type RowProblem = { severity, code, sheet, row: number | null, column: string | null, message };
+```
+
+The report of an `import` job also has the new version and how many new elements wait for a review. Kinds of an ontology are concepts, attributes and relationships; `followed` of a renamed concept counts the relationships that name it.
+
+## 9. Limits
+
+*Not built yet (#1259, #1262, #1265).*
+
+| Limit | Value |
+|---|---|
+| Uploaded file | 10 MB, `.xlsx` |
+| Rows | 20,000 per sheet, 60,000 in all |
+| Cell | 32,767 characters; longer stored text is cut with `CUT_MARK` |
+| Writing or reading a workbook | 60 s each, in a forked process with a memory limit, at most two at a time |
+| Changes and problems listed in a report | 500 each, with the totals |
+| Authors named on an outdated file | 5 |
+| Exports, checks, imports | 10 per user per minute |
+| Files and reports kept | 24 hours |
+
+The 1,000,000 character limit of a document import is a limit of reading text and does not apply to a workbook; the limit on the number of values in a document does.
+
+**Proxy.** nginx has its 1 MB default on `/api`, so the three upload routes (`.../excel/check` of a model, of a new model and of an ontology) are listed in the 20 MB location of `infra/nginx/nginx.conf`, as `apps/api/test/architecture/large-body-routes.spec.ts` expects, and are tested through nginx.
+
+**Targets** to measure, with the time in the PR: 5,000 fields export in under 30 s; 3,000 concepts with 10,000 attributes export in under 60 s while the API still answers `GET /api/health/live`; 3,000 changed concepts import in under 120 s.
+
+## 10. What the workbook does not show, and why
+
+*Not built yet (#1261, #1262, #1264, #1265).*
+
+Whatever has no column stays as it is when the file is imported over the same item.
+
+| Decision | Why |
+|---|---|
+| Semantic model: Datasets, Fields, Relationships, Metrics, Domains | What people describe and review |
+| Ontology: Concepts, Attributes, Relationships, in the words of the concept form | Business people never see Ossie |
+| Ontology: display names only, no technical names | The form works this way; Knecta makes the technical name |
+| Ontology: no Domains sheet | A domain there is only a name on concepts; a description would have no place to be stored |
+| Cardinality is information in the model, and not shown in the ontology | In the model it comes from the relationship check, not from a person; the concept form does not show it |
+| Data columns of the ontology connect a new concept only | An existing connection is never replaced by an import (epic [#1226](https://github.com/marinoscar/knecta/issues/1226)) |
+| Not shown, always kept: unique keys, sample values, other SQL dialects, metrics scoped to one dataset, extensions; rules, calculated concepts, relationships of three concepts or more, custom value types, flags, annotations | Too technical for a cell, or easy to break there. An edited Expression or Formula is the one exception: it removes the other dialects, with a warning |
+| Not in the file: generation context, review status, verified queries | They have their own screens and rules |
+
+**Out of scope:** one file for both kinds; other formats (CSV, online spreadsheets); a live connection from Excel or an add-in; editing a workbook in the browser; mixing an outdated file with newer changes automatically; benchmarks; translated workbooks; the CLI.
+
+## 11. Security
+
+*Not built yet (#1259, #1260, #1262, #1265, #1268).*
+
+**The reader process.** An uploaded file is untrusted. Workbooks are written and read in a forked process (`common/excel/workbook-process.ts`, `workbook.worker.ts`), never on the API's thread, as data imports are read: a memory limit, an environment without secrets, no output kept, at most two at a time, 60 s each. Errors are the `workbook_*` codes (§7); the API stays up. A zip bomb, a renamed macro file, a link to another workbook, a sheet named `__proto__` or a header of 1 MB end in a code, never a crash.
+
+**Formulas.** Stored text is always written as a string cell, so a value starting with `=`, `+`, `-` or `@` stays text. No formula is built from stored text. On reading, no formula is run; a formula in a text cell gives its stored result as text. The Check column and formatting of an uploaded file are ignored; the server checks everything again.
+
+**What is never logged or audited.** Cell text, descriptions, expressions, query text, file names and element names: not in a log line, an audit row, or a job's steps and counts. Audit meta holds ids, format, mode and counts. The `report` and `file` of a job hold content; they are visible only to the person who started the job and live at most 24 hours. Names of people in a report are not logged.
+
+**Boundaries.** No MCP tool, OAuth code or Data Agent code reaches `excel-jobs/`, `common/excel/` or an `excel/` folder; only the business controller calls a write of the business layer (the controller passes the write into the job; no job imports the write service). `exceljs` is imported only in `common/excel/`, and its vulnerable dependencies are replaced by `overrides` in the root `package.json`. An architecture test, `apps/api/test/architecture/excel-workbooks.spec.ts`, holds these.
