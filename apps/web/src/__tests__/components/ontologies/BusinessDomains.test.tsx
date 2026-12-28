@@ -157,3 +157,12 @@ describe('the Domain list', () => {
     expect(screen.queryByRole('option', { name: /^Sites/ })).not.toBeInTheDocument();
   });
 });
+
+describe('ConceptDomainPicker arrow (#1296)', () => {
+  it('shows the arrow that opens the list of domains', async () => {
+    const user = userEvent.setup();
+    render(<ConceptDomainPicker domains={[{ name: 'People', description: null, concepts: 2 }]} value={null} onChange={vi.fn()} label="Domain" />);
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    expect(await screen.findByRole('option', { name: /People/ })).toBeInTheDocument();
+  });
+});

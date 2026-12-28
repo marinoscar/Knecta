@@ -38,7 +38,7 @@ import { graphFontFamily } from '../graph/graphStyle';
 import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphToolbarProps } from './GraphToolbar';
-import { NO_CONCEPTS_TEXT, attentionText, buildDomainElements, domainsCountText, needsAttention } from './domainsModel';
+import { NO_CONCEPTS_TEXT, attentionText, buildDomainElements, bubbleTextWidth, domainsCountText, needsAttention } from './domainsModel';
 import { DomainMenuButton } from './domains/ManageDomainsDialog';
 import { useDomainEditing } from './domains/useDomainEditing';
 import type { DomainEditing } from './domains/useDomainEditing';
@@ -293,7 +293,7 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewCon
       }
       const size = Number(el.data.size);
       const attention = String(el.data.attentionText ?? '');
-      const textWidth = `${Math.round(size * 0.82)}px`;
+      const textWidth = `${bubbleTextWidth(size)}px`;
       out.push({
         ...el,
         data: {

@@ -8,7 +8,7 @@ The example is Supplier management at a company that buys goods and services. Al
 
 | You are | Start here |
 |---|---|
-| A process owner | [Start from the business](#start-from-the-business) and [Describe a concept](#describe-a-concept) |
+| A process owner | [Start from the business](#start-from-the-business), [Start with domains, or with a file](#start-with-domains-or-with-a-file) and [Describe a concept](#describe-a-concept) |
 | A business user | [Explore the model](#explore-the-model) and [Ask a question](#ask-a-question) |
 | A data steward | [See which data is needed](#see-which-data-is-needed) and [Connect the data](#connect-the-data) |
 
@@ -18,7 +18,7 @@ The example is Supplier management at a company that buys goods and services. Al
 |---|---|
 | `ontologies:read` | Explore the model, read the Data gaps tab and the history |
 | `data_agent:write` | Ask questions |
-| `ontologies:write` | Create an ontology, add and edit concepts, confirm matches, restore a version |
+| `ontologies:write` | Create an ontology, add and edit domains and concepts, import a file, confirm matches, restore a version |
 | `ontologies:write` and `semantic_models:read` | Also choose the semantic model |
 | `system_settings:write` | Switch partial answers on or off |
 
@@ -34,6 +34,51 @@ The Contributor role has the first four. The Viewer role reads only.
 
 The ontology is ready at once and marked **Business only**. It needs no connection and no semantic model.
 
+## Start with domains, or with a file
+
+A **domain** is an area of your business that groups concepts, such as Incidents, People or Training. You do not have to start there: choose what fits your team.
+
+An empty ontology offers **New concept**, **Add domain** and **Start from Excel**.
+
+![An empty ontology with New concept, Add domain and Start from Excel](../ux/screenshots/web-domains-empty-ontology-desktop-dark.png)
+
+### Domains first
+
+1. Choose **Add domain**.
+2. Give a name (at most 60 characters) and, if you like, say what belongs there (at most 1,000 characters). Your team reads this when they choose a domain.
+3. Choose **Add and add another** for the next one, or **Add domain** to finish.
+
+![The Add domain dialog](../ux/screenshots/web-domains-add-desktop-dark.png)
+
+A domain without concepts stays. It is drawn as a dashed bubble marked "No concepts yet". In the Domains view, **Edit domains** lets you add or change a description, and rename, merge or remove a domain. Removing a domain deletes no concept: its concepts become **Unassigned**.
+
+![The Edit domains list](../ux/screenshots/web-domains-edit-desktop-dark.png)
+
+### From a file
+
+Use this when your team has written the model down in a workbook, or you have an ontology file.
+
+1. Open **Ontologies**, choose **New ontology**, then **From a file**.
+2. Choose **Excel workbook** or **YAML or JSON**. If you have no file yet, download the blank template or the starter file there, and replace its examples with yours.
+3. Choose the file. The name is taken from the file name; change it if you like.
+4. Choose **Create and check the file** (on a phone, **Create and check**).
+
+![New ontology from a file, with a workbook chosen](../ux/screenshots/web-ontology-new-file-desktop-dark.png)
+
+The ontology is created first, and the file is then checked. **Nothing from the file is saved until you confirm.** For a workbook, the preview lists what will be added, by domain. Choose **Import everything**.
+
+![The preview of a workbook, by domain](../ux/screenshots/web-excel-ontology-first-import-desktop-dark.png)
+
+For a YAML or JSON file, **Import business model** opens with the check done: read the result and choose **Import**. It takes an Ossie 0.3 ontology file, such as the starter file.
+
+| If | Then |
+|---|---|
+| You choose **Not now**, or close the preview | The ontology stays, empty. Import the file from its page later |
+| A row or the file has a problem | It is named. Fix the file and choose it again |
+| The workbook was not uploaded | The ontology exists. Choose **Upload again**: no second ontology is made |
+
+See [Excel workbooks](EXCEL-WORKBOOKS.md) for how to fill in the sheets.
+
 ## Describe a concept
 
 A concept is a thing your team talks about, such as Supplier or Contract. Choose **New concept**.
@@ -43,13 +88,15 @@ A concept is a thing your team talks about, such as Supplier or Contract. Choose
 | Field | What to write |
 |---|---|
 | **Name** | The word your team uses |
-| **Domain** | The business area, for example Purchasing |
+| **Domain** | The business area, for example Purchasing. The list shows each domain with its description and number of concepts; **New domain…** adds one |
 | **What does it mean?** | One or two sentences. Say what does not count too: "A company still being evaluated is not a supplier yet" |
 | **Also called** | Other words for it, separated by commas. The Data Agent understands them, and they help to find the right table later |
 | **Attributes** | What you need to know about it, and the kind of value. Tick **Identifier** for what tells one from another, such as a supplier number |
 | **Relationships** | A sentence: Supplier *holds* Contract. If the other concept does not exist yet, the form offers to create it |
 
 You need no tables, SQL or YAML. Each save is one version in the history.
+
+![The Domain field with descriptions and counts](../ux/screenshots/web-domains-list-desktop-dark.png)
 
 **Tip:** start with the five to ten concepts people ask about most. You can add the rest at any time.
 
@@ -159,6 +206,8 @@ Open a version to see each element before and after. You can restore a concept; 
 Every step works on a phone. When you connect data, you see the list of concepts first and then one concept per screen.
 
 <img src="../ux/screenshots/web-ontology-business-only-phone-dark.png" alt="The concepts on a phone" width="240"> <img src="../ux/screenshots/web-agent-missing-data-phone-dark.png" alt="A question without data on a phone" width="240"> <img src="../ux/screenshots/web-ontology-connect-concepts-phone-dark.png" alt="The concepts to connect on a phone" width="240">
+
+<img src="../ux/screenshots/web-ontology-new-file-phone-dark.png" alt="New ontology from a file on a phone" width="240"> <img src="../ux/screenshots/web-domains-list-phone-dark.png" alt="The Domain field on a phone" width="240">
 
 ## Limits to know
 

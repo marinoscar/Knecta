@@ -10,7 +10,7 @@ import {
   parseLimit,
   searchSummaryText,
 } from '../../../components/ontologies/business/exploreModel';
-import { attentionText, buildDomainElements, bubbleSize, domainsCountText, layoutDomains } from '../../../components/ontologies/business/domainsModel';
+import { attentionText, BUBBLE_LINE_HEIGHT, BUBBLE_MIN, bubbleTextWidth, buildDomainElements, bubbleSize, domainsCountText, EMPTY_TEXT_WIDTH, layoutDomains } from '../../../components/ontologies/business/domainsModel';
 import { computeOverviewLayout, MAX_LABELS } from '../../../components/ontologies/business/overviewLayout';
 import { browseQuery, flagCount, rangeText } from '../../../components/ontologies/business/browseModel';
 import { groupByLetter, letterOf } from '../../../components/ontologies/business/GlossaryPanel';
@@ -105,6 +105,15 @@ describe('domainsModel', () => {
       }
     }
     expect(layoutDomains(sizes)).toEqual(pos);
+  });
+
+  it('holds "No concepts yet" on one line, inside the smallest bubble (#1296)', () => {
+    const size = bubbleSize(0, 40);
+    expect(size).toBe(BUBBLE_MIN);
+    const width = bubbleTextWidth(size);
+    expect(width).toBeGreaterThanOrEqual(EMPTY_TEXT_WIDTH);
+    // The corners of the two-line label box stay inside the circle
+    expect(Math.hypot(width, 2 * BUBBLE_LINE_HEIGHT)).toBeLessThanOrEqual(size);
   });
 
   it('flags the concepts needing attention in words', () => {
