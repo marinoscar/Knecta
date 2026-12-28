@@ -14,6 +14,8 @@ import { BusinessSlicesService } from '../src/ontologies/business/business-slice
 import { buildBusinessProjection } from '../src/ontologies/business/business-projection-plan';
 import { NeoGraphService } from '../src/neo-graph/neo-graph.service';
 import { validateBusinessModel } from '../src/ontologies/business/business-validator';
+import { Logger } from '@nestjs/common';
+import { sheetsOf, workbookOf } from '../src/ontologies/business/excel/__tests__/fixtures';
 
 jest.mock('../src/ontologies/business/business-validator', () => {
   const actual = jest.requireActual('../src/ontologies/business/business-validator');
@@ -291,7 +293,7 @@ describe('Business domains (Integration, SMQ.20)', () => {
       const res = await request(server()).get(`${base}/domains`).set(authHeader(user.accessToken)).expect(200);
       expect(res.body.data).toEqual({
         layerVersion: 1,
-        domains: [{ name: 'Catalog', concepts: 2 }, { name: 'Operations', concepts: 3 }, { name: 'Sales', concepts: 4 }],
+        domains: [{ name: 'Catalog', concepts: 2, description: null }, { name: 'Operations', concepts: 3, description: null }, { name: 'Sales', concepts: 4, description: null }],
         unassigned: 4,
       });
     });
@@ -314,7 +316,7 @@ describe('Business domains (Integration, SMQ.20)', () => {
       const res = await post(user, 'domains/assign', { concepts: ['Region', 'State'], domain: 'Geography' }).expect(200);
       expect(res.body.data).toMatchObject({ layerVersion: 2, changed: 2 });
       expect(res.body.data.domains).toEqual([
-        { name: 'Catalog', concepts: 2 }, { name: 'Geography', concepts: 2 }, { name: 'Operations', concepts: 3 }, { name: 'Sales', concepts: 4 },
+        { name: 'Catalog', concepts: 2, description: null }, { name: 'Geography', concepts: 2, description: null }, { name: 'Operations', concepts: 3, description: null }, { name: 'Sales', concepts: 4, description: null },
       ]);
       for (const name of ['Region', 'State']) {
         expect(conceptRow(name).annotations['knecta:domain']).toBe('Geography');
@@ -420,7 +422,7 @@ describe('Business domains (Integration, SMQ.20)', () => {
     it('merges into an existing domain', async () => {
       const res = await post(user, 'domains/rename', { from: 'Catalog', to: 'Sales' }).expect(200);
       expect(res.body.data.changed).toBe(2);
-      expect(res.body.data.domains).toEqual([{ name: 'Operations', concepts: 3 }, { name: 'Sales', concepts: 6 }]);
+      expect(res.body.data.domains).toEqual([{ name: 'Operations', concepts: 3, description: null }, { name: 'Sales', concepts: 6, description: null }]);
       expect(audits('ontology.business_domain_renamed')[0].meta.merged).toBe(true);
     });
 
@@ -543,6 +545,257 @@ describe('Business domains (Integration, SMQ.20)', () => {
       const text = JSON.stringify(rows);
       for (const secret of ['Products sold by the stores', 'region_id', 'regions', 'knecta:']) expect(text).not.toContain(secret);
       for (const r of rows) for (const v of Object.values(r.meta)) expect(['string', 'number', 'boolean']).toContain(typeof v);
+    });
+  });
+
+  describe('domains of their own (#1291)', () => {
+    const SECRET = 'Money the shop takes in, ask Rosario';
+    let user: TestUser;
+    let logged: string[];
+    let logs: jest.SpyInstance[];
+
+    beforeEach(async () => {
+      user = await createMockContributorUser(context);
+      logged = [];
+      logs = (['log', 'warn', 'error', 'debug'] as const).map((level) =>
+        jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logged.push(JSON.stringify(args))),
+      );
+    });
+    afterEach(() => logs.forEach((l) => l.mockRestore()));
+
+    const version = () => (store.models[0]?.version as number | undefined) ?? 0;
+    const send = (path: string, body: unknown, ifMatch: number | null = version()) => post(user, path, body, ifMatch);
+    const get = async (path: string) => (await request(server()).get(`${base}${path}`).set(authHeader(user.accessToken)).expect(200)).body.data;
+    const domains = async () => (await get('/domains')).domains as { name: string; concepts: number; description: string | null }[];
+    const names = async () => (await domains()).map((d) => d.name);
+    const listed = () => (store.models[0]?.annotations?.['knecta:domains'] ?? []) as { name: string; description?: string }[];
+    const call = (method: 'put' | 'delete', path: string, match: number) =>
+      request(server())[method](`${base}/${path}`).set(authHeader(user.accessToken)).set('If-Match', `"${match}"`);
+    const concept = (name: string, domain?: string) =>
+      request(server())
+        .post(`${base}/concepts`)
+        .set(authHeader(user.accessToken))
+        .send({ name, type: 'EntityType', ...(domain ? { annotations: { 'knecta:domain': domain } } : {}) })
+        .expect(201);
+    const exported = async (format: 'json' | 'yaml') =>
+      (await request(server()).get(`${base}/export?part=ontology&format=${format}`).set(authHeader(user.accessToken)).expect(200)).text;
+    const layer = () => context.module.get(BusinessOntologyReadService).loadLayer(ontologyId, { withSemanticModel: true });
+
+    async function useGraph() {
+      const graph = fakeBusinessGraph();
+      (context.module.get(NeoGraphService).readTransaction as jest.Mock).mockImplementation(graph.readTransaction);
+      context.module.get(BusinessSlicesService).invalidate();
+      const current = await layer();
+      graph.projections.set(ontologyId, buildBusinessProjection({ document: current.document, mappings: current.mappings, semanticModel: current.ontology.semanticModel }));
+    }
+
+    it('adds a domain at version 0; GET domains, the model record and the summary have it without any concept', async () => {
+      await useGraph();
+      const res = await send('domains', { name: ' Finance ', description: SECRET }, 0).expect(201);
+      expect(res.body.data).toEqual({ layerVersion: 1, changed: 0, domains: [{ name: 'Finance', concepts: 0, description: SECRET }] });
+      expect(await domains()).toEqual(res.body.data.domains);
+      expect((await get('')).counts.domains).toBe(1);
+      expect((await get('/summary')).domains).toEqual([{ name: 'Finance', concepts: 0, attention: { none: 0, partial: 0, conflicting: 0 } }]);
+      // The cache is per layer version: the next domain write is seen
+      await send('domains', { name: 'Audit' }).expect(201);
+      expect((await get('/summary')).domains.map((d: any) => d.name)).toEqual(['Audit', 'Finance']);
+
+      const [row] = audits('ontology.business_domain_added');
+      expect(row.meta).toEqual({ ontologyId, domain: 'Finance', described: true, layerVersion: 1 });
+      expect(JSON.stringify([audits(), logged])).not.toContain('Rosario');
+      expect(store.versions.map((v) => v.action)).toEqual(expect.arrayContaining(['domain_added']));
+    });
+
+    it('refuses a taken name, a bad name or description, a missing or stale If-Match and a viewer', async () => {
+      await send('domains', { name: 'Finance' }, 0).expect(201);
+      const taken = await send('domains', { name: 'finance' }).expect(409);
+      expect(taken.body).toMatchObject({ code: 'DOMAIN_EXISTS', details: { domain: 'Finance' } });
+      expect((await send('domains', { name: 'Unassigned' }).expect(422)).body.code).toBe('DOMAIN_NAME_INVALID');
+      expect((await send('domains', { name: 'A', description: 'x'.repeat(1001) }).expect(422)).body.code).toBe('DOMAIN_DESCRIPTION_TOO_LONG');
+      await send('domains', { name: 'A' }, null).expect(428);
+      await send('domains', { name: 'A' }, 0).expect(409);
+      const viewer = await createMockViewerUser(context);
+      await post(viewer, 'domains', { name: 'A' }, 1).expect(403);
+      await post(viewer, 'domains/describe', { domain: 'Finance', description: 'x' }, 1).expect(403);
+      expect(await names()).toEqual(['Finance']);
+    });
+
+    it('describes a domain; the same text writes nothing; null removes the description', async () => {
+      await concept('Order', 'Sales');
+      expect(listed()).toEqual([]);
+      const first = await send('domains/describe', { domain: 'sales', description: SECRET }).expect(200);
+      expect(first.body.data).toEqual({ layerVersion: 2, changed: 0, domains: [{ name: 'Sales', concepts: 1, description: SECRET }] });
+      const versions = store.versions.length;
+      const again = await send('domains/describe', { domain: 'Sales', description: SECRET }).expect(200);
+      expect(again.body.data).toEqual(first.body.data);
+      expect(store.versions).toHaveLength(versions);
+      await send('domains/describe', { domain: 'Sales', description: null }).expect(200);
+      expect(listed()).toEqual([]);
+      expect(await domains()).toEqual([{ name: 'Sales', concepts: 1, description: null }]);
+      expect((await send('domains/describe', { domain: 'Nowhere', description: 'x' }).expect(404)).body.code).toBe('DOMAIN_NOT_FOUND');
+      expect(audits('ontology.business_domain_described').map((a: any) => a.meta.described)).toEqual([true, false]);
+      expect(JSON.stringify([audits(), logged])).not.toContain('Rosario');
+    });
+
+    describe('a domain stays when its last concept leaves it', () => {
+      beforeEach(async () => {
+        await concept('Order', 'Sales');
+        refreshSpy.mockClear();
+      });
+      const stays = async () => {
+        expect(await domains()).toEqual([{ name: 'Sales', concepts: 0, description: null }, ...(await domains()).filter((d) => d.name !== 'Sales')]);
+        expect(listed()).toEqual([{ name: 'Sales' }]);
+      };
+
+      it('by assign', async () => {
+        await send('domains/assign', { concepts: ['Order'], domain: null }).expect(200);
+        await stays();
+      });
+
+      it('by compose', async () => {
+        const got = await request(server()).get(`${base}/concepts/Order/compose`).set(authHeader(user.accessToken)).expect(200);
+        const { displayName, synonyms } = got.body.data;
+        await call('put', 'concepts/Order/compose', version()).send({ displayName, synonyms, attributes: [], relationships: [] }).expect(200);
+        await stays();
+      });
+
+      it('by PUT concept', async () => {
+        await call('put', 'concepts/Order', conceptRow('Order').version).send({ name: 'Order', type: 'EntityType' }).expect(200);
+        await stays();
+      });
+
+      it('by DELETE concept', async () => {
+        await call('delete', 'concepts/Order', conceptRow('Order').version).expect((r) => expect([200, 204]).toContain(r.status));
+        await stays();
+      });
+
+      it('by a merge import', async () => {
+        const res = await send('import', {
+          mode: 'merge',
+          ontology: { version: '0.3.0.dev0', name: 'retail', concepts: [{ name: 'Order', type: 'EntityType' }] },
+        }, null).expect((r) => expect([200, 201]).toContain(r.status));
+        expect(res.body.data.domains).toEqual({ added: [], changed: [], removed: [] });
+        await stays();
+      });
+
+      it('by a workbook import', async () => {
+        const current = await layer();
+        const sheets = sheetsOf(current);
+        sheets.concepts[0].cells.domain = null;
+        await context.module.get(BusinessOntologyService).importWorkbook(
+          ontologyId,
+          { workbook: workbookOf(sheets), mode: 'merge', fileName: 'a.xlsx', dryRun: false, onStep: async () => undefined },
+          version(),
+          user.id,
+        );
+        expect(conceptRow('Order').domain).toBeNull();
+        await stays();
+      });
+    });
+
+    it('rename, merge and remove leave no old name in the list; a merge keeps the description of the target, or takes the one it lacks', async () => {
+      await send('domains', { name: 'Finance', description: 'money' }, 0).expect(201);
+      await send('domains', { name: 'Sales' }).expect(201);
+      await send('domains/rename', { from: 'Finance', to: 'Money' }).expect(200);
+      expect(listed()).toEqual([{ name: 'Money', description: 'money' }, { name: 'Sales' }]);
+      await send('domains/rename', { from: 'Money', to: 'sales' }).expect(200);
+      expect(listed()).toEqual([{ name: 'Sales', description: 'money' }]);
+      await send('domains', { name: 'Ops', description: 'ops' }).expect(201);
+      await send('domains/rename', { from: 'Sales', to: 'Ops' }).expect(200);
+      expect(listed()).toEqual([{ name: 'Ops', description: 'ops' }]);
+      await concept('Order', 'Ops');
+      await send('domains/remove', { domain: 'Ops' }).expect(200);
+      expect(listed()).toEqual([]);
+      expect(await domains()).toEqual([]);
+      expect(conceptRow('Order').domain).toBeNull();
+      expect((await send('domains/remove', { domain: 'Ops' }).expect(404)).body.code).toBe('DOMAIN_NOT_FOUND');
+    });
+
+    it('a replace import drops the old list and reports it, dry run included', async () => {
+      await send('domains', { name: 'Old' }, 0).expect(201);
+      const ontology = {
+        version: '0.3.0.dev0',
+        name: 'retail',
+        annotations: { 'knecta:domains': [{ name: 'New', description: 'n' }] },
+        concepts: [{ name: 'Order', type: 'EntityType' }],
+      };
+      const dry = await send('import', { mode: 'replace', dryRun: true, ontology }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      expect(dry.body.data.domains).toEqual({ added: ['New'], changed: [], removed: ['Old'] });
+      expect(await names()).toEqual(['Old']);
+      await send('import', { mode: 'replace', ontology }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      expect(await domains()).toEqual([{ name: 'New', concepts: 0, description: 'n' }]);
+    });
+
+    it.each(['json', 'yaml'] as const)('export and replace import as %s keep domains and descriptions', async (format) => {
+      await send('domains', { name: 'Empty', description: 'nothing yet' }, 0).expect(201);
+      await concept('Order', 'Sales');
+      await send('domains/describe', { domain: 'Sales', description: 'orders' }).expect(200);
+      const before = await domains();
+      const document = await exported(format);
+      await send('domains/remove', { domain: 'Empty' }).expect(200);
+      await send('import', { mode: 'replace', ontology: document }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      expect(await domains()).toEqual(before);
+    });
+
+    it('a layer whose domains only were worked on still seeds, keeps them, and a rebuild keeps them', async () => {
+      await send('domains', { name: 'Finance', description: 'money' }, 0).expect(201);
+      await send('domains', { name: 'catalog', description: 'listed spelling' }).expect(201);
+      await send('seed', {}, null).expect(201);
+      expect(store.concepts.length).toBeGreaterThan(13);
+      const after = await domains();
+      expect(after.find((d) => d.name === 'Finance')).toEqual({ name: 'Finance', concepts: 0, description: 'money' });
+      expect(after.find((d) => d.name === 'catalog')).toEqual({ name: 'catalog', concepts: 2, description: 'listed spelling' });
+      await context.module.get(BusinessSeedService).afterRebuild(ontologyId, user.id);
+      expect(await domains()).toEqual(after);
+      // Seeded now: a second first seed is refused
+      await send('seed', {}, null).expect(409);
+    });
+
+    it('every slice shows the listed spelling of a domain a concept writes in another case', async () => {
+      await concept('Order', 'SALES');
+      await concept('Invoice', 'sales');
+      await send('domains/describe', { domain: 'Sales', description: 'orders' }).expect(200);
+      const [{ name }] = await domains();
+      await useGraph();
+      expect((await get('/summary')).domains.map((d: any) => [d.name, d.concepts])).toEqual([[name, 2]]);
+      expect((await get('/overview')).domains).toEqual([name]);
+      const rows = (await get(`/concepts?domain=${encodeURIComponent(name)}`)).items;
+      expect(rows.map((r: any) => [r.name, r.domain])).toEqual([['Invoice', name], ['Order', name]]);
+    });
+
+    it('an imported name with outer spaces can be renamed and removed', async () => {
+      const ontology = { version: '0.3.0.dev0', name: 'retail', annotations: { 'knecta:domains': [{ name: ' Sales ' }, { name: 'Ops  team ' }] }, concepts: [] };
+      await send('import', { mode: 'merge', ontology }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      expect(await names()).toEqual(['Ops team', 'Sales']);
+      await send('domains/rename', { from: 'Sales', to: 'Money' }).expect(200);
+      await send('domains/remove', { domain: 'Ops team' }).expect(200);
+      expect(await names()).toEqual(['Money']);
+    });
+
+    it('a concept that writes a listed name with repeated spaces is in that domain, and does not block writes', async () => {
+      await send('domains', { name: 'A B' }, 0).expect(201);
+      await concept('Order', 'A  B');
+      expect(await domains()).toEqual([{ name: 'A B', concepts: 1, description: null }]);
+      await send('domains/assign', { concepts: ['Order'], domain: null }).expect(200);
+      expect(await domains()).toEqual([{ name: 'A B', concepts: 0, description: null }]);
+    });
+
+    it('does not take a layer for unseeded when part of its history is gone', async () => {
+      await concept('Order');
+      await call('delete', 'concepts/Order', conceptRow('Order').version).expect((r) => expect([200, 204]).toContain(r.status));
+      await send('domains', { name: 'Finance' }).expect(201);
+      // Retention: only the version of the domain is left
+      store.versions.splice(0, store.versions.length - 1);
+      await context.module.get(BusinessSeedService).seedAtCreation(ontologyId, user.id);
+      await context.module.get(BusinessSeedService).afterRebuild(ontologyId, user.id);
+      expect(store.concepts).toHaveLength(0);
+    });
+
+    it('the build seeds a layer that only had domains worked on', async () => {
+      await send('domains', { name: 'Finance' }, 0).expect(201);
+      await context.module.get(BusinessSeedService).seedAtCreation(ontologyId, user.id);
+      expect(store.concepts.length).toBeGreaterThan(13);
+      expect(await names()).toContain('Finance');
     });
   });
 });

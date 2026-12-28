@@ -56,6 +56,7 @@ import type {
   ConceptMappingRowData,
   ConceptRowData,
 } from './business.types';
+import { KNECTA_ANNOTATION } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
 import { overlayOntology, type OntologyOverlayResult } from './excel/ontology-overlay';
 import type { OntologyWorkbookWrite, OntologyWorkbookWritten } from './excel/ontology-workbook-write';
@@ -86,12 +87,21 @@ import { assertHasSemanticModel } from '../no-semantic-model';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   MAX_DOMAIN_ASSIGN_CONCEPTS,
+  MAX_DOMAIN_DESCRIPTION_LENGTH,
   cleanDomainName,
   conceptDomain,
+  domainChanges,
   existingSpelling,
+  keepDomains,
   listDocumentDomains,
+  listedDomains,
+  sameDomain,
   withDomain,
+  withListedDomains,
+  type DomainChanges,
   type DomainCount,
+  type ListedDomain,
+  isListedDomain,
 } from './business-domains';
 import { RequestTimedOutException, commitWithinBudget, requestBudgetSignal, transactionLimits, waitWithinBudget } from '../../common/request-budget';
 import { isTransactionTimeout } from '../../semantic-models/elements/element-batch';
@@ -118,6 +128,11 @@ interface Mutation {
    */
   descriptionOnly?: Map<string, string>;
   /**
+   * The write says itself which domains remain (#1291): a rename or removal of
+   * a domain, a replace import. Without it the write path keeps every domain.
+   */
+  dropsDomains?: boolean;
+  /**
    * A restore (#1169): the row of every concept, with the origin and review
    * status it had, and the concepts to write. `renames` is not used then.
    */
@@ -143,6 +158,8 @@ interface WriteOptions {
   confirm?: ConfirmWrite;
   /** The deterministic seed adds these concepts: the hash of each description is stored with it (#1139). */
   recordSeedDescriptions?: boolean;
+  /** Answer with `domains`: the domains after the write and what it changed of them. */
+  reportDomains?: boolean;
   /** The error for a result that is not valid; a 422 with `problems` when absent. */
   invalid?: (problems: BusinessProblem[]) => Error;
 }
@@ -253,10 +270,12 @@ export interface WriteResult {
   valid: boolean;
   /** Layer version after the write (unchanged in a dry run). */
   layerVersion: number;
+  /** With `reportDomains`: the domains as they are after the write, and what it changes of them. */
+  domains?: { list: DomainCount[]; changes: DomainChanges };
 }
 
-/** `POST /import`: the diff by concept name, the problems and the layer version. */
-export type ImportResult = Omit<WriteResult, 'diff'> & LayerDiff;
+/** `POST /import`: the diff by concept name, the domain names it changes, the problems and the layer version. */
+export type ImportResult = Omit<WriteResult, 'diff' | 'domains'> & LayerDiff & { domains: DomainChanges };
 
 export interface ConceptWriteResult {
   concept: ConceptDetail;
@@ -297,12 +316,20 @@ export interface ApplyMappingsResult {
 
 const namesInMessage = (names: string[]) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
 
-/** `POST /domains/assign|rename|remove`: the layer version after the write and the domains as they now are. */
+/** `POST /domains` and `/domains/*`: the layer version after the write and the domains as they now are. */
 export interface DomainWriteResult {
   layerVersion: number;
   /** Concepts whose domain changed. */
   changed: number;
   domains: DomainCount[];
+}
+
+/** What one domain write does: the domain each concept gets, and the new list. */
+interface DomainPlan {
+  /** Per concept: the domain it gets; `null` clears it, `undefined` leaves it. */
+  of?: (concept: ConceptDocument) => string | null | undefined;
+  list?: ListedDomain[];
+  drops?: boolean;
 }
 
 /** Thrown inside a transaction when another write changed the layer first. */
@@ -710,11 +737,14 @@ export class BusinessOntologyService {
         dryRun: request.dryRun === true,
         expectedLayerVersion,
         givenVersion: givenVersionOf(ontology),
+        reportDomains: true,
       },
       (layer) => {
         // Copies: `importMutation` edits them, and a retry starts from the request again.
         const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
-        return this.importMutation(layer, copy, isObject(mapping) ? clone(mapping) : mapping, request.mode, false);
+        const m = this.importMutation(layer, copy, isObject(mapping) ? clone(mapping) : mapping, request.mode, false);
+        // A replace import is the whole layer, its domain list included
+        return request.mode === 'replace' ? { ...m, dropsDomains: true } : m;
       },
     );
     if (!result.dryRun) {
@@ -728,8 +758,8 @@ export class BusinessOntologyService {
       });
       await this.refresh(ontologyId, result.diff);
     }
-    const { diff, ...rest } = result;
-    return { ...rest, ...diff };
+    const { diff, domains, ...rest } = result;
+    return { ...rest, ...diff, domains: domains!.changes };
   }
 
   /**
@@ -857,7 +887,10 @@ export class BusinessOntologyService {
         : this.importMutation(
             layer,
             // The seed's own documents: only the root is copied, because `importMutation` removes keys from it.
-            { ...documents.ontology } as OntologyDocument,
+            // A new root keeps the listed domains and their descriptions (#1291).
+            (mode === 'replace' && listedDomains(layer.document).length > 0
+              ? withListedDomains({ ...documents.ontology } as OntologyDocument, listedDomains(layer.document))
+              : { ...documents.ontology }) as OntologyDocument,
             documents.mapping,
             mode === 'replace' ? 'replace' : 'merge',
             mode === 'add_missing',
@@ -995,7 +1028,7 @@ export class BusinessOntologyService {
   }
 
   // -------------------------------------------------------------------------
-  // Domains (SMQ.20, #483): the `knecta:domain` annotation of concepts
+  // Domains (SMQ.20, #483; OSD.3, #1291): `knecta:domain` of concepts and the listed `knecta:domains`
   // -------------------------------------------------------------------------
 
   /**
@@ -1027,9 +1060,9 @@ export class BusinessOntologyService {
           details: { unknown },
         });
       }
-      domain = wanted === null ? null : existingSpelling(layer.document.concepts, wanted);
+      domain = wanted === null ? null : existingSpelling(layer.document, wanted);
       const target = new Set(names);
-      return (c) => (target.has(c.name) ? domain : undefined);
+      return { of: (c) => (target.has(c.name) ? domain : undefined) };
     });
     await this.audit(userId, 'ontology.business_domain_assigned', ontologyId, {
       ontologyId,
@@ -1042,10 +1075,91 @@ export class BusinessOntologyService {
   }
 
   /**
-   * `POST /domains/rename`: every concept of `from` moves to `to`; when `to`
-   * is already a domain this merges the two. `from` is matched exactly: 404
-   * `DOMAIN_NOT_FOUND` when no concept has it. `to` takes the spelling of
-   * another domain that differs only by letter case.
+   * `POST /domains` (#1291): a domain of its own, with or without concepts.
+   * 409 `DOMAIN_EXISTS` when a domain has the name, letter case ignored.
+   */
+  async addDomain(
+    ontologyId: string,
+    request: { name: string; description?: string | null },
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<DomainWriteResult> {
+    const name = this.domainName(request.name);
+    const description = this.domainDescription(request.description);
+    const result = await this.writeDomains(ontologyId, 'domain_added', expectedLayerVersion, userId, (layer) => {
+      const existing = listDocumentDomains(layer.document).domains.find((d) => sameDomain(d.name, name));
+      if (existing) {
+        throw new ConflictException({
+          code: 'DOMAIN_EXISTS',
+          message: `The ontology already has the domain "${existing.name}"`,
+          details: { domain: existing.name },
+        });
+      }
+      return { list: [...listedDomains(layer.document), { name, ...(description ? { description } : {}) }] };
+    });
+    await this.audit(userId, 'ontology.business_domain_added', ontologyId, {
+      ontologyId,
+      domain: name,
+      described: description !== undefined,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * `POST /domains/describe` (#1291): set the description of a domain, or take
+   * it away (`null` or an empty text). The same text writes nothing.
+   */
+  async describeDomain(
+    ontologyId: string,
+    request: { domain: string; description: string | null },
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<DomainWriteResult> {
+    const wanted = typeof request.domain === 'string' ? request.domain.trim() : '';
+    const description = this.domainDescription(request.description);
+    let name = wanted;
+    let unchanged: DomainCount[] = [];
+    let result: DomainWriteResult;
+    try {
+      result = await this.writeDomains(ontologyId, 'domain_described', expectedLayerVersion, userId, (layer) => {
+        const domains = listDocumentDomains(layer.document).domains;
+        const found = domains.find((d) => d.name === wanted) ?? domains.find((d) => sameDomain(d.name, wanted));
+        if (!found) throw this.domainNotFound();
+        name = found.name;
+        if ((description ?? null) === found.description) {
+          unchanged = domains;
+          throw new NothingToChange();
+        }
+        const listed = listedDomains(layer.document);
+        const entry = listed.find((l) => sameDomain(l.name, name));
+        const others = listed.filter((l) => l !== entry);
+        const { description: _old, ...rest } = entry ?? { name };
+        if (description) return { list: [...others, { ...rest, description }] };
+        // Without a description, a domain that a concept names says nothing the concept does not
+        const named = layer.document.concepts.some((c) => sameDomain(conceptDomain(c) ?? '', name));
+        const onlyName = Object.keys(rest).every((k) => k === 'name');
+        return { list: named && onlyName ? others : [...others, rest as ListedDomain] };
+      });
+    } catch (error) {
+      if (!(error instanceof NothingToChange)) throw error;
+      return { layerVersion: expectedLayerVersion as number, changed: 0, domains: unchanged };
+    }
+    await this.audit(userId, 'ontology.business_domain_described', ontologyId, {
+      ontologyId,
+      domain: name,
+      described: description !== undefined,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * `POST /domains/rename`: every concept of `from` moves to `to`, and so does
+   * its entry in the list; when `to` is already a domain this merges the two,
+   * and the target keeps its description or takes that of `from`. `from` is
+   * matched as `GET /domains` shows it: 404 `DOMAIN_NOT_FOUND` otherwise. `to`
+   * takes the spelling of another domain that differs only by letter case.
    */
   async renameDomain(
     ontologyId: string,
@@ -1061,10 +1175,19 @@ export class BusinessOntologyService {
     let to = wanted;
     let merged = false;
     const result = await this.writeDomains(ontologyId, 'domain_renamed', expectedLayerVersion, userId, (layer) => {
-      this.requireDomain(layer, from);
-      to = existingSpelling(layer.document.concepts, wanted, from);
-      merged = layer.document.concepts.some((c) => conceptDomain(c) === to);
-      return (c) => (conceptDomain(c) === from ? to : undefined);
+      const inDomain = this.requireDomain(layer, from);
+      const listed = listedDomains(layer.document);
+      const source = listed.find((l) => sameDomain(l.name, from));
+      const others = listed.filter((l) => l !== source);
+      const rest = withListedDomains(
+        { ...layer.document, concepts: layer.document.concepts.filter((c) => !inDomain(c)) },
+        others,
+      );
+      to = existingSpelling(rest, wanted);
+      const target = others.find((l) => sameDomain(l.name, to));
+      merged = !!target || rest.concepts.some((c) => conceptDomain(c) === to);
+      const list = source || target ? [...others.filter((l) => l !== target), { ...source, ...target, name: to }] : others;
+      return { of: (c) => (inDomain(c) ? to : undefined), list, drops: true };
     });
     await this.audit(userId, 'ontology.business_domain_renamed', ontologyId, {
       ontologyId,
@@ -1078,8 +1201,9 @@ export class BusinessOntologyService {
   }
 
   /**
-   * `POST /domains/remove`: the concepts of the domain become unassigned.
-   * No concept is deleted. 404 `DOMAIN_NOT_FOUND` when no concept has it.
+   * `POST /domains/remove`: the domain leaves the list and its concepts become
+   * unassigned. No concept is deleted. 404 `DOMAIN_NOT_FOUND` when the domain
+   * is neither listed nor named by a concept.
    */
   async removeDomain(
     ontologyId: string,
@@ -1089,8 +1213,12 @@ export class BusinessOntologyService {
   ): Promise<DomainWriteResult> {
     const name = typeof request.domain === 'string' ? request.domain.trim() : '';
     const result = await this.writeDomains(ontologyId, 'domain_removed', expectedLayerVersion, userId, (layer) => {
-      this.requireDomain(layer, name);
-      return (c) => (conceptDomain(c) === name ? null : undefined);
+      const inDomain = this.requireDomain(layer, name);
+      return {
+        of: (c) => (inDomain(c) ? null : undefined),
+        list: listedDomains(layer.document).filter((l) => !sameDomain(l.name, name)),
+        drops: true,
+      };
     });
     await this.audit(userId, 'ontology.business_domain_removed', ontologyId, {
       ontologyId,
@@ -1113,7 +1241,9 @@ export class BusinessOntologyService {
       'domains_filled',
       undefined,
       userId,
-      () => (c) => (conceptDomain(c) === null && Object.prototype.hasOwnProperty.call(assign, c.name) ? assign[c.name] : undefined),
+      () => ({
+        of: (c) => (conceptDomain(c) === null && Object.prototype.hasOwnProperty.call(assign, c.name) ? assign[c.name] : undefined),
+      }),
       false,
     );
     await this.audit(userId, 'ontology.business_domains_filled', ontologyId, {
@@ -1126,17 +1256,17 @@ export class BusinessOntologyService {
   }
 
   /**
-   * One domain write: `plan` reads the layer (and may refuse), then says per
-   * concept the domain it gets (`null` clears it, `undefined` leaves it).
-   * Concepts keep their origin and review status; nothing but the annotation
-   * changes. The projection is refreshed once, for the changed concepts.
+   * One domain write: `plan` reads the layer (and may refuse), then says what
+   * changes. Concepts keep their origin and review status; nothing but the
+   * annotation changes. The projection is refreshed once, for the changed
+   * concepts: a write that changes no concept does no graph work.
    */
   private async writeDomains(
     ontologyId: string,
     action: BusinessWriteHistory['action'],
     expectedLayerVersion: number | undefined,
     userId: string | null,
-    plan: (layer: BusinessLayer) => (concept: ConceptDocument) => string | null | undefined,
+    plan: (layer: BusinessLayer) => DomainPlan,
     versionRequired = true,
   ): Promise<DomainWriteResult> {
     if (versionRequired && expectedLayerVersion === undefined) {
@@ -1145,18 +1275,20 @@ export class BusinessOntologyService {
         HttpStatus.PRECONDITION_REQUIRED,
       );
     }
-    let domains: DomainCount[] = [];
-    const result = await this.write(ontologyId, { userId, history: { action }, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion }, (layer) => {
-      const domainFor = plan(layer);
-      const concepts = layer.document.concepts.map((c) => {
-        const next = domainFor(c);
-        return next === undefined || next === conceptDomain(c) ? c : withDomain(c, next);
-      });
-      domains = listDocumentDomains(concepts).domains;
-      return { ontology: { ...layer.document, concepts }, mappings: layer.mappings };
+    const options: WriteOptions = { userId, history: { action }, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion, reportDomains: true };
+    const result = await this.write(ontologyId, options, (layer) => {
+      const { of, list, drops } = plan(layer);
+      const concepts = of
+        ? layer.document.concepts.map((c) => {
+            const next = of(c);
+            return next === undefined || next === conceptDomain(c) ? c : withDomain(c, next);
+          })
+        : layer.document.concepts;
+      const ontology = { ...layer.document, concepts };
+      return { ontology: list ? withListedDomains(ontology, list) : ontology, mappings: layer.mappings, dropsDomains: drops };
     });
     await this.refresh(ontologyId, result.diff);
-    return { layerVersion: result.layerVersion, changed: result.diff.changed.length, domains };
+    return { layerVersion: result.layerVersion, changed: result.diff.changed.length, domains: result.domains!.list };
   }
 
   /** A usable domain name, or 422 `DOMAIN_NAME_INVALID`. */
@@ -1171,10 +1303,35 @@ export class BusinessOntologyService {
     return name;
   }
 
-  private requireDomain(layer: BusinessLayer, name: string): void {
-    if (name === '' || !layer.document.concepts.some((c) => conceptDomain(c) === name)) {
-      throw new NotFoundException({ code: 'DOMAIN_NOT_FOUND', message: 'No concept of this ontology is in that domain' });
+  /** A trimmed description; undefined for `null` or an empty text; 422 `DOMAIN_DESCRIPTION_TOO_LONG`. */
+  private domainDescription(input: unknown): string | undefined {
+    const description = typeof input === 'string' ? input.trim() : '';
+    if (description.length > MAX_DOMAIN_DESCRIPTION_LENGTH) {
+      throw new UnprocessableEntityException({
+        code: 'DOMAIN_DESCRIPTION_TOO_LONG',
+        message: `A domain description has at most ${MAX_DOMAIN_DESCRIPTION_LENGTH} characters`,
+      });
     }
+    return description || undefined;
+  }
+
+  private domainNotFound(): NotFoundException {
+    return new NotFoundException({ code: 'DOMAIN_NOT_FOUND', message: 'This ontology has no such domain' });
+  }
+
+  /**
+   * 404 unless the domain is listed or named by a concept. Answers which
+   * concepts are in it: for a listed domain every spelling of its name.
+   */
+  private requireDomain(layer: BusinessLayer, name: string): (concept: ConceptDocument) => boolean {
+    const listed = listedDomains(layer.document);
+    const named = layer.document.concepts.some((c) => conceptDomain(c) === name);
+    if (name === '' || !(named || listed.some((l) => l.name === name))) throw this.domainNotFound();
+    const folded = listed.some((l) => sameDomain(l.name, name));
+    return (c) => {
+      const domain = conceptDomain(c);
+      return domain !== null && (folded ? sameDomain(domain, name) : domain === name);
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -1240,6 +1397,14 @@ export class BusinessOntologyService {
     }
     delete imported.ontology_mappings;
     delete imported.version;
+    // Listed names are stored as the routes write them, or no route could name "Sales " again (#1291)
+    const listed = isObject(imported.annotations) ? imported.annotations[KNECTA_ANNOTATION.domains] : undefined;
+    if (Array.isArray(listed)) {
+      imported.annotations = {
+        ...imported.annotations,
+        [KNECTA_ANNOTATION.domains]: listed.map((l) => (isListedDomain(l) ? { ...l, name: cleanDomainName(l.name) ?? l.name } : l)),
+      };
+    }
     if (mode === 'replace') {
       const names = new Set(imported.concepts.map((c) => (isObject(c) ? c.name : undefined)));
       const mappings = importedMappings ?? layer.mappings.filter((m) => names.has(m.concept));
@@ -1454,6 +1619,12 @@ export class BusinessOntologyService {
           // The steps below are slow on a large layer: requests are answered between them and, in the long ones, within.
           await yieldToEventLoop();
           const m = await mutate(layer);
+          // The one place that keeps domains (#1291). A restore brings back exactly what its version had.
+          if (!m.restored && !m.dropsDomains) m.ontology = keepDomains(layer.document, m.ontology);
+          const domains = () =>
+            options.reportDomains
+              ? { domains: { list: valid ? listDocumentDomains(m.ontology).domains : [], changes: domainChanges(layer.document, m.ontology) } }
+              : {};
           const mappingDocument = m.mappingDocument ?? mappingDocumentOf({ ...layer, document: m.ontology }, m.mappings);
           const { problems } = await validateBusinessModel(
             { ontology: m.ontology, givenVersion: options.givenVersion, mapping: mappingDocument, semanticModel },
@@ -1468,7 +1639,7 @@ export class BusinessOntologyService {
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });
           if (options.dryRun) {
-            return { dryRun: true, diff: m.restored?.diff ?? (await this.safeDiff(layer, m)), problems: annotated, valid, layerVersion };
+            return { dryRun: true, diff: m.restored?.diff ?? (await this.safeDiff(layer, m)), problems: annotated, valid, layerVersion, ...domains() };
           }
           if (!valid) throw (options.invalid ?? ((p) => this.unprocessable(p)))(annotated);
           const diff = m.restored?.diff ?? await diffLayersYielding(
@@ -1482,7 +1653,7 @@ export class BusinessOntologyService {
           // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
           await lockUnlessDeleting(tx, ontologyId);
           await options.confirm?.(tx);
-          return { dryRun: false, diff, problems: annotated, valid, layerVersion: written.version };
+          return { dryRun: false, diff, problems: annotated, valid, layerVersion: written.version, ...domains() };
         }, transactionLimits(TX_OPTIONS)));
       } catch (error) {
         // Rolled back because it ran out of time

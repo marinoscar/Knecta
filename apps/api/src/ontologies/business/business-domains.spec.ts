@@ -4,10 +4,17 @@ import {
   conceptDomain,
   existingSpelling,
   listDocumentDomains,
+  documentDomains,
+  domainChanges,
+  keepDomains,
   listDomains,
+  listedDomains,
+  withListedDomains,
   withDomain,
 } from './business-domains';
-import type { ConceptDocument } from './business.types';
+import type { ConceptDocument, OntologyDocument } from './business.types';
+import { mergeOntology } from './business-edit';
+import { validateBusinessModel } from './business-validator';
 
 const doc = (name: string, domain?: string, extra: Partial<ConceptDocument> = {}): ConceptDocument =>
   ({ name, type: 'EntityType', ...(domain ? { annotations: { 'knecta:domain': domain } } : {}), ...extra }) as ConceptDocument;
@@ -72,20 +79,20 @@ describe('existingSpelling', () => {
   const docs = [doc('A', 'Sales'), doc('B', 'Human resources'), doc('C', 'sales')];
 
   it('returns the layer spelling when the name differs only by letter case', () => {
-    expect(existingSpelling(docs, 'HUMAN RESOURCES')).toBe('Human resources');
+    expect(existingSpelling({ concepts: docs }, 'HUMAN RESOURCES')).toBe('Human resources');
   });
 
   it('returns the given name when it is already a spelling in use, or when no domain matches', () => {
-    expect(existingSpelling(docs, 'sales')).toBe('sales');
-    expect(existingSpelling(docs, 'Finance')).toBe('Finance');
+    expect(existingSpelling({ concepts: docs }, 'sales')).toBe('sales');
+    expect(existingSpelling({ concepts: docs }, 'Finance')).toBe('Finance');
   });
 
   it('picks the first by code point when several spellings exist and none is the given one', () => {
-    expect(existingSpelling(docs, 'SALES')).toBe('Sales');
+    expect(existingSpelling({ concepts: docs }, 'SALES')).toBe('Sales');
   });
 
-  it('ignores the domain named by `except` (a rename away from it)', () => {
-    expect(existingSpelling([doc('A', 'Sales')], 'SALES', 'Sales')).toBe('SALES');
+  it('prefers the spelling of a listed domain', () => {
+    expect(existingSpelling({ annotations: { 'knecta:domains': [{ name: 'SALES' }] }, concepts: docs }, 'sales')).toBe('SALES');
   });
 });
 
@@ -99,12 +106,12 @@ describe('listDomains / listDocumentDomains', () => {
       { type: 'value', domain: null },
       { type: 'value', domain: 'Sales' },
     ]);
-    expect(list).toEqual({ domains: [{ name: 'Finance', concepts: 1 }, { name: 'Sales', concepts: 2 }], unassigned: 1 });
+    expect(list).toEqual({ domains: [{ name: 'Finance', concepts: 1, description: null }, { name: 'Sales', concepts: 2, description: null }], unassigned: 1 });
   });
 
   it('a row may stand for several concepts (group by)', () => {
     expect(listDomains([{ type: 'entity', domain: 'A', count: 40 }, { type: 'entity', domain: null, count: 7 }, { type: 'value', domain: null, count: 99 }])).toEqual({
-      domains: [{ name: 'A', concepts: 40 }],
+      domains: [{ name: 'A', concepts: 40, description: null }],
       unassigned: 7,
     });
   });
@@ -114,7 +121,72 @@ describe('listDomains / listDocumentDomains', () => {
   });
 
   it('works over concept documents; value types are never counted', () => {
-    const list = listDocumentDomains([doc('A', 'Sales'), doc('B'), { name: 'V', type: 'ValueType', annotations: { 'knecta:domain': 'Sales' } } as ConceptDocument]);
-    expect(list).toEqual({ domains: [{ name: 'Sales', concepts: 1 }], unassigned: 1 });
+    const list = listDocumentDomains({
+      concepts: [doc('A', 'Sales'), doc('B'), { name: 'V', type: 'ValueType', annotations: { 'knecta:domain': 'Sales' } } as ConceptDocument],
+    });
+    expect(list).toEqual({ domains: [{ name: 'Sales', concepts: 1, description: null }], unassigned: 1 });
+  });
+});
+
+describe('listed domains (#1291)', () => {
+  const ontology = (list: unknown, ...concepts: ConceptDocument[]) =>
+    ({ name: 'o', ...(list === undefined ? {} : { annotations: { 'knecta:domains': list } }), concepts }) as OntologyDocument;
+
+  it('lists nothing without a list, and documentDomains adds those concepts name, listed spelling first', () => {
+    expect(listedDomains(ontology(undefined))).toEqual([]);
+    const value = { name: 'V', type: 'ValueType', annotations: { 'knecta:domain': 'Codes' } } as ConceptDocument;
+    expect(documentDomains(ontology([{ name: 'Sales', description: 'd' }, { name: 'Empty' }], doc('A', 'sales'), value))).toEqual([
+      { name: 'Codes', description: null },
+      { name: 'Empty', description: null },
+      { name: 'Sales', description: 'd' },
+    ]);
+  });
+
+  it('withListedDomains sorts, keeps other annotations and removes the empty key', () => {
+    const base = ontology(undefined);
+    expect(withListedDomains(base, [{ name: 'B' }, { name: 'A', extra: 1 }]).annotations).toEqual({
+      'knecta:domains': [{ name: 'A', extra: 1 }, { name: 'B' }],
+    });
+    expect(withListedDomains(ontology([{ name: 'A' }]), [])).not.toHaveProperty('annotations');
+    expect(withListedDomains({ ...base, annotations: { x: 1, 'knecta:domains': [{ name: 'A' }] } }, []).annotations).toEqual({ x: 1 });
+  });
+
+  it('keepDomains lists what the write would lose, with its description, and adds no key otherwise', () => {
+    const before = ontology([{ name: 'Sales', description: 'd' }], doc('A', 'Sales'), doc('B', 'Finance'));
+    const same = ontology(undefined, doc('A', 'sales'), doc('B', 'Finance'));
+    expect(listedDomains(keepDomains(before, same))).toEqual([]);
+    const moved = ontology(undefined, doc('A', 'Sales'), doc('B', 'Sales'));
+    expect(listedDomains(keepDomains(before, moved))).toEqual([{ name: 'Finance' }]);
+    expect(listedDomains(keepDomains(before, ontology(undefined)))).toEqual([{ name: 'Finance' }, { name: 'Sales', description: 'd' }]);
+    const plain = ontology(undefined, doc('A', 'Sales'));
+    const unchanged = ontology(undefined, doc('A', 'Sales'));
+    expect(keepDomains(plain, unchanged)).toBe(unchanged);
+    const unreadable = ontology('nonsense');
+    expect(keepDomains(before, unreadable)).toBe(unreadable);
+  });
+
+  it('domainChanges names what was added, changed and removed', () => {
+    expect(domainChanges(ontology([{ name: 'A' }, { name: 'B' }]), ontology([{ name: 'A', description: 'new' }, { name: 'C' }]))).toEqual({
+      added: ['C'],
+      changed: ['A'],
+      removed: ['B'],
+    });
+  });
+
+  it('an imported entry wins for its name in a merge, others stay', () => {
+    const merged = mergeOntology(ontology([{ name: 'Sales', description: 'old' }, { name: 'Kept' }]), ontology([{ name: 'sales', description: 'new' }]));
+    expect(listedDomains(merged)).toEqual([{ name: 'Kept' }, { name: 'sales', description: 'new' }]);
+  });
+
+  it('the validator reports a bad list at its entry', () => {
+    const paths = (list: unknown) =>
+      validateBusinessModel({ ontology: ontology(list) }).problems.filter((p) => p.path.startsWith('/annotations')).map((p) => [p.code, p.path]);
+    expect(paths([{ name: 'A' }])).toEqual([]);
+    expect(paths('x')).toEqual([['shape', '/annotations/knecta:domains']]);
+    expect(paths([{ name: 'Unassigned' }, { name: 'A', description: 'x'.repeat(1001) }, { name: 'a' }])).toEqual([
+      ['shape', '/annotations/knecta:domains/0'],
+      ['shape', '/annotations/knecta:domains/1'],
+      ['shape', '/annotations/knecta:domains/2'],
+    ]);
   });
 });

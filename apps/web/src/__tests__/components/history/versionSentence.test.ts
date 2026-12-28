@@ -49,6 +49,8 @@ const EVERY_ACTION: Record<ChangeAction, [Partial<HistoryVersion>, string, Histo
   domain_assigned: [{ labels: [label('concept', 'Customer'), label('concept', 'Store')], counts: { concept: counts({ changed: 2 }) }, elementCount: 2 }, 'Changed the domain of Customer and Store', 'business'],
   domain_renamed: [one('concept', 'Customer'), 'Renamed the domain of the concept Customer', 'business'],
   domain_removed: [one('concept', 'Customer'), 'Removed the domain of the concept Customer', 'business'],
+  domain_added: [one('model', 'model'), 'Added a domain', 'business'],
+  domain_described: [one('model', 'model'), 'Changed the description of a domain', 'business'],
   domains_filled: [one('concept', 'Customer'), 'Filled in the domain of the concept Customer', 'business'],
   restored: [{ ...one('metric', 'average_order_value'), restoredFromVersion: 38 }, 'Restored the metric average_order_value from v38'],
 };

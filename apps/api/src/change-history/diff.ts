@@ -219,13 +219,14 @@ function nameExtensions(a: Obj, b: Obj, names: Set<ChangedField>): void {
   if (!same(x.element.custom_extensions ?? [], y.element.custom_extensions ?? [])) names.add('other');
 }
 
-/** Of a business concept or relationship. */
+/** Of a business concept or relationship, or of the root record (its domain list). */
 function nameAnnotations(a: unknown, b: unknown, names: Set<ChangedField>): void {
   const read = (v: unknown) => {
-    const { 'knecta:synonyms': synonyms, ...rest }: Obj = isObj(v) ? v : {};
-    return { synonyms, rest };
+    const { 'knecta:synonyms': synonyms, 'knecta:domains': domains, ...rest }: Obj = isObj(v) ? v : {};
+    return { synonyms, domains, rest };
   };
   const [x, y] = [read(a), read(b)];
   if (!same(x.synonyms ?? [], y.synonyms ?? [])) names.add('synonyms');
+  if (!same(x.domains ?? [], y.domains ?? [])) names.add('domains');
   if (!same(x.rest, y.rest)) names.add('other');
 }

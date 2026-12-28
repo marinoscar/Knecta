@@ -309,7 +309,7 @@ The code is `change-history/business-history.ts`:
 | `data_connected` | `PUT /ontologies/:id/semantic-model` ([below](#a-connected-semantic-model)) | caller |
 | `mappings_connected` | `POST business/mappings/apply`: every mapping of the request in one version | caller |
 | `seeded` | The business seed (creation, build, `POST seed`) | the starter |
-| `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
+| `domain_added`, `domain_described`, `domain_assigned`, `domain_renamed`, `domain_removed`, `domains_filled` | Business domain writes | caller |
 | `restored` | Restore routes, both layers | caller |
 
 A write of only the model's `name` or `description` is not a version.
@@ -335,7 +335,7 @@ With `fullCopyEvery` = 25 a rebuild applies at most 24 change sets.
 
 - Change detection for a fragment is the stable JSON of `extractElements` (keys sorted, Knecta values in one shape), so key order is not a change.
 - A row change counts for `origin`, `reviewStatus`, `checkStatus`, `reasonCode`, `inModel`, `editedByUser` and `proposal`. `evidence`, `decidedByUserId` and `decidedAt` are stored but alone are not a change.
-- `fields` of an item names what differs: `expression`, `description`, `synonyms`, `name`, `source`, `primary_key`, `unique_keys`, `from_columns`, `to_columns`, `relationship_note`, `dimension`, `other`, `review_status`, `check_status`, `content`.
+- `fields` of an item names what differs: `expression`, `description`, `synonyms`, `name`, `source`, `primary_key`, `unique_keys`, `from_columns`, `to_columns`, `relationship_note`, `dimension`, `domains` (the listed domains of a business layer's root record, `knecta:domains`), `other`, `review_status`, `check_status`, `content`.
 - A **rename** is one item with `previousKey`, never a removal and an addition. A renamed dataset gives one dataset item and one item per field whose key changed; `fields` of such a field item is empty, because nothing in the field differs.
 - A `created` version lists every element as added. A `baseline` lists none: its full copy says it all.
 - An item whose only changed fields are `check_status` (and its reason) is shown as **affected, not changed**.

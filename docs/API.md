@@ -4078,7 +4078,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/ontologies/:id/business` | `ontologies:read` | `{ ontologyId, exists, name, description, aiContext, prefixes, requires, annotations, specVersion, version, counts: { concepts, entityTypes, valueTypes, relationships, mappings }, projectionStale, updatedAt }`. `projectionStale` is true while the Neo4j projection is behind (a refresh failed; this read retries it first). Before the first write: `exists: false`, `version: 0`, counts 0 |
+| GET | `/ontologies/:id/business` | `ontologies:read` | `{ ontologyId, exists, name, description, aiContext, prefixes, requires, annotations, specVersion, version, counts: { concepts, entityTypes, valueTypes, relationships, mappings, domains }, projectionStale, updatedAt }`. `projectionStale` is true while the Neo4j projection is behind (a refresh failed; this read retries it first). Before the first write: `exists: false`, `version: 0`, counts 0 |
 | POST | `/ontologies/:id/business/concepts` | `ontologies:write` | Body: an Ossie concept. 201 `{ concept, warnings, layerVersion }`, `ETag` = concept version; 409 when the name exists |
 | GET | `/ontologies/:id/business/concepts/:name` | `ontologies:read` | `{ name, type, version, origin, reviewStatus, displayName, domain, synonyms, calculated, document, attributes, links, flags, rules, kindOf, subtypes, inherited, referencedBy, hasMapping, status, statusReason, statusReasons, sources, updatedAt }`; every entry of `attributes`, `links`, `flags` and `inherited` also has `status` and `statusReason`. `ETag` = version |
 | PUT | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | Replace; `If-Match: "<version>"` required (428 without, 409 when stale). A body `name` different from the path renames and rewrites references. 200 `{ concept, warnings, layerVersion, renamedFrom?, rewritten }` |
@@ -4092,7 +4092,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... The mapping's references have `name` and a relative `iri` (see **Import** below) |
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
 | POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional; 409 `ONTOLOGY_NO_SEMANTIC_MODEL` in every mode without a semantic model) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
-| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional. Mappings on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) are 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, dry run included |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, domains: { added, changed, removed }, problems, valid, layerVersion }` (`domains` holds domain names; `changed` is a new description or spelling); a `merge` merges `knecta:domains` by name and keeps every domain, a `replace` takes the file's; `If-Match` (layer version) optional. Mappings on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) are 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, dry run included |
 | GET | `/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20), `conceptKind` `entity` or `value` (default both); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
@@ -4427,17 +4427,19 @@ An attribute or relationship that is not named stays without data. When the fore
 
 #### Business layer domains (SMQ.20)
 
-A domain is the annotation `knecta:domain` on a concept. These routes list, set, rename and remove domains, and suggest them. Behaviour, name rules and audit are in [`docs/specs/ONTOLOGY.md`, Domains](specs/ONTOLOGY.md#domains-smq20). Everything is under `/ontologies/:id/business`. Responses are in the usual `data` envelope.
+A concept names its domain with the annotation `knecta:domain`; the ontology lists in `knecta:domains` the domains that have a description or no concept. These routes list, add, describe, set, rename and remove domains, and suggest them. Behaviour, name rules and audit are in [`docs/specs/ONTOLOGY.md`, Domains](specs/ONTOLOGY.md#domains-smq20). Everything is under `/ontologies/:id/business`. Responses are in the usual `data` envelope.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/domains` | `ontologies:read` | `{ layerVersion, domains: [{ name, concepts }], unassigned }`. Name order; `concepts` counts entity concepts; `unassigned` counts entity concepts without a domain |
+| GET | `/domains` | `ontologies:read` | `{ layerVersion, domains: [{ name, concepts, description }], unassigned }`. Listed and named domains, in name order; `concepts` counts entity concepts (0 for an empty domain); `description` is a text or null; `unassigned` counts entity concepts without a domain |
+| POST | `/domains` | `ontologies:write` | `{ name, description? }` → 201. Adds a domain, also without concepts. `If-Match` required (`"0"` before the first write) |
+| POST | `/domains/describe` | `ontologies:write` | `{ domain, description: string \| null }` → 200. `null` or an empty text removes it; the same text writes nothing. `If-Match` required |
 | POST | `/domains/assign` | `ontologies:write` | `{ concepts: string[], domain: string \| null }`. 1 to 500 names. `null` clears the domain. `If-Match` layer version required |
-| POST | `/domains/rename` | `ontologies:write` | `{ from, to }`. Merges when `to` exists. `If-Match` required |
-| POST | `/domains/remove` | `ontologies:write` | `{ domain }`. Concepts become unassigned; none is deleted. `If-Match` required |
+| POST | `/domains/rename` | `ontologies:write` | `{ from, to }`. Renames the listed entry and the concepts. Merges when `to` exists; `to` keeps its description, or takes that of `from`. `If-Match` required |
+| POST | `/domains/remove` | `ontologies:write` | `{ domain }`. The listed entry is removed and concepts become unassigned; none is deleted. `If-Match` required |
 | POST | `/domains/suggest` | `ontologies:write` | `{ scope?: "unassigned" \| "all", llmProvider? }` (body optional). Writes nothing. 10 per user per minute |
 
-`If-Match` carries the layer version (`layerVersion` of `GET /business` or `GET /business/domains`), quoted or not. A domain name is trimmed, has 1 to 60 characters and cannot be `Unassigned`, in any letter case. A name that differs from an existing domain only by letter case takes the existing spelling. The three writes answer 200 `{ layerVersion, changed, domains }`: `changed` counts the concepts whose domain changed, `domains` is the list after the write.
+`If-Match` carries the layer version (`layerVersion` of `GET /business` or `GET /business/domains`), quoted or not. A domain name is trimmed, has 1 to 60 characters and cannot be `Unassigned`, in any letter case. A name that differs from an existing domain only by letter case takes the existing spelling. The writes answer `{ layerVersion, changed, domains }` (201 for `POST /domains`, else 200): `changed` counts the concepts whose domain changed, `domains` is the list after the write.
 
 ```http
 GET /api/ontologies/9b1f.../business/domains
@@ -4448,9 +4450,9 @@ GET /api/ontologies/9b1f.../business/domains
   "data": {
     "layerVersion": 14,
     "domains": [
-      { "name": "Production", "concepts": 9 },
-      { "name": "Purchasing", "concepts": 7 },
-      { "name": "Sales", "concepts": 11 }
+      { "name": "Production", "concepts": 9, "description": null },
+      { "name": "Purchasing", "concepts": 7, "description": null },
+      { "name": "Sales", "concepts": 11, "description": "Orders and customers" }
     ],
     "unassigned": 3
   }
@@ -4471,9 +4473,9 @@ Content-Type: application/json
     "layerVersion": 15,
     "changed": 2,
     "domains": [
-      { "name": "Production", "concepts": 9 },
-      { "name": "Purchasing", "concepts": 7 },
-      { "name": "Sales", "concepts": 13 }
+      { "name": "Production", "concepts": 9, "description": null },
+      { "name": "Purchasing", "concepts": 7, "description": null },
+      { "name": "Sales", "concepts": 13, "description": "Orders and customers" }
     ]
   }
 }
@@ -4491,13 +4493,15 @@ Remove:
 { "domain": "Production" }
 ```
 
-**Errors of the three writes.**
+**Errors of the writes.**
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `DOMAIN_UNCHANGED` | Rename with `from` equal to `to` |
 | 400 | `BAD_REQUEST` | Not 1 to 500 concept names; a body key that is not in the schema (`details.fields`) |
-| 404 | `DOMAIN_NOT_FOUND` | Rename or remove of a domain no concept has (the old name is matched exactly) |
+| 404 | `DOMAIN_NOT_FOUND` | Describe, rename or remove of a domain that is neither listed nor named by a concept |
+| 409 | `DOMAIN_EXISTS` | `POST /domains` with the name of a domain, letter case ignored; `details.domain` is the existing spelling |
+| 422 | `DOMAIN_DESCRIPTION_TOO_LONG` | A description over 1,000 characters |
 | 404 | `NOT_FOUND` | Ontology not found |
 | 409 | `CONFLICT` | `details.reason: "stale"` with `currentVersion`: the layer changed since it was read; read it again |
 | 422 | `CONCEPTS_NOT_FOUND` | Assign names a concept the ontology does not have; `details.unknown` lists them; nothing is changed |
@@ -4544,7 +4548,7 @@ Remove:
 
 Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set up), 429 `RATE_LIMITED` with `details.retryAfterSeconds`, 400 for a body that does not fit, 404 for an unknown ontology.
 
-**Audit** (`targetType: ontology`): `ontology.business_domain_assigned` (`domain`, `requested`, `changed`, `layerVersion`), `ontology.business_domain_renamed` (`from`, `to`, `merged`, `changed`), `ontology.business_domain_removed` (`domain`, `changed`), `ontology.business_domains_filled` (`requested`, `changed`; by the `fill_domains` seed mode) and `ontology.business_domains_suggested` (counts and token numbers only). Never a concept name list, a reason or a prompt.
+**Audit** (`targetType: ontology`): `ontology.business_domain_added` and `ontology.business_domain_described` (`domain`, `described`, `layerVersion`; never the description), `ontology.business_domain_assigned` (`domain`, `requested`, `changed`, `layerVersion`), `ontology.business_domain_renamed` (`from`, `to`, `merged`, `changed`), `ontology.business_domain_removed` (`domain`, `changed`), `ontology.business_domains_filled` (`requested`, `changed`; by the `fill_domains` seed mode) and `ontology.business_domains_suggested` (counts and token numbers only). Never a concept name list, a reason or a prompt.
 
 #### Data gaps (BF.7)
 
@@ -6963,7 +6967,9 @@ The common codes; routes with their own codes list them in their sections.
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 | `DOMAIN_NAME_INVALID` | 422 | A domain name is empty, over 60 characters or `Unassigned` |
 | `CONCEPTS_NOT_FOUND` | 422 | `domains/assign` names concepts the ontology lacks; `details.unknown` |
-| `DOMAIN_NOT_FOUND` | 404 | `domains/rename` or `domains/remove` names a domain no concept has |
+| `DOMAIN_NOT_FOUND` | 404 | `domains/describe`, `domains/rename` or `domains/remove` names a domain that is neither listed nor named |
+| `DOMAIN_EXISTS` | 409 | `POST domains` with the name of a domain; `details.domain` |
+| `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |

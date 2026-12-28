@@ -314,6 +314,7 @@ export const DomainCountSchema = component(
   z.object({
     name: z.string(),
     concepts: z.number().describe('Entity concepts of the domain.'),
+    description: z.string().nullable().describe('What a person wrote about the domain.'),
   }),
 );
 
@@ -321,7 +322,7 @@ export const BusinessDomainsSchema = component(
   'BusinessDomains',
   z.object({
     layerVersion: z.number(),
-    domains: z.array(DomainCountSchema).describe('Every domain a concept names, in name order.'),
+    domains: z.array(DomainCountSchema).describe('Every listed domain and every domain a concept names, in name order.'),
     unassigned: z.number().describe('Entity concepts without a domain.'),
   }),
 );
@@ -382,6 +383,7 @@ export const BusinessModelSummarySchema = component(
       valueTypes: z.number(),
       relationships: z.number(),
       mappings: z.number(),
+      domains: z.number().describe('Listed domains and those a concept names.'),
     }),
     projectionStale: z.boolean().describe('True while the Neo4j projection is behind Postgres (a refresh failed; reads retry it).'),
     updatedAt: dateTime().nullable(),
@@ -407,7 +409,12 @@ export const BusinessImportResultSchema = component(
     added: z.array(z.string()),
     changed: z.array(z.string()),
     removed: z.array(z.string()),
-  }).describe('`POST /import`: the diff by concept name, the problems and the layer version.'),
+    domains: z.object({
+      added: z.array(z.string()),
+      changed: z.array(z.string()).describe('Domains whose description or spelling changes.'),
+      removed: z.array(z.string()),
+    }).describe('What the import changes of the domains, by name.'),
+  }).describe('`POST /import`: the diff by concept name, the domains, the problems and the layer version.'),
 );
 
 export const DomainWriteResultSchema = component(
@@ -416,7 +423,7 @@ export const DomainWriteResultSchema = component(
     layerVersion: z.number(),
     changed: z.number().describe('Concepts whose domain changed.'),
     domains: z.array(DomainCountSchema),
-  }).describe('`POST /domains/assign|rename|remove`: the layer version after the write and the domains as they now are.'),
+  }).describe('`POST /domains` and `/domains/assign|describe|rename|remove`: the layer version after the write and the domains as they now are.'),
 );
 
 export const StatusCountsSchema = component(
@@ -444,7 +451,7 @@ export const BusinessSummarySchema = component(
         partial: z.number(),
         conflicting: z.number(),
       }),
-    })).describe('Entity concepts per domain, largest first; concepts with no domain are in "Unassigned".'),
+    })).describe('Entity concepts per domain, largest first; concepts with no domain are in "Unassigned"; listed domains without an entity concept follow, with 0.'),
     domainLinks: z.array(z.object({
       from: z.string(),
       to: z.string(),

@@ -126,6 +126,8 @@ const ROUTES: Record<string, RouteCase> = {
   'POST /ontologies/:id/business/import': ok({ body: { mode: 'merge', ontology: { version: VERSION, name: 'Ventas', concepts: [{ name: 'Tienda', type: 'EntityType' }] } } }),
   'POST /ontologies/:id/business/seed': refused({ body: { mode: 'add_missing' } }),
   'GET /ontologies/:id/business/domains': ok({ holds: (d) => expect(d).toMatchObject({ domains: [], unassigned: 2 }) }),
+  'POST /ontologies/:id/business/domains': { status: 201, ifMatch: '"2"', body: { name: 'Ventas', description: 'Lo que vendemos' } },
+  'POST /ontologies/:id/business/domains/describe': unknown({ code: 'DOMAIN_NOT_FOUND', ifMatch: '"2"', body: { domain: 'Ventas', description: null } }),
   'POST /ontologies/:id/business/domains/assign': ok({ ifMatch: '"2"', body: { concepts: ['Cliente'], domain: 'Ventas' } }),
   'POST /ontologies/:id/business/domains/rename': unknown({ code: 'DOMAIN_NOT_FOUND', ifMatch: '"2"', body: { from: 'Ventas', to: 'Comercial' } }),
   'POST /ontologies/:id/business/domains/remove': unknown({ code: 'DOMAIN_NOT_FOUND', ifMatch: '"2"', body: { domain: 'Ventas' } }),

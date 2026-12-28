@@ -215,6 +215,21 @@ describe('Business domain suggestions (Integration, SMQ.20)', () => {
       expect(prompt).toContain('Retail');
     });
 
+    it('a listed domain is offered by name only: its description never reaches the model (#1291)', async () => {
+      await request(server())
+        .post(`${base}/domains`)
+        .set(authHeader(user.accessToken))
+        .set('If-Match', '"1"')
+        .send({ name: 'Finance', description: 'DESCRIPTION-SECRET' })
+        .expect(201);
+      answers.push(answer([]));
+      await suggest().expect(200);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain('Finance');
+      expect(prompts[0]).not.toContain('DESCRIPTION-SECRET');
+      expect(JSON.stringify(audits())).not.toContain('DESCRIPTION-SECRET');
+    });
+
     it('scope all leaves out what is unchanged and includes concepts that have a domain', async () => {
       await request(server())
         .post(`${base}/domains/assign`)

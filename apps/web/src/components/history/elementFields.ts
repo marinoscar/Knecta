@@ -20,7 +20,7 @@ const NEWLINE = /\r\n|\r|\n/;
 /** In the order they are shown. */
 const FIELDS: readonly ChangedField[] = [
   'name', 'expression', 'description', 'synonyms', 'source', 'primary_key', 'unique_keys', 'from_columns', 'to_columns',
-  'relationship_note', 'dimension', 'content', 'other', 'review_status', 'check_status',
+  'relationship_note', 'dimension', 'content', 'domains', 'other', 'review_status', 'check_status',
 ];
 const STATUSES: readonly ChangedField[] = ['review_status', 'check_status'];
 /** Kinds with a stored review and check. */
@@ -84,6 +84,12 @@ function expressionText(b: Obj): string {
 function synonymsOf(b: Obj): string[] {
   if (isObj(b.ai_context) && Array.isArray(b.ai_context.synonyms)) return strings(b.ai_context.synonyms);
   return isObj(b.annotations) ? strings(b.annotations['knecta:synonyms']) : [];
+}
+
+/** The listed domains of the root record of a business layer: each name, with its description below. */
+function listedDomainLines(b: Obj): string[] {
+  const list = isObj(b.annotations) ? b.annotations['knecta:domains'] : undefined;
+  return (Array.isArray(list) ? list : []).filter(isObj).flatMap((d) => [text(d.name), ...(d.description ? [`  ${text(d.description)}`] : [])]);
 }
 
 function noteOf(b: Obj): string {
@@ -151,7 +157,7 @@ function extensionsOf(kind: HistoryKind, value: unknown): unknown[] {
 function otherText(kind: HistoryKind, state: HistoryElementState, fragment: Obj): string {
   const b = body(kind, fragment);
   const context = isObj(b.ai_context) ? without(b.ai_context, kind === 'relationship' ? ['synonyms', 'instructions', 'notes'] : ['synonyms']) : kind === 'relationship' ? undefined : b.ai_context;
-  const annotations = isObj(b.annotations) ? without(b.annotations, ['knecta:synonyms']) : b.annotations;
+  const annotations = isObj(b.annotations) ? without(b.annotations, ['knecta:synonyms', 'knecta:domains']) : b.annotations;
   const extensions = extensionsOf(kind, b.custom_extensions);
   const rest: Obj = {
     ...(b === fragment ? {} : without(fragment, ['semantic_model'])),
@@ -216,6 +222,8 @@ function sideOf(kind: HistoryKind, field: ChangedField, state: HistoryElementSta
       return { lines: b.dimension === undefined ? [] : split(fragmentYaml(b.dimension)) };
     case 'content':
       return { lines: split(contentText(kind, fragment)) };
+    case 'domains':
+      return { lines: listedDomainLines(b) };
     default:
       return { lines: split(otherText(kind, state, fragment)) };
   }
@@ -252,6 +260,8 @@ function labelOf(kind: HistoryKind, field: ChangedField, sides: readonly (Histor
       return 'Time settings';
     case 'content':
       return ({ domains: 'Business domains', mapping: 'Mapping', context: 'Text' } as Partial<Record<HistoryKind, string>>)[kind] ?? 'Definition';
+    case 'domains':
+      return 'Domains';
     case 'review_status':
       return 'Review status';
     case 'check_status':

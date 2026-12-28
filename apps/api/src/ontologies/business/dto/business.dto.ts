@@ -129,6 +129,13 @@ export const renameDomainSchema = z.object({ from: domainName.min(1), to: domain
 
 export const removeDomainSchema = z.object({ domain: domainName.min(1) }).strict();
 
+/** Loose on the length on purpose: the service answers 422 `DOMAIN_DESCRIPTION_TOO_LONG`. */
+const domainDescription = z.string().max(100_000);
+
+export const addDomainSchema = z.object({ name: domainName, description: domainDescription.nullable().optional() }).strict();
+
+export const describeDomainSchema = z.object({ domain: domainName.min(1), description: domainDescription.nullable() }).strict();
+
 export const suggestBusinessDomainsSchema = z
   .object({
     /** `unassigned` (default): concepts without a domain. `all`: every entity concept. */
@@ -206,6 +213,8 @@ export class RestoreBusinessElementDto extends createZodDto(restoreElementSchema
 export class AssignDomainDto extends createZodDto(assignDomainSchema) {}
 export class RenameDomainDto extends createZodDto(renameDomainSchema) {}
 export class RemoveDomainDto extends createZodDto(removeDomainSchema) {}
+export class AddDomainDto extends createZodDto(addDomainSchema) {}
+export class DescribeDomainDto extends createZodDto(describeDomainSchema) {}
 export class SuggestBusinessDomainsDto extends createZodDto(suggestBusinessDomainsSchema) {}
 
 export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
