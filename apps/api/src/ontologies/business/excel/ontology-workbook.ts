@@ -124,6 +124,13 @@ function formsOf(concepts: OntologyWorkbookLayer['concepts']) {
   return { byName, forms };
 }
 
+/** The entity concepts as the form shows them, and the label of a concept by technical name, for the import. */
+export function ontologyFormsOf(concepts: OntologyWorkbookLayer['concepts']) {
+  const { byName, forms } = formsOf(concepts);
+  const labels = conceptLabels(byName.values());
+  return Object.assign(forms, { label: (name: string, otherwise: string) => labels.get(name) ?? otherwise });
+}
+
 // ─── The data columns ────────────────────────────────────────────────────────
 
 const refsOf = (om: ObjectMapping): FieldReference[] => {

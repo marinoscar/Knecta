@@ -137,6 +137,8 @@ export interface Composition {
   changed: boolean;
   /** Where in the body a problem of the resulting documents comes from; `''` when it cannot be told. */
   bodyPathOf: (problem: BusinessProblem) => string;
+  /** Of a deferred edit: the value types its removed attributes had, still in the documents. */
+  removedValueTypes?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -417,9 +419,20 @@ export function composeNew(layer: { ontology: OntologyDocument; mappings: Concep
   return new Composer(layer, null, body).run();
 }
 
-/** The layer with the concept `name`, which it has, changed to what the body says. */
-export function composeEdit(layer: { ontology: OntologyDocument; mappings: ConceptMapping[] }, name: string, body: ComposeBody): Composition {
-  return new Composer(layer, name, body).run();
+/**
+ * The layer with the concept `name`, which it has, changed to what the body says.
+ * `deferred`, for many edits in a row: the rename and the removal of unused value
+ * types, each a pass over the whole layer, are only reported (`renames`,
+ * `removedValueTypes`) for the caller to make once (`renameConcepts`,
+ * `withoutUnused`); until then the concept keeps its old technical name.
+ */
+export function composeEdit(
+  layer: { ontology: OntologyDocument; mappings: ConceptMapping[] },
+  name: string,
+  body: ComposeBody,
+  options: { deferred?: boolean } = {},
+): Composition {
+  return new Composer(layer, name, body).run(options.deferred);
 }
 
 class Composer {
@@ -454,7 +467,7 @@ class Composer {
     this.mapping = layer.mappings.find((m) => m.concept === storedName) ?? null;
   }
 
-  run(): Composition {
+  run(deferred = false): Composition {
     const { base } = this;
     refuseValueType(base);
     this.nameConcept();
@@ -474,7 +487,7 @@ class Composer {
       concepts: [...this.concepts.map((c) => this.replaced.get(c.name) ?? c), ...this.added],
     };
     let mappings = this.layer.mappings.map((m) => (m.concept === this.storedName && this.mapping ? this.mapping : m));
-    for (const name of this.removedValueTypes) {
+    for (const name of deferred ? [] : this.removedValueTypes) {
       if (conceptReferences(ontology, mappings, name).length > 0) continue;
       ontology = { ...ontology, concepts: ontology.concepts.filter((c) => c.name !== name) };
       mappings = mappings.filter((m) => m.concept !== name);
@@ -482,6 +495,10 @@ class Composer {
     const renamed = this.storedName !== null && this.newName !== this.storedName;
     const changed = renamed || this.added.length > 0 || this.replaced.size > 0;
     const composition = { name: this.newName, createdConcepts: this.created, changed, bodyPathOf: (p: BusinessProblem) => this.bodyPathOf(p, concept) };
+    if (deferred) {
+      const renames = renamed ? { [owner]: this.newName } : undefined;
+      return { ontology, mappings, ...composition, renames, removedValueTypes: this.removedValueTypes };
+    }
     if (!renamed) return { ontology, mappings, ...composition };
     const after = renameConcept(ontology, mappings, owner, this.newName);
     return { ontology: after.ontology, mappings: after.mappings, renames: { [owner]: this.newName }, ...composition };

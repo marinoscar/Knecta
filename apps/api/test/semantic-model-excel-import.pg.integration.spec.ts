@@ -18,59 +18,12 @@ import request from 'supertest';
 import * as XLSX from 'xlsx';
 import { bootRealApp, createFreshDatabase, dropDatabase, migrateDatabase, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { prismaFor } from './helpers/semantic-sources-pg.helper';
+import { binary, Book } from './helpers/workbook-pg.helper';
 
 const database = process.env.EXCEL_IMPORT_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
 
 jest.setTimeout(180_000);
-
-const binary = (res: any, done: (error: Error | null, body: Buffer) => void) => {
-  const chunks: Buffer[] = [];
-  res.on('data', (chunk: Buffer) => chunks.push(chunk));
-  res.on('end', () => done(null, Buffer.concat(chunks)));
-};
-
-/** The header row of every sheet of the workbook. */
-const HEADER = 4;
-
-/** Changes the cells of an exported workbook, by sheet and column header. */
-class Book {
-  private readonly book: XLSX.WorkBook;
-  constructor(bytes: Buffer) {
-    this.book = XLSX.read(bytes, { type: 'buffer', cellStyles: true });
-  }
-  private cellOf(sheet: string, column: string, row: number): string {
-    const headers = XLSX.utils.sheet_to_json<string[]>(this.book.Sheets[sheet], { header: 1, range: HEADER, blankrows: true })[0];
-    const c = headers.indexOf(column);
-    if (c < 0) throw new Error(`No column ${column} in ${sheet}`);
-    return XLSX.utils.encode_cell({ r: row, c });
-  }
-  /** The first row whose `column` holds `value`. */
-  find(sheet: string, column: string, value: string): number {
-    for (let row = HEADER + 1; row < 20_000; row++) {
-      if (this.book.Sheets[sheet][this.cellOf(sheet, column, row)]?.v === value) return row;
-    }
-    throw new Error(`No ${value} in ${sheet}.${column}`);
-  }
-  set(sheet: string, row: number, column: string, value: string): this {
-    this.book.Sheets[sheet][this.cellOf(sheet, column, row)] = { t: 's', v: value };
-    return this;
-  }
-  edit(sheet: string, key: string, name: string, column: string, value: string): this {
-    return this.set(sheet, this.find(sheet, key, name), column, value);
-  }
-  /** Empties a row, its Knecta ID too: the row is gone. */
-  remove(sheet: string, key: string, name: string): this {
-    const row = this.find(sheet, key, name);
-    for (const address of Object.keys(this.book.Sheets[sheet])) {
-      if (!address.startsWith('!') && XLSX.utils.decode_cell(address).r === row) delete this.book.Sheets[sheet][address];
-    }
-    return this;
-  }
-  bytes(): Buffer {
-    return XLSX.write(this.book, { type: 'buffer', bookType: 'xlsx', compression: true }) as Buffer;
-  }
-}
 
 describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
   let real: RealApp;

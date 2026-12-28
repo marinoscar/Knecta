@@ -13,11 +13,12 @@ import {
   Query,
   Res,
   UseInterceptors,
+  Req,
 } from '@nestjs/common';
-import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -59,6 +60,10 @@ import { ExcelJobKindQueryDto } from '../../excel-jobs/excel-job-kind.dto';
 import { ExcelJobSchema, ExcelJobStartedSchema } from '../../excel-jobs/excel-jobs.responses';
 import { sendWorkbook, XLSX_CONTENT_TYPE } from '../../excel-jobs/workbook-download';
 import { OntologyExcelService } from './excel/ontology-excel.service';
+import { OntologyExcelImportService } from './excel/ontology-excel-import.service';
+import type { ImportOntologyWorkbook } from './excel/ontology-workbook-write';
+import { AcceptsLargeBody } from '../../common/body-limit/large-body';
+import { ExcelImportDto, readWorkbookUpload, WORKBOOK_UPLOAD_SCHEMA } from '../../excel-jobs/workbook-upload';
 
 const EXCEL_JOB_DESCRIPTION =
   '{ jobId, kind, progress, report, file }. Steps of an export: read_content, write_workbook, store_file. ' +
@@ -877,6 +882,67 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 exports per minute (details.retryAfterSeconds)' })
   async exportExcel(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.excel.export(id, userId);
+  }
+
+  // XL.8 (#1265): the check and the import of an edited workbook.
+
+  @Inject(OntologyExcelImportService) private readonly excelImporter!: OntologyExcelImportService;
+
+  /** The write is this controller's to give: the jobs never reach the write service themselves. */
+  private workbookWrite(ontologyId: string, userId: string): ImportOntologyWorkbook {
+    return (request, version) => this.service.importWorkbook(ontologyId, request, version, userId);
+  }
+
+  @Post('excel/check')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @AcceptsLargeBody()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: WORKBOOK_UPLOAD_SCHEMA })
+  @ApiOperation({
+    summary: 'Check an edited Excel workbook of the business concepts',
+    description:
+      'Runs in the background: answers at once with the job; poll GET excel/jobs/{jobId} for its report: what the file would change, ' +
+      'the rows that need fixing and, for a file of an older version, who changed the ontology since. Changes nothing. A check that ' +
+      'finds problems completes, with report.valid false. At most 10 per user per minute.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
+  @ApiResponse({ status: 400, description: 'No file, not an .xlsx file, or a mode that is neither merge nor replace' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING, ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId)' })
+  @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
+  async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
+    this.excelImporter.assertMayCheck(userId);
+    const { file, mode } = await readWorkbookUpload(req);
+    return this.excelImporter.check(id, file, mode, userId, this.workbookWrite(id, userId));
+  }
+
+  @Post('excel/import')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Import a checked Excel workbook of the business concepts',
+    description:
+      'Applies the file of one completed check, in the background, on the layer version that check read; the file is read and checked ' +
+      'again. One version of change history. Rules, calculated concepts and existing data connections stay. A file of an older version ' +
+      'needs acceptOutdated. Audited as ontology.business_imported (format xlsx and counts; never content). At most 10 per user per minute.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or EXCEL_JOB_NOT_FOUND: no such check of yours on this ontology' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, WORKBOOK_OUTDATED (details.fileVersion, currentVersion), LAYER_VERSION_STALE, ' +
+      'ONTOLOGY_BUILDING, ONTOLOGY_DELETING or EXCEL_JOB_RUNNING',
+  })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
+  async importExcel(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser('id') userId: string) {
+    return this.excelImporter.import(id, body, userId, this.workbookWrite(id, userId));
   }
 
   // Before `:jobId`, which would take it
