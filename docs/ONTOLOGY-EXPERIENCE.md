@@ -85,12 +85,20 @@ And three ways in, because a large ontology cannot be shown at once:
 
 ### 4.0 Start from a file
 
-**Not built yet (#1295).** These are the approved mocks (2026-12-28, epic #1288), not screenshots. "New ontology" gets a third choice, **From a file**, beside "From a semantic model" and "From the business". The domain screens are in §4.8b.
+**Built (#1295).** "New ontology" has a third choice, **From a file**, beside "From a semantic model" and "From the business". The domain screens are in §4.8b.
 
-- The file is an Excel workbook, or a YAML or JSON file. A blank workbook (built) and a starter file (#1294, not built yet) can be downloaded in the dialog.
+- The file is an Excel workbook, or a YAML or JSON file. A blank workbook and a starter file can be downloaded in the dialog.
+- A workbook goes straight to the preview. A YAML or JSON file opens the import dialog, already checked, and also lists the domains it adds, changes or removes.
 - The ontology is created first, empty, then the file is checked and the ontology page shows what it would add. **Import everything** saves it as one version. **Not now** leaves the empty ontology, which can be imported into later.
 - The name comes from the file name until the person types one.
 - If the upload fails, **Upload again** repeats the upload only. A second ontology is never created.
+
+<table>
+<tr><td align="center"><b>A workbook is chosen</b><br><img src="ux/screenshots/web-ontology-new-file-desktop-dark.png" width="420" alt="New ontology from a workbook, desktop, dark"></td><td align="center"><b>YAML or JSON</b><br><img src="ux/screenshots/web-ontology-new-yaml-desktop-dark.png" width="420" alt="New ontology from YAML or JSON, desktop, dark"></td></tr>
+<tr><td align="center" colspan="2"><b>Phone</b><br><img src="ux/screenshots/web-ontology-new-file-phone-dark.png" width="200" alt="New ontology from a workbook, phone, dark"></td></tr>
+</table>
+
+The approved design mocks:
 
 <table>
 <tr><td align="center"><b>Excel workbook</b><br><img src="ux/mocks/ontology-start-and-domains/01-new-ontology-from-file-dark.png" width="420" alt="Mock: Excel workbook, dark"></td><td align="center"><b>A workbook is chosen</b><br><img src="ux/mocks/ontology-start-and-domains/02-new-ontology-workbook-chosen-dark.png" width="420" alt="Mock: A workbook is chosen, dark"></td></tr>

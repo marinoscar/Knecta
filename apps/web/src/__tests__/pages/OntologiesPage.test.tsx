@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
@@ -38,15 +38,21 @@ vi.mock('../../components/ontologies/CreateOntologyDialog', () => ({
   }: {
     open: boolean;
     onClose: () => void;
-    onCreated: () => void;
+    onCreated: (created: unknown, to?: string) => void;
   }) =>
     open ? (
       <div data-testid="create-ontology-dialog">
         <button onClick={onClose}>Close Dialog</button>
-        <button onClick={onCreated}>Finish create</button>
+        <button onClick={() => onCreated({})}>Finish create</button>
+        <button onClick={() => onCreated({ id: 'o-f', semanticModelId: null }, '/ontologies/o-f?excel=j1')}>Finish from a file</button>
       </div>
     ) : null,
 }));
+
+function Where() {
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
 
 describe('OntologiesPage', () => {
   beforeEach(() => {
@@ -236,6 +242,18 @@ describe('OntologiesPage', () => {
       await waitFor(() => {
         expect(screen.getByTestId('create-ontology-dialog')).toBeInTheDocument();
       });
+    });
+
+    it('opens the address the dialog gives for an ontology from a file', async () => {
+      render(
+        <Routes>
+          <Route path="/" element={<OntologiesPage />} />
+          <Route path="/ontologies/o-f" element={<Where />} />
+        </Routes>,
+      );
+      await userEvent.click(await screen.findByRole('button', { name: 'New ontology' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Finish from a file' }));
+      expect(await screen.findByTestId('where')).toHaveTextContent('/ontologies/o-f?excel=j1');
     });
 
     it('asks before deleting, and does nothing when cancelled', async () => {

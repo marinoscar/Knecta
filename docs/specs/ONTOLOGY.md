@@ -713,6 +713,12 @@ Steps 3 to 9 run after the response. `OntologiesService.create()` still waits fo
 
 An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINESS-FIRST-ONTOLOGY.md`](BUSINESS-FIRST-ONTOLOGY.md)). `POST /api/ontologies` without `semanticModelId` creates it `ready` at once: `semantic_model_id` is null, the counts are 0, there is no build, no seed and no value index refresh, and `dataAgentEnabled` is true. `ontology.created` is audited with `semanticModelId: null`.
 
+The web also starts one **from a file** (#1295; no new route or import code). The ontology is created first, then:
+
+- **Excel workbook:** the dialog uploads it to `POST /business/excel/check` (Merge) and opens `/ontologies/:id?excel=<jobId>`, where the page shows the check and its preview. A reload shows the same check.
+- **YAML or JSON:** the file is held in memory (`components/ontologies/pendingImport.ts`, given out once) and the page opens the import dialog, which runs its dry run in Merge by itself. A reload leaves the empty ontology.
+- **A failed upload** keeps the dialog open with the ontology already created: **Upload again** repeats the upload only, **Close** opens the empty ontology.
+
 | Part | Behaviour |
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
@@ -2066,7 +2072,8 @@ File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 **Purpose:** Dialog "New ontology" (full screen on a phone)
 
 **Key Features:**
-- **Where do you want to start?** Two choices: **From a semantic model** (the default while a ready model exists) and **From the business** (#1229)
+- **Where do you want to start?** Three choices, one under the other: **From a semantic model** (the default while a ready model exists), **From the business** (#1229) and **From a file** (#1295)
+- From a file: a switch **Excel workbook** or **YAML or JSON**, a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
 - Name (required, at most 255 characters) and description (optional, at most 1,000)
 - From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
 - From the business: no `semanticModelId` is sent; the new ontology opens at once

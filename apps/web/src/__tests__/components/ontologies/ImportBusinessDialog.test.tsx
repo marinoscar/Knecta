@@ -18,7 +18,7 @@ beforeEach(() => {
       bodies.push(body);
       const errors = (dryRunProblems as Array<{ severity: string }>).some((p) => p.severity === 'error');
       return HttpResponse.json({
-        data: { dryRun: body.dryRun === true, added: ['Rig', 'Basin'], changed: ['Well'], removed: ['OldThing'], problems: dryRunProblems, valid: !errors, layerVersion: 4 },
+        data: { dryRun: body.dryRun === true, added: ['Rig', 'Basin'], changed: ['Well'], removed: ['OldThing'], domains: { added: ['Drilling'], changed: [], removed: ['Old area'] }, problems: dryRunProblems, valid: !errors, layerVersion: 4 },
       });
     }),
   );
@@ -77,6 +77,26 @@ describe('ImportBusinessDialog', () => {
     expect(await within(dialog).findByText('The import has errors: fix the file and check again.')).toBeInTheDocument();
     expect(within(dialog).getByText('"Feild" is not a concept.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Import' })).toBeDisabled();
+  });
+
+  it('shows the changes of domains', async () => {
+    const { user, dialog } = await setup();
+    await pick(user, dialog, 'o.yaml', 'name: X\n');
+    await user.click(within(dialog).getByRole('button', { name: 'Check' }));
+    const preview = await within(dialog).findByTestId('import-preview');
+    expect(within(preview).getByText('Domains added · 1')).toBeInTheDocument();
+    expect(within(preview).getByText('Drilling')).toBeInTheDocument();
+    expect(within(preview).getByText('Domains changed · 0')).toBeInTheDocument();
+    expect(within(preview).getByText('Domains removed · 1')).toBeInTheDocument();
+  });
+
+  it('checks a file it was given by itself, in Merge', async () => {
+    render(<ImportBusinessDialog open ontologyId="onto-1" initialFile={file('rig.yaml', 'name: Rig\n')} onClose={vi.fn()} onImported={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog', { name: 'Import business model' });
+    await within(dialog).findByTestId('import-preview');
+    expect(within(dialog).getByText('rig.yaml')).toBeInTheDocument();
+    expect(bodies).toEqual([{ mode: 'merge', dryRun: true, ontology: 'name: Rig\n', mapping: null }]);
+    expect(within(dialog).getByRole('button', { name: 'Import' })).toBeEnabled();
   });
 
   it('a new file or mode needs a new check', async () => {

@@ -16,6 +16,7 @@ import { ontologyExcelSubject } from '../../components/excel/excelSubject';
 import { stepLine } from '../../components/shell/workInProgressText';
 import type { ExcelJob, ExcelReport, ExcelRowChange } from '../../services/excelWorkbooks';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
+import { putPendingImport } from '../../components/ontologies/pendingImport';
 
 vi.mock('cytoscape', () => import('../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../helpers/cytoscapeMock').then((m) => m.dagreModule()));
@@ -293,5 +294,46 @@ describe('the ontology page', () => {
     open();
     expect(await screen.findByText('Nothing can be imported or exported while it is being deleted.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: /^(Import|Export)/ })).not.toBeInTheDocument());
+  });
+});
+
+describe('arriving from "New ontology" (#1295)', () => {
+  const at = (route: string) =>
+    render(
+      <Routes>
+        <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+      </Routes>,
+      { wrapperOptions: { route } },
+    );
+
+  it('shows the check of the workbook by itself; "Not now" leaves it empty and importable', async () => {
+    serve({ checked: allNew() });
+    const user = userEvent.setup();
+    at('/ontologies/o-x?excel=j1');
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Adventure Works' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(await screen.findByRole('button', { name: 'Start from Excel' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Drop your workbook here');
+  });
+
+  it('opens the import of a YAML file left by the dialog, and not again', async () => {
+    serve();
+    const bodies: unknown[] = [];
+    server.use(
+      http.post('*/api/ontologies/o-x/business/import', async ({ request }) => {
+        bodies.push(await request.json());
+        return data({ dryRun: true, added: ['Rig'], changed: [], removed: [], problems: [], valid: true, layerVersion: 0 });
+      }),
+    );
+    putPendingImport('o-x', new File(['name: Rig'], 'rig.yaml'));
+    const view = at('/ontologies/o-x');
+    const dialog = await screen.findByRole('dialog', { name: 'Import business model' });
+    await within(dialog).findByTestId('import-preview');
+    expect(bodies).toEqual([{ mode: 'merge', dryRun: true, ontology: 'name: Rig', mapping: null }]);
+    view.unmount();
+    at('/ontologies/o-x');
+    await screen.findByRole('button', { name: 'Start from Excel' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
