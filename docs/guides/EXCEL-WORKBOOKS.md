@@ -1,0 +1,57 @@
+# Excel workbooks
+
+Change a semantic model or an ontology in Excel: export it, edit it, check it, import it. Nothing is saved until you have seen the changes and confirmed them.
+
+## 1. Get a workbook
+
+| You want to | Do this |
+|---|---|
+| Edit a semantic model or an ontology | Open it, choose **Export**, then **Excel workbook**, then **Download** |
+| Fill in an empty form | Choose **Import** (on an ontology, **Import business model**) and **Download a blank template**. Replace its example rows with yours |
+| Make a new semantic model from a workbook | On the list of semantic models, choose **From a file**. Give it a name and say which connection its tables are on |
+| Start an empty ontology from a workbook | Open it and choose **Start from Excel** |
+
+The export runs in the background, so you can leave the page. The file is kept for 24 hours. Anyone who may read the item may export it; checking and importing need permission to change it, and a new model also needs permission to read connections.
+
+## 2. Edit
+
+Start on the **Start here** sheet. Each other sheet holds one kind of thing: Datasets, Fields, Relationships, Metrics and Domains for a semantic model; Concepts, Attributes and Relationships for an ontology.
+
+- **Headers:** dark blue must be filled in, grey is optional, orange is information (changes there are ignored).
+- **Several values in one cell** are separated with a semicolon (`;`). Put a value that itself holds a semicolon in double quotes.
+- **Add** a row right under a table. **Rename** by changing the name on the same row.
+- **Clear** an optional cell to remove its value.
+- **Check column:** every row says `OK` or what to fix. Knecta does not read it and checks everything again.
+- **Leave alone** the sheet names, the header texts, the hidden `Knecta ID` column and the hidden sheets. A new row has no ID. If you copy a row and give it a new name, it becomes a new item.
+- A text that ends with `[cut by Knecta: too long for a cell]` was too long for Excel. Leave it as it is, or edit it in Knecta.
+- **Ontology data columns** (`Data field`, `Data relationship`) only connect a concept that has no data yet. Changing them on a connected concept does nothing. They may stay empty, and must be empty when the ontology has no semantic model.
+
+## 3. Check and import
+
+1. Save as `.xlsx`.
+2. Choose **Import** (**Import business model** on an ontology), then **Excel workbook**.
+3. Pick the file and **Merge** or **Replace**, then **Check the file**.
+4. Read the preview. If rows need fixing, each is listed with its sheet and row: fix them in Excel, save, and choose the file again.
+5. Choose **Import n changes**. An import that removes something asks you to confirm.
+
+| | Merge (the default) | Replace |
+|---|---|---|
+| Changed and new rows | Applied | Applied |
+| Something with no row in the file | Stays | Removed |
+| A whole sheet that is missing | Removes nothing | Removes nothing |
+
+Before you use **Replace**, make sure the file is complete: a row you deleted or lost is removed from Knecta. A main sheet with no rows (Datasets or Concepts) never empties anything.
+
+**An older file.** If the item changed in Knecta after you exported it, the preview says so, names who changed it, and marks what was changed in both places where it can tell. Importing can put old values back, so tick the box only after reading the changes, or export the current version and edit that.
+
+**After the import** there is one new version in the change history, from which you can restore. In a semantic model, new items wait for review, and a changed join or formula must be checked again.
+
+## What is not in the file
+
+What has no column stays as it is in Knecta, for example unique keys, sample values, metrics that belong to one dataset, rules, calculated concepts and relationships between three or more concepts. The generation context, review status and verified queries are not in the file either. One exception: editing an **Expression** or **Formula** removes its versions in other SQL dialects, and the preview warns you.
+
+## Limits
+
+A `.xlsx` file of at most 10 MB, 20,000 rows on a sheet and 60,000 in all. At most 2 workbook jobs of yours run at a time, and each of export, check and import can be started at most 10 times a minute.
+
+These workbooks have not yet been tried in Excel itself. If Excel offers to repair a file, or a list or the Check column does not work, please report it.

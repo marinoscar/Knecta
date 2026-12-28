@@ -345,8 +345,9 @@ describe('a renamed row', () => {
         fields: ['Name'],
         sheet: 'Datasets',
         row,
-        title: 'Order',
-        previousTitle: 'Order',
+        // The label stays "Order", so the technical names are shown
+        title: 'sales',
+        previousTitle: 'orders',
         followed: { relationships: 1, metrics: 1 },
       },
     ]);
@@ -447,6 +448,24 @@ describe('a renamed row', () => {
     expect(ds(result.document, 'customers').primary_key).toEqual(['total']);
     expect(result.renames.find((r) => r.elementId === idOf(stored, 'dataset', 'orders'))).toMatchObject({ to: 'customers' });
     expect(result.renames.find((r) => r.elementId === idOf(stored, 'field', 'orders.id'))).toMatchObject({ to: 'customers.total' });
+  });
+
+  it('shows the technical names when the label of a renamed element stays', async () => {
+    const workbook = await exported(shop());
+    edit(workbook, 'fields', { field: 'total' }, { field: 'grand_total' });
+
+    const result = overlay(shop(), workbook, 'replace');
+
+    expect(result.changes.map((c) => [c.title, c.previousTitle])).toEqual([['Order › grand_total', 'Order › total']]);
+  });
+
+  it('keeps the labels in the titles when the label changes with the name', async () => {
+    const workbook = await exported(shop());
+    edit(workbook, 'fields', { field: 'total' }, { field: 'grand_total', label: 'Grand total' });
+
+    const result = overlay(shop(), workbook, 'replace');
+
+    expect(result.changes.map((c) => [c.title, c.previousTitle])).toEqual([['Order › Grand total', 'Order › Total due']]);
   });
 
   it('renames a relationship, a metric and a domain', async () => {

@@ -70,6 +70,17 @@ describe('overlayOntology (#1265)', () => {
     ]);
   });
 
+  it('places a validator problem of a concept the file did not add or rename', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    const row = sheets.concepts.find((r) => r.cells.concept === 'Product')!;
+
+    const result = await overlay(layer, sheets);
+
+    expect(result.locate({ concept: 'Product', document: 'ontology' } as never)).toEqual({ sheet: 'Concepts', row: row.row });
+    expect(result.locate({ concept: 'Nowhere', document: 'ontology' } as never)).toBeNull();
+  });
+
   it('carries a rename to the references, keeping the row', async () => {
     const layer = layerOf(shop());
     const sheets = sheetsOf(layer);
@@ -298,6 +309,18 @@ describe('overlayOntology (#1265)', () => {
     two.attributes.find((r) => r.cells.attribute === 'Code')!.cells.dataField = 'products.id';
     two.attributes.find((r) => r.cells.attribute === 'Price')!.cells.dataField = 'orders.total';
     expect((await overlay(layer, two)).problems.map((p) => p.code)).toEqual(['SEVERAL_DATASETS']);
+  });
+
+  it('takes the second row with one Knecta ID as a new one', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    const price = sheets.attributes.find((r) => r.cells.attribute === 'Price')!;
+    sheets.attributes.push({ id: price.id, row: 30, cells: { ...price.cells, attribute: 'Net price' } });
+
+    const result = await overlay(layer, sheets, 'replace');
+
+    expect(result.problems).toEqual([]);
+    expect(result.changes.map((c) => [c.kind, c.change, c.title])).toEqual([['attribute', 'added', 'Product › Net price']]);
   });
 
   it('matches by name without ids, and tells a missing column', async () => {

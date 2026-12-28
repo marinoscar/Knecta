@@ -980,6 +980,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     }
   }
 
+  // Declared before the return: nothing after it runs, so `locate` could never read it there
+  let itemByName: Map<string, Item> | undefined;
+
   return { ontology: current.ontology, mappings: current.mappings, renames, changes, problems, stored: totals, locate };
 
   // ─── Helpers of the steps above ────────────────────────────────────────────
@@ -1116,7 +1119,6 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     return { ontology: { ...before.ontology, concepts }, mappings };
   }
 
-  let itemByName: Map<string, Item> | undefined;
   /** Where a problem of the validator comes from. */
   function locate(found: BusinessProblem): ProblemPlace | null {
     if (found.concept === undefined) return null;

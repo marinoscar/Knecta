@@ -1038,18 +1038,19 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
 
   // ─── Changes, renames and origin ───────────────────────────────────────────
 
-  const titleOf = (kind: ElementKind, element: Obj, parent?: Obj): string => {
+  const ownTitle = (kind: ElementKind, element: Obj): string => {
     const label = kind === 'dataset' ? datasetLabel(element) : kind === 'metric' ? metricLabel(element) : kind === 'field' ? element.label : undefined;
-    const own = typeof label === 'string' && label.trim() !== '' ? label : String(element.name);
-    return parent ? `${titleOf('dataset', parent)} › ${own}` : own;
+    return typeof label === 'string' && label.trim() !== '' ? label : String(element.name);
   };
+  const titleOf = (kind: ElementKind, element: Obj, parent?: Obj, own = ownTitle(kind, element)): string =>
+    parent ? `${ownTitle('dataset', parent)} › ${own}` : own;
   const storedDatasets = named(def.datasets);
   const storedFields = storedDatasets.flatMap((d) => named(d.fields));
   const storedObjects = { dataset: storedDatasets, field: storedFields, relationship: named(def.relationships), metric: named(def.metrics) };
   const oldKey = (i: Item) => (i.kind === 'field' ? `${i.parent!.oldName}.${i.oldName}` : i.oldName);
   const newKey = (i: Item) => (i.kind === 'field' ? `${i.parent!.name}.${i.name}` : i.name);
-  const oldTitle = (i: Item) =>
-    titleOf(i.kind, storedObjects[i.kind][i.at], i.kind === 'field' ? storedDatasets[i.parent!.at] : undefined);
+  const oldTitle = (i: Item, own?: string) =>
+    titleOf(i.kind, storedObjects[i.kind][i.at], i.kind === 'field' ? storedDatasets[i.parent!.at] : undefined, own);
 
   for (const i of [...allDatasets, ...allFields, ...allRelationships, ...allMetrics]) {
     const sheet = sheetName(SHEET_OF[i.kind]);
@@ -1072,6 +1073,8 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
     const fieldsChanged = SPECS[SHEET_OF[i.kind]].columns.map((c) => c.header).filter((h) => marked.has(h));
     if (fieldsChanged.length === 0) continue;
     const found = followers.get(i);
+    // A label that stays would read "Label, was Label": the technical names say what changed
+    const technical = renamed && ownTitle(i.kind, objectOf(i)) === ownTitle(i.kind, storedObjects[i.kind][i.at]);
     changes.push({
       kind: i.kind,
       key,
@@ -1080,8 +1083,8 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
       fields: fieldsChanged,
       sheet,
       row: i.row?.row ?? null,
-      title,
-      ...(renamed ? { previousTitle: oldTitle(i) } : {}),
+      title: technical ? titleOf(i.kind, objectOf(i), i.parent && objectOf(i.parent), i.name) : title,
+      ...(renamed ? { previousTitle: oldTitle(i, technical ? i.oldName : undefined) } : {}),
       ...(found ? { followed: { relationships: found.relationships.size, metrics: found.metrics.size } } : {}),
     });
   }
