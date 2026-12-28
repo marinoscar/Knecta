@@ -70,6 +70,17 @@ describe('overlayOntology (#1265)', () => {
     ]);
   });
 
+  it('places a validator problem of a concept the file did not add or rename', async () => {
+    const layer = layerOf(shop());
+    const sheets = sheetsOf(layer);
+    const row = sheets.concepts.find((r) => r.cells.concept === 'Product')!;
+
+    const result = await overlay(layer, sheets);
+
+    expect(result.locate({ concept: 'Product', document: 'ontology' } as never)).toEqual({ sheet: 'Concepts', row: row.row });
+    expect(result.locate({ concept: 'Nowhere', document: 'ontology' } as never)).toBeNull();
+  });
+
   it('carries a rename to the references, keeping the row', async () => {
     const layer = layerOf(shop());
     const sheets = sheetsOf(layer);
